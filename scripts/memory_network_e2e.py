@@ -174,23 +174,80 @@ def _synthetic(db: str) -> None:
     network.refresh_neuron_counts(db_path=db)
 
 
-def _call(port: int, tool: str, arguments: dict, timeout: float = 180.0) -> dict:
-    body = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": tool, "arguments": arguments},
+def _post(
+    port: int, body: dict, session: str = "", timeout: float = 180.0
+) -> tuple[dict, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
     }
+    if session:
+        headers["Mcp-Session-Id"] = session
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/mcp",
         data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        },
+        headers=headers,
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode())
+        content_type = response.headers.get("content-type", "")
+        text = response.read().decode()
+        session = response.headers.get("Mcp-Session-Id", session)
+    if not text.strip():
+        return {}, session
+    if content_type.startswith("text/event-stream"):
+        events: list[str] = []
+        buffer: list[str] = []
+        for line in text.splitlines():
+            if line.startswith("data:"):
+                buffer.append(line[5:].strip())
+            elif not line.strip() and buffer:
+                events.append("\n".join(buffer))
+                buffer = []
+        if buffer:
+            events.append("\n".join(buffer))
+        for event in reversed(events):
+            try:
+                payload = json.loads(event)
+            except ValueError:
+                continue
+            if "result" in payload or "error" in payload:
+                return payload, session
+        raise RuntimeError("no SSE response event")
+    return json.loads(text), session
+
+
+def _open_session(port: int) -> str:
+    _, session = _post(
+        port,
+        {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "memory-network-e2e", "version": "1"},
+            },
+        },
+    )
+    _post(port, {"jsonrpc": "2.0", "method": "notifications/initialized"}, session)
+    return session
+
+
+def _call(
+    port: int, tool: str, arguments: dict, session: str = "", timeout: float = 180.0
+) -> dict:
+    payload, _ = _post(
+        port,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        },
+        session=session,
+        timeout=timeout,
+    )
     result = payload.get("result") or {}
     text = (result.get("content") or [{}])[0].get("text", "")
     if result.get("isError"):
@@ -289,6 +346,7 @@ def run(args) -> dict:
     try:
         health = _wait_health(args.port)
         result["health"] = health
+        session = _open_session(args.port)
         first = network_build.migrate_network(db_path=db, apply=True)
         second = network_build.migrate_network(db_path=db, apply=True)
         result["checks"]["migration"] = {
@@ -317,6 +375,7 @@ def run(args) -> dict:
             args.port,
             "memory_graph",
             {"node_id": "e2e_a1", "edge": "associative"},
+            session=session,
         )
         result["checks"]["mcp_associative"] = {
             "ok": {item["neuron_id"] for item in tool.get("activated", [])}
@@ -352,7 +411,10 @@ def run(args) -> dict:
         if not args.no_recall:
             started = time.perf_counter()
             recalled = _call(
-                args.port, "recall", {"keywords": ["记忆", "分组"], "limit": 5}
+                args.port,
+                "recall",
+                {"keywords": ["记忆", "分组"], "limit": 5},
+                session=session,
             )
             result["checks"]["recall"] = {
                 "ok": recalled.get("status")

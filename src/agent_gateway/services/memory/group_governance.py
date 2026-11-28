@@ -539,6 +539,7 @@ async def decide(
     batch_size: int = MAX_BATCH,
     llm: LlmCallable | None = None,
     max_calls: int = MAX_CALLS,
+    on_batch: Callable[[list[dict]], None] | None = None,
 ) -> dict:
     """Ask the model for keep/split/merge opinions; never touches storage."""
     items = _candidate_items(candidates)
@@ -579,12 +580,16 @@ async def decide(
         if parsed is None or not isinstance(parsed.get("decisions"), list):
             parse_failed += 1
             continue
+        batch_decisions: list[dict] = []
         for decision in parsed["decisions"]:
             clean, reason = _validate_decision(decision, batch)
             if clean is None:
                 rejected[reason] += 1
                 continue
-            decisions.append(clean)
+            batch_decisions.append(clean)
+        decisions.extend(batch_decisions)
+        if on_batch is not None:
+            on_batch(batch_decisions)
     return {
         "decisions": decisions,
         "calls": calls,

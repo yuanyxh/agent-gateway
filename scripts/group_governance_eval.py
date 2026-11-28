@@ -36,8 +36,16 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
 
 
 def _read_jsonl(path: Path) -> list[dict]:
+    rows: list[dict] = []
     with path.open(encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+    return rows
 
 
 def main() -> int:
@@ -48,6 +56,11 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=10)
     parser.add_argument("--max-calls", type=int, default=85)
     parser.add_argument("--no-llm", action="store_true", help="candidates only")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="skip stored decisions; finished candidates cannot be merge targets",
+    )
     parser.add_argument(
         "--render-only",
         action="store_true",
@@ -86,19 +99,40 @@ def main() -> int:
             "render_only": True,
         }
     else:
-        _write_jsonl(out / "candidates.jsonl", rows)
+        path = out / "suggestions.jsonl"
+        existing = _read_jsonl(path) if (args.resume and path.is_file()) else []
+        done = {item.get("candidate_id") for item in existing}
+        pending = {
+            key: [
+                item
+                for item in candidates.get(key) or []
+                if item.get("candidate_id") not in done
+            ]
+            for key in ("groups", "pairs", "group_pairs")
+        }
+        pending_rows = pending["groups"] + pending["pairs"] + pending["group_pairs"]
+        _write_jsonl(out / "candidates.jsonl", pending_rows)
         llm = (
             None if args.no_llm or not llm_client.is_configured() else llm_client.achat
         )
+
+        def append_batch(batch: list[dict]) -> None:
+            with path.open("a", encoding="utf-8") as handle:
+                for item in batch:
+                    handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+
+        if not existing:
+            path.write_text("", encoding="utf-8")
         result = asyncio.run(
             group_governance.decide(
-                candidates,
+                pending,
                 batch_size=args.batch_size,
                 llm=llm,
                 max_calls=args.max_calls,
+                on_batch=append_batch,
             )
         )
-        _write_jsonl(out / "suggestions.jsonl", result["decisions"])
+        result["decisions"] = existing + result["decisions"]
 
     report = group_governance.render_report(candidates, result)
     report += (

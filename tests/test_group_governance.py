@@ -222,6 +222,21 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(result["decisions"][0]["action"], "split")
         self.assertEqual(result["decisions"][0]["groups"], [["a1"], ["a2"]])
 
+    def test_on_batch_receives_validated_decisions(self):
+        async def fake_llm(*args, **kwargs):
+            return (
+                '{"decisions":[{"candidate_id":"ep_a","action":"split",'
+                '"groups":[["a1"],["a2"]],"reason":"不同工作"}]}'
+            )
+
+        batches: list[list[dict]] = []
+        result = asyncio.run(
+            group_governance.decide(
+                self.candidates(), llm=fake_llm, on_batch=batches.append
+            )
+        )
+        self.assertEqual(batches, [result["decisions"]])
+
     def test_split_must_cover_every_member(self):
         async def fake_llm(*args, **kwargs):
             return (
