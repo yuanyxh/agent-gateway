@@ -20,6 +20,8 @@
 
 ## 最近完成
 
+2026-11-28 部署验证（L3）：新包 21:15 启动，日任务 23:44 完成（637.6 s），结果无 `governance` 字段；孤立补扫首次真实运行 `orphans=200, pairs=644, written=11, calls=2`。同日 22:34 首轮在 `compress_clusters → _write_memory → mem0.add` 抛 `TextEncodeInput`，23:34 重试成功，判定为间歇故障，待加摘要日志定位。
+
 2026-11-20/21 recall 结果分层 + 短查询词面救援：912 例与 ruff 通过；lume 真实副本 gold 249 条 precision 8.9% vs 6.7%、入口覆盖 35.7% vs 32.9%、相关命中零丢失。决策见 `.agent/decisions.md` 2026-11-20 D1、2026-11-21 D2。
 
 ## 进行中
