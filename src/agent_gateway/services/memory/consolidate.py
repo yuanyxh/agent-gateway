@@ -56,6 +56,7 @@ RELATION_PAIR_SAMPLE = 200
 #: Contradiction judging is one LLM call per pair, so the weekly pass stops after
 #: this many judged pairs even when more sit inside the band.
 CONTRADICTION_JUDGE_BUDGET = 20
+CONTRADICTION_CONCURRENCY = 3
 LOAD_BATCH = 200
 NODE_SCAN_LIMIT = 5000
 CLUSTER_SIZE_CAP = 5
@@ -649,19 +650,34 @@ async def detect_contradictions(
         sample_size,
     )
     confirmed, skipped, review = 0, 0, []
+    pending: list[tuple[str, str]] = []
     for _, left, right in candidates:
         if graph.has_edge(left, right, "disputes", db_path=db_path):
             skipped += 1
             continue
-        result = await server_memory._check_contradiction(
-            str(rows[left]["payload"].get("data") or ""),
-            [
-                {
-                    "id": right,
-                    "content": str(rows[right]["payload"].get("data") or ""),
-                }
-            ],
-        )
+        pending.append((left, right))
+
+    semaphore = asyncio.Semaphore(CONTRADICTION_CONCURRENCY)
+
+    async def judge(left: str, right: str):
+        async with semaphore:
+            return await server_memory._check_contradiction(
+                str(rows[left]["payload"].get("data") or ""),
+                [
+                    {
+                        "id": right,
+                        "content": str(rows[right]["payload"].get("data") or ""),
+                    }
+                ],
+            )
+
+    judged = await asyncio.gather(
+        *(judge(left, right) for left, right in pending), return_exceptions=True
+    )
+    for (left, right), result in zip(pending, judged):
+        if isinstance(result, BaseException):
+            logger.warning(f"[consolidate] contradiction judge failed: {result}")
+            continue
         if not result or result.get("relation") != "contradiction":
             continue
         if dry_run:
