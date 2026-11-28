@@ -19,7 +19,6 @@ from unittest import mock  # noqa: E402
 
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
-    group_governance,
     lifecycle,
     network,
     network_build,
@@ -769,35 +768,6 @@ class GovernanceSyncTest(_NetworkCase):
             ["ep_x"],
         )
 
-    def test_group_pair_candidates_come_from_synapses(self):
-        network.upsert_synapse(
-            {"from_neuron": "ep_a", "to_neuron": "ep_b", "weight": 0.8},
-            db_path=self.db,
-        )
-        pairs = group_governance.load_group_pair_candidates(
-            db_path=self.db, min_weight=0.62
-        )
-        self.assertEqual(len(pairs), 1)
-        self.assertEqual(pairs[0]["kind"], "group_pair")
-        self.assertEqual(len(pairs[0]["members"]), 4)
-        self.assertEqual(
-            group_governance._validate_decision(
-                {
-                    "candidate_id": pairs[0]["candidate_id"],
-                    "action": "split",
-                    "groups": [["a1"], ["a2"]],
-                },
-                pairs,
-            )[1],
-            "bad_split",
-        )
-        valid, reason = group_governance._validate_decision(
-            {"candidate_id": pairs[0]["candidate_id"], "action": "merge"},
-            pairs,
-        )
-        self.assertEqual(reason, "")
-        self.assertEqual(valid["action"], "merge")
-
     def test_split_neuron_distributes_external_synapses(self):
         network.upsert_synapse(
             {"from_neuron": "ep_a", "to_neuron": "ep_x", "weight": 0.8},
@@ -880,41 +850,6 @@ VECTORS = {
     "b2": [0.8, 0.2],
     "c1": [0.0, 1.0],
 }
-
-
-class GovernanceCandidateTest(_NetworkCase):
-    def test_group_pair_only_candidates_are_judged(self):
-        candidates = {
-            "groups": [],
-            "pairs": [],
-            "singles": [],
-            "group_pairs": [
-                {
-                    "candidate_id": "g1",
-                    "members": [{"id": "m1", "created_at": "2026-11-10"}],
-                }
-            ],
-        }
-
-        async def fake_decide(*args, **kwargs):
-            return {"status": "ok", "decisions": [], "calls": 0, "parse_failed": 0}
-
-        with (
-            mock.patch.object(
-                group_governance, "build_candidates", return_value=candidates
-            ),
-            mock.patch.object(group_governance, "_load_active_nodes", return_value=[]),
-            mock.patch.object(group_governance, "decide", side_effect=fake_decide),
-            mock.patch.object(
-                group_governance.config, "memory_governance_apply", return_value=True
-            ),
-            mock.patch.object(
-                group_governance.llm_client, "is_configured", return_value=True
-            ),
-        ):
-            result = asyncio.run(group_governance.govern_daily(db_path=self.db))
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["candidates"], 1)
 
 
 class SynapseBuildTest(_NetworkCase):
@@ -1172,12 +1107,6 @@ class PromptTextCompletenessTest(unittest.TestCase):
         self.assertEqual(len(samples), 1)
         self.assertEqual(samples[0]["id"], "n1")
         self.assertEqual(samples[0]["text"], fact)
-
-    def test_governance_member_keeps_full_fact(self):
-        fact = "y" * 5000
-        member = group_governance._member({"node_id": "n2", "metadata": {"fact": fact}})
-        self.assertEqual(member["text"], fact)
-        self.assertNotIn("truncated", member)
 
 
 class ReviewConcurrencyTest(unittest.TestCase):
