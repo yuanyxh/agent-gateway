@@ -26,6 +26,7 @@ from agent_gateway.core.config import (
     memory_neuron_build_enabled,
     memory_neuron_enabled,
     memory_neuron_llm_pairs,
+    memory_neuron_orphan_sweep,
     memory_neuron_review_concurrency,
     memory_neuron_maintenance_enabled,
     memory_protect_importance,
@@ -552,6 +553,9 @@ async def run_daily(
                 await asyncio.to_thread(network_build.bridge_components, db_path),
                 db_path=db_path,
             )
+            repaired["orphans"] = await _sweep_orphans(
+                db_path=db_path, pair_mode=memory_brain_pair_mode()
+            )
     sampled = await asyncio.to_thread(
         sample_relations, db_path=db_path, now=now, sample_size=sample_size
     )
@@ -571,6 +575,37 @@ async def run_daily(
         "network": migrated,
         "synapses": repaired,
         "replay": replayed,
+    }
+
+
+async def _sweep_orphans(*, db_path: str | None, pair_mode: str) -> dict:
+    """Backfill edges for isolated neurons with a small review budget."""
+    limit = memory_neuron_orphan_sweep()
+    if limit <= 0:
+        return {"skipped": "disabled"}
+    if not llm_client.is_configured():
+        return {"skipped": "llm_unavailable"}
+    orphans = await asyncio.to_thread(network_build.orphan_neurons, db_path, limit)
+    if not orphans:
+        return {"orphans": 0}
+    built = await network_build.build_synapse_candidates(
+        db_path=db_path,
+        seed_neurons=orphans,
+        seed_only=True,
+        llm_limit=max(1, memory_neuron_llm_pairs() // 5),
+        concurrency=memory_neuron_review_concurrency(),
+        pair_mode=pair_mode,
+        sparse_floor=memory_brain_sparse_floor(),
+    )
+    written = await asyncio.to_thread(
+        network_build.write_synapses, built["decisions"], db_path=db_path
+    )
+    return {
+        "orphans": len(orphans),
+        "pairs": len(built["pairs"]),
+        "written": written,
+        "calls": built["calls"],
+        "llm_skipped": built.get("llm_skipped", False),
     }
 
 

@@ -962,6 +962,16 @@ class SynapseBuildTest(_NetworkCase):
         pairs = {(item["left_group"], item["right_group"]) for item in result["pairs"]}
         self.assertIn(("ep_a", "ep_b"), pairs)
 
+    def test_orphan_neurons_returns_unlinked(self):
+        with store.connect(self.db) as connection:
+            connection.execute(
+                "INSERT INTO synapses "
+                "(from_neuron,to_neuron,weight,created_at,updated_at,status) "
+                "VALUES ('ep_a','ep_b',0.9,'2026-11-28','2026-11-28','active')"
+            )
+        self.assertEqual(network_build.orphan_neurons(self.db, 10), ["ep_c"])
+        self.assertEqual(network_build.orphan_neurons(self.db, 0), [])
+
     def test_seed_neurons_restrict_anchor_scan(self):
         result = asyncio.run(
             network_build.build_synapse_candidates(
@@ -1250,6 +1260,60 @@ class EventLoopYieldTest(unittest.TestCase):
 
         asyncio.run(run())
         self.assertGreater(ticks, 3)
+
+
+class OrphanSweepBuildTest(_NetworkCase):
+    def setUp(self):
+        super().setUp()
+        self.node("a1", episode_id="ep_a")
+        self.node("a2", episode_id="ep_a")
+        self.node("c1", episode_id="ep_c")
+        network_build.migrate_network(db_path=self.db, apply=True)
+        self.hot = _FakeVectorHot(
+            {"a1": [1.0, 0.0], "a2": [0.9, 0.1], "c1": [0.95, 0.05]}
+        )
+
+    def test_seed_pulls_orphan_into_candidates(self):
+        result = asyncio.run(
+            network_build.build_synapse_candidates(
+                db_path=self.db,
+                hot=self.hot,
+                llm_limit=0,
+                since="2030-01-01T00:00:00+00:00",
+                seed_neurons=["ep_c"],
+                pair_mode="v3",
+            )
+        )
+        pairs = {(pair["left_group"], pair["right_group"]) for pair in result["pairs"]}
+        self.assertTrue(any("ep_c" in pair for pair in pairs))
+
+    def test_seed_only_ignores_since_anchors(self):
+        result = asyncio.run(
+            network_build.build_synapse_candidates(
+                db_path=self.db,
+                hot=self.hot,
+                llm_limit=0,
+                since="2026-01-01T00:00:00+00:00",
+                seed_neurons=["ep_c"],
+                seed_only=True,
+                pair_mode="v3",
+            )
+        )
+        pairs = {(pair["left_group"], pair["right_group"]) for pair in result["pairs"]}
+        self.assertTrue(pairs)
+        self.assertTrue(all("ep_c" in pair for pair in pairs))
+
+    def test_future_since_without_seed_has_no_pairs(self):
+        result = asyncio.run(
+            network_build.build_synapse_candidates(
+                db_path=self.db,
+                hot=self.hot,
+                llm_limit=0,
+                since="2030-01-01T00:00:00+00:00",
+                pair_mode="v3",
+            )
+        )
+        self.assertEqual(result["pairs"], [])
 
 
 if __name__ == "__main__":

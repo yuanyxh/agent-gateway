@@ -846,6 +846,33 @@ def _persist_centroids(centroids: dict[str, np.ndarray], db_path: str | None) ->
         )
 
 
+def orphan_neurons(db_path: str | None = None, limit: int = 0) -> list[str]:
+    """Active neurons without an active synapse; newest half, then oldest."""
+    if limit <= 0:
+        return []
+    newest_limit = limit - max(1, limit // 2)
+    base = (
+        "SELECT n.neuron_id FROM neurons n WHERE n.status='active' "
+        "AND NOT EXISTS (SELECT 1 FROM synapses s WHERE s.status='active' "
+        "AND (s.from_neuron=n.neuron_id OR s.to_neuron=n.neuron_id)) "
+    )
+    with store.connect(db_path) as connection:
+        newest = connection.execute(
+            base + "ORDER BY n.created_at DESC LIMIT ?", (newest_limit,)
+        ).fetchall()
+        oldest = connection.execute(
+            base + "ORDER BY n.created_at ASC LIMIT ?", (limit,)
+        ).fetchall()
+    picked: list[str] = []
+    for row in list(newest) + list(oldest):
+        node_id = str(row[0])
+        if node_id not in picked:
+            picked.append(node_id)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
 async def build_synapse_candidates(
     *,
     db_path: str | None = None,
@@ -855,6 +882,7 @@ async def build_synapse_candidates(
     llm_limit: int = LLM_PAIRS,
     concurrency: int = 1,
     seed_neurons: list[str] | None = None,
+    seed_only: bool = False,
     pair_mode: str = "v2",
     sparse_floor: float = 0.0,
 ) -> dict:
@@ -893,19 +921,22 @@ async def build_synapse_candidates(
             "vector_unavailable": True,
         }
     anchors: set[str] | None = None
-    since_at = _as_datetime(since)
-    if since_at is not None:
+    if seed_only:
         anchors = set()
-        for neuron_id, members in groups.items():
-            for item in members:
-                created = _as_datetime(item.get("created_at"))
-                if created is not None and created >= since_at:
-                    anchors.add(neuron_id)
-                    break
-    elif since:
-        logger.warning(
-            f"[memory-network] unparsable since={since!r}; scanning all groups"
-        )
+    else:
+        since_at = _as_datetime(since)
+        if since_at is not None:
+            anchors = set()
+            for neuron_id, members in groups.items():
+                for item in members:
+                    created = _as_datetime(item.get("created_at"))
+                    if created is not None and created >= since_at:
+                        anchors.add(neuron_id)
+                        break
+        elif since:
+            logger.warning(
+                f"[memory-network] unparsable since={since!r}; scanning all groups"
+            )
     seeds = {str(value) for value in (seed_neurons or []) if value}
     if seeds:
         anchors = (anchors or set()) | seeds
