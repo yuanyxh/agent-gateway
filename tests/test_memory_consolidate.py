@@ -813,5 +813,25 @@ class WeeklyTest(_Base):
         self.assertIn("network", result)
 
 
+class OrphanSweepTest(_Base):
+    def test_skips_without_llm(self):
+        with mock.patch.object(
+            consolidate.llm_client, "is_configured", return_value=False
+        ):
+            result = asyncio.run(
+                consolidate._sweep_orphans(db_path=self.db, pair_mode="v3")
+            )
+        self.assertEqual(result, {"skipped": "llm_unavailable"})
+
+    def test_skips_when_disabled(self):
+        with mock.patch.object(
+            consolidate, "memory_neuron_orphan_sweep", return_value=0
+        ):
+            result = asyncio.run(
+                consolidate._sweep_orphans(db_path=self.db, pair_mode="v3")
+            )
+        self.assertEqual(result, {"skipped": "disabled"})
+
+
 if __name__ == "__main__":
     unittest.main()
