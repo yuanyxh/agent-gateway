@@ -15,6 +15,7 @@ isolate_cache(__file__)
 import argparse
 import asyncio
 import json
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +28,24 @@ DEFAULT_OUT = (
     / "tests/eval/group_governance"
     / datetime.now().strftime("%Y-%m-%d")
 )
+
+
+def _open_hot(qdrant: str):
+    """Vector single pairs need the hot layer; titles alone silently shrink pairs."""
+    if not qdrant:
+        print(
+            json.dumps(
+                {"warning": "no --qdrant; single pairs fall back to title grams"},
+                ensure_ascii=False,
+            )
+        )
+        return None
+    os.environ["QDRANT_PATH"] = str(Path(qdrant).resolve())
+    from agent_gateway.services.mcp import server_memory
+
+    if not asyncio.run(server_memory.ensure_hot_memory()):
+        raise SystemExit("hot layer unavailable; refusing to degrade pair candidates")
+    return server_memory.get_hot_memory()
 
 
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
@@ -53,6 +72,11 @@ def main() -> int:
     parser.add_argument("--db", required=True, help="memory graph sqlite path")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="output directory")
     parser.add_argument("--single-pair-limit", type=int, default=200)
+    parser.add_argument(
+        "--qdrant",
+        default="",
+        help="qdrant dir for vector single pairs; omitted = title fallback only",
+    )
     parser.add_argument("--batch-size", type=int, default=10)
     parser.add_argument("--max-calls", type=int, default=85)
     parser.add_argument("--no-llm", action="store_true", help="candidates only")
@@ -71,9 +95,11 @@ def main() -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
+    hot = _open_hot(args.qdrant)
     candidates = group_governance.build_candidates(
         db_path=args.db,
         single_pair_limit=args.single_pair_limit,
+        hot=hot,
         readonly=True,
     )
     rows = list(candidates["groups"]) + list(candidates["pairs"])
