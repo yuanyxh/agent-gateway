@@ -55,7 +55,6 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "MEMORY_MAX_CONTENT_CHARS": ("memory.maxContentChars", "text"),
     "MEMORY_MAX_SUMMARIES": ("memory.maxSummaries", "text"),
     "MEMORY_MAX_SUMMARIES_PER_EPISODE": ("memory.maxSummariesPerEpisode", "text"),
-    "MEMORY_GOVERNANCE_APPLY": ("memory.governanceApply", "text"),
     "MEMORY_NEURON_ENABLED": ("memory.neuron.enabled", "text"),
     "MEMORY_NEURON_BUILD": ("memory.neuron.build", "text"),
     "MEMORY_NEURON_MAINTENANCE": ("memory.neuron.maintenance", "text"),
@@ -197,11 +196,6 @@ def memory_protect_importance() -> int | None:
     except ValueError:
         return None
     return value if value > 0 else None
-
-
-def memory_governance_apply() -> bool:
-    """Whether the daily pass writes split/merge decisions into episode ids."""
-    return get("MEMORY_GOVERNANCE_APPLY", "true").strip().lower() != "false"
 
 
 def memory_max_content_chars() -> int | None:

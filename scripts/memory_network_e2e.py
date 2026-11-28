@@ -22,7 +22,6 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
 from agent_gateway.services.memory import (  # noqa: E402
-    group_governance,
     lifecycle,
     network,
     network_build,
@@ -397,15 +396,10 @@ def run(args) -> dict:
             "dry": dry,
             "purged": purged,
         }
-        pair_candidates = group_governance.load_group_pair_candidates(
-            db_path=db, min_weight=0.62
-        )
         merged = network_build.merge_neurons("ep_e2e_b", "ep_e2e_a", db_path=db)
-        result["checks"]["governance"] = {
-            "ok": bool(pair_candidates)
-            and merged["members"] == 2
+        result["checks"]["merge"] = {
+            "ok": merged["members"] == 2
             and network.get_neuron("ep_e2e_b", db_path=db) is None,
-            "candidates": len(pair_candidates),
             "merged": merged,
         }
         if not args.no_recall:

@@ -15,7 +15,7 @@ import asyncio
 import json
 import random
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.config import (
@@ -43,10 +43,6 @@ from agent_gateway.services.memory import (
     strength,
     store,
 )
-from agent_gateway.services.memory.group_governance import (
-    MAX_CALLS as GOVERNANCE_MAX_CALLS,
-)
-from agent_gateway.services.memory.group_governance import govern_daily
 from agent_gateway.services.retrieval.gate.thresholds import floors_for
 
 logger = setup_logging("server")
@@ -500,14 +496,10 @@ async def run_daily(
     now: datetime | None = None,
     db_path: str | None = None,
     sample_size: int = RELATION_PAIR_SAMPLE,
-    governance_since: str = "",
+    since: str = "",
 ) -> dict:
     now = now or datetime.now()
     scored = await asyncio.to_thread(score_relevance, db_path=db_path, now=now)
-    governed = await govern_daily(
-        db_path=db_path,
-        since=governance_since or (now - timedelta(days=1)).isoformat(),
-    )
     migrated = {}
     repaired = {}
     if memory_neuron_enabled():
@@ -526,8 +518,7 @@ async def run_daily(
         if memory_neuron_build_enabled():
             built = await network_build.build_synapse_candidates(
                 db_path=db_path,
-                since=governance_since,
-                seed_neurons=governed.get("touched") or None,
+                since=since,
                 llm_limit=memory_neuron_llm_pairs(),
                 concurrency=memory_neuron_review_concurrency(),
                 pair_mode=memory_brain_pair_mode(),
@@ -572,7 +563,6 @@ async def run_daily(
         "clusters": len(sampled["clusters"]),
         "compressed": compressed,
         "merged": merged,
-        "governance": governed,
         "network": migrated,
         "synapses": repaired,
         "replay": replayed,
@@ -848,17 +838,11 @@ async def run_weekly(
             "capped": capped,
         }
     if not dry_run:
-        governance = await govern_daily(
-            db_path=db_path, scope_all=True, max_calls=GOVERNANCE_MAX_CALLS
-        )
         await asyncio.to_thread(store.vacuum, db_path=db_path)
-    else:
-        governance = {}
     return {
         "disputes": disputes,
         "archived": archived,
         "network": network_result,
-        "governance": governance,
     }
 
 
@@ -909,7 +893,7 @@ async def consolidation_scheduler(
                     if previous
                     else ""
                 )
-                result = await run_daily(governance_since=since)
+                result = await run_daily(since=since)
                 state["daily"] = now_ts
                 write_state(state)
                 logger.info(

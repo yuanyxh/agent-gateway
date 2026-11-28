@@ -297,11 +297,6 @@ class DailyTest(_Base):
         }
         with (
             mock.patch.object(consolidate, "score_relevance", return_value=4) as score,
-            mock.patch.object(
-                consolidate,
-                "govern_daily",
-                mock.AsyncMock(return_value={"status": "skipped"}),
-            ) as govern,
             mock.patch.object(consolidate, "sample_relations", return_value=sampled),
             mock.patch.object(
                 consolidate, "compress_clusters", mock.AsyncMock(return_value=1)
@@ -313,7 +308,6 @@ class DailyTest(_Base):
             result = asyncio.run(consolidate.run_daily(db_path=self.db, now=NOW))
 
         score.assert_called_once()
-        govern.assert_awaited_once()
         compress.assert_awaited_once()
         merge.assert_awaited_once()
         self.assertEqual(result["scored"], 4)
@@ -322,7 +316,7 @@ class DailyTest(_Base):
         self.assertEqual(result["clusters"], 1)
         self.assertEqual(result["compressed"], 1)
         self.assertEqual(result["merged"], 0)
-        self.assertEqual(result["governance"], {"status": "skipped"})
+        self.assertNotIn("governance", result)
         self.assertIn("network", result)
         self.assertIn("synapses", result)
 
@@ -338,11 +332,6 @@ class DailyTest(_Base):
         build = mock.AsyncMock(return_value=built)
         with (
             mock.patch.object(consolidate, "score_relevance", return_value=0),
-            mock.patch.object(
-                consolidate,
-                "govern_daily",
-                mock.AsyncMock(return_value={"status": "skipped", "touched": []}),
-            ),
             mock.patch.object(
                 consolidate,
                 "sample_relations",
