@@ -4,23 +4,25 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
 
 def group_stats(db: str) -> dict:
-    from agent_gateway.services.memory import store
+    """Same bucketing as the gate: ep_ episodes with one or many active nodes."""
+    from agent_gateway.services.memory import group_governance
 
-    with store.readonly_connect(db) as connection:
-        rows = connection.execute(
-            "SELECT neuron_id, COUNT(*) FROM neuron_members GROUP BY neuron_id"
-        ).fetchall()
-    total = len(rows)
-    solo = sum(1 for _, count in rows if count == 1)
+    loaded = group_governance.load_groups(db, readonly=True)
+    multi = len(loaded["groups"])
+    solo = len(loaded["singles"])
+    total = multi + solo
     return {
-        "groups": total,
+        "groups": multi,
         "solo": solo,
+        "total": total,
         "solo_ratio": round(solo / total, 4) if total else 0.0,
     }
 
@@ -40,17 +42,27 @@ def read_decisions(path: Path) -> list[dict]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True)
+    parser.add_argument("--qdrant", required=True)
     parser.add_argument("--decisions", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--allow-production", action="store_true")
     args = parser.parse_args()
     production = Path.home() / ".config" / "utility" / "memory_graph.sqlite"
-    if Path(args.db).resolve() == production.resolve() and not args.allow_production:
-        raise SystemExit("refusing to write the production graph")
+    production_qdrant = Path.home() / ".config" / "utility" / "data" / "qdrant"
+    if not args.allow_production:
+        if Path(args.db).resolve() == production.resolve():
+            raise SystemExit("refusing to write the production graph")
+        if Path(args.qdrant).resolve() == production_qdrant.resolve():
+            raise SystemExit("refusing to write the production qdrant")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    os.environ["QDRANT_PATH"] = str(Path(args.qdrant).resolve())
 
     from agent_gateway.services.memory import group_governance
+    from agent_gateway.services.mcp import server_memory
+
+    if not asyncio.run(server_memory.ensure_hot_memory()):
+        raise SystemExit("hot layer unavailable; simulation would misreport writes")
 
     candidates = group_governance.build_candidates(db_path=args.db, readonly=True)
     nodes = {
@@ -67,6 +79,13 @@ def main() -> int:
         db_path=args.db,
         now=datetime.now(),
     )
+    from agent_gateway.services.memory import network_build
+
+    rebuilt = (
+        network_build.migrate_network(args.db, apply=True)
+        if touched
+        else {"applied": False}
+    )
     after = group_stats(args.db)
     drop_pp = round((before["solo_ratio"] - after["solo_ratio"]) * 100, 2)
     result = {
@@ -79,6 +98,7 @@ def main() -> int:
         "errors": errors,
         "touched": len(touched),
         "decisions": len(decisions),
+        "migrated": rebuilt,
     }
     (out / "simulate.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
