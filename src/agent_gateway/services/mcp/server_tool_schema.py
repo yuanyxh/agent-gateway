@@ -30,11 +30,6 @@ from agent_gateway.core.tool_text import param_text
 #: copies of the literal drifting into "schema declares 6, actually takes 8".
 DEFAULT_RECALL_LIMIT = arg_default("recall", "limit")
 
-#: Default result limit for project_notes. Same as above: the schema's default and the
-#: handler fallback share it; previously both wrote the literal 5, and going through the
-#: same table as the other tools leaves no room for drift.
-DEFAULT_PROJECT_NOTES_LIMIT = arg_default("project_notes", "limit")
-
 DEFAULT_WEBSEARCH_LIMIT = max(1, min(arg_default("websearch_engine", "limit"), 10))
 DEFAULT_WEBSEARCH_FETCH_TOP = max(
     0, min(arg_default("websearch_engine", "fetch_top"), 3)
@@ -213,7 +208,6 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "forget": "Trigger: user asks to delete a memory, or a memory is wrong/outdated. Deletes it permanently.",
     "project_lookup": "Locate a symbol or file and return its definition with one-hop caller context. Prefer over grep for definition lookup. Omit query for a graph overview (files, symbols, edges, languages).",
     "project_impact": "Find callers or callees of a symbol with multi-hop traversal. Prefer over grep to answer what a change affects.",
-    "project_notes": "Trigger: user asks to find a project's README, design doc, plan, or TODO without knowing the file name. Searches local project Markdown by meaning, not just exact keywords.",
     "tool_resource": "Load a file under references or a script under scripts when instructed.",
     "set_memory_processed": "Set or reset the processed bit of memories. Idempotent.",
     "memory_get": "Trigger: you have a memory id from recall or remember and need its full body, lifecycle status, or an archived entry.",
@@ -619,29 +613,6 @@ def build_tools() -> list[Tool]:
                     },
                 },
                 "required": ["path", "target"],
-            },
-        ),
-        Tool(
-            name="project_notes",
-            description=TOOL_DESCRIPTIONS["project_notes"],
-            inputSchema={
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": param_text("param.notes_keyword"),
-                    },
-                    "path": {
-                        "type": "string",
-                        "description": param_text("param.project_dir"),
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "default": DEFAULT_PROJECT_NOTES_LIMIT,
-                        "description": param_text("param.max_results"),
-                    },
-                },
-                "required": ["query", "path"],
             },
         ),
         Tool(

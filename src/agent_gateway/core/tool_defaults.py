@@ -33,7 +33,6 @@ TOOL_ARG_DEFAULTS: dict[str, dict[str, int]] = {
     "catch_up": {"limit": 50, "max_chars": 24000},
     "project_lookup": {"limit": 50},
     "project_impact": {"limit": 30, "depth": 2},
-    "project_notes": {"limit": 5},
     "websearch_engine": {"limit": 5, "fetch_top": 0, "max_chars": 6000},
     "read_url": {"max_chars": 0},
 }

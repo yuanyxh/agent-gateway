@@ -1,4 +1,4 @@
-"""Project-local gateway state: graph and note caches.
+"""Project-local gateway state: graph cache.
 
 New projects use `.agent-gateway/`. A legacy `.utility/` file is copied once,
 never moved or deleted, so a downgrade still finds the original.
@@ -16,7 +16,6 @@ from agent_gateway.core import config_loader, env_compat
 DEFAULT_STATE_DIR = ".agent-gateway"
 LEGACY_STATE_DIR = ".utility"
 GRAPH_DB = "graph.sqlite"
-NOTE_DB = "note_vectors.sqlite"
 
 
 def _name() -> str:
@@ -43,16 +42,8 @@ def legacy_graph_db_path(project_root: str) -> Path:
     return _legacy_dir(project_root) / GRAPH_DB
 
 
-def legacy_note_cache_path(project_root: str) -> Path:
-    return _legacy_dir(project_root) / NOTE_DB
-
-
 def graph_db_path(project_root: str) -> Path:
     return project_state_dir(project_root) / GRAPH_DB
-
-
-def note_cache_path(project_root: str) -> Path:
-    return project_state_dir(project_root) / NOTE_DB
 
 
 def ensure_state_dir(project_root: str) -> Path:
@@ -98,12 +89,4 @@ def readable_graph_db(project_root: str) -> Path:
     if current.is_file():
         return current
     legacy = legacy_graph_db_path(project_root)
-    return legacy if legacy.is_file() else current
-
-
-def readable_note_cache(project_root: str) -> Path:
-    current = note_cache_path(project_root)
-    if current.is_file():
-        return current
-    legacy = legacy_note_cache_path(project_root)
     return legacy if legacy.is_file() else current

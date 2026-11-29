@@ -1,7 +1,6 @@
 """Trace wrappers for retrievers that keep their own algorithm.
 
-No caller currently: `project_notes` runs through the pipeline, which emits its
-own trace, and `project_search` was removed.
+No caller currently.
 """
 
 from __future__ import annotations

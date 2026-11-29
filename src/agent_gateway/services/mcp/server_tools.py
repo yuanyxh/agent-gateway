@@ -17,7 +17,6 @@ from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_CATCH_UP_LIMIT,
     DEFAULT_CATCH_UP_MAX_CHARS,
     DEFAULT_GRAPH_LIMIT,
-    DEFAULT_PROJECT_NOTES_LIMIT,
     DEFAULT_READ_MAX_CHARS,
     DEFAULT_RECALL_LIMIT,
     DEFAULT_RECALL_MAX_CHARS,
@@ -641,24 +640,6 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
                 "limit": limit,
                 "includeStale": includeStale,
             },
-        )
-
-    @tool(name="project_notes", description=TOOL_DESCRIPTIONS["project_notes"])
-    async def project_notes(
-        query: Annotated[str, Field(description=param_text("param.notes_keyword"))],
-        path: Annotated[str, Field(description=param_text("param.project_dir"))],
-        limit: Annotated[
-            int,
-            Field(
-                default=DEFAULT_PROJECT_NOTES_LIMIT,
-                description=param_text("param.max_results"),
-            ),
-        ] = DEFAULT_PROJECT_NOTES_LIMIT,
-    ) -> str:
-        return await _run(
-            handlers,
-            "project_notes",
-            {"query": query, "path": path, "limit": limit},
         )
 
     @tool(name="tool_resource", description=TOOL_DESCRIPTIONS["tool_resource"])

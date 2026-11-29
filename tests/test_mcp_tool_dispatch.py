@@ -22,7 +22,6 @@ MINIMAL_ARGS = {
     "memory_graph": {"node_id": "n1"},
     "project_lookup": {"path": "/tmp"},
     "project_impact": {"path": "/tmp", "target": "sym"},
-    "project_notes": {"query": "q", "path": "/tmp"},
     "tool_resource": {"parentName": "write_plan", "path": "references/x.md"},
     "websearch_engine": {"query": "q"},
     "read_url": {"url": "https://example.com"},

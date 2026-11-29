@@ -66,8 +66,6 @@ HTTP endpoints and JSON contracts instead of importing internals.
   Python, Swift, JavaScript/TypeScript/TSX, Java, Kotlin, Objective-C and Vue.
 - `project_lookup` returns definitions with one-hop caller context.
 - `project_impact` walks callers or callees to show what a change touches.
-- `project_notes` searches project Markdown by meaning, using hybrid semantic,
-  keyword and path ranking with de-duplication.
 
 ### Web access
 
@@ -262,7 +260,6 @@ without the protocol path; the proxy appends `v1/messages` or
 | `memory_graph` | Follow version, episode, derivation, dispute or mention edges |
 | `project_lookup` | Find a symbol or file definition with one-hop callers |
 | `project_impact` | Walk callers or callees to estimate change impact |
-| `project_notes` | Search project Markdown by meaning and keywords |
 | `websearch_engine` | Search the web and optionally fetch top pages |
 | `read_url` | Convert a page to Markdown |
 | `tool_resource` | Load a packaged reference or script when instructed |
@@ -291,7 +288,6 @@ The MCP service exposes generic REST capabilities on the same port:
 | `GET` | `/api/memories/recent` | List recent memories |
 | `POST` | `/api/memories/processed` | Update memory processing state |
 | `POST` | `/api/memories/status` | Set lifecycle status |
-| `POST` | `/api/project/notes/prewarm` | Pre-index a project's notes |
 | `POST` | `/api/consolidation/run` | Run consolidation, optionally dry-run |
 | `GET` | `/api/retrieval/stats` | Retrieval counters |
 | `POST` | `/api/retrieval/rebuild` | Rebuild a vector index |

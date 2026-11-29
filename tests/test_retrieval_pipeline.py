@@ -434,8 +434,8 @@ class GateTest(unittest.TestCase):
         self.assertEqual(gate.judge(Query(text="q"), [item("h", 0.7)]).status, "ok")
 
     def test_layer_presence_accepts_a_profile_specific_layer(self):
-        gate = LayerPresenceGate(semantic_layers=("project_notes",))
-        verdict = gate.judge(Query(text="q"), [item("n", 0.55, layer="project_notes")])
+        gate = LayerPresenceGate(semantic_layers=("lexical_notes",))
+        verdict = gate.judge(Query(text="q"), [item("n", 0.55, layer="lexical_notes")])
 
         self.assertEqual(verdict.status, "ok")
         self.assertEqual(verdict.reason, "semantic_layer_hit")
