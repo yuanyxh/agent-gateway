@@ -55,7 +55,6 @@ from agent_gateway.services.mcp.server_embed import (
     embedder_session,
 )
 from agent_gateway.services.mcp.server_tool_schema import (
-    DEFAULT_PROJECT_NOTES_LIMIT,
     DEFAULT_WEBSEARCH_FETCH_TOP,
     DEFAULT_WEBSEARCH_LIMIT,
     DEFAULT_WEBSEARCH_MAX_CHARS,
@@ -68,9 +67,6 @@ from agent_gateway.services.mcp.graph_tools import (
     _graph_db_path,
     tool_project_impact,
     tool_project_lookup,
-)
-from agent_gateway.services.mcp.search_notes_cache import (
-    schedule_project_notes_prewarm,
 )
 from agent_gateway.services.mcp.server_archive import archive_scheduler
 from agent_gateway.services.mcp.server_memory import (
@@ -111,20 +107,14 @@ from agent_gateway.services.mesh.transport import DirectoryTransport, HTTPTransp
 from agent_gateway.services.retrieval import rebuild
 from agent_gateway.services.retrieval import trace as retrieval_trace
 from agent_gateway.services.retrieval.arms.project_lookup import ProjectLookupArm
-from agent_gateway.services.retrieval.arms.project_notes import LAYER as NOTES_LAYER
-from agent_gateway.services.retrieval.arms.project_notes import ProjectNotesArm
 from agent_gateway.services.retrieval.fusion.score import MaxScoreFusion
-from agent_gateway.services.retrieval.gate.relevance import (
-    LayerPresenceGate,
-    PassThroughGate,
-)
+from agent_gateway.services.retrieval.gate.relevance import PassThroughGate
 from agent_gateway.services.retrieval.pipeline import Pipeline
-from agent_gateway.services.retrieval.rerank import get_reranker
 from agent_gateway.services.mcp.server_rest import (
     REST_ROUTES,
     read_args,
 )
-from agent_gateway.services.mcp.server_utils import dumps, int_arg, run_with_timeout
+from agent_gateway.services.mcp.server_utils import dumps, int_arg
 from agent_gateway.services.mcp.server_constants import (
     COLD_COLLECTION,
     COLD_SOURCE_MEMORY_IDS_FIELD,
@@ -395,107 +385,6 @@ async def _handle_project_impact(arguments: dict) -> list[TextContent]:
         arguments.get("includeStale", False) is True,
     )
     return [TextContent(type="text", text=dumps(result))]
-
-
-#: Keeps the response ahead of client-side MCP timeouts. Queries no longer
-#: embed, so this only guards the first ONNX load and very large caches.
-PROJECT_NOTES_TIMEOUT_SECONDS = 20
-
-
-@_register("project_notes")
-async def _handle_project_notes(arguments: dict) -> list[TextContent]:
-    try:
-        query = arguments["query"]
-        path = arguments["path"]
-        limit = int_arg(arguments, "limit", DEFAULT_PROJECT_NOTES_LIMIT)
-
-        if not query or not query.strip():
-            return [
-                TextContent(
-                    type="text",
-                    text=dumps({"error": "query must not be empty"}),
-                )
-            ]
-        if not os.path.isdir(path):
-            return [
-                TextContent(
-                    type="text",
-                    text=dumps({"error": f"project directory not found: {path}"}),
-                )
-            ]
-
-        # Runs through the shared pipeline so the gate and trace apply here too;
-        # the thread hop keeps ONNX embedding off the event loop.
-        arm = ProjectNotesArm(path)
-        pipeline = Pipeline(
-            name="project_notes",
-            arms=[arm],
-            fusion=MaxScoreFusion(),
-            gate=LayerPresenceGate(semantic_layers=(NOTES_LAYER,)),
-            reranker=get_reranker(),
-        )
-        out, timed_out = await run_with_timeout(
-            pipeline.run,
-            query.strip(),
-            limit,
-            None,
-            "project_notes",
-            timeout=PROJECT_NOTES_TIMEOUT_SECONDS,
-        )
-        if timed_out:
-            return [
-                TextContent(
-                    type="text",
-                    text=dumps(
-                        {
-                            "results": [],
-                            "count": 0,
-                            "total_chunks": arm.total_chunks,
-                            "status": "partial",
-                            "timeout": True,
-                            "errors": [
-                                {
-                                    "pass": "primary",
-                                    "arm": "project_notes",
-                                    "error": (
-                                        "timeout after "
-                                        f"{PROJECT_NOTES_TIMEOUT_SECONDS}s"
-                                    ),
-                                }
-                            ],
-                        }
-                    ),
-                )
-            ]
-        # `file`/`line` stay at the top level: existing callers read those keys.
-        results = [
-            {
-                "file": (row.get("locator") or {}).get("file", ""),
-                "line": (row.get("locator") or {}).get("line", 0),
-                "content": row.get("content", ""),
-                "score": row.get("score", 0.0),
-            }
-            for row in out["results"]
-        ]
-        return [
-            TextContent(
-                type="text",
-                text=dumps(
-                    {
-                        "results": results,
-                        "count": len(results),
-                        "total_chunks": arm.total_chunks,
-                        "status": out["status"],
-                        "errors": out.get("errors") or [],
-                        "trace_id": out["trace_id"],
-                    }
-                ),
-            )
-        ]
-
-    except Exception:
-        # Same as above: logging and isError are handled uniformly by handle_call_tool's fallback layer
-        raise
 
 
 @_register("tool_resource")
@@ -962,14 +851,6 @@ async def serve():
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=500)
 
-    async def api_project_notes_prewarm(request):
-        body = await request.json()
-        project_path = str(body.get("project_path") or "").strip()
-        scheduled = (
-            schedule_project_notes_prewarm(project_path) if project_path else False
-        )
-        return JSONResponse({"scheduled": scheduled})
-
     async def api_consolidation_run(request):
         """Maintenance entry: run one consolidation job with an explicit clock."""
         body = {}
@@ -1139,11 +1020,6 @@ async def serve():
             Route(
                 "/api/memories/status",
                 endpoint=api_memories_status,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/project/notes/prewarm",
-                endpoint=api_project_notes_prewarm,
                 methods=["POST"],
             ),
             Route(

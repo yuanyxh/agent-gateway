@@ -140,7 +140,7 @@ class PipelineTraceTest(unittest.TestCase):
                 [],
                 [],
                 {},
-                "project_notes",
+                "project_lookup",
             )
         finally:
             trace_context.reset(token)
@@ -163,6 +163,6 @@ class PipelineTraceTest(unittest.TestCase):
             [],
             [],
             {},
-            "project_notes",
+            "project_lookup",
         )
         self.assertTrue(payload["trace_id"].startswith("rt_"))

@@ -51,7 +51,6 @@
   JavaScript/TypeScript/TSX、Java、Kotlin、Objective-C 与 Vue。
 - `project_lookup` 返回定义以及一跳调用方上下文。
 - `project_impact` 沿调用方或被调用方遍历，展示改动会影响哪些位置。
-- `project_notes` 按语义检索项目 Markdown，并结合关键词与路径排序、去重。
 
 ### 网页访问
 
@@ -242,7 +241,6 @@ agent-gateway --serve --service proxy
 | `memory_graph` | 沿版本、episode、派生、矛盾或提及边遍历 |
 | `project_lookup` | 查找符号或文件定义，并返回一跳调用方 |
 | `project_impact` | 遍历调用方或被调用方，评估改动影响 |
-| `project_notes` | 按语义与关键词检索项目 Markdown |
 | `websearch_engine` | 搜索网页，可选抓取首页内容 |
 | `read_url` | 把页面转换为 Markdown |
 | `tool_resource` | 在收到指令时加载包内参考文件或脚本 |
@@ -271,7 +269,6 @@ MCP 服务在同一端口提供通用 REST 能力：
 | `GET` | `/api/memories/recent` | 列出最近记忆 |
 | `POST` | `/api/memories/processed` | 更新记忆处理状态 |
 | `POST` | `/api/memories/status` | 设置生命周期状态 |
-| `POST` | `/api/project/notes/prewarm` | 预热项目笔记索引 |
 | `POST` | `/api/consolidation/run` | 执行整合，可 dry-run |
 | `GET` | `/api/retrieval/stats` | 检索统计 |
 | `POST` | `/api/retrieval/rebuild` | 重建向量索引 |

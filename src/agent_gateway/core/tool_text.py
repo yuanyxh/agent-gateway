@@ -96,7 +96,6 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
     ),
     "param.file_path": "Optional. Restrict to a file path (fuzzy match)",
     "param.symbol_kind": "Optional. Restrict to a symbol kind (class/fun/val/...)",
-    "param.notes_keyword": "Search keyword; natural language is supported",
     "param.project_dir": "Absolute path to the project directory",
     "param.parent_name": "Registered tool name, e.g. check/write/think",
     "param.resource_path": (
