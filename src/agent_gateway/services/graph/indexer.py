@@ -23,7 +23,12 @@ from agent_gateway.services.graph import (
     resolver,
     store,
 )
-from agent_gateway.services.graph.analysis import SKIP_DIRS, ProjectIndex, sha1
+from agent_gateway.services.graph.analysis import (
+    MAX_FILE_BYTES,
+    ProjectIndex,
+    sha1,
+    skip_dir,
+)
 from agent_gateway.services.graph.logging_setup import graph_logger, registered_root
 from agent_gateway.services.graph.constants import (
     ENGINE_VERSION as ENGINE_VERSION,
@@ -197,7 +202,21 @@ def _write_file(
 
 def _skip_path(rel_path: str) -> bool:
     dirs = rel_path.split("/")[:-1]
-    return any(name in SKIP_DIRS or name.startswith(".") for name in dirs)
+    return any(skip_dir(name) for name in dirs)
+
+
+def _skipped_large(rel_path: str, size: int) -> dict:
+    logger.warning(
+        json.dumps({"event": "skipped_large", "file": rel_path, "size": size})
+    )
+    return {"ok": True, "path": rel_path, "skipped": True, "reason": "skipped_large"}
+
+
+def _file_size(full: str) -> int:
+    try:
+        return os.path.getsize(full)
+    except OSError:
+        return 0
 
 
 def _index_file(req: dict) -> dict:
@@ -205,6 +224,9 @@ def _index_file(req: dict) -> dict:
     rel_path, full = _normalize_path(index, req.get("path"))
     if _skip_path(rel_path):
         return {"ok": True, "path": rel_path, "skipped": True}
+    size = _file_size(full)
+    if size > MAX_FILE_BYTES:
+        return _skipped_large(rel_path, size)
     lang = _language(req, rel_path)
     data = _read_source(index, rel_path, full, req)
     digest = store.sha1(data)
@@ -239,6 +261,10 @@ def _index_batch(req: dict) -> dict:
             rel_path, full = _normalize_path(index, item.get("path"))
             if _skip_path(rel_path):
                 results[position] = {"ok": True, "path": rel_path, "skipped": True}
+                continue
+            size = _file_size(full)
+            if size > MAX_FILE_BYTES:
+                results[position] = _skipped_large(rel_path, size)
                 continue
             lang = _language(item, rel_path)
             data = _read_source(index, rel_path, full, item)

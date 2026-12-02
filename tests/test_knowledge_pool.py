@@ -87,6 +87,27 @@ class KnowledgePoolRotationTest(unittest.TestCase):
         self.assertEqual(titles, ["old-liked", "new"])
         self.assertEqual(pool.prune_expired(0), 0)
 
+    def test_insert_topics_appends_and_is_idempotent(self):
+        added = pool.insert_topics(
+            [
+                {"name": "JVM GC", "kind": "principle"},
+                {"name": "WAL", "scope": "日志", "exclude": "产品"},
+                {"name": ""},
+                "not-a-dict",
+            ]
+        )
+        self.assertEqual(added, 2)
+        self.assertEqual(pool.insert_topics([{"name": "jvm gc"}, {"name": "New"}]), 1)
+        with dbconn(pool.db_path()) as conn:
+            rows = conn.execute(
+                "SELECT name, kind, status, position, scope, exclude FROM topics"
+                " ORDER BY position"
+            ).fetchall()
+        self.assertEqual([row[0] for row in rows], ["JVM GC", "WAL", "New"])
+        self.assertEqual([row[3] for row in rows], [0, 1, 2])
+        self.assertEqual(rows[1][4:], ("日志", "产品"))
+        self.assertTrue(all(row[2] == "active" for row in rows))
+
     def test_disliked_titles_feed_newest_first(self):
         topics = '[{"name":"TCP/IP","kind":"principle"}]'
         with patch.dict(os.environ, {"KNOWLEDGE_TOPICS": topics}, clear=False):

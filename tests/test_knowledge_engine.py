@@ -35,6 +35,43 @@ class GatherEvidenceTest(unittest.TestCase):
         )
 
 
+class ProposeTopicsTest(unittest.TestCase):
+    def test_validates_dedupes_and_caps(self):
+        payload = {
+            "topics": [
+                {"name": "Alpha", "kind": "principle", "scope": "s1"},
+                {"name": " alpha "},
+                {"name": ""},
+                {"name": "Beta", "exclude": "x"},
+                {"name": "Gamma"},
+                {"name": "ALPHA"},
+            ]
+        }
+        with (
+            patch.object(engine, "prompt_loader") as loader,
+            patch.object(engine, "_llm_json", return_value=payload) as call,
+        ):
+            loader.prompt.return_value = "prompt"
+            topics = engine.propose_topics("Existing", count=2)
+        self.assertEqual([item["name"] for item in topics], ["Alpha", "Beta"])
+        self.assertEqual(topics[0]["scope"], "s1")
+        self.assertEqual(topics[1]["exclude"], "x")
+        self.assertEqual(call.call_args.kwargs["feature"], "knowledge_topics")
+        self.assertTrue(call.call_args.kwargs["disable_thinking"])
+        self.assertEqual(call.call_args.kwargs["max_tokens"], engine.TOPICS_MAX_TOKENS)
+        loader.prompt.assert_called_once_with(
+            "knowledge_topics", taken="Existing", count=2
+        )
+
+    def test_bad_payload_returns_empty(self):
+        for payload in (None, {}, {"topics": "nope"}, {"topics": []}):
+            with (
+                patch.object(engine, "prompt_loader"),
+                patch.object(engine, "_llm_json", return_value=payload),
+            ):
+                self.assertEqual(engine.propose_topics("x"), [])
+
+
 class OffTopicCardTest(unittest.TestCase):
     def test_empty_card_counts_as_content_failure(self):
         def fake_llm(prompt, **kwargs):

@@ -25,6 +25,9 @@ RECALL_TOP_KEYS = {
     "fallback_count",
     "floor_fallback_count",
     "rerank_fallback_count",
+    "promoted_count",
+    "rerank_rescued_count",
+    "rerank_rejected_count",
     "errors",
     "trace_id",
 }

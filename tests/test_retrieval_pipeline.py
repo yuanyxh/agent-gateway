@@ -560,6 +560,16 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(payload["lead"]["id"], "x")
         self.assertTrue(out["trace_id"].startswith("rt_"))
 
+    def test_trace_latency_times_expand_gate_and_order(self):
+        pipeline = self._pipeline([FakeArm("a", [item("x", 0.7)])])
+        with mock.patch.object(trace, "record") as recorder:
+            pipeline.run("q", limit=5)
+
+        latency = recorder.call_args[0][0]["latency_ms"]
+        for key in ("expand", "gate", "order"):
+            self.assertIsInstance(latency[key], float)
+            self.assertGreaterEqual(latency[key], 0.0)
+
     def test_trace_returned_lists_only_delivered_items(self):
         """Adoption analysis must not credit candidates that were cut by the limit."""
         pipeline = self._pipeline(
@@ -733,6 +743,22 @@ class FloorFallbackTest(unittest.TestCase):
         self.assertEqual([row["id"] for row in out["candidates"]], ["w"])
         self.assertEqual(out["status"], "candidates_only")
         self.assertEqual(out["floor_fallback_count"], 0)
+
+    def test_promoted_rows_are_counted(self):
+        pipeline = Pipeline(
+            name="t",
+            arms=[FakeArm("a", [item("s", 0.9)], weak=[item("w", 0.5)])],
+            fusion=RRFFusion(),
+            gate=LayerPresenceGate(),
+            reranker=lambda q, rows: rows,
+            layered=True,
+        )
+
+        out = pipeline.run_query(Query(text="q", language="en"), limit=3)
+
+        self.assertEqual([row["id"] for row in out["results"]], ["s", "w"])
+        self.assertEqual(out["promoted_count"], 1)
+        self.assertEqual(out["status"], "weak_match")
 
 
 class RerankFallbackTest(unittest.TestCase):

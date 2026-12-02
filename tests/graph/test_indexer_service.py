@@ -10,8 +10,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agent_gateway.services.graph import indexer
+from agent_gateway.services.graph.analysis import MAX_FILE_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src"
@@ -128,6 +130,44 @@ class InProcessProtocolTest(unittest.TestCase):
             if edge["raw_name"] == "Shared"
         ][0]
         self.assertEqual(shared_edge["resolver"], "import_scoped")
+
+    def test_index_file_skips_oversized_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._write(root, "big.py", b"#" * (MAX_FILE_BYTES + 1))
+            with mock.patch.object(indexer, "logger") as logger:
+                response = indexer.handle_line(
+                    json.dumps({"op": "index_file", "root": root, "path": "big.py"})
+                )
+            events = [
+                json.loads(call.args[0]) for call in logger.warning.call_args_list
+            ]
+        self.assertTrue(response["ok"], response)
+        self.assertTrue(response["skipped"])
+        self.assertEqual(response["reason"], "skipped_large")
+        skipped = [item for item in events if item["event"] == "skipped_large"]
+        self.assertEqual(skipped[0]["file"], "big.py")
+        self.assertEqual(skipped[0]["size"], MAX_FILE_BYTES + 1)
+
+    def test_batch_skips_oversized_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._write(root, "big.py", b"#" * (MAX_FILE_BYTES + 1))
+            self._write(root, "small.py", b"def small():\n    pass\n")
+            response = indexer.handle_line(
+                json.dumps(
+                    {
+                        "op": "index_batch",
+                        "root": root,
+                        "files": [{"path": "big.py"}, {"path": "small.py"}],
+                    }
+                )
+            )
+            index = indexer._INDEXES[os.path.realpath(root)]
+        self.assertTrue(response["ok"], response)
+        by_path = {result["path"]: result for result in response["results"]}
+        self.assertTrue(by_path["big.py"]["skipped"])
+        self.assertEqual(by_path["big.py"]["reason"], "skipped_large")
+        self.assertTrue(by_path["small.py"]["ok"])
+        self.assertEqual(set(index.analyses), {"small.py"})
 
     def test_failed_item_is_isolated_in_batch(self):
         with tempfile.TemporaryDirectory() as root:

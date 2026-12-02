@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 from html import unescape
 
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.markdown import html as md
+
+logger = setup_logging("server")
 
 try:
     from trafilatura import extract as _extract
@@ -39,4 +42,9 @@ def extract_article(raw: str, base_url: str = "", max_chars: int = 0) -> str:
             if title and not _HEADING_RE.search(text):
                 text = f"# {title}\n\n{text}"
             return md.truncate_markdown(text, max_chars)[0]
+    logger.warning(
+        "trafilatura extraction unavailable/short; falling back to full-page conversion"
+        " (raw_chars=%d)",
+        len(raw or ""),
+    )
     return md.html_to_markdown(raw, base_url=base_url, max_chars=max_chars)

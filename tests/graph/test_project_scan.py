@@ -12,6 +12,7 @@ from unittest import mock
 
 from agent_gateway.core import config_loader
 from agent_gateway.services.graph import indexer, project_scan
+from agent_gateway.services.graph.analysis import MAX_FILE_BYTES
 
 
 class ProjectScanTest(unittest.TestCase):
@@ -121,6 +122,25 @@ class ProjectScanTest(unittest.TestCase):
         )
         self.assertFalse(status["up_to_date"])
         self.assertEqual(status["stats"]["files"], 0)
+
+    def test_sync_skips_oversized_file(self):
+        (self.root / "big.py").write_bytes(b"#" * (MAX_FILE_BYTES + 1))
+        with mock.patch.object(project_scan, "logger") as logger:
+            result = project_scan.sync(str(self.root), "2", "1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["stats"]["files"], 2)
+        events = [json.loads(call.args[0]) for call in logger.warning.call_args_list]
+        skipped = [item for item in events if item["event"] == "skipped_large"]
+        self.assertEqual(
+            skipped,
+            [
+                {
+                    "event": "skipped_large",
+                    "file": "big.py",
+                    "size": MAX_FILE_BYTES + 1,
+                }
+            ],
+        )
 
     def test_partial_parse_is_recorded_in_diagnostics(self):
         (self.root / "broken.py").write_text("def broken(:\n    pass\n")

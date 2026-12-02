@@ -162,6 +162,30 @@ def _overview(connection) -> dict:
     }
 
 
+def _coverage(db_path: str) -> dict | None:
+    try:
+        with _read(db_path) as connection:
+            return _overview(connection)
+    except sqlite3.Error:
+        return None
+
+
+def _no_match_payload(
+    db_path: str, query: str, searched: list[str], trace_id: str
+) -> dict:
+    payload = {
+        "status": "no_match",
+        "query": query,
+        "results": [],
+        "searched": searched,
+        "trace_id": trace_id,
+    }
+    coverage = _coverage(db_path)
+    if coverage is not None:
+        payload["coverage"] = coverage
+    return payload
+
+
 def _query_symbols(connection, query: str, kind: str, file_path: str, limit: int):
     clauses = ["name = ?"]
     params: list = [query]
@@ -197,11 +221,16 @@ def _query_symbols(connection, query: str, kind: str, file_path: str, limit: int
 
 
 def _query_files(connection, query: str, file_path: str, limit: int):
-    clauses = ["path LIKE ? ESCAPE '\\'"]
-    params: list = [f"%{_escape_like(query)}%"]
+    clauses: list[str] = []
+    params: list = []
+    if query:
+        clauses.append("path LIKE ? ESCAPE '\\'")
+        params.append(f"%{_escape_like(query)}%")
     if file_path:
         clauses.append("path LIKE ? ESCAPE '\\'")
         params.append(f"%{_escape_like(file_path)}%")
+    if not clauses:
+        clauses.append("1=1")
     return connection.execute(
         "SELECT path FROM files WHERE " + " AND ".join(clauses) + " "
         "ORDER BY path LIMIT ?",
@@ -234,9 +263,23 @@ def tool_project_lookup(
             "error": f"graph database not found: {db_path}",
             "trace_id": trace_id,
         }
+    limit = _clamp(limit, 1, MAX_LIMIT)
     if not query:
         try:
             with _read(db_path) as connection:
+                if file_path:
+                    file_rows = _query_files(connection, "", file_path, limit)
+                    file_results = [
+                        _file_result(connection, row["path"]) for row in file_rows
+                    ]
+                    if not file_results:
+                        return _no_match_payload(db_path, "", ["files"], trace_id)
+                    return {
+                        "status": "ok",
+                        "query": "",
+                        "results": file_results[:limit],
+                        "trace_id": trace_id,
+                    }
                 overview = _overview(connection)
         except sqlite3.Error as exc:
             return {
@@ -251,8 +294,6 @@ def tool_project_lookup(
             "overview": overview,
             "trace_id": trace_id,
         }
-
-    limit = _clamp(limit, 1, MAX_LIMIT)
     results: list[dict] = []
     try:
         with _read(db_path) as connection:
@@ -285,8 +326,10 @@ def tool_project_lookup(
             "trace_id": trace_id,
         }
 
+    if not results:
+        return _no_match_payload(db_path, query, ["symbols", "files"], trace_id)
     return {
-        "status": "ok" if results else "no_match",
+        "status": "ok",
         "query": query,
         "results": results[:limit],
         "trace_id": trace_id,
@@ -378,6 +421,33 @@ def _resolve_target(connection, target: str):
     if row is not None:
         return f"file:{row['path']}", os.path.basename(row["path"]), row["path"]
     return None
+
+
+def _target_alternatives(
+    connection, text: str, exclude_key: str = "", limit: int = 5
+) -> list[dict]:
+    if not text or _looks_like_path(text) or ":" in text:
+        return []
+    rows = connection.execute(
+        "SELECT s.sym_key, s.name, s.kind, s.path, "
+        "(SELECT COUNT(*) FROM edges e "
+        " WHERE e.to_key='sym:'||s.sym_key AND e.status='ok') AS incoming "
+        "FROM symbols s WHERE s.name=? "
+        "ORDER BY incoming DESC, s.path, s.start_line LIMIT ?",
+        (text, limit + 1),
+    ).fetchall()
+    rows = [row for row in rows if f"sym:{row['sym_key']}" != exclude_key]
+    if not rows:
+        return []
+    return [
+        {
+            "name": row["name"],
+            "kind": row["kind"],
+            "file": row["path"],
+            "incoming": row["incoming"],
+        }
+        for row in rows[:limit]
+    ]
 
 
 def _node_info(
@@ -583,6 +653,9 @@ def tool_project_impact(
                     "trace_id": trace_id,
                 }
             start_key, name, path = resolved
+            alternatives = _target_alternatives(
+                connection, target, exclude_key=start_key
+            )
             cache: dict = {}
             max_items = max(limit * 4, limit + 50)
             entries: list[dict] = []
@@ -618,7 +691,7 @@ def tool_project_impact(
             "trace_id": trace_id,
         }
 
-    return {
+    payload = {
         "status": "ok",
         "target": {"name": name, "file": path},
         "direction": direction,
@@ -630,3 +703,11 @@ def tool_project_impact(
         "builtAt": built_at,
         "trace_id": trace_id,
     }
+    if alternatives:
+        payload["alternatives"] = alternatives
+    if truncated:
+        narrowing = (
+            "depth=1" if target.startswith("file:") else "depth=1 or a file: target"
+        )
+        payload["hint"] = f"Results were truncated; narrow with {narrowing}."
+    return payload
