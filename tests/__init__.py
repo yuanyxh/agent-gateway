@@ -14,7 +14,12 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import sys
 import tempfile
+from pathlib import Path
+
+# Import the working tree, not the wheel installed in .venv.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 _ROOT = os.environ.get("AGENT_GATEWAY_TEST_CACHE") or tempfile.mkdtemp(
     prefix="agent-gateway-tests-"

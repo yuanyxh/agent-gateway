@@ -24,6 +24,7 @@ def _refill_topics(budget: int) -> tuple[int, int, list]:
     """主题化：沿主线按序推进，只补从未展示的卡。"""
     results = []
     added = 0
+    generated = False
     max_streak = config.knowledge_max_fail_streak()
     target = config.knowledge_topic_target()
     while added < engine.CARDS_PER_TOPIC_PER_RUN and budget >= 3:
@@ -31,7 +32,18 @@ def _refill_topics(budget: int) -> tuple[int, int, list]:
             break
         topic = pool.next_topic()
         if topic is None:
-            logger.warning("no active topic, skipping topic refill")
+            if generated:
+                logger.warning("topic pool exhausted after this round's generation")
+                break
+            generated = True
+            taken = ", ".join(pool.topic_names())
+            proposed = engine.propose_topics(taken)
+            budget -= 1
+            inserted = pool.insert_topics(proposed)
+            if inserted:
+                logger.info("generated new topics: %d", inserted)
+                continue
+            logger.error("topic pool exhausted and generation produced none")
             break
         done = "\n".join(
             f"{c['seq'] + 1}. {c['name']}" for c in pool.concepts_of(topic["id"])

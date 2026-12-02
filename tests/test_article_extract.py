@@ -31,6 +31,24 @@ class ArticleExtractTest(unittest.TestCase):
             out = article.extract_article(BODY)
         self.assertIn("正文内容", out)
 
+    def test_fallback_is_logged_with_raw_length(self):
+        def boom(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        cases = {
+            "unavailable": None,
+            "short": lambda *a, **k: "短",
+            "error": boom,
+        }
+        for name, extractor in cases.items():
+            with self.subTest(name=name):
+                with patch.object(article, "_extract", extractor):
+                    with self.assertLogs(article.logger, level="WARNING") as logs:
+                        article.extract_article(BODY)
+                text = "\n".join(logs.output)
+                self.assertIn("falling back to full-page conversion", text)
+                self.assertIn(f"raw_chars={len(BODY)}", text)
+
     def test_prepends_html_title_when_extract_has_no_heading(self):
         raw = "<html><head><title>页面标题</title></head><body>x</body></html>"
         with patch.object(article, "_extract", lambda *a, **k: "正文" * 120):

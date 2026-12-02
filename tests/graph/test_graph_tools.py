@@ -161,6 +161,34 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(result["overview"]["builtAt"], "2026-11-01T00:00:00Z")
         self.assertIn("call", result["overview"]["edgeKinds"])
 
+    def test_file_path_without_query_lists_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            _create_db(root)
+            result = graph_tools.tool_project_lookup(
+                root, "", file_path="Sources/Scanner"
+            )
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(
+            [row["file"] for row in result["results"]],
+            ["Sources/Scanner/ProjectScanner.swift"],
+        )
+        self.assertEqual(result["results"][0]["kind"], "file")
+
+    def test_file_path_without_query_misses_cleanly(self):
+        with tempfile.TemporaryDirectory() as root:
+            _create_db(root)
+            result = graph_tools.tool_project_lookup(root, "", file_path="nope")
+        self.assertEqual(result["status"], "no_match")
+        self.assertEqual(result["results"], [])
+
+    def test_no_match_reports_coverage(self):
+        with tempfile.TemporaryDirectory() as root:
+            _create_db(root)
+            result = graph_tools.tool_project_lookup(root, "NoSuchSymbol")
+        self.assertEqual(result["status"], "no_match")
+        self.assertEqual(result["searched"], ["symbols", "files"])
+        self.assertEqual(result["coverage"]["files"], 2)
+
     def test_missing_database_is_an_error(self):
         with tempfile.TemporaryDirectory() as root:
             result = graph_tools.tool_project_lookup(root, "x")
@@ -268,6 +296,30 @@ class ImpactTest(unittest.TestCase):
             result = graph_tools.tool_project_impact(project, "NoSuchSymbol")
         self.assertEqual(result["status"], "no_match")
         self.assertEqual(result["groups"], [])
+
+    def test_duplicate_names_surface_alternatives(self):
+        with tempfile.TemporaryDirectory() as root:
+            project = self._project(root)
+            db_path = os.path.join(project, ".agent-gateway", "graph.sqlite")
+            with sqlite3.connect(db_path) as connection:
+                connection.execute(
+                    "INSERT INTO symbols VALUES (?,?,?,?,?,?,?)",
+                    (
+                        "s5",
+                        "Sources/Other.swift",
+                        "ProjectScanner",
+                        "class",
+                        None,
+                        1,
+                        9,
+                    ),
+                )
+            result = graph_tools.tool_project_impact(project, "ProjectScanner")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(
+            [row["file"] for row in result["alternatives"]],
+            ["Sources/Other.swift"],
+        )
 
 
 if __name__ == "__main__":

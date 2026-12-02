@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from fnmatch import fnmatchcase
 
 from agent_gateway.services.graph.logging_setup import graph_logger
 from agent_gateway.services.graph.model import FileAnalysis, ParseError
@@ -28,12 +29,26 @@ SKIP_DIRS = frozenset(
         "Pods",
         "__pycache__",
         "build",
+        "build-output",
         "coverage",
         "dist",
         "node_modules",
+        "out",
+        "target",
         "Utility.app",
+        "vendor",
+        "*.app",
+        "*.xcarchive",
     }
 )
+MAX_FILE_BYTES = 1024 * 1024
+
+
+def skip_dir(name: str) -> bool:
+    """True for hidden directories, build output and app bundles."""
+    if name.startswith("."):
+        return True
+    return any(fnmatchcase(name, pattern) for pattern in SKIP_DIRS)
 
 
 def sha1(data: bytes) -> str:
@@ -42,11 +57,7 @@ def sha1(data: bytes) -> str:
 
 def walk_files(root: str):
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(
-            name
-            for name in dirnames
-            if name not in SKIP_DIRS and not name.startswith(".")
-        )
+        dirnames[:] = sorted(name for name in dirnames if not skip_dir(name))
         for name in sorted(filenames):
             if os.path.splitext(name)[1].lower() in EXTENSIONS:
                 yield os.path.join(dirpath, name)
@@ -105,8 +116,18 @@ class ProjectIndex:
         lang = EXTENSIONS.get(os.path.splitext(rel)[1].lower())
         if lang is None or lang not in PARSERS:
             return
+        full = os.path.join(self.root, rel)
         try:
-            with open(os.path.join(self.root, rel), "rb") as handle:
+            size = os.path.getsize(full)
+        except OSError:
+            size = 0
+        if size > MAX_FILE_BYTES:
+            logger.warning(
+                json.dumps({"event": "skipped_large", "file": rel, "size": size})
+            )
+            return
+        try:
+            with open(full, "rb") as handle:
                 data = handle.read()
             analysis = PARSERS[lang](data, rel)
         except Exception as exc:  # noqa: BLE001 - one file must not abort the scan
@@ -170,4 +191,12 @@ class ProjectIndex:
         return analysis, digest
 
 
-__all__ = ["ProjectIndex", "SKIP_DIRS", "sha1", "walk_files", "ParseError"]
+__all__ = [
+    "MAX_FILE_BYTES",
+    "ProjectIndex",
+    "SKIP_DIRS",
+    "ParseError",
+    "sha1",
+    "skip_dir",
+    "walk_files",
+]

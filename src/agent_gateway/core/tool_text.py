@@ -82,7 +82,8 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
     "param.bit": "Bit index; 0 = summarized, 1 = retired",
     "param.bit_value": "1 = set, 0 = reset",
     "param.graph_query": (
-        "Optional. Symbol name or file path to locate; omit to return a graph overview"
+        "Optional. Symbol name or file path to locate; omit with file_path to "
+        "list files, otherwise returns a graph overview"
     ),
     "param.graph_target": (
         "Required. Symbol name, Class.method, file path, or file:<path> to analyze"
@@ -94,7 +95,10 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
     "param.graph_include_stale": (
         "Include edges marked stale after a file changed; default false"
     ),
-    "param.file_path": "Optional. Restrict to a file path (fuzzy match)",
+    "param.file_path": (
+        "Optional. Restrict to a file path (fuzzy match); lists files when "
+        "query is omitted"
+    ),
     "param.symbol_kind": "Optional. Restrict to a symbol kind (class/fun/val/...)",
     "param.project_dir": "Absolute path to the project directory",
     "param.parent_name": "Registered tool name, e.g. check/write/think",

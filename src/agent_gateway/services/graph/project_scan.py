@@ -11,10 +11,18 @@ from datetime import datetime, timezone
 
 from agent_gateway.core import config_loader, project_paths
 from agent_gateway.services.graph import resolver, store
-from agent_gateway.services.graph.analysis import ProjectIndex, sha1, walk_files
+from agent_gateway.services.graph.analysis import (
+    MAX_FILE_BYTES,
+    ProjectIndex,
+    sha1,
+    walk_files,
+)
 from agent_gateway.services.graph.constants import EXTENSIONS
+from agent_gateway.services.graph.logging_setup import graph_logger
 from agent_gateway.services.graph.model import FileAnalysis
 from agent_gateway.services.graph.parsers import PARSERS
+
+logger = graph_logger()
 
 try:
     import pathspec
@@ -79,6 +87,13 @@ def _discover(root: str) -> dict[str, DiscoveredFile]:
         try:
             stat = os.stat(full)
         except OSError:
+            continue
+        if stat.st_size > MAX_FILE_BYTES:
+            logger.warning(
+                json.dumps(
+                    {"event": "skipped_large", "file": rel, "size": stat.st_size}
+                )
+            )
             continue
         found[rel] = DiscoveredFile(
             path=rel, full=full, lang=lang, size=stat.st_size, mtime=stat.st_mtime

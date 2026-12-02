@@ -99,6 +99,11 @@ class Stage:
         return bool(self.arms)
 
 
+def _normalize_text(value: str) -> str:
+    """Collapse whitespace and case so a duplicate pass is not embedded twice."""
+    return " ".join(value.split()).lower()
+
+
 class Pipeline:
     """Composable retrieval profile: stages in, ranked items out."""
 
@@ -191,7 +196,7 @@ class Pipeline:
         """Keyword pass, semantic pass, then one pass per specific term."""
         variants = [("primary", query)]
         semantic = query.semantic_text.strip()
-        if semantic and semantic != query.text.strip():
+        if semantic and _normalize_text(semantic) != _normalize_text(query.text):
             variants.append(
                 (
                     "semantic",
@@ -444,10 +449,7 @@ class Pipeline:
         if self.layered:
             if not reranked:
                 merged = self._prefer(query, merged)
-            related = (
-                self.expander(query, merged[:limit], filters) if self.expander else []
-            )
-            related = self._narrow(query, related)
+            expander_input = merged[:limit]
             top = merged[:limit]
         else:
             items = [
@@ -458,13 +460,18 @@ class Pipeline:
                     query, [item for item in merged if item.id not in strict_ids]
                 ),
             ]
-            related = (
-                self.expander(query, items[:limit], filters) if self.expander else []
-            )
-            related = self._narrow(query, related)
+            expander_input = items[:limit]
             top = items[:limit]
 
+        expand_started = time.perf_counter()
+        related = self.expander(query, expander_input, filters) if self.expander else []
+        latency["expand"] = round((time.perf_counter() - expand_started) * 1000, 2)
+        related = self._narrow(query, related)
+
+        gate_started = time.perf_counter()
         verdict = self.gate.judge(query, top, related)
+        latency["gate"] = round((time.perf_counter() - gate_started) * 1000, 2)
+        order_started = time.perf_counter()
         if self.layered:
             top_ids = {item.id for item in top}
             seen: set[str] = set()
@@ -497,6 +504,8 @@ class Pipeline:
                 status = "candidates_only"
             else:
                 status = "empty"
+            # Layered fallback rows live in candidates, so results never carry
+            # these flags; promoted_count explains a weak match instead.
             fallback_count = 0
             floor_fallback_count = 0
             rerank_fallback_count = 0
@@ -526,6 +535,7 @@ class Pipeline:
             for arm in arms
             if arm.error
         ]
+        latency["order"] = round((time.perf_counter() - order_started) * 1000, 2)
         latency["total"] = round((time.perf_counter() - started) * 1000, 2)
 
         trace_payload = self._trace_payload(
@@ -578,6 +588,13 @@ class Pipeline:
                 }
                 for item in candidates
             ]
+            payload["promoted_count"] = sum(
+                1 for item in top if item.extra.get("promoted_candidate")
+            )
+            payload["rerank_rescued_count"] = sum(
+                1 for item in top if item.extra.get("rerank_rescued")
+            )
+            payload["rerank_rejected_count"] = len(rejected_ids)
         return payload
 
     @staticmethod

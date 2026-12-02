@@ -327,8 +327,8 @@ async def _handle_project_lookup(arguments: dict) -> list[TextContent]:
     limit = int_arg(arguments, "limit", LOOKUP_DEFAULT_LIMIT)
     await _schedule_project_refresh(path)
 
-    # Validation, a missing graph and the empty-query overview are not
-    # retrieval, so they keep the original response shape.
+    # Validation, a missing graph, the empty-query overview and file listing
+    # are not retrieval, so they keep the original response shape.
     if not query or not os.path.isdir(path) or not os.path.isfile(_graph_db_path(path)):
         result = await asyncio.to_thread(
             tool_project_lookup, path, query, kind, file_path, limit
@@ -355,20 +355,25 @@ async def _handle_project_lookup(arguments: dict) -> list[TextContent]:
         }
         for row in out["results"]
     ]
-    return [
-        TextContent(
-            type="text",
-            text=dumps(
-                {
-                    "status": out["status"],
-                    "query": query,
-                    "results": results,
-                    "errors": out["errors"],
-                    "trace_id": out["trace_id"],
-                }
-            ),
+    payload = {
+        "status": out["status"],
+        "query": query,
+        "results": results,
+        "errors": out["errors"],
+        "trace_id": out["trace_id"],
+    }
+    if out["status"] == "no_match":
+        diagnostic = await asyncio.to_thread(
+            tool_project_lookup, path, query, kind, file_path, limit
         )
-    ]
+        payload.update(
+            {
+                key: diagnostic[key]
+                for key in ("searched", "coverage")
+                if key in diagnostic
+            }
+        )
+    return [TextContent(type="text", text=dumps(payload))]
 
 
 @_register("project_impact")

@@ -27,6 +27,7 @@ CARDS_PER_TOPIC_PER_RUN = 3
 EXPAND_MIN_TOKENS = 2048
 EXPAND_MAX_TOKENS = 4096
 EXPAND_OUTPUT_TOKENS = 512
+TOPICS_MAX_TOKENS = 1024
 
 # 依据充分性判据
 MIN_EVIDENCE_CHARS = 800
@@ -170,6 +171,46 @@ def _llm_json(
         saw_truncated,
     )
     return None
+
+
+def propose_topics(taken: str, count: int = 5) -> list[dict]:
+    """Ask the model for new principle topics that avoid `taken` and stay unique."""
+    if count <= 0:
+        return []
+    prompt = prompt_loader.prompt("knowledge_topics", taken=taken, count=count)
+    data = _llm_json(
+        prompt,
+        max_tokens=TOPICS_MAX_TOKENS,
+        disable_thinking=True,
+        feature="knowledge_topics",
+    )
+    if not isinstance(data, dict):
+        return []
+    raw = data.get("topics")
+    if not isinstance(raw, list):
+        logger.warning("knowledge_topics: output has no topics list")
+        return []
+    topics: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        key = name.casefold()
+        if not name or key in seen:
+            continue
+        seen.add(key)
+        topics.append(
+            {
+                "name": name,
+                "kind": str(item.get("kind") or "principle").strip() or "principle",
+                "scope": str(item.get("scope") or "").strip(),
+                "exclude": str(item.get("exclude") or "").strip(),
+            }
+        )
+        if len(topics) >= count:
+            break
+    return topics
 
 
 def _strip_html(raw: str) -> str:

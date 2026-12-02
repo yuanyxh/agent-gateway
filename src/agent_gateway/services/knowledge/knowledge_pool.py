@@ -263,6 +263,51 @@ def next_topic() -> dict | None:
     }
 
 
+def topic_names() -> list[str]:
+    """Every topic name in queue order, used to tell the model what already exists."""
+    with dbconn(db_path()) as conn:
+        rows = conn.execute(
+            "SELECT name FROM topics ORDER BY position ASC, id ASC"
+        ).fetchall()
+    return [r[0] for r in rows]
+
+
+def insert_topics(topics: list[dict]) -> int:
+    """Append generated topics; lower(name) makes the batch idempotent. Returns the added count."""
+    now = _now()
+    added = 0
+    with dbconn(db_path()) as conn:
+        pos = conn.execute("SELECT COALESCE(MAX(position), -1) FROM topics").fetchone()[
+            0
+        ]
+        for item in topics:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            pos += 1
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO topics"
+                " (name, kind, status, position, scope, exclude, created_at, updated_at)"
+                " VALUES (?, ?, 'active', ?, ?, ?, ?, ?)",
+                (
+                    name,
+                    str(item.get("kind") or "principle").strip() or "principle",
+                    pos,
+                    str(item.get("scope") or "").strip(),
+                    str(item.get("exclude") or "").strip(),
+                    now,
+                    now,
+                ),
+            )
+            if cur.rowcount > 0:
+                added += 1
+            else:
+                pos -= 1
+    return added
+
+
 def next_concept_seq(topic_id: int) -> int:
     with dbconn(db_path()) as conn:
         row = conn.execute(
