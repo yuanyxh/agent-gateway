@@ -37,8 +37,8 @@ def _refill_topics(budget: int) -> tuple[int, int, list]:
                 break
             generated = True
             taken = ", ".join(pool.topic_names())
-            proposed = engine.propose_topics(taken)
-            budget -= 1
+            proposed, calls = engine.propose_topics(taken)
+            budget -= max(1, calls)
             inserted = pool.insert_topics(proposed)
             if inserted:
                 logger.info("generated new topics: %d", inserted)

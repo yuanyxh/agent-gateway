@@ -1425,6 +1425,7 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
         "floor_fallback_count": floor_fallback_count,
         "rerank_fallback_count": rerank_fallback_count,
         "promoted_count": int(out.get("promoted_count") or 0),
+        "promoted_lead": bool(out.get("promoted_lead")),
         "rerank_rescued_count": int(out.get("rerank_rescued_count") or 0),
         "rerank_rejected_count": int(out.get("rerank_rejected_count") or 0),
         "errors": out.get("errors") or [],

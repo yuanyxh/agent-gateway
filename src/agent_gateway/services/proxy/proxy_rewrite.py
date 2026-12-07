@@ -169,6 +169,38 @@ def _apply_rewrites(state: _ProxyState) -> None:
         )
 
 
+#: 402 means the provider account is out of balance, not a transient failure.
+#: Alert at most once per provider per window so a retry storm stays one line.
+_BALANCE_ALERT_WINDOW_S = 60.0
+#: Upstream error bodies can be pages long; the alert only needs the first line.
+_BALANCE_BODY_CHARS = 200
+_balance_alerts: dict[str, float] = {}
+
+
+def _note_balance_exhausted(state: _ProxyState, status: int, body: bytes) -> None:
+    """Record a provider balance outage; ordinary HTTP errors are ignored."""
+    if status != 402:
+        return
+    provider = str(state.provider.get("name") or "unknown")
+    now = time.monotonic()
+    last = _balance_alerts.get(provider)
+    if last is not None and now - last < _BALANCE_ALERT_WINDOW_S:
+        return
+    _balance_alerts[provider] = now
+    message = _body_error_message(body)
+    logger.error(
+        json.dumps(
+            {
+                "msg": "upstream_balance_exhausted",
+                "provider": provider,
+                "upstream": _safe_upstream(state.upstream),
+                "error_message": message[:_BALANCE_BODY_CHARS],
+                "truncated": len(message) > _BALANCE_BODY_CHARS,
+            }
+        )
+    )
+
+
 async def _forward(state: _ProxyState) -> web.StreamResponse:
     """Send the prepared request upstream, stream the response back, and record usage."""
     # Forward headers (pass through, but replace the auth key by provider)
@@ -488,6 +520,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
 
                     # Extract usage / output preview / tool name
                     sse_bytes = bytes(collected_body) if collected_body else b""
+                    _note_balance_exhausted(state, upstream_resp.status, sse_bytes)
                     if (
                         upstream_resp.status >= 400
                         and GATEWAY_ERROR_KEY not in state.request

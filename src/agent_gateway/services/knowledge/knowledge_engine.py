@@ -97,14 +97,18 @@ def _llm_json(
     disable_thinking: bool = False,
     feature: str | None = None,
     allow_partial: bool = True,
+    attempts: list[int] | None = None,
 ) -> dict | None:
     """Ask the model for JSON; retry once with thinking disabled on failure.
 
     `allow_partial=False` is for body output: a card recovered from a truncated
-    payload is a half card and must be dropped.
+    payload is a half card and must be dropped. `attempts` counts real calls so
+    callers can charge the budget for the retry.
     """
     saw_truncated = False
     for attempt in range(2):
+        if attempts is not None:
+            attempts[0] += 1
         failure = ""
         try:
             raw = llm_client.chat(
@@ -173,23 +177,30 @@ def _llm_json(
     return None
 
 
-def propose_topics(taken: str, count: int = 5) -> list[dict]:
-    """Ask the model for new principle topics that avoid `taken` and stay unique."""
+def propose_topics(taken: str, count: int = 5) -> tuple[list[dict], int]:
+    """Ask the model for new principle topics that avoid `taken` and stay unique.
+
+    Returns the topics and how many model calls were actually spent (the JSON
+    helper may retry once), so the caller's budget matches real usage.
+    """
     if count <= 0:
-        return []
+        return [], 0
     prompt = prompt_loader.prompt("knowledge_topics", taken=taken, count=count)
+    used = [0]
     data = _llm_json(
         prompt,
         max_tokens=TOPICS_MAX_TOKENS,
         disable_thinking=True,
         feature="knowledge_topics",
+        attempts=used,
     )
+    calls = max(1, used[0])
     if not isinstance(data, dict):
-        return []
+        return [], calls
     raw = data.get("topics")
     if not isinstance(raw, list):
         logger.warning("knowledge_topics: output has no topics list")
-        return []
+        return [], calls
     topics: list[dict] = []
     seen: set[str] = set()
     for item in raw:
@@ -210,7 +221,7 @@ def propose_topics(taken: str, count: int = 5) -> list[dict]:
         )
         if len(topics) >= count:
             break
-    return topics
+    return topics, calls
 
 
 def _strip_html(raw: str) -> str:
