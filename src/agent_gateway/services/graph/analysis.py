@@ -55,9 +55,28 @@ def sha1(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()
 
 
+#: Directory names skipped for every project. A project that keeps sources
+#: under one of them would be indexed silently short, so each hit is reported.
+GENERIC_SKIP_DIRS = frozenset({"out", "target", "vendor"})
+
+
 def walk_files(root: str):
+    reported: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(name for name in dirnames if not skip_dir(name))
+        kept = []
+        for name in dirnames:
+            if not skip_dir(name):
+                kept.append(name)
+                continue
+            if name in GENERIC_SKIP_DIRS and name not in reported:
+                reported.add(name)
+                rel_dir = os.path.relpath(os.path.join(dirpath, name), root)
+                logger.info(
+                    json.dumps(
+                        {"event": "skipped_dir", "dir": rel_dir.replace(os.sep, "/")}
+                    )
+                )
+        dirnames[:] = sorted(kept)
         for name in sorted(filenames):
             if os.path.splitext(name)[1].lower() in EXTENSIONS:
                 yield os.path.join(dirpath, name)

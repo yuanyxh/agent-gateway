@@ -20,6 +20,8 @@
 
 ## 最近完成
 
+2026-12-07 审查遗留整改：402 余额告警（provider 维度 60 s 去重，命名常量 + 截断标记）、`promoted_lead` 并更正 `promoted_count` 为行数口径、主题生成按真实调用数扣预算（`propose_topics` 返回 `(topics, calls)`）、`walk_files` 记录 `skipped_dir`。1005 tests、ruff check/format 全过；独立子代理审查可合并。证据 `.agent/plans/2026-12-07-review-followups/`（utility 仓）。
+
 2026-11-29 下线 project_notes：MCP 工具、handler、`ProjectNotesArm`、`search_notes_*` 缓存与 REST 预热整链移除；两仓文档同步。978 tests、ruff 全过，`--check` 与隔离 HOME 自检通过，`tools/list` 剩 14 个内置工具。证据 `.agent/plans/2026-11-29-remove-project-notes/`。
 
 2026-11-28 部署验证（L3）：新包 21:15 启动，日任务 23:44 完成（637.6 s），结果无 `governance` 字段；孤立补扫首次真实运行 `orphans=200, pairs=644, written=11, calls=2`。同日 22:34 首轮在 `compress_clusters → _write_memory → mem0.add` 抛 `TextEncodeInput`，23:34 重试成功，判定为间歇故障，待加摘要日志定位。

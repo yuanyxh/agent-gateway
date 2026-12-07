@@ -233,6 +233,14 @@
 - **范围**：通用（副本模拟要复现真实写入后的重建步骤）。
 - **晋升**：未评估。
 
+### 2026-12-07 全量测试少写 `-t .` 会跑成旧副本
+
+- **场景**：`python -m unittest discover -s tests` 报 4 failures + 7 errors，涉及的模块单跑却全过。
+- **事实**：省略 `-t .` 时顶层包是 `tests`，`tests/__init__.py` 不执行，其里的 `sys.path.insert(src)` 失效；先被导入的测试模块从 venv 装好的旧 `agent_gateway` 取代码，新增字段与函数在那里不存在。
+- **决策**：全量测试统一 `python -m unittest discover -s tests -t .`，让 `tests/__init__.py` 先跑。
+- **范围**：通用（任何带 `tests/__init__.py` 且依赖其中路径注入的项目）。
+- **晋升**：未评估。
+
 ### 2026-11-28 MCP 改 SSE 后，旧脚本按 JSON 解析会直接崩
 
 - **场景**：`scripts/memory_network_e2e.py` 在 `_call` 处 `json.loads` 报 `Expecting value`，整个 E2E 失败。

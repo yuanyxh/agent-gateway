@@ -17,6 +17,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="utility-proxy-test-")
 os.environ["UTILITY_DATA_DIR"] = _TMP
@@ -826,6 +828,43 @@ class TraceHeaderTests(ProxyTestBase):
         )
         await resp.text()
         self.assertTrue(resp.headers.get("X-Trace-Id", "").startswith("rt_"))
+
+
+class BalanceAlertTests(unittest.TestCase):
+    """402 is a billing outage; it must be visible once, not once per retry."""
+
+    def setUp(self) -> None:
+        proxy_rewrite._balance_alerts.clear()
+        self.state = SimpleNamespace(
+            provider={"name": "deepseek"},
+            upstream="https://api.deepseek.com/anthropic/v1/messages",
+        )
+
+    def tearDown(self) -> None:
+        proxy_rewrite._balance_alerts.clear()
+
+    def test_repeated_402_logs_once(self) -> None:
+        body = b'{"error":"Insufficient Balance"}'
+        with mock.patch.object(proxy_rewrite.logger, "error") as log:
+            proxy_rewrite._note_balance_exhausted(self.state, 402, body)
+            proxy_rewrite._note_balance_exhausted(self.state, 402, body)
+        log.assert_called_once()
+        self.assertIn("upstream_balance_exhausted", log.call_args.args[0])
+
+    def test_non_402_is_ignored(self) -> None:
+        with mock.patch.object(proxy_rewrite.logger, "error") as log:
+            proxy_rewrite._note_balance_exhausted(self.state, 502, b"boom")
+        log.assert_not_called()
+
+    def test_alert_resumes_after_window(self) -> None:
+        body = b'{"error":"Insufficient Balance"}'
+        with mock.patch.object(proxy_rewrite, "time") as clock:
+            clock.monotonic.side_effect = [100.0, 100.0, 161.0]
+            with mock.patch.object(proxy_rewrite.logger, "error") as log:
+                proxy_rewrite._note_balance_exhausted(self.state, 402, body)
+                proxy_rewrite._note_balance_exhausted(self.state, 402, body)
+                proxy_rewrite._note_balance_exhausted(self.state, 402, body)
+        self.assertEqual(log.call_count, 2)
 
 
 if __name__ == "__main__":

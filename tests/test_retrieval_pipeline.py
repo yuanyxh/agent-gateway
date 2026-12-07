@@ -758,7 +758,24 @@ class FloorFallbackTest(unittest.TestCase):
 
         self.assertEqual([row["id"] for row in out["results"]], ["s", "w"])
         self.assertEqual(out["promoted_count"], 1)
+        self.assertFalse(out["promoted_lead"])
         self.assertEqual(out["status"], "weak_match")
+
+    def test_promoted_lead_flags_a_filled_first_slot(self):
+        pipeline = Pipeline(
+            name="t",
+            arms=[FakeArm("a", [], weak=[item("w", 0.5)])],
+            fusion=RRFFusion(),
+            gate=LayerPresenceGate(),
+            reranker=lambda q, rows: rows,
+            layered=True,
+        )
+
+        out = pipeline.run_query(Query(text="q", language="en"), limit=2)
+
+        self.assertEqual([row["id"] for row in out["results"]], ["w"])
+        self.assertEqual(out["promoted_count"], 1)
+        self.assertTrue(out["promoted_lead"])
 
 
 class RerankFallbackTest(unittest.TestCase):

@@ -560,8 +560,12 @@ class Pipeline:
             )
             trace_payload["rerank_rejected_count"] = len(rejected_ids)
             trace_payload["rerank_rejected_ids"] = sorted(rejected_ids)
+            # promoted_count is a row count. promoted_lead separates "a slot was
+            # filled" from "the first hit is a fill-in", which the per-call ratio
+            # cannot tell apart.
             trace_payload["promoted_count"] = len(promoted_ids)
             trace_payload["promoted_ids"] = sorted(promoted_ids)
+            trace_payload["promoted_lead"] = bool(top) and top[0].id in promoted_ids
         trace_mod.record(trace_payload)
 
         payload: dict[str, Any] = {
@@ -590,6 +594,9 @@ class Pipeline:
             ]
             payload["promoted_count"] = sum(
                 1 for item in top if item.extra.get("promoted_candidate")
+            )
+            payload["promoted_lead"] = bool(top) and bool(
+                top[0].extra.get("promoted_candidate")
             )
             payload["rerank_rescued_count"] = sum(
                 1 for item in top if item.extra.get("rerank_rescued")

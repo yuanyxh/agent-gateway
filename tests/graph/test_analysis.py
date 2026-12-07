@@ -42,6 +42,19 @@ class WalkFilesTest(unittest.TestCase):
             Path(root, "keep.py").write_text("def keep():\n    pass\n")
             self.assertEqual(self._relative(root), ["keep.py"])
 
+    def test_generic_skip_dirs_are_reported(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("out", "target", "vendor"):
+                Path(root, name).mkdir()
+            Path(root, "keep.py").write_text("def keep():\n    pass\n")
+            with mock.patch.object(analysis, "logger") as logger:
+                list(walk_files(root))
+            events = [json.loads(call.args[0]) for call in logger.info.call_args_list]
+        reported = sorted(
+            item["dir"] for item in events if item["event"] == "skipped_dir"
+        )
+        self.assertEqual(reported, ["out", "target", "vendor"])
+
 
 class ProjectIndexLoadTest(unittest.TestCase):
     def test_oversized_file_is_skipped_and_logged(self):

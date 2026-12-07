@@ -52,13 +52,14 @@ class ProposeTopicsTest(unittest.TestCase):
             patch.object(engine, "_llm_json", return_value=payload) as call,
         ):
             loader.prompt.return_value = "prompt"
-            topics = engine.propose_topics("Existing", count=2)
+            topics, calls = engine.propose_topics("Existing", count=2)
         self.assertEqual([item["name"] for item in topics], ["Alpha", "Beta"])
         self.assertEqual(topics[0]["scope"], "s1")
         self.assertEqual(topics[1]["exclude"], "x")
         self.assertEqual(call.call_args.kwargs["feature"], "knowledge_topics")
         self.assertTrue(call.call_args.kwargs["disable_thinking"])
         self.assertEqual(call.call_args.kwargs["max_tokens"], engine.TOPICS_MAX_TOKENS)
+        self.assertEqual(calls, 1)
         loader.prompt.assert_called_once_with(
             "knowledge_topics", taken="Existing", count=2
         )
@@ -69,7 +70,22 @@ class ProposeTopicsTest(unittest.TestCase):
                 patch.object(engine, "prompt_loader"),
                 patch.object(engine, "_llm_json", return_value=payload),
             ):
-                self.assertEqual(engine.propose_topics("x"), [])
+                self.assertEqual(engine.propose_topics("x"), ([], 1))
+
+    def test_retry_spends_two_calls(self):
+        payload = {"topics": [{"name": "Alpha"}]}
+
+        def fake(prompt, **kwargs):
+            kwargs["attempts"][0] += 2
+            return payload
+
+        with (
+            patch.object(engine, "prompt_loader"),
+            patch.object(engine, "_llm_json", side_effect=fake),
+        ):
+            topics, calls = engine.propose_topics("x")
+        self.assertEqual(calls, 2)
+        self.assertEqual([item["name"] for item in topics], ["Alpha"])
 
 
 class OffTopicCardTest(unittest.TestCase):
