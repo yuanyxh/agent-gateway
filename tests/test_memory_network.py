@@ -706,6 +706,37 @@ class ReconcileTest(_NetworkCase):
         self.assertIsNotNone(network.get_activation("m1", db_path=self.db))
         self.assertIsNone(network.get_activation("ghost", db_path=self.db))
 
+    def test_removes_neuron_whose_members_are_all_inactive(self):
+        self.node("m1")
+        self.node("m2")
+        store.set_status("m1", "archived", db_path=self.db)
+        network.upsert_neuron({"neuron_id": "ep_gone"}, db_path=self.db)
+        network.upsert_neuron({"neuron_id": "ep_live"}, db_path=self.db)
+        network.upsert_member("ep_gone", "m1", db_path=self.db)
+        network.upsert_member("ep_live", "m2", db_path=self.db)
+        network.upsert_synapse(
+            {"from_neuron": "ep_gone", "to_neuron": "ep_live", "weight": 0.8},
+            db_path=self.db,
+        )
+        result = network_build.reconcile_network(db_path=self.db)
+        self.assertEqual(result["inactive_neurons"], 1)
+        self.assertEqual(result["empty_neurons"], 0)
+        self.assertIsNone(network.get_neuron("ep_gone", db_path=self.db))
+        self.assertEqual(network.neuron_of("m1", db_path=self.db), "")
+
+    def test_keeps_neuron_with_at_least_one_active_member(self):
+        self.node("m1")
+        self.node("m2")
+        store.set_status("m2", "archived", db_path=self.db)
+        network.upsert_neuron({"neuron_id": "ep_mixed"}, db_path=self.db)
+        network.upsert_member("ep_mixed", "m1", db_path=self.db)
+        network.upsert_member("ep_mixed", "m2", db_path=self.db)
+        result = network_build.reconcile_network(db_path=self.db)
+        self.assertEqual(result["inactive_neurons"], 0)
+        self.assertIsNotNone(network.get_neuron("ep_mixed", db_path=self.db))
+        self.assertEqual(network.neuron_of("m1", db_path=self.db), "ep_mixed")
+        self.assertEqual(network.neuron_of("m2", db_path=self.db), "ep_mixed")
+
 
 class MergeSplitTest(_NetworkCase):
     def test_merge_moves_every_member(self):
@@ -906,6 +937,51 @@ class SynapseBuildTest(_NetworkCase):
             )
         self.assertEqual(network_build.orphan_neurons(self.db, 10), ["ep_c"])
         self.assertEqual(network_build.orphan_neurons(self.db, 0), [])
+
+    def test_orphan_neurons_filters_members_and_orders_oldest(self):
+        with store.connect(self.db) as connection:
+            connection.execute(
+                "UPDATE neurons SET created_at='2026-08-01T00:00:00+00:00' "
+                "WHERE neuron_id='ep_c'"
+            )
+            connection.execute(
+                "UPDATE neurons SET created_at='2026-11-01T00:00:00+00:00' "
+                "WHERE neuron_id='ep_a'"
+            )
+            connection.execute(
+                "UPDATE neurons SET created_at='2026-11-02T00:00:00+00:00' "
+                "WHERE neuron_id='ep_b'"
+            )
+        self.assertEqual(
+            network_build.orphan_neurons(self.db, 10, member_max=1), ["ep_c"]
+        )
+        self.assertEqual(
+            network_build.orphan_neurons(self.db, 2, order="oldest"),
+            ["ep_c", "ep_a"],
+        )
+
+    def test_orphan_neurons_counts_only_active_members(self):
+        store.upsert_node(
+            "c2",
+            layer="hot",
+            status="archived",
+            title="c2",
+            metadata={"episode_id": "ep_c"},
+            db_path=self.db,
+        )
+        network.upsert_member("ep_c", "c2", db_path=self.db)
+        network.ensure_neuron({"neuron_id": "ep_dead"}, db_path=self.db)
+        store.upsert_node(
+            "d1",
+            layer="hot",
+            status="archived",
+            title="d1",
+            metadata={},
+            db_path=self.db,
+        )
+        network.upsert_member("ep_dead", "d1", db_path=self.db)
+        self.assertIn("ep_c", network_build.orphan_neurons(self.db, 10, member_max=1))
+        self.assertNotIn("ep_dead", network_build.orphan_neurons(self.db, 10))
 
     def test_seed_neurons_restrict_anchor_scan(self):
         result = asyncio.run(

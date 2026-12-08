@@ -65,6 +65,7 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "MEMORY_NEURON_TRASH_DAYS": ("memory.neuron.trashDays", "text"),
     "MEMORY_NEURON_LLM_PAIRS": ("memory.neuron.llmPairs", "text"),
     "MEMORY_NEURON_ORPHAN_SWEEP": ("memory.neuron.orphanSweep", "text"),
+    "MEMORY_NEURON_ORPHAN_LLM_PAIRS": ("memory.neuron.orphanLlmPairs", "text"),
     "MEMORY_NEURON_REVIEW_CONCURRENCY": (
         "memory.neuron.reviewConcurrency",
         "text",
@@ -283,6 +284,14 @@ def memory_neuron_llm_pairs() -> int:
 
 def memory_neuron_orphan_sweep() -> int:
     return max(0, _int(get("MEMORY_NEURON_ORPHAN_SWEEP", ""), 200))
+
+
+def memory_neuron_orphan_llm_pairs() -> int:
+    return max(0, _int(get("MEMORY_NEURON_ORPHAN_LLM_PAIRS", ""), 40))
+
+
+def memory_neuron_eval_freeze() -> bool:
+    return _flag(get("MEMORY_NEURON_EVAL_FREEZE", ""), False)
 
 
 def memory_brain_pair_mode() -> str:

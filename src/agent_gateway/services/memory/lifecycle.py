@@ -276,6 +276,7 @@ def purge_expired(
         "eligible": len(eligible),
         "deleted": deleted,
         "failed": failed,
-        "neurons_removed": reconciled["empty_neurons"],
+        "neurons_removed": reconciled["empty_neurons"]
+        + reconciled.get("inactive_neurons", 0),
         "dry_run": False,
     }

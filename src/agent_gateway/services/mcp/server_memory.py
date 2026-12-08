@@ -121,7 +121,11 @@ from agent_gateway.services.retrieval.arms.recall import (  # noqa: F401
     dot as _dot,
     project_hot_result as _project_hot_result,
 )
-from agent_gateway.core.config import memory_max_content_chars, rank_signal_weights
+from agent_gateway.core.config import (
+    memory_max_content_chars,
+    memory_neuron_eval_freeze,
+    rank_signal_weights,
+)
 from agent_gateway.services.retrieval.arms.semantic import SemanticArm
 from agent_gateway.services.retrieval.fusion.score import SignalWeightedFusion
 from agent_gateway.services.retrieval.gate.relevance import LayerPresenceGate
@@ -1402,12 +1406,13 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
     # Promoted below-floor rows are weak hits; counting them as access or
     # co-activation would let a near miss reinforce itself into a confident one.
     confirmed = [row for row in top if not row.get("promoted_candidate")]
-    await asyncio.to_thread(_touch_hot_access, confirmed)
-    try:
-        await asyncio.to_thread(memory_strength.reinforce_after_recall, confirmed)
-        await asyncio.to_thread(memory_strength.coactivate_recalled, confirmed)
-    except Exception as e:  # noqa: BLE001 - reinforcement must not drop recalled rows
-        logger.warning(f"[memory] reinforce after recall failed: {e}")
+    if not memory_neuron_eval_freeze():
+        await asyncio.to_thread(_touch_hot_access, confirmed)
+        try:
+            await asyncio.to_thread(memory_strength.reinforce_after_recall, confirmed)
+            await asyncio.to_thread(memory_strength.coactivate_recalled, confirmed)
+        except Exception as e:  # noqa: BLE001 - reinforcement must not drop recalled rows
+            logger.warning(f"[memory] reinforce after recall failed: {e}")
     status = out["status"]
     filtered = int(out.get("filtered") or 0)
     fallback_count = int(out.get("fallback_count") or 0)
