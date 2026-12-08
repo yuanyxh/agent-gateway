@@ -14,11 +14,28 @@
 
 ## 下一步
 
-1. 宿主侧把 `MEMORY_NEURON_ORPHAN_SWEEP` 注入 `baseEnvironment()` 与 `taskEnvironmentOverrides()`（utility 侧 7 处改动已完成，待用户验证后提交）
-2. 观察下一次日任务孤立补扫的写入量与孤立率变化（需打包部署生效）
-3. 分组治理已于 2026-11-28 彻底移除（用户决定，见 `.agent/decisions.md` D1）；分组只由写入侧 `episode_id` 决定，生产已应用的拆分不回滚
+1. 用真实宽泛查询复测关联臂，再决定 `MEMORY_NEURON_ENABLED` 默认值；known-item 集已证明主结果无退化，但强相关率仅 9.3%
+2. `reconcile_network` 零活跃成员清理已随 12-08 09:45 包部署；生产现存 51 个此类神经元（其中 8 个孤立），待 21:00 日任务清理
+3. 剩余 127 个单成员候选无合格边，后续随日任务孤立补扫自然重试
+4. 分组治理已于 2026-11-28 彻底移除（用户决定，见 `.agent/decisions.md` D1）；分组只由写入侧 `episode_id` 决定，生产已应用的拆分不回滚
 
 ## 最近完成
+
+2026-12-08 记忆网络零活跃成员清理：
+
+- `reconcile_network` 新增 `inactive_neurons` 分支：无活跃成员的神经元连同成员行、突触一起删除；仍有活跃成员的神经元保留；`purge_expired` 的 `neurons_removed` 合并两类计数。
+- 生产库副本验证：51 个零活跃成员神经元（其中 8 个孤立）、52 条成员、394 条突触被清理，`integrity_check=ok`；1031 tests、ruff、`--check` 通过。
+- 代价：已归档记忆被恢复后不再自动保留原神经元归属，需 `migrate_network` 重新分组。
+- 部署验证（12-08 09:45）：venv 内 `reconcile_network` 已含 `inactive_neurons` 分支、`purge_expired` 已合并计数；生产仍有 51 个零活跃成员神经元，预计 21:00 日任务 reconcile 清理。
+
+2026-12-07 记忆神经网定向补边与关联臂 A/B：
+
+- 定向回填筛选与 `run_tag` 落地；生产共处理 1121 个单成员孤立神经元（8/11 月：试点 150 + 扩量 971），写入 1946 条突触（pilot 410 + targeted 1536），权重 0.620–0.973，0 失败；孤立 1936→894，连接率 71.8%→87.0%；8 月孤立 412→13（1.4%），11 月孤立 1013→404（16.0%）。剩余 127 个单成员候选无合格边，暂不继续。
+- 日补扫改为单成员优先、最旧优先，独立预算 `MEMORY_NEURON_ORPHAN_LLM_PAIRS` 默认 40；新增 `MEMORY_NEURON_EVAL_FREEZE`。
+- 关联臂 A/B（40 条 known-item gold、热层、rerank 关、冻结写入）：主结果两臂一致 hit@1 42.5% / hit@5 45%；off→on 新增 161 条、strong 15（9.3%），on→off 新增 160 条、strong 13（8.1%），顺序差 1.2pp；p95 666→1177 ms。known-item 集不适合评估关联价值，未改默认开关，待真实宽泛查询复测。
+- 审查修复后 1029 tests、ruff 通过；契约已导出；utility 宿主配置、env 契约与文档已同步（`orphanLlmPairs`），swift build 与 85 例宿主测试通过。
+- 部署验证（15:25 重启）：bundle `env.json` 含新键，venv 内 `orphan_neurons(member_max/order)` 与 `memory_neuron_orphan_llm_pairs()`=40 已生效；用户 `selfManaged: true`，配置走 `agent-gateway.yaml` 而非 env。
+- 日任务验证（12-07 20:40 完成，821 s）：`synapses.orphans` 出现 `single_orphans=200`、`member_max=1`、`llm_pairs=40`，写入 38 条、calls=4。图库现 6870 活跃神经元、857 孤立（12.47%，连接率 87.53%）、21422 活跃突触、`integrity_check=ok`；剩余孤立：单成员 692、2-3 成员 141、4+ 成员 16、无活跃成员 8。
 
 2026-12-07 审查遗留整改：402 余额告警（provider 维度 60 s 去重，命名常量 + 截断标记）、`promoted_lead` 并更正 `promoted_count` 为行数口径、主题生成按真实调用数扣预算（`propose_topics` 返回 `(topics, calls)`）、`walk_files` 记录 `skipped_dir`。1005 tests、ruff check/format 全过；独立子代理审查可合并。证据 `.agent/plans/2026-12-07-review-followups/`（utility 仓）。
 
