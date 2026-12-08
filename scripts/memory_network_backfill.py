@@ -11,20 +11,62 @@ BATCH_ANCHORS = 200
 
 
 def anchor_ids(
-    db_path: str, low: int = 2, high: int = 8, all_groups: bool = False
+    db_path: str,
+    low: int = 2,
+    high: int = 8,
+    all_groups: bool = False,
+    *,
+    only_isolated: bool = False,
+    member_max: int = 0,
+    months: tuple[str, ...] = (),
+    limit: int = 0,
 ) -> list[str]:
+    filtered = only_isolated or member_max > 0 or bool(months)
     with store.connect(db_path) as connection:
-        if all_groups:
+        if filtered:
+            where = ["n.status='active'"]
+            having: list[str] = []
+            params: list[object] = []
+            if member_max > 0:
+                having.append("COUNT(*) <= ?")
+                params.append(member_max)
+            if months:
+                marks = ",".join("?" for _ in months)
+                having.append(f"substr(MIN(n.created_at),1,7) IN ({marks})")
+                params.extend(months)
+            if only_isolated:
+                where.append(
+                    "NOT EXISTS (SELECT 1 FROM synapses s "
+                    "WHERE s.status='active' AND (s.from_neuron=m.neuron_id "
+                    "OR s.to_neuron=m.neuron_id))"
+                )
+            sql = (
+                "SELECT m.neuron_id FROM neuron_members m "
+                "JOIN memory_nodes n ON n.node_id=m.memory_id "
+                f"WHERE {' AND '.join(where)} GROUP BY m.neuron_id"
+            )
+            if having:
+                sql += " HAVING " + " AND ".join(having)
+            sql += " ORDER BY MIN(n.created_at) ASC"
+            if limit > 0:
+                sql += " LIMIT ?"
+                params.append(limit)
+            rows = connection.execute(sql, params).fetchall()
+        elif all_groups:
             rows = connection.execute(
                 "SELECT neuron_id FROM neuron_members GROUP BY neuron_id "
                 "ORDER BY neuron_id"
             ).fetchall()
+            if limit > 0:
+                rows = rows[:limit]
         else:
             rows = connection.execute(
                 "SELECT neuron_id, COUNT(*) AS n FROM neuron_members "
                 "GROUP BY neuron_id HAVING n >= ? AND n <= ? ORDER BY neuron_id",
                 (low, high),
             ).fetchall()
+            if limit > 0:
+                rows = rows[:limit]
     return [str(row[0]) for row in rows]
 
 
@@ -37,7 +79,15 @@ async def run(args) -> dict:
                 {"warning": "hot memory unavailable; falling back to stored centroids"}
             )
         )
-    anchors = anchor_ids(args.db, all_groups=args.pair_mode == "v3")
+    months = tuple(part.strip() for part in args.months.split(",") if part.strip())
+    anchors = anchor_ids(
+        args.db,
+        all_groups=args.pair_mode == "v3",
+        only_isolated=args.only_isolated,
+        member_max=args.member_max,
+        months=months,
+        limit=args.limit,
+    )
     batches = [
         anchors[start : start + args.batch_anchors]
         for start in range(0, len(anchors), args.batch_anchors)
@@ -55,10 +105,13 @@ async def run(args) -> dict:
             concurrency=args.concurrency,
             pair_mode=args.pair_mode,
             sparse_floor=args.sparse_floor,
+            persist_centroids=not args.dry_run,
         )
         written = 0
         if not args.dry_run:
-            written = network_build.write_synapses(built["decisions"], db_path=args.db)
+            written = network_build.write_synapses(
+                built["decisions"], db_path=args.db, run_tag=args.run_tag
+            )
         item = {
             "batch": index,
             "anchors": len(batch),
@@ -76,7 +129,7 @@ async def run(args) -> dict:
         report.append(item)
         print(json.dumps(item, ensure_ascii=False), flush=True)
     bridges = 0
-    if not args.dry_run and args.pair_mode == "v3":
+    if not args.dry_run and args.pair_mode == "v3" and not args.skip_bridges:
         proposed = network_build.bridge_components(args.db)
         bridges = network_build.write_bridges(proposed, db_path=args.db)
     return {
@@ -86,6 +139,7 @@ async def run(args) -> dict:
         "written": sum(item["written"] for item in report),
         "calls": sum(item["calls"] for item in report),
         "bridges": bridges,
+        "run_tag": args.run_tag,
     }
 
 
@@ -100,6 +154,12 @@ def main() -> int:
     parser.add_argument("--pair-mode", default="v2", choices=("v2", "v3"))
     parser.add_argument("--sparse-floor", type=float, default=0.0)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--only-isolated", action="store_true")
+    parser.add_argument("--member-max", type=int, default=0)
+    parser.add_argument("--months", default="")
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--run-tag", default="")
+    parser.add_argument("--skip-bridges", action="store_true")
     args = parser.parse_args()
     summary = asyncio.run(run(args))
     print(json.dumps({"summary": summary}, ensure_ascii=False), flush=True)

@@ -152,15 +152,23 @@ def reconcile_network(db_path: str | None = None) -> dict:
             "(SELECT 1 FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id)"
         )
         empty = [row[0] for row in connection.execute(empty_sql)]
-        for neuron_id in empty:
+        inactive_sql = (
+            "SELECT neurons.neuron_id FROM neurons WHERE EXISTS "
+            "(SELECT 1 FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id) "
+            "AND NOT EXISTS (SELECT 1 FROM neuron_members m "
+            "JOIN memory_nodes n ON n.node_id=m.memory_id "
+            "WHERE m.neuron_id=neurons.neuron_id AND n.status='active')"
+        )
+        inactive = [row[0] for row in connection.execute(inactive_sql)]
+        for neuron_id in empty + inactive:
             connection.execute(
                 "DELETE FROM synapses WHERE from_neuron=? OR to_neuron=?",
                 (neuron_id, neuron_id),
             )
-        empty_neurons = connection.execute(
-            "DELETE FROM neurons WHERE NOT EXISTS "
-            "(SELECT 1 FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id)"
-        ).rowcount
+            connection.execute(
+                "DELETE FROM neuron_members WHERE neuron_id=?", (neuron_id,)
+            )
+            connection.execute("DELETE FROM neurons WHERE neuron_id=?", (neuron_id,))
         dangling = connection.execute(
             "DELETE FROM synapses WHERE from_neuron NOT IN (SELECT neuron_id FROM neurons) "
             "OR to_neuron NOT IN (SELECT neuron_id FROM neurons)"
@@ -169,7 +177,8 @@ def reconcile_network(db_path: str | None = None) -> dict:
     return {
         "ghost_members": ghost_members,
         "orphan_activation": orphan_activation,
-        "empty_neurons": empty_neurons,
+        "empty_neurons": len(empty),
+        "inactive_neurons": len(inactive),
         "dangling_synapses": dangling,
     }
 
@@ -846,22 +855,48 @@ def _persist_centroids(centroids: dict[str, np.ndarray], db_path: str | None) ->
         )
 
 
-def orphan_neurons(db_path: str | None = None, limit: int = 0) -> list[str]:
-    """Active neurons without an active synapse; newest half, then oldest."""
+def orphan_neurons(
+    db_path: str | None = None,
+    limit: int = 0,
+    *,
+    member_max: int = 0,
+    order: str = "balanced",
+) -> list[str]:
+    """Active neurons without an active synapse.
+
+    ``balanced`` keeps the newest half plus the oldest half. ``oldest`` returns
+    the oldest first so a small sweep budget can target legacy gaps.
+    """
     if limit <= 0:
         return []
-    newest_limit = limit - max(1, limit // 2)
     base = (
         "SELECT n.neuron_id FROM neurons n WHERE n.status='active' "
+        "AND EXISTS (SELECT 1 FROM neuron_members m2 JOIN memory_nodes mn "
+        "ON mn.node_id=m2.memory_id WHERE m2.neuron_id=n.neuron_id "
+        "AND mn.status='active') "
         "AND NOT EXISTS (SELECT 1 FROM synapses s WHERE s.status='active' "
         "AND (s.from_neuron=n.neuron_id OR s.to_neuron=n.neuron_id)) "
     )
+    params: list[object] = []
+    if member_max > 0:
+        base += (
+            "AND (SELECT COUNT(*) FROM neuron_members m JOIN memory_nodes mn "
+            "ON mn.node_id=m.memory_id WHERE m.neuron_id=n.neuron_id "
+            "AND mn.status='active') <= ? "
+        )
+        params.append(member_max)
     with store.connect(db_path) as connection:
+        if order == "oldest":
+            rows = connection.execute(
+                base + "ORDER BY n.created_at ASC LIMIT ?", (*params, limit)
+            ).fetchall()
+            return [str(row[0]) for row in rows]
+        newest_limit = limit - max(1, limit // 2)
         newest = connection.execute(
-            base + "ORDER BY n.created_at DESC LIMIT ?", (newest_limit,)
+            base + "ORDER BY n.created_at DESC LIMIT ?", (*params, newest_limit)
         ).fetchall()
         oldest = connection.execute(
-            base + "ORDER BY n.created_at ASC LIMIT ?", (limit,)
+            base + "ORDER BY n.created_at ASC LIMIT ?", (*params, limit)
         ).fetchall()
     picked: list[str] = []
     for row in list(newest) + list(oldest):
@@ -885,6 +920,7 @@ async def build_synapse_candidates(
     seed_only: bool = False,
     pair_mode: str = "v2",
     sparse_floor: float = 0.0,
+    persist_centroids: bool = True,
 ) -> dict:
     groups = await asyncio.to_thread(_group_nodes, db_path)
     hot = hot if hot is not None else _try_hot()
@@ -940,7 +976,7 @@ async def build_synapse_candidates(
     seeds = {str(value) for value in (seed_neurons or []) if value}
     if seeds:
         anchors = (anchors or set()) | seeds
-    if hot is not None:
+    if hot is not None and persist_centroids:
         await asyncio.to_thread(_persist_centroids, centroids, db_path)
     codes = await asyncio.to_thread(_load_codes, db_path) if pair_mode == "v3" else {}
     built = await asyncio.to_thread(
@@ -994,6 +1030,7 @@ def write_synapses(
     *,
     db_path: str | None = None,
     min_weight: float = MIN_SYNAPSE_WEIGHT,
+    run_tag: str = "",
 ) -> int:
     written = 0
     for decision in decisions:
@@ -1003,6 +1040,9 @@ def write_synapses(
         method = (
             "centroid" if decision.get("relation") == "centroid" else "centroid+llm"
         )
+        metadata = {"method": method}
+        if run_tag:
+            metadata["run"] = run_tag
         if network.upsert_synapse(
             {
                 "from_neuron": decision["left_group"],
@@ -1010,7 +1050,7 @@ def write_synapses(
                 "weight": final,
                 "base_weight": final,
                 "relation": decision.get("relation") or "",
-                "metadata": {"method": method},
+                "metadata": metadata,
             },
             db_path=db_path,
         ):

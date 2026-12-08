@@ -358,6 +358,43 @@ class DailyTest(_Base):
         self.assertEqual(kwargs["pair_mode"], "v3")
         self.assertEqual(kwargs["sparse_floor"], 0.0)
 
+    def test_orphan_sweep_prefers_single_member_oldest(self):
+        built = {
+            "pairs": [],
+            "decisions": [],
+            "calls": 0,
+            "llm_skipped": False,
+        }
+        with (
+            mock.patch.object(
+                consolidate, "memory_neuron_orphan_sweep", return_value=50
+            ),
+            mock.patch.object(
+                consolidate, "memory_neuron_orphan_llm_pairs", return_value=40
+            ),
+            mock.patch.object(
+                consolidate.llm_client, "is_configured", return_value=True
+            ),
+            mock.patch.object(
+                consolidate.network_build, "orphan_neurons", return_value=["ep_x"]
+            ) as orphans,
+            mock.patch.object(
+                consolidate.network_build,
+                "build_synapse_candidates",
+                mock.AsyncMock(return_value=built),
+            ) as build,
+            mock.patch.object(
+                consolidate.network_build, "write_synapses", return_value=2
+            ),
+        ):
+            result = asyncio.run(
+                consolidate._sweep_orphans(db_path=self.db, pair_mode="v3")
+            )
+        orphans.assert_called_once_with(self.db, 50, member_max=1, order="oldest")
+        self.assertEqual(build.await_args.kwargs["llm_limit"], 40)
+        self.assertEqual(result["llm_pairs"], 40)
+        self.assertEqual(result["member_max"], 1)
+
 
 class MergeBudgetTest(unittest.TestCase):
     def _groups(self, summaries, *, total, per_episode):

@@ -336,7 +336,8 @@ def associative_expand(
             db_path=db_path,
         )
     )
-    if config.memory_brain_buffer():
+    freeze = config.memory_neuron_eval_freeze()
+    if config.memory_brain_buffer() and not freeze:
         residual = buffer.read(db_path=db_path)
         known_neurons = {seed["neuron_id"] for seed in seeds}
         for seed in seeds:
@@ -353,7 +354,7 @@ def associative_expand(
     result = spread(seeds, db_path=db_path)
     if config.memory_brain_attractor():
         result = _refine(result, db_path=db_path)
-    if config.memory_brain_buffer():
+    if config.memory_brain_buffer() and not freeze:
         buffer.writeback(result["activated"][:20], db_path=db_path)
     return score_members(
         result["activated"],

@@ -466,7 +466,10 @@ def upsert_synapse(link: dict, db_path: str | None = None) -> bool:
               relation=excluded.relation,
               status=excluded.status,
               updated_at=excluded.updated_at,
-              metadata=excluded.metadata
+              metadata=json_patch(
+                COALESCE(NULLIF(synapses.metadata, ''), '{}'),
+                excluded.metadata
+              )
             """,
             (
                 left,
