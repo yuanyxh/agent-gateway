@@ -21,6 +21,13 @@
 
 ## 最近完成
 
+2026-12-09 响应注记跳过分类器请求：
+
+- Claude Code auto mode 分类器（`requested=claude-sonnet-5`、msgs=2、无 tools、非流式）收到纯文本 verdict 时会被追加模型注记，导致 `allow`/`safe` 判定失效。
+- `proxy_rewrite._forward` 创建 note_sink 前复用 `_is_classifier_candidate`，SSE 与 JSON 两条注记路径同时跳过；正常多轮回复仍加注记。
+- 证据：`token_usage.sqlite` 近两天 216 条分类器记录全部 msgs=2、无 `tool_names`；新增分类器 verdict 回归测试。
+- 验证：全量 1032 例、ruff format/check 通过；L3 部署验证 `claude --version` 输出 2.1.332、`AUTO_MODE_OK`、`git status` 正常；提交 `be9d727`。
+
 2026-12-08 记忆网络零活跃成员清理：
 
 - `reconcile_network` 新增 `inactive_neurons` 分支：无活跃成员的神经元连同成员行、突触一起删除；仍有活跃成员的神经元保留；`purge_expired` 的 `neurons_removed` 合并两类计数。
