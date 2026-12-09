@@ -337,6 +337,7 @@ class NoteTests(ProxyTestBase):
             json={
                 "model": "test-model",
                 "max_tokens": 16,
+                "stream": True,
                 "messages": [{"role": "user", "content": "hi"}],
             },
         )
@@ -369,13 +370,20 @@ class NoteTests(ProxyTestBase):
         )
         return head + body + tail
 
-    async def _call(self) -> str:
+    _NORMAL_MESSAGES = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+        {"role": "user", "content": "again"},
+    ]
+
+    async def _call(self, messages=None, stream=False) -> str:
         resp = await self.proxy.post(
             "/v1/messages",
             json={
                 "model": "test-model",
                 "max_tokens": 16,
-                "messages": [{"role": "user", "content": "hi"}],
+                "stream": stream,
+                "messages": messages or [{"role": "user", "content": "hi"}],
             },
         )
         return await resp.text()
@@ -384,7 +392,7 @@ class NoteTests(ProxyTestBase):
         proxy_rewrite.RESPONSE_NOTE_ENABLED = True
         self.upstream.enqueue_sse(self._sse('{"ok": true, "reason": "done"}'))
 
-        text = await self._call()
+        text = await self._call(stream=True)
 
         self.assertIn('{\\"ok\\": true', text)
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
@@ -393,7 +401,7 @@ class NoteTests(ProxyTestBase):
         proxy_rewrite.RESPONSE_NOTE_ENABLED = True
         self.upstream.enqueue_sse(self._sse('{"ok":', ' true, "reason": "done"}'))
 
-        text = await self._call()
+        text = await self._call(stream=True)
 
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
@@ -407,7 +415,7 @@ class NoteTests(ProxyTestBase):
             }
         )
 
-        text = await self._call()
+        text = await self._call(self._NORMAL_MESSAGES)
 
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
@@ -421,9 +429,29 @@ class NoteTests(ProxyTestBase):
             }
         )
 
-        text = await self._call()
+        text = await self._call(self._NORMAL_MESSAGES)
 
         self.assertIn(proxy_response_note.SEG_JOIN, text)
+
+    async def test_non_stream_classifier_verdict_gets_no_note(self) -> None:
+        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        self.upstream.enqueue_json(
+            {
+                "model": "upstream-model",
+                "content": [{"type": "text", "text": "allow"}],
+                "usage": {"input_tokens": 2, "output_tokens": 1},
+            }
+        )
+
+        text = await self._call(
+            [
+                {"role": "user", "content": "<transcript>verify</transcript>"},
+                {"role": "assistant", "content": "safe"},
+            ]
+        )
+
+        self.assertEqual(json.loads(text)["content"][0]["text"], "allow")
+        self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_assistant_note_echo_is_stripped_before_upstream(self) -> None:
         proxy_rewrite.RESPONSE_NOTE_ENABLED = True
