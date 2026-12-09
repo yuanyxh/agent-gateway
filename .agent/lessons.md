@@ -248,3 +248,11 @@
 - **决策**：客户端统一先 initialize 拿 session，按 content-type 解析 SSE，遍历 data 帧取含 `result`/`error` 的最后一个；空 body 返回 `{}`。
 - **范围**：通用（MCP Streamable HTTP 客户端）。
 - **晋升**：未评估。
+
+### 2026-12-09 响应侧改写会破坏严格协议消费方
+
+- **场景**：Claude Code auto mode 的分类器请求经 token proxy 转发后，纯文本 verdict `allow`/`safe` 被追加了响应注记，auto mode 持续判定失败。
+- **事实**：`token_usage.sqlite` 近两天 216 条 `requested=claude-sonnet-5` 记录全部 msgs=2、无 `tool_names`、非流式；verdict 不是单个 JSON 对象，`is_structured_reply` 不会跳过；改用 `/raw` 跳过内容改写后不再拦截，定位到响应注记是唯一响应侧改写。
+- **决策**：响应注记必须对分类器请求旁路，判据复用 `_is_classifier_candidate`，SSE 与 JSON 两条路径都跳过；正常多轮回复仍保留注记。
+- **范围**：可能通用（所有在响应尾部追加展示信息、且下游按严格协议解析的代理）。
+- **晋升**：未评估。

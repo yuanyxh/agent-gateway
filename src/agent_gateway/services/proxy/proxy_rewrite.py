@@ -22,6 +22,7 @@ from agent_gateway.services.proxy.proxy_protocol import (
     _extract_output_from_sse,
     _extract_tool_names_from_sse,
     _extract_usage_from_sse,
+    _is_classifier_candidate,
 )
 from agent_gateway.services.proxy.proxy_provider import (
     api_key_of,
@@ -421,7 +422,15 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             # stays a pure pass-through — no parsing means zero overhead and
                             # no new failure path.
                             note_sink = None
-                            if RESPONSE_NOTE_ENABLED and not state.raw:
+                            # Classifier verdicts are plain text; a trailing note changes the verdict.
+                            classifier_request = _is_classifier_candidate(
+                                state.request_body
+                            )
+                            if (
+                                RESPONSE_NOTE_ENABLED
+                                and not state.raw
+                                and not classifier_request
+                            ):
                                 if is_sse:
                                     note_sink = SSENoteInjector(
                                         state.note_parts, ui_language()

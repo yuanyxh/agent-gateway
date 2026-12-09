@@ -85,7 +85,8 @@ HTTP endpoints and JSON contracts instead of importing internals.
 - Streaming responses, `gzip`/`deflate`/`br`/`zstd` decoding, SSE usage extraction
   and per-request accounting are handled in one place.
 - Optional request/response rewrites include tool-output compaction, repeated skill
-  de-duplication and a per-request annotation of what was rewritten.
+  de-duplication and a per-request annotation of what was rewritten; classifier
+  requests skip the annotation so a plain-text verdict stays intact.
 - Usage is stored in SQLite and exposed through `/usage/summary`, `/usage/tools` and
   `/usage/layers`.
 - Every request gets a trace id: the response carries `X-Trace-Id`, and the same id
