@@ -101,11 +101,6 @@ class ConfigFallbackTest(unittest.TestCase):
         self._write("ai:\n  llmTimeout: 0\n")
         self.assertEqual(config.llm_timeout(), 120.0)
 
-    def test_json_fallback_matches_env_shape(self):
-        self._write("knowledge:\n  topics:\n    - name: t1\n      kind: principle\n")
-        topics = config.knowledge_topics()
-        self.assertEqual(topics, [{"name": "t1", "kind": "principle"}])
-
     def test_csv_fallback(self):
         self._write("mcp:\n  excludeTags:\n    - a\n    - b\n")
         self.assertEqual(config.summary_exclude_tags(), {"a", "b"})

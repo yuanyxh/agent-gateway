@@ -276,18 +276,6 @@ class EngineParserTest(unittest.TestCase):
             results, _ = engines.search_report("test", engines=("sogou",))
         self.assertEqual(results, [])
 
-    def test_knowledge_source_filter(self):
-        from agent_gateway.services.knowledge import knowledge_engine
-
-        self.assertFalse(
-            knowledge_engine._usable_source(
-                "https://www.sogou.com/web?query=test site:blog.csdn.net"
-            )
-        )
-        self.assertTrue(
-            knowledge_engine._usable_source("https://zh.wikipedia.org/wiki/Test")
-        )
-
 
 class FetchLayerTest(LocalServerTest):
     def test_plain_article(self):

@@ -6,7 +6,6 @@ from typing import Any
 
 _NATIVE_KEYS = {"llm", "language", "logging", "server", "summary"}
 _LEGACY_KEYS = {"ai", "general", "mcp", "modelProxy"}
-_LEGACY_NESTED = {"poolTargetTopic", "maxShownPerCard", "autoShowEnabled"}
 
 
 def detect(data: Any) -> str:
@@ -16,9 +15,6 @@ def detect(data: Any) -> str:
     if any(key in data for key in _NATIVE_KEYS):
         return "native"
     if any(key in data for key in _LEGACY_KEYS):
-        return "legacy"
-    knowledge = data.get("knowledge")
-    if isinstance(knowledge, dict) and any(key in knowledge for key in _LEGACY_NESTED):
         return "legacy"
     return "native"
 
@@ -79,11 +75,6 @@ def to_native(legacy: dict) -> dict:
         ("memory.rankSignal.quality", "mcp.rankSignalQuality"),
         ("summary.enabled", "mcp.summaryEnabled"),
         ("summary.hour", "mcp.summaryHour"),
-        ("knowledge.enabled", "knowledge.enabled"),
-        ("knowledge.topics", "knowledge.topics"),
-        ("knowledge.topicTarget", "knowledge.poolTargetTopic"),
-        ("knowledge.maxFailStreak", "knowledge.maxFailStreak"),
-        ("knowledge.retentionDays", "knowledge.retentionDays"),
         ("graph", "graph"),
         ("search", "search"),
     ):

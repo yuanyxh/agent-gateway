@@ -135,7 +135,6 @@ flowchart TD
 | Read / fetch | `src/agent_gateway/services/read/`, `fetch/`, `markdown/` | Page retrieval and Markdown conversion |
 | Proxy | `src/agent_gateway/services/proxy/` | Token proxy, provider routing, usage accounting |
 | Summarize | `src/agent_gateway/services/summarize/` | Memory summarization pipeline |
-| Knowledge | `src/agent_gateway/services/knowledge/` | Knowledge card refill job |
 | Scanner | `src/agent_gateway/scanner/` | AST symbol extractor and JS helper |
 
 ## Requirements
@@ -370,7 +369,7 @@ Main `agent-gateway.yaml` sections:
 | `server.mcp`, `server.proxy` | Enable switches, ports, providers, output filter, tool-output dedup |
 | `memory`, `notes` | Qdrant, embedder, memory limits, note paths/rules |
 | `search` | Engine list, order, per-engine endpoints and rate limits |
-| `knowledge`, `summary`, `graph` | Product modules and project graph settings |
+| `summary`, `graph` | Product modules and project graph settings |
 
 `memory.neuron` configures the associative network: `enabled`, `build` and
 `maintenance` gates, spread `maxDepth` / `beam` / `activationFloor`, tier retention
