@@ -178,6 +178,9 @@ async def handle_memory_graph(arguments: dict) -> list[TextContent]:
             [{"memory_id": canonical, "neuron_id": group, "activation": 1.0}],
             visited_cap=limit,
         )
+        no_neighbor = all(
+            item.get("neuron_id") == group for item in result["activated"]
+        )
         return _reply(
             {
                 "found": True,
@@ -186,6 +189,7 @@ async def handle_memory_graph(arguments: dict) -> list[TextContent]:
                 "activated": result["activated"],
                 "visited": result["visited"],
                 "truncated": result["truncated"],
+                "no_neighbor": no_neighbor,
             }
         )
     try:

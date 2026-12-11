@@ -57,7 +57,9 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
     ),
     "param.memory_ids": "Memory IDs",
     "param.memory_node_id": (
-        "Memory id from recall, remember, or memory_graph; a cold point id is accepted"
+        "A valid memory UUID returned by recall, remember, or memory_graph. "
+        "Project names, file paths, and free text are not accepted. "
+        "A cold point id is still accepted"
     ),
     "param.memory_edge": (
         "Edge to follow: supersedes (version chain), episode (same event), "
@@ -100,7 +102,10 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
         "query is omitted"
     ),
     "param.symbol_kind": "Optional. Restrict to a symbol kind (class/fun/val/...)",
-    "param.project_dir": "Absolute path to the project directory",
+    "param.project_dir": (
+        "Absolute path to the target project being queried or analyzed; "
+        "not the current session's working directory"
+    ),
     "param.parent_name": "Registered tool name, e.g. check/write/think",
     "param.resource_path": (
         "Path relative to the tool directory, e.g. references/durable-context.md"

@@ -45,6 +45,30 @@ DEFAULT_GRAPH_LIMIT = 50
 DEFAULT_RECALL_MAX_CHARS = DEFAULT_CATCH_UP_MAX_CHARS
 DEFAULT_SUMMARIZE_MAX_TOKENS = DEFAULT_MAX_TOKENS
 
+
+def _enum_text(values: tuple[str, ...]) -> str:
+    """Join the dimension constants so schema text cannot drift from them."""
+    return ", ".join(values)
+
+
+TASK_TYPE_ENUM_TEXT = _enum_text(MEMORY_TASK_TYPES)
+ROLE_ENUM_TEXT = _enum_text(MEMORY_ROLES)
+
+#: Shared by build_tools and the registered signatures, so remember,
+#: remember_batch and recall quote one generated list instead of a second copy.
+TASK_TYPE_DESCRIPTION = (
+    f"Optional cross-project task classification. One of: {TASK_TYPE_ENUM_TEXT}."
+)
+ROLE_DESCRIPTION = (
+    f"Optional narrative role; stored as narrative_role. One of: {ROLE_ENUM_TEXT}."
+)
+RECALL_TASK_TYPE_DESCRIPTION = (
+    f"Rank memories of this task type higher. One of: {TASK_TYPE_ENUM_TEXT}."
+)
+RECALL_ROLE_DESCRIPTION = (
+    f"Rank memories with this narrative_role higher. One of: {ROLE_ENUM_TEXT}."
+)
+
 #: Structured dimensions accepted by remember and remember_batch. Values are
 #: enums or ids; the service never infers them from text.
 DIMENSION_PROPERTIES: dict = {
@@ -55,7 +79,7 @@ DIMENSION_PROPERTIES: dict = {
     "task_type": {
         "type": "string",
         "enum": list(MEMORY_TASK_TYPES),
-        "description": "Optional cross-project task classification.",
+        "description": TASK_TYPE_DESCRIPTION,
     },
     "ticket": {
         "type": "string",
@@ -75,7 +99,7 @@ DIMENSION_PROPERTIES: dict = {
     "role": {
         "type": "string",
         "enum": list(MEMORY_ROLES),
-        "description": "Optional narrative role; stored as narrative_role.",
+        "description": ROLE_DESCRIPTION,
     },
 }
 
@@ -114,12 +138,12 @@ RECALL_BOOST_PROPERTIES: dict = {
     "task_type": {
         "type": "string",
         "enum": list(MEMORY_TASK_TYPES),
-        "description": "Rank memories of this task type higher.",
+        "description": RECALL_TASK_TYPE_DESCRIPTION,
     },
     "role": {
         "type": "string",
         "enum": list(MEMORY_ROLES),
-        "description": "Rank memories with this narrative_role higher.",
+        "description": RECALL_ROLE_DESCRIPTION,
     },
     "session_id": {
         "type": "string",

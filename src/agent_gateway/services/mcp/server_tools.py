@@ -26,7 +26,11 @@ from agent_gateway.services.mcp.server_tool_schema import (
     MEMORY_ITEM_SCHEMA,
     RECALL_LANGUAGE_DESCRIPTION,
     RECALL_PROJECT_DESCRIPTION,
+    RECALL_ROLE_DESCRIPTION,
+    RECALL_TASK_TYPE_DESCRIPTION,
     RECALL_TICKET_DESCRIPTION,
+    ROLE_DESCRIPTION,
+    TASK_TYPE_DESCRIPTION,
     TOOL_DESCRIPTIONS,
 )
 from agent_gateway.services.mcp.graph_tools import (
@@ -124,7 +128,7 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
                 "doc",
             ]
             | None,
-            Field(description="Optional cross-project task classification."),
+            Field(description=TASK_TYPE_DESCRIPTION),
         ] = None,
         ticket: Annotated[
             str | None,
@@ -162,7 +166,7 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
                 "decision",
             ]
             | None,
-            Field(description="Optional narrative role; stored as narrative_role."),
+            Field(description=ROLE_DESCRIPTION),
         ] = None,
     ) -> str:
         return await _run(
@@ -251,7 +255,7 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
                 "doc",
             ]
             | None,
-            Field(description="Optional cross-project task classification."),
+            Field(description=TASK_TYPE_DESCRIPTION),
         ] = None,
         ticket: Annotated[
             str | None,
@@ -289,7 +293,7 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
                 "decision",
             ]
             | None,
-            Field(description="Optional narrative role; stored as narrative_role."),
+            Field(description=ROLE_DESCRIPTION),
         ] = None,
     ) -> str:
         return await _run(
@@ -378,7 +382,7 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
                 "doc",
             ]
             | None,
-            Field(description="Rank memories of this task type higher."),
+            Field(description=RECALL_TASK_TYPE_DESCRIPTION),
         ] = None,
         role: Annotated[
             Literal[
@@ -394,7 +398,7 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
                 "decision",
             ]
             | None,
-            Field(description="Rank memories with this narrative_role higher."),
+            Field(description=RECALL_ROLE_DESCRIPTION),
         ] = None,
         session_id: Annotated[
             str | None,
