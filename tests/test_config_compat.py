@@ -17,12 +17,6 @@ class DetectTest(unittest.TestCase):
     def test_empty_is_native(self):
         self.assertEqual(config_compat.detect({}), "native")
 
-    def test_nested_legacy_knowledge_is_detected(self):
-        self.assertEqual(
-            config_compat.detect({"knowledge": {"poolTargetTopic": 3}}),
-            "legacy",
-        )
-
 
 class ToNativeTest(unittest.TestCase):
     def test_maps_llm_and_logging(self):
@@ -66,22 +60,6 @@ class ToNativeTest(unittest.TestCase):
         proxy = native["server"]["proxy"]
         self.assertIs(proxy["toolOutputDedup"], False)
         self.assertNotIn("skillDedupEnabled", proxy)
-
-    def test_maps_knowledge(self):
-        native = config_compat.to_native(
-            {
-                "knowledge": {
-                    "enabled": True,
-                    "poolTargetTopic": 7,
-                    "maxFailStreak": 2,
-                    "retentionDays": 30,
-                }
-            }
-        )
-        self.assertIs(native["knowledge"]["enabled"], True)
-        self.assertEqual(native["knowledge"]["topicTarget"], 7)
-        self.assertEqual(native["knowledge"]["maxFailStreak"], 2)
-        self.assertEqual(native["knowledge"]["retentionDays"], 30)
 
 
 if __name__ == "__main__":

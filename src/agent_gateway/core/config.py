@@ -80,10 +80,6 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "RANK_SIGNAL_RECENCY": ("memory.rankSignal.recency", "text"),
     "RANK_SIGNAL_ACCESS": ("memory.rankSignal.access", "text"),
     "RANK_SIGNAL_QUALITY": ("memory.rankSignal.quality", "text"),
-    "KNOWLEDGE_TOPICS": ("knowledge.topics", "json"),
-    "KNOWLEDGE_TOPIC_TARGET": ("knowledge.topicTarget", "text"),
-    "KNOWLEDGE_MAX_FAIL_STREAK": ("knowledge.maxFailStreak", "text"),
-    "KNOWLEDGE_RETENTION_DAYS": ("knowledge.retentionDays", "text"),
 }
 
 
@@ -422,20 +418,3 @@ def note_extensions(default: tuple[str, ...] = ()) -> tuple[str, ...]:
         if ext not in out:
             out.append(ext)
     return tuple(out) or tuple(default)
-
-
-def knowledge_topics() -> list[dict]:
-    """主题种子（JSON 数组，元素 {name, kind, scope, exclude}）。"""
-    return [t for t in _json_list(get("KNOWLEDGE_TOPICS", "")) if isinstance(t, dict)]
-
-
-def knowledge_topic_target(default: int = 5) -> int:
-    return _int(get("KNOWLEDGE_TOPIC_TARGET", ""), default)
-
-
-def knowledge_max_fail_streak(default: int = 3) -> int:
-    return _int(get("KNOWLEDGE_MAX_FAIL_STREAK", ""), default)
-
-
-def knowledge_retention_days(default: int = 365) -> int:
-    return _int(get("KNOWLEDGE_RETENTION_DAYS", ""), default)

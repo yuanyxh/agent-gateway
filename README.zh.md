@@ -114,7 +114,6 @@ flowchart TD
 | Read / fetch | `src/agent_gateway/services/read/`、`fetch/`、`markdown/` | 页面抓取与 Markdown 转换 |
 | Proxy | `src/agent_gateway/services/proxy/` | token 代理、提供方路由、用量统计 |
 | Summarize | `src/agent_gateway/services/summarize/` | 记忆摘要管线 |
-| Knowledge | `src/agent_gateway/services/knowledge/` | 知识卡片补充任务 |
 | Scanner | `src/agent_gateway/scanner/` | AST 符号提取器与 JS 辅助脚本 |
 
 ## 环境要求
@@ -350,7 +349,7 @@ server:
 | `server.mcp`、`server.proxy` | 启用开关、端口、提供方、输出过滤、工具输出去重 |
 | `memory`、`notes` | Qdrant、嵌入模型、记忆上限、笔记路径与规则 |
 | `search` | 引擎列表、顺序、各引擎端点与限速 |
-| `knowledge`、`summary`、`graph` | 产品模块与项目图配置 |
+| `summary`、`graph` | 产品模块与项目图配置 |
 
 `memory.neuron` 配置关联网络：`enabled`、`build`、`maintenance` 开关，扩散
 `maxDepth` / `beam` / `activationFloor`，分层保留 `archiveDays` / `trashDays`，

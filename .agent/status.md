@@ -21,6 +21,14 @@
 
 ## 最近完成
 
+2026-12-11 下线知识卡片：
+
+- 删除 `services/knowledge/`、`scripts/knowledge_refill.py`、`prompts/{zh-Hans,en}/knowledge_*.md` 与 4 个 knowledge 测试；`config.py` / `config_compat.py` 移除 knowledge_* 读取与 legacy 映射。
+- 契约重新导出：`entries.json` 移除 `knowledgeRefill`，`env.json` 移除 4 个 `KNOWLEDGE_*`；再次导出与仓库逐字节一致。
+- `~/.config/utility/knowledge.sqlite` 按用户后续指令移入 `~/.Trash/knowledge.sqlite.20261211_135302`（未物理销毁）；生产 `config.yaml` / `agent-gateway.yaml` 的 knowledge 段备份后移除。
+- 验证：全量 1006 例（2 skipped）、ruff check/format（332 文件）通过；utility 侧 103 tests 与 l10n/契约检查通过。
+- 文档：README 双语删除 Knowledge 模块与配置段，CLAUDE 入口清单移除 `services.knowledge.knowledge_refill`。
+
 2026-12-09 响应注记跳过分类器请求：
 
 - Claude Code auto mode 分类器（`requested=claude-sonnet-5`、msgs=2、无 tools、非流式）收到纯文本 verdict 时会被追加模型注记，导致 `allow`/`safe` 判定失效。
