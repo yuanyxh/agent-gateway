@@ -28,7 +28,6 @@ PAGE_BUDGET = 25.0
 PAGE_TIMEOUT = 15
 
 html_to_markdown = md.html_to_markdown
-html_to_text = md.html_to_text
 fetch = engine_layer.fetch
 wiki = engine_layer.wiki
 engine_status = engine_layer.engine_status

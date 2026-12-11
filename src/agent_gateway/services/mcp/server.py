@@ -565,9 +565,9 @@ async def _handle_websearch_engine(arguments: dict) -> list[TextContent]:
 
 @_register("read_url")
 async def _handle_read_url(arguments: dict) -> list[TextContent]:
-    url, max_chars, use_proxy = read_args(arguments)
+    url, max_chars, use_proxy, render = read_args(arguments)
     started = time.perf_counter()
-    result = await asyncio.to_thread(read_url, url, max_chars, use_proxy)
+    result = await asyncio.to_thread(read_url, url, max_chars, use_proxy, render)
     trace_id = _record_web_trace(
         "read_url",
         url,

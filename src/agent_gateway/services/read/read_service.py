@@ -11,14 +11,24 @@ silently returning decoded binary would be worse than a clear error.
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shlex
+import subprocess
 import urllib.error
 import urllib.parse
+from dataclasses import dataclass
 
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.url_identity import url_id
 from agent_gateway.services.fetch import http
 from agent_gateway.services.markdown import article as md_article
 from agent_gateway.services.markdown import html as md
+
+logger = setup_logging("read")
+
+RENDER_PROVIDER_ENV = "GATEWAY_RENDER_PROVIDER"
 
 _MIN_CHARS = 200
 _MIN_LINES = 5
@@ -162,6 +172,9 @@ def _dominant_failure(attempts: list[dict]) -> str:
     for code in ("network_ssl", "network_error", "fetch_failed"):
         if any(a.get("error_code") == code for a in attempts):
             return code
+    for code in ("renderer_unavailable", "render_timeout", "render_failed"):
+        if any(a.get("error_code") == code for a in attempts):
+            return code
     if any(a.get("status") == "empty" for a in attempts):
         return "empty_content"
     if any(a.get("status") == "shell" for a in attempts):
@@ -207,7 +220,95 @@ def _fetch_proxy(url: str, base: str) -> tuple[str, str]:
     return final, text
 
 
-def read_url(url: str, max_chars: int = 0, use_proxy: bool = False) -> dict:
+@dataclass(frozen=True)
+class RendererSpec:
+    command: tuple[str, ...]
+    timeout: int = 30
+
+
+class RenderError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _renderer_spec() -> RendererSpec | None:
+    """Host-injected renderer command; the gateway never discovers the binary."""
+    raw: dict = {}
+    env_raw = os.environ.get(RENDER_PROVIDER_ENV, "").strip()
+    if env_raw:
+        try:
+            parsed = json.loads(env_raw)
+        except ValueError as exc:
+            logger.warning(f"{RENDER_PROVIDER_ENV} is not valid JSON, ignored: {exc}")
+        else:
+            if isinstance(parsed, dict):
+                raw = parsed
+    command = raw.get("command", ())
+    if isinstance(command, str):
+        command = shlex.split(command)
+    if not command:
+        return None
+    try:
+        timeout = int(raw.get("timeout", 30))
+    except (TypeError, ValueError):
+        timeout = 30
+    return RendererSpec(tuple(str(part) for part in command), max(5, timeout))
+
+
+def _fetch_rendered(url: str) -> tuple[str, str]:
+    """Run the host renderer and convert its live DOM through extract_article."""
+    spec = _renderer_spec()
+    if spec is None:
+        raise RenderError("renderer_unavailable", "renderer is not configured")
+    command = [
+        part.replace("{url}", url).replace("{timeout}", str(spec.timeout))
+        for part in spec.command
+    ]
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=spec.timeout + 5,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RenderError(
+            "render_timeout", f"renderer exceeded {spec.timeout}s"
+        ) from exc
+    except FileNotFoundError as exc:
+        raise RenderError("renderer_unavailable", str(exc)) from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise RenderError(
+            "render_failed",
+            f"renderer exit {proc.returncode}: {detail[-1] if detail else ''}",
+        )
+    lines = (proc.stdout or "").strip().splitlines()
+    if not lines:
+        raise RenderError("render_failed", "renderer returned no output")
+    try:
+        payload = json.loads(lines[-1])
+    except ValueError as exc:
+        raise RenderError("render_failed", "renderer output is not JSON") from exc
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        status = (
+            payload.get("status", "failed") if isinstance(payload, dict) else "failed"
+        )
+        raise RenderError("render_failed", f"renderer {status}")
+    html = str(payload.get("html") or "")
+    if not html.strip():
+        raise RenderError("render_failed", "renderer returned empty html")
+    final_url = str(payload.get("final_url") or url)
+    return final_url, md_article.extract_article(html, base_url=final_url)
+
+
+def read_url(
+    url: str,
+    max_chars: int = 0,
+    use_proxy: bool = False,
+    render: bool = False,
+) -> dict:
     """Read ``url`` as Markdown with a local-first, opt-in proxy cascade."""
     requested = (url or "").strip()
     if not requested:
@@ -286,6 +387,7 @@ def read_url(url: str, max_chars: int = 0, use_proxy: bool = False) -> dict:
         if state == "thin":
             local_thin = (final_url, local_text)
 
+    proxy_thin: tuple[str, str, str] | None = None
     if use_proxy:
         for tier, base in (
             ("defuddle", "https://defuddle.md/"),
@@ -306,11 +408,7 @@ def read_url(url: str, max_chars: int = 0, use_proxy: bool = False) -> dict:
                 continue
             state = _assess(text)
             attempts.append({"tier": tier, "status": state, "chars": len(text)})
-            if state in ("ok", "thin"):
-                if state == "thin":
-                    warnings.append(
-                        "proxy returned short content; it may be incomplete"
-                    )
+            if state == "ok":
                 return _success(
                     requested=requested,
                     final_url=final_url,
@@ -320,16 +418,70 @@ def read_url(url: str, max_chars: int = 0, use_proxy: bool = False) -> dict:
                     warnings=warnings,
                     attempts=attempts,
                 )
-    elif local_thin is not None:
-        warnings.append(
-            "content is short; the page may be a shell or require JavaScript"
-        )
-        final_url, local_text = local_thin
+            if state == "thin":
+                if render:
+                    proxy_thin = (final_url, text, tier)
+                    break
+                warnings.append("proxy returned short content; it may be incomplete")
+                return _success(
+                    requested=requested,
+                    final_url=final_url,
+                    text=text,
+                    tier=tier,
+                    max_chars=max_chars,
+                    warnings=warnings,
+                    attempts=attempts,
+                )
+
+    if render:
+        try:
+            final_url, rendered_text = _fetch_rendered(fetch_url)
+        except RenderError as exc:
+            attempts.append(
+                {
+                    "tier": "render",
+                    "status": "failed",
+                    "error_code": exc.code,
+                    "reason": str(exc),
+                }
+            )
+        except Exception as exc:
+            attempts.append(
+                {
+                    "tier": "render",
+                    "status": "failed",
+                    "error_code": "render_failed",
+                    "reason": f"{type(exc).__name__}: {exc}",
+                }
+            )
+        else:
+            state = _assess(rendered_text)
+            attempts.append(
+                {"tier": "render", "status": state, "chars": len(rendered_text)}
+            )
+            if state in ("ok", "thin"):
+                if state == "thin":
+                    warnings.append(
+                        "rendered page is still short; content may be incomplete"
+                    )
+                return _success(
+                    requested=requested,
+                    final_url=final_url,
+                    text=rendered_text,
+                    tier="render",
+                    max_chars=max_chars,
+                    warnings=warnings,
+                    attempts=attempts,
+                )
+
+    if proxy_thin is not None:
+        warnings.append("proxy returned short content; it may be incomplete")
+        final_url, text, tier = proxy_thin
         return _success(
             requested=requested,
             final_url=final_url,
-            text=local_text,
-            tier="local",
+            text=text,
+            tier=tier,
             max_chars=max_chars,
             warnings=warnings,
             attempts=attempts,
@@ -339,9 +491,10 @@ def read_url(url: str, max_chars: int = 0, use_proxy: bool = False) -> dict:
         warnings.append(
             "content is short; the page may be a shell or require JavaScript"
         )
-        warnings.append(
-            "local extraction was kept because proxy attempts did not improve it"
-        )
+        if use_proxy or render:
+            warnings.append(
+                "local extraction was kept because fallback tiers did not improve it"
+            )
         final_url, local_text = local_thin
         return _success(
             requested=requested,
@@ -358,6 +511,8 @@ def read_url(url: str, max_chars: int = 0, use_proxy: bool = False) -> dict:
         hint = "TLS certificate verification failed; verify the URL or its certificate"
     elif failure_kind == "network_error":
         hint = "the network request failed; check connectivity or retry later"
+    elif failure_kind in ("renderer_unavailable", "render_timeout", "render_failed"):
+        hint = "the renderer could not produce content; verify the page or renderer command"
     elif not use_proxy:
         hint = (
             "the page may be JavaScript-rendered or login-protected; retry with "

@@ -73,7 +73,9 @@ HTTP endpoints and JSON contracts instead of importing internals.
   DuckDuckGo, Brave, Sogou, 360, Baidu and Marginalia. Google can be plugged in
   through an external command provider.
 - `read_url` converts pages to Markdown with trafilatura, falls back to a lighter
-  converter for short or empty pages, and discards boilerplate.
+  converter for short or empty pages, and discards boilerplate. With `render=true`
+  it invokes the host-injected offscreen renderer (`GATEWAY_RENDER_PROVIDER`) after
+  local and proxy tiers fail, then converts the rendered HTML through the same chain.
 - Search caching, per-engine rate limits and optional top-page fetching are built in.
 
 ### Model gateway
@@ -261,7 +263,7 @@ without the protocol path; the proxy appends `v1/messages` or
 | `project_lookup` | Find a symbol or file definition with one-hop callers |
 | `project_impact` | Walk callers or callees to estimate change impact |
 | `websearch_engine` | Search the web and optionally fetch top pages |
-| `read_url` | Convert a page to Markdown |
+| `read_url` | Convert a page to Markdown (optional host renderer) |
 | `tool_resource` | Load a packaged reference or script when instructed |
 | `service_register` | Register or update a service card in the mesh registry |
 | `service_deregister` | Move a service card to the mesh trash |

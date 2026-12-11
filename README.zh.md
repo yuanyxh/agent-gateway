@@ -57,7 +57,8 @@
 - `websearch_engine` 查询可配置的搜索引擎，内置 Bing、DuckDuckGo、Brave、搜狗、
   360、百度与 Marginalia；Google 可以通过外部命令提供方接入。
 - `read_url` 用 trafilatura 把页面转成 Markdown；短页面或空页面退回轻量转换器，
-  并丢弃模板噪声。
+  并丢弃模板噪声。调用方显式传 `render=true` 时，本地与代理都失败后会调用宿主注入的
+  离屏渲染命令（`GATEWAY_RENDER_PROVIDER`），把渲染后的 HTML 仍交给同一转换链。
 - 内置搜索缓存、按引擎限速与可选的首页抓取。
 
 ### 模型网关
@@ -241,7 +242,7 @@ agent-gateway --serve --service proxy
 | `project_lookup` | 查找符号或文件定义，并返回一跳调用方 |
 | `project_impact` | 遍历调用方或被调用方，评估改动影响 |
 | `websearch_engine` | 搜索网页，可选抓取首页内容 |
-| `read_url` | 把页面转换为 Markdown |
+| `read_url` | 把页面转换为 Markdown（可选宿主渲染） |
 | `tool_resource` | 在收到指令时加载包内参考文件或脚本 |
 | `service_register` | 注册或更新服务卡 |
 | `service_deregister` | 把服务卡移入网格废纸篓 |
