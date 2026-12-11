@@ -8,6 +8,8 @@ successful read.
 """
 
 import gzip
+import json
+import os
 import ssl
 import sys
 import threading
@@ -383,6 +385,134 @@ class ReadServiceTest(LocalServerTest):
         self.assertEqual(
             [a["tier"] for a in result["attempts"]], ["local", "defuddle", "jina"]
         )
+
+    def test_render_is_skipped_when_local_succeeds(self):
+        with patch.object(read, "_fetch_rendered") as render:
+            result = read.read_url(self.base + "/article", render=True)
+        render.assert_not_called()
+        self.assertEqual(result["tier"], "local")
+
+    def test_thin_page_falls_back_to_render(self):
+        body = "# Rendered\n\n" + "\n".join(f"line {i}" for i in range(20))
+        with (
+            patch.object(
+                read,
+                "_fetch_local",
+                lambda url: (url, md.html_to_markdown("<p>short</p>")),
+            ),
+            patch.object(read, "_fetch_rendered", lambda url: (url, body)),
+        ):
+            result = read.read_url("https://example.com/shell", render=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["tier"], "render")
+        self.assertEqual(result["attempts"][-1]["tier"], "render")
+
+    def test_render_runs_after_proxy_tiers(self):
+        body = "# Rendered\n\n" + "\n".join(f"line {i}" for i in range(20))
+
+        def broken(url, base):
+            raise RuntimeError("blocked")
+
+        with (
+            patch.object(
+                read,
+                "_fetch_local",
+                lambda url: (url, md.html_to_markdown("<p>short</p>")),
+            ),
+            patch.object(read, "_fetch_proxy", broken),
+            patch.object(read, "_fetch_rendered", lambda url: (url, body)),
+        ):
+            result = read.read_url(
+                "https://example.com/shell", use_proxy=True, render=True
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            [a["tier"] for a in result["attempts"]],
+            ["local", "defuddle", "jina", "render"],
+        )
+
+    def test_proxy_thin_continues_to_render(self):
+        body = "# Rendered\n\n" + "\n".join(f"line {i}" for i in range(20))
+        thin = "# Short\n\nonly one line"
+        with (
+            patch.object(
+                read,
+                "_fetch_local",
+                lambda url: (url, md.html_to_markdown("<p>short</p>")),
+            ),
+            patch.object(read, "_fetch_proxy", lambda url, base: (url, thin)),
+            patch.object(read, "_fetch_rendered", lambda url: (url, body)),
+        ):
+            result = read.read_url(
+                "https://example.com/shell", use_proxy=True, render=True
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["tier"], "render")
+        self.assertEqual(
+            [a["tier"] for a in result["attempts"]], ["local", "defuddle", "render"]
+        )
+
+    def test_proxy_thin_is_kept_when_render_fails(self):
+        thin = "# Short\n\nonly one line"
+        with (
+            patch.object(
+                read,
+                "_fetch_local",
+                lambda url: (url, md.html_to_markdown("<p>short</p>")),
+            ),
+            patch.object(read, "_fetch_proxy", lambda url, base: (url, thin)),
+            patch.object(
+                read,
+                "_fetch_rendered",
+                side_effect=read.RenderError("render_failed", "empty html"),
+            ),
+        ):
+            result = read.read_url(
+                "https://example.com/shell", use_proxy=True, render=True
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["tier"], "defuddle")
+        self.assertIn("warnings", result)
+
+    def test_render_failure_keeps_local_thin(self):
+        with (
+            patch.object(
+                read,
+                "_fetch_local",
+                lambda url: (url, md.html_to_markdown("<p>short</p>")),
+            ),
+            patch.object(
+                read,
+                "_fetch_rendered",
+                side_effect=read.RenderError("renderer_unavailable", "no renderer"),
+            ),
+        ):
+            result = read.read_url("https://example.com/shell", render=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["tier"], "local")
+        self.assertEqual(result["attempts"][-1]["error_code"], "renderer_unavailable")
+
+    def test_render_provider_command_from_env(self):
+        html = (
+            "<html><body><article>"
+            + "".join(f"<p>render line {i}</p>" for i in range(40))
+            + "</article></body></html>"
+        )
+        payload = json.dumps(
+            {
+                "ok": True,
+                "status": "ok",
+                "html": html,
+                "final_url": "https://example.com/final",
+            }
+        )
+        env = json.dumps(
+            {"command": [sys.executable, "-c", f"print({payload!r})"], "timeout": 10}
+        )
+        with patch.dict(os.environ, {read.RENDER_PROVIDER_ENV: env}):
+            final, text = read._fetch_rendered("https://example.com")
+        self.assertEqual(final, "https://example.com/final")
+        self.assertIn("render line", text)
 
     def test_http_404_is_terminal_and_skips_proxy(self):
         def missing(url):

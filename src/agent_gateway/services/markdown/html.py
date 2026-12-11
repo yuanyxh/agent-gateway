@@ -277,8 +277,3 @@ def html_to_markdown(raw: str, base_url: str = "", max_chars: int = 0) -> str:
     if title and title not in body[:300]:
         body = f"# {title}\n\n{body}"
     return _truncate(body, max_chars)
-
-
-def html_to_text(raw: str, base_url: str = "", max_chars: int = 0) -> str:
-    """Alias kept for callers that only need plain text; the output is Markdown."""
-    return html_to_markdown(raw, base_url, max_chars)
