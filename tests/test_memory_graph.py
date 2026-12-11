@@ -427,6 +427,29 @@ class NeuronGraphToolTest(_GraphCase):
         self.assertEqual(data["group"], "ep_a")
         visited = {item["neuron_id"] for item in data["activated"]}
         self.assertEqual(visited, {"ep_a", "ep_b"})
+        self.assertFalse(data["no_neighbor"])
+
+    def test_associative_edge_flags_a_missing_neighbour(self):
+        self.node("h3", episode="ep_c")
+        self.network.ensure_neuron(
+            {"neuron_id": "ep_c", "episode_id": "ep_c"}, db_path=self.db
+        )
+        self.network.upsert_member("ep_c", "h3", db_path=self.db)
+
+        with mock.patch.object(
+            server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
+        ):
+            out = asyncio.run(
+                server_memory_graph.handle_memory_graph(
+                    {"node_id": "h3", "edge": "associative"}
+                )
+            )
+
+        data = json.loads(out[0].text)
+        self.assertTrue(data["found"])
+        self.assertEqual(data["group"], "ep_c")
+        self.assertEqual([item["neuron_id"] for item in data["activated"]], ["ep_c"])
+        self.assertTrue(data["no_neighbor"])
 
 
 class FactFromDataTest(unittest.TestCase):

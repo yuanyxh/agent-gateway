@@ -21,6 +21,12 @@
 
 ## 最近完成
 
+2026-12-11 MCP 工具描述与 memory_graph 输出修正（mesh 任务）：
+
+- `server_tool_schema.py` 用 `MEMORY_TASK_TYPES` / `MEMORY_ROLES` join 生成 task_type、role 描述，remember、remember_batch、recall 签名共用同一常量；`tool_text.py` 明确 project_dir 为目标项目绝对路径、memory_node_id 为记忆 UUID（仍接受 cold point id）。
+- `memory_graph` associative 分支新增顶层 `no_neighbor`，种子外无其他激活神经元时为 true；补有/无邻居两条测试。
+- 验证：全量 1014 tests OK、ruff check/format 通过；未提交、未推送。
+
 2026-12-11 下线知识卡片：
 
 - 删除 `services/knowledge/`、`scripts/knowledge_refill.py`、`prompts/{zh-Hans,en}/knowledge_*.md` 与 4 个 knowledge 测试；`config.py` / `config_compat.py` 移除 knowledge_* 读取与 legacy 映射。
