@@ -107,14 +107,20 @@ async def handle_memory_expand(arguments: dict) -> list[TextContent]:
     hops = max(1, min(10, int_arg(arguments, "hops", 2)))
     limit = max(1, min(50, int_arg(arguments, "limit", 20)))
     budget = max(1, min(5000, int_arg(arguments, "budget", 500)))
-    neuron_id = await asyncio.to_thread(network.neuron_of, node_id)
-    if not neuron_id:
+    node = _resolve(node_id)
+    if node is None:
         return _reply({"node_id": node_id, "found": False})
+    canonical = str(node.get("node_id") or node_id)
+    neuron_id = await asyncio.to_thread(network.neuron_of, canonical)
+    if not neuron_id:
+        return _reply({"node_id": canonical, "found": False})
     index = await asyncio.to_thread(graph_index.current)
     result = await asyncio.to_thread(
         index.expand, neuron_id, hops=hops, limit=limit, budget=budget
     )
-    return _reply({"node_id": node_id, "neuron_id": neuron_id, "found": True, **result})
+    return _reply(
+        {"node_id": canonical, "neuron_id": neuron_id, "found": True, **result}
+    )
 
 
 async def handle_memory_graph(arguments: dict) -> list[TextContent]:

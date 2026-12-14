@@ -145,6 +145,27 @@ class FactTimelineTests(unittest.TestCase):
                 "SELECT to_id, valid_to, supports, contradicts FROM memory_edges"
             ).fetchall()
 
+    def entity_names(self):
+        with store.connect(self.db) as connection:
+            return [row[0] for row in connection.execute("SELECT name FROM entities")]
+
+    def test_fact_creates_missing_endpoint_entities(self):
+        with store.connect(self.db) as connection:
+            entities.merge_fact(connection, self.fact("DemoDishA"), "m1", now=self.now)
+        self.assertEqual(set(self.entity_names()), {"DemoPersonA", "DemoDishA"})
+
+    def test_fact_reuses_existing_entities(self):
+        with store.connect(self.db) as connection:
+            entities.upsert_entities(
+                connection,
+                "m1",
+                {"entities": [{"name": "DemoPersonA", "type": "person"}]},
+                now=self.now,
+            )
+            entities.merge_fact(connection, self.fact("DemoDishA"), "m1", now=self.now)
+        self.assertEqual(self.entity_names().count("DemoPersonA"), 1)
+        self.assertEqual(set(self.entity_names()), {"DemoPersonA", "DemoDishA"})
+
     def test_same_fact_only_adds_support(self):
         with store.connect(self.db) as connection:
             self.assertEqual(

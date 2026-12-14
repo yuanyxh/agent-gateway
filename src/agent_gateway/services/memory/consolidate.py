@@ -386,6 +386,11 @@ def _node_importance(node: dict) -> int:
         return 5
 
 
+def _node_importance_source(node: dict) -> str:
+    meta = node.get("metadata") or {}
+    return str(meta.get("importance_source") or "default")
+
+
 async def merge_summaries(
     *, db_path: str | None = None, now: datetime | None = None
 ) -> int:
@@ -455,6 +460,11 @@ async def _merge_group(
             "generated_by": GENERATED_BY,
             "tags": [CONSOLIDATION_TAG],
             "importance": max(_node_importance(node) for node, _ in covered),
+            "importance_source": (
+                "scored"
+                if any(_node_importance_source(node) == "scored" for node, _ in covered)
+                else "default"
+            ),
             "episode_id": episodes.pop() if len(episodes) == 1 else "",
             SUMMARY_LEVEL_FIELD: level,
         },

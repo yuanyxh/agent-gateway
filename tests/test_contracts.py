@@ -21,6 +21,10 @@ class EntryContractTest(unittest.TestCase):
             self.assertIn('"server"', text)
             self.assertIn("agent_gateway.services.mcp.server", text)
 
+    def test_env_suffix_constants_are_collected(self):
+        names = contracts.collect_env_names()
+        self.assertIn("GATEWAY_RENDER_PROVIDER", names)
+
     def test_async_main_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             module = Path(tmp) / "fake_entry.py"
