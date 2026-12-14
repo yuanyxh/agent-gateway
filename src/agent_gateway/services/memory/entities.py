@@ -150,6 +150,26 @@ def _fact_meta(fact: dict, evidence: str, existing=None) -> str:
     return json.dumps(meta, ensure_ascii=False)
 
 
+def _ensure_entity(connection, name: str, now: str) -> str:
+    """Return an existing entity id, inserting a bare row when the fact names it first."""
+    key = entity_id(name)
+    row = connection.execute(
+        "SELECT entity_id FROM entities WHERE entity_id=?", (key,)
+    ).fetchone()
+    if row is not None:
+        return str(row[0])
+    name = str(name).strip()
+    connection.execute(
+        "INSERT OR IGNORE INTO entities (entity_id, name, type, aliases, metadata, "
+        "created_at, updated_at) VALUES (?, ?, '', '[]', '{}', ?, ?)",
+        (key, name, now, now),
+    )
+    row = connection.execute(
+        "SELECT entity_id FROM entities WHERE name=?", (name,)
+    ).fetchone()
+    return str(row[0]) if row is not None else key
+
+
 def merge_fact(
     connection,
     fact: dict,
@@ -164,8 +184,8 @@ def merge_fact(
     obj = str(fact.get("object") or "").strip()
     if not subject or not predicate or not obj:
         return "skipped"
-    left = entity_id(subject)
-    right = entity_id(obj)
+    left = _ensure_entity(connection, subject, now)
+    right = _ensure_entity(connection, obj, now)
     evidence = str(evidence_memory_id or "").strip()
     row = connection.execute(
         "SELECT edge_id, valid_to, metadata FROM memory_edges "

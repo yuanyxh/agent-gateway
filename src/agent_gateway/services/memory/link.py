@@ -19,9 +19,9 @@ logger = setup_logging("server")
 _TITLE_CHARS = 120
 
 
-def _title(content: str) -> str:
+def _title(content: str) -> tuple[str, bool]:
     line = " ".join(str(content or "").split())
-    return line[:_TITLE_CHARS]
+    return line[:_TITLE_CHARS], len(line) > _TITLE_CHARS
 
 
 def fact_from_data(data: str) -> str:
@@ -65,6 +65,7 @@ def record_hot_memory(
         meta = dict(metadata or {})
         episode_id = str(meta.get("episode_id") or "").strip()
         source_files = [str(item) for item in meta.get("source_files") or [] if item]
+        title, title_truncated = _title(content)
         node_meta = {
             "point_id": memory_id,
             "episode_id": episode_id,
@@ -89,6 +90,8 @@ def record_hot_memory(
             # dropped on the next write.
             "level": _int(meta.get("level"), 0),
             "importance": _int(meta.get("importance"), 5),
+            "importance_source": str(meta.get("importance_source") or "default"),
+            "title_truncated": title_truncated,
             "protected": bool(meta.get("protected", False)),
             "tags": _tags(meta.get("tags")),
             "confidence": _float(meta.get("confidence"), 1.0),
@@ -102,7 +105,7 @@ def record_hot_memory(
             status=str(meta.get("status") or "active"),
             content_hash_value=store.content_hash(content),
             type=str(meta.get("type") or ""),
-            title=_title(content),
+            title=title,
             source_file=source_files[0] if source_files else "",
             created_at=created_at or str(meta.get("created_at") or ""),
             metadata=node_meta,
@@ -177,6 +180,7 @@ def record_cold_memory(
     dimensions: dict[str, str] | None = None,
     created_at: str = "",
     importance: int = 5,
+    importance_source: str = "default",
     db_path: str | None = None,
 ) -> str:
     """Register a cold point and link it back to the hot memories it came from."""
@@ -197,12 +201,13 @@ def record_cold_memory(
             and previous_point not in legacy
         ):
             legacy.append(previous_point)
+        cold_title, cold_title_truncated = _title(content)
         store.upsert_node(
             node_id,
             layer="cold",
             status="active",
             content_hash_value=body_hash,
-            title=_title(content),
+            title=cold_title,
             source_file=source_file,
             created_at=created_at or datetime.now().isoformat(),
             metadata={
@@ -213,6 +218,8 @@ def record_cold_memory(
                 **dict(dimensions or {}),
                 "source_memory_ids": list(source_memory_ids or []),
                 "importance": int(importance),
+                "importance_source": importance_source,
+                "title_truncated": cold_title_truncated,
             },
             db_path=db_path,
         )

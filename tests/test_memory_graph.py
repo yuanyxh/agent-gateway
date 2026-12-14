@@ -245,6 +245,46 @@ class LinkTest(_GraphCase):
         self.assertEqual(plain["tags"], [])
         self.assertEqual(plain["confidence"], 1.0)
 
+    def test_hot_write_marks_title_truncation_and_importance_source(self):
+        link.record_hot_memory("m4", "字" * 130, {}, db_path=self.db)
+        link.record_hot_memory(
+            "m5",
+            "short",
+            {"importance": 8, "importance_source": "scored"},
+            db_path=self.db,
+        )
+
+        long_meta = store.get_node("m4", db_path=self.db)["metadata"]
+        self.assertTrue(long_meta["title_truncated"])
+        self.assertEqual(long_meta["importance_source"], "default")
+        short_meta = store.get_node("m5", db_path=self.db)["metadata"]
+        self.assertFalse(short_meta["title_truncated"])
+        self.assertEqual(short_meta["importance_source"], "scored")
+
+    def test_hot_write_keeps_an_explicit_importance_source(self):
+        link.record_hot_memory(
+            "m6",
+            "fact",
+            {"importance": 5, "importance_source": "scored"},
+            db_path=self.db,
+        )
+
+        meta = store.get_node("m6", db_path=self.db)["metadata"]
+        self.assertEqual(meta["importance_source"], "scored")
+
+    def test_cold_write_marks_title_and_importance_source(self):
+        node_id = link.record_cold_memory(
+            "p9",
+            "字" * 130,
+            db_path=self.db,
+            importance=8,
+            importance_source="scored",
+        )
+
+        meta = store.get_node(node_id, db_path=self.db)["metadata"]
+        self.assertTrue(meta["title_truncated"])
+        self.assertEqual(meta["importance_source"], "scored")
+
     def test_cold_write_links_back_to_sources(self):
         self.node("h1")
         node_id = link.record_cold_memory(
@@ -341,6 +381,36 @@ class ToolTest(_GraphCase):
         data = json.loads(out[0].text)
         self.assertTrue(data["found"])
         self.assertEqual(data["content"], "cold body")
+
+    def test_memory_expand_resolves_a_cold_point_id(self):
+        store.upsert_node(
+            "cold:1",
+            layer="cold",
+            status="active",
+            metadata={"point_id": "p1"},
+            db_path=self.db,
+        )
+        index = mock.Mock()
+        index.expand.return_value = {"nodes": []}
+        with (
+            mock.patch.object(
+                server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
+            ),
+            mock.patch.object(
+                server_memory_graph.network, "neuron_of", return_value="n1"
+            ),
+            mock.patch.object(
+                server_memory_graph.graph_index, "current", return_value=index
+            ),
+        ):
+            out = asyncio.run(
+                server_memory_graph.handle_memory_expand({"node_id": "p1"})
+            )
+
+        data = json.loads(out[0].text)
+        self.assertTrue(data["found"])
+        self.assertEqual(data["node_id"], "cold:1")
+        self.assertEqual(data["neuron_id"], "n1")
 
     def test_memory_graph_walks_the_version_chain(self):
         for node_id in ("v1", "v2"):

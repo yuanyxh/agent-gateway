@@ -58,18 +58,19 @@ def _cold_already_synced(content: str, source_file: str) -> bool:
         return False
 
 
-def _inherited_importance(source_memory_ids: list | None) -> int:
-    """Keep the strongest source importance; a summary of an important fact matters."""
+def _inherited_importance(source_memory_ids: list | None) -> tuple[int, str]:
+    """Keep the strongest source importance and whether any source was scored."""
     try:
         nodes = memory_store.get_nodes(list(source_memory_ids or []))
     except Exception as exc:  # noqa: BLE001 - a lookup failure must not block the write
         logger.warning("inherited importance lookup failed: %s", exc)
-        return 5
-    values = [
-        int((node.get("metadata") or {}).get("importance") or 5)
-        for node in nodes.values()
-    ]
-    return max(values) if values else 5
+        return 5, "default"
+    metas = [(node.get("metadata") or {}) for node in nodes.values()]
+    values = [int(meta.get("importance") or 5) for meta in metas]
+    sources = [str(meta.get("importance_source") or "default") for meta in metas]
+    return (max(values) if values else 5), (
+        "scored" if "scored" in sources else "default"
+    )
 
 
 def write_to_cold_layer(
@@ -82,6 +83,7 @@ def write_to_cold_layer(
 ):
     if _cold_already_synced(content, source_file):
         return
+    importance, importance_source = _inherited_importance(source_memory_ids)
     try:
         resp = _HTTP.post(
             f"{MEMORY_SERVER_URL}/api/memory/add_knowledge",
@@ -92,7 +94,8 @@ def write_to_cold_layer(
                 "category": category,
                 "tags": tags or [],
                 "confidence": confidence,
-                "importance": _inherited_importance(source_memory_ids),
+                "importance": importance,
+                "importance_source": importance_source,
                 COLD_SOURCE_MEMORY_IDS_FIELD: source_memory_ids or [],
             },
         )

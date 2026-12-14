@@ -738,6 +738,9 @@ async def serve():
             dimensions=dimensions,
             created_at=str(body.get("created_at") or "") or now_iso,
             importance=importance,
+            importance_source=(
+                "scored" if body.get("importance_source") == "scored" else "default"
+            ),
         )
         spawn_contradiction_check(contradiction_check_cold(content, point_id))
         return JSONResponse({"success": True, "layer": "cold"})

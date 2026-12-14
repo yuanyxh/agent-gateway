@@ -103,3 +103,5 @@
 | 2026-12-08 | D1 | `reconcile_network` 增加零活跃成员分支：删除此类神经元的突触、成员行与神经元；有任一活跃成员则保留 | 用户要求清理 | 生产副本验证清理 51 个神经元、52 条成员、394 条突触，integrity ok；沿用空神经元删除语义，避免留存不可检索节点 | 已归档记忆恢复后需 `migrate_network` 重新分组；恢复旧代码即回到只删空神经元 |
 | 2026-12-09 | D3 | 分类器请求跳过响应注记：判据复用 `_is_classifier_candidate`（非流式 + tools 空 + messages≤2），SSE 与 JSON 两条注记路径都跳过 | Agent | `token_usage.sqlite` 近两天 216 条 `requested=claude-sonnet-5` 记录全部 msgs=2、无 `tool_names`；纯文本 verdict 被追加注记后 auto mode 失效，`/raw` 对照不再拦截 | 删除 `proxy_rewrite` 中的分类器判断即恢复注记 |
 | 2026-12-11 | D1 | 下线知识卡片：删除两仓 `services/knowledge`、knowledge 提示词、测试与配置，契约移除 `knowledgeRefill` 与 `KNOWLEDGE_*`；`knowledge.sqlite` 按用户后续指令移入废纸篓 | 用户 | 用户判定知识卡片作用未体现，要求移除全部代码/配置/建表；随后追加删除数据库文件 | 按 git 历史恢复；被删文件与 `knowledge.sqlite` 均可在废纸篓找回 |
+
+| 2026-12-14 | D1 | 记忆图写入守卫：`merge_fact` 自动补建 subject/object 端点实体；空 memory_id 不写 mention；节点写入 `importance_source`（scored/default）与 `title_truncated`；契约导出器识别 `_ENV` 后缀；`memory_expand` 支持 point id 回退；新增 `scripts/repair_memory_graph.py` 清理存量悬空边并回填标记 | Agent | 2026-12-13 审查 P1：fact 边 75.9% 端点缺失；importance 5 分占 69.1%；81% title 截断无标记；`GATEWAY_RENDER_PROVIDER` 未进 env.json | 回滚对应写入分支；治理前已 `VACUUM INTO ~/.Trash` 备份，可整库恢复 |

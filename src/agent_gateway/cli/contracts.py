@@ -48,7 +48,9 @@ def _env_names(source: str) -> set[str]:
         elif isinstance(node, ast.Assign):
             # `NAME_ENV_KEY = "X"` and `env["X"] = ...` are contracts too; the host injects them.
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id.endswith("_ENV_KEY"):
+                if isinstance(target, ast.Name) and target.id.endswith(
+                    ("_ENV_KEY", "_ENV")
+                ):
                     add(getattr(node.value, "value", None))
                 elif (
                     isinstance(target, ast.Subscript)

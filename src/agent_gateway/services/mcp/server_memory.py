@@ -446,6 +446,10 @@ def _build_metadata(src: dict, now_iso: str) -> dict:
         "source_files": src.get("source_files") or [],
         "source_url": str(src.get("source_url") or ""),
         "importance": _importance(src.get("importance")),
+        "importance_source": str(
+            src.get("importance_source")
+            or ("scored" if src.get("importance") is not None else "default")
+        ),
         "protected": bool(src.get("protected", False)),
         "level": _level(src.get("level")),
         # Set by the consolidation pass so its own output never feeds the next round.
@@ -700,6 +704,10 @@ def _write_memory(item: dict, now_iso: str, db_path: str | None = None) -> dict:
             if item.get("generated_by"):
                 importance = max(importance, _importance(meta.get("importance")))
             meta["importance"] = importance
+            meta["importance_source"] = str(
+                item.get("importance_source")
+                or ("scored" if item.get("importance") is not None else "default")
+            )
             changed = True
         if item.get("protected"):
             meta["protected"] = True

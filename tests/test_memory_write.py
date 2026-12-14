@@ -1,5 +1,6 @@
 """Tests for the write contract: fact/context split and the embedded text."""
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -124,6 +125,51 @@ class WriteContractTest(unittest.TestCase):
         self.assertTrue(result["deduped"])
         self.assertEqual(result["memory_id"], "old")
 
+    def test_deduped_write_records_scored_importance_source(self):
+        similar = [
+            {
+                "id": "old",
+                "score": 0.99,
+                "fact": "fact",
+                "context": "same",
+                "episode_id": "",
+            }
+        ]
+        hot, patches = _patched(similar)
+        with (
+            patches[0],
+            patches[1],
+            patches[2],
+            patches[3],
+            patches[4],
+            mock.patch.object(server_memory, "_update_metadata") as update,
+        ):
+            server_memory._write_memory(
+                {"content": "fact", "context": "same", "importance": 9},
+                "2026-01-01T00:00:00",
+            )
+
+        metadata = update.call_args[0][1]
+        self.assertEqual(metadata["importance"], 9)
+        self.assertEqual(metadata["importance_source"], "scored")
+
+    def test_persist_without_memory_id_skips_entity_batch(self):
+        parsed = {
+            "entities": [{"name": "甲"}],
+            "facts": [{"subject": "甲", "predicate": "依赖", "object": "乙"}],
+        }
+        with (
+            mock.patch.object(
+                server_memory.config, "memory_brain_semantic", return_value=True
+            ),
+            mock.patch.object(server_memory.memory_entities, "store_batch") as batch,
+            mock.patch.object(server_memory.memory_entities, "store_facts") as facts,
+        ):
+            asyncio.run(server_memory._persist_semantics("", parsed))
+
+        batch.assert_not_called()
+        facts.assert_called_once()
+
     def test_importance_and_protected_are_stored(self):
         hot, _ = self._write({"content": "fact", "importance": 9, "protected": True})
 
@@ -135,6 +181,20 @@ class WriteContractTest(unittest.TestCase):
         hot, _ = self._write({"content": "fact", "importance": 99})
 
         self.assertEqual(hot.add.call_args[1]["metadata"]["importance"], 10)
+
+    def test_importance_source_marks_explicit_scores(self):
+        hot, _ = self._write({"content": "fact", "importance": 9})
+
+        self.assertEqual(
+            hot.add.call_args[1]["metadata"]["importance_source"], "scored"
+        )
+
+    def test_importance_source_defaults_when_unscored(self):
+        hot, _ = self._write({"content": "fact"})
+
+        self.assertEqual(
+            hot.add.call_args[1]["metadata"]["importance_source"], "default"
+        )
 
     def test_long_content_returns_a_warning_without_rejecting(self):
         with mock.patch.dict(os.environ, {"MEMORY_MAX_CONTENT_CHARS": "5"}):
