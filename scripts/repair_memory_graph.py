@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -31,12 +32,10 @@ def ensure_tables(connection: sqlite3.Connection) -> None:
 
 
 def default_db() -> str:
-    try:
-        from agent_gateway.services.memory import store
-
-        return str(store.graph_db_path())
-    except Exception:  # noqa: BLE001 - standalone fallback
-        return str(Path.home() / ".config/utility/memory_graph.sqlite")
+    home = os.environ.get("GATEWAY_HOME")
+    if home:
+        return str(Path(home).expanduser() / "memory_graph.sqlite")
+    return str(Path.home() / ".config/utility/memory_graph.sqlite")
 
 
 def dangling_count(connection: sqlite3.Connection) -> int:
