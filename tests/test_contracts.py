@@ -24,6 +24,8 @@ class EntryContractTest(unittest.TestCase):
     def test_env_suffix_constants_are_collected(self):
         names = contracts.collect_env_names()
         self.assertIn("GATEWAY_RENDER_PROVIDER", names)
+        self.assertIn("QUALITY_ENABLED", names)
+        self.assertIn("QUALITY_PROFILES", names)
 
     def test_async_main_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

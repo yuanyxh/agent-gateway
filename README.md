@@ -78,6 +78,25 @@ HTTP endpoints and JSON contracts instead of importing internals.
   local and proxy tiers fail, then converts the rendered HTML through the same chain.
 - Search caching, per-engine rate limits and optional top-page fetching are built in.
 
+### Content quality scoring
+
+- `services/quality` scores raw content through a configurable pipeline: deterministic
+  rule pre-checks (short text, link-heavy, low line variety) followed by a plugin
+  engine registry (`rules`, `llm`; custom engines register by name).
+- Profiles define prompt, max input chars, engine chain and weighted dimensions. The
+  default profile scores depth, originality, evidence, density and actionability as
+  0-100 integers and aggregates a weighted overall score.
+- Configuration lives under `quality.*` in `agent-gateway.yaml` with `QUALITY_*` env
+  overrides, exported through `contracts/env.json`. Defaults: 60 s per LLM call,
+  concurrency 4, two attempts, circuit breaker at 5 failures for 30 s, content-hash
+  cache TTL 30 days and 30-day event retention in `quality.sqlite`.
+- Results are isolated per item. Batch requests have a 180 s deadline by default,
+  reject more than 50 items or 600000 total chars, and return partial results with
+  per-item error codes.
+- Observability: JSON lines in `quality.log`, per-item events in `quality.sqlite`,
+  `GET /api/quality/stats?days=7`, `quality` status in `/health`, and a trace id in
+  responses.
+
 ### Model gateway
 
 - The token proxy accepts Anthropic- and OpenAI-shaped traffic on `/v1/*`, with
@@ -136,6 +155,7 @@ flowchart TD
 | Search | `src/agent_gateway/services/search/` | Search engine registry and execution |
 | Read / fetch | `src/agent_gateway/services/read/`, `fetch/`, `markdown/` | Page retrieval and Markdown conversion |
 | Proxy | `src/agent_gateway/services/proxy/` | Token proxy, provider routing, usage accounting |
+| Quality | `src/agent_gateway/services/quality/` | Content quality scoring, cache, stats |
 | Summarize | `src/agent_gateway/services/summarize/` | Memory summarization pipeline |
 | Scanner | `src/agent_gateway/scanner/` | AST symbol extractor and JS helper |
 
@@ -248,6 +268,46 @@ Point the client's base URL at `http://127.0.0.1:8613`. Provider URLs are base U
 without the protocol path; the proxy appends `v1/messages` or
 `v1/chat/completions` according to the client and provider formats.
 
+### Configure content quality scoring
+
+The REST endpoints work with built-in defaults. Override them under `quality`:
+
+```yaml
+quality:
+  enabled: true
+  pipeline: [rules, llm]
+  llm:
+    timeout: 60
+    maxTokens: 512
+    concurrency: 4
+    maxAttempts: 2
+    circuitThreshold: 5
+    circuitCooldown: 30
+  rules:
+    minChars: 200
+  cache:
+    enabled: true
+    ttlDays: 30
+    maxEntries: 20000
+  observe:
+    statsRetentionDays: 30
+  profiles:
+    default:
+      prompt: quality_score
+      maxChars: 12000
+      dimensions:
+        - {name: depth, weight: 0.25, description: Technical depth}
+        - {name: originality, weight: 0.20, description: Original insight}
+        - {name: evidence, weight: 0.20, description: Concrete facts}
+        - {name: density, weight: 0.20, description: Information density}
+        - {name: actionability, weight: 0.15, description: Actionable methods}
+```
+
+Each key has a `QUALITY_*` env override. To add an engine, implement the
+`ScorerEngine.evaluate` protocol in `services/quality/engines.py`, register it with
+`register_engine(name, factory)`, and list the name in `quality.pipeline` or a
+profile's `engines`.
+
 ## MCP tools
 
 | Tool | Purpose |
@@ -286,6 +346,9 @@ The MCP service exposes generic REST capabilities on the same port:
 | `POST` | `/api/summarize` | Summarize text with an instruction |
 | `POST` | `/api/read` | Fetch a URL as Markdown |
 | `POST` | `/api/llm/chat` | Run one LLM turn |
+| `POST` | `/api/quality/score` | Score one content item |
+| `POST` | `/api/quality/score_batch` | Score up to 50 items with per-item results |
+| `GET` | `/api/quality/stats` | Quality counters, score buckets, latency, errors |
 | `POST` | `/api/memory/add_knowledge` | Add a cold-layer knowledge entry |
 | `GET` | `/api/memories/recent` | List recent memories |
 | `POST` | `/api/memories/processed` | Update memory processing state |
@@ -358,6 +421,7 @@ is translated for one release (`GATEWAY_CONFIG_FORMAT=legacy` forces it).
 | `AI_API_KEY`, `AI_LLM_TIMEOUT`, `SUMMARY_MODEL`, `SUMMARY_API_URL` | Model access |
 | `RETRIEVAL_TRACE`, `RETRIEVAL_TRACE_DAYS` | Retrieval tracing |
 | `GATEWAY_SEARCH_*` | Engine list, order, providers and runtime limits |
+| `QUALITY_*` | Content quality scoring switches, budgets, cache and profiles |
 
 `UTILITY_DATA_DIR`, `UTILITY_LANG`, `UTILITY_LOG_*` and `UTILITY_USER_ID` are
 accepted as deprecated aliases for one release.
@@ -371,6 +435,7 @@ Main `agent-gateway.yaml` sections:
 | `server.mcp`, `server.proxy` | Enable switches, ports, providers, output filter, tool-output dedup |
 | `memory`, `notes` | Qdrant, embedder, memory limits, note paths/rules |
 | `search` | Engine list, order, per-engine endpoints and rate limits |
+| `quality` | Content quality scoring pipeline, profiles, LLM, rules, cache and stats |
 | `summary`, `graph` | Product modules and project graph settings |
 
 `memory.neuron` configures the associative network: `enabled`, `build` and

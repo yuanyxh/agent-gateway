@@ -18,6 +18,7 @@ from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_SUMMARIZE_MAX_TOKENS,
 )
 from agent_gateway.services.mcp.server_utils import int_arg
+from agent_gateway.services.quality import service as quality_service
 from agent_gateway.services.read.read_service import normalize_max_chars, read_url
 from agent_gateway.services.summarize import text as summarize_service
 
@@ -79,8 +80,111 @@ async def api_llm_chat(request):
     return JSONResponse({"ok": True, "text": text})
 
 
+def _optional_int(body: dict, key: str) -> int | None:
+    value = body.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
+
+
+def _optional_float(body: dict, key: str) -> float | None:
+    value = body.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+async def _json_body(request) -> dict | None:
+    try:
+        body = await request.json()
+    except Exception:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def quality_score_args(body: dict) -> dict:
+    return {
+        "text": str(body.get("text", "") or ""),
+        "title": str(body.get("title", "") or ""),
+        "source": str(body.get("source", "") or ""),
+        "profile": str(body.get("profile", "default") or "default"),
+        "reason_language": str(body.get("reason_language", "") or ""),
+        "max_chars": _optional_int(body, "max_chars"),
+        "timeout": _optional_float(body, "timeout"),
+    }
+
+
+async def api_quality_score(request):
+    body = await _json_body(request)
+    if body is None:
+        return JSONResponse({"ok": False, "error_code": "invalid_request"})
+    try:
+        result = await asyncio.to_thread(
+            quality_service.score_text, **quality_score_args(body)
+        )
+    except Exception as e:  # noqa: BLE001 - endpoint must not return 500
+        return JSONResponse(
+            {"ok": False, "error_code": "internal_error", "error": str(e)}
+        )
+    response = JSONResponse(result)
+    trace_id = result.get("trace_id")
+    if trace_id:
+        response.headers["X-Trace-Id"] = str(trace_id)
+    return response
+
+
+async def api_quality_score_batch(request):
+    body = await _json_body(request)
+    if body is None:
+        return JSONResponse({"ok": False, "error_code": "invalid_request"})
+    items = body.get("items")
+    if not isinstance(items, list):
+        return JSONResponse({"ok": False, "error_code": "invalid_request"})
+    try:
+        result = await asyncio.to_thread(
+            quality_service.score_batch,
+            items,
+            profile=str(body.get("profile", "default") or "default"),
+            reason_language=str(body.get("reason_language", "") or ""),
+            max_chars=_optional_int(body, "max_chars"),
+            timeout=_optional_float(body, "timeout"),
+            concurrency=_optional_int(body, "concurrency"),
+        )
+    except Exception as e:  # noqa: BLE001 - endpoint must not return 500
+        return JSONResponse(
+            {"ok": False, "error_code": "internal_error", "error": str(e)}
+        )
+    response = JSONResponse(result)
+    trace_id = result.get("trace_id")
+    if trace_id:
+        response.headers["X-Trace-Id"] = str(trace_id)
+    return response
+
+
+async def api_quality_stats(request):
+    raw_days = request.query_params.get("days", "7")
+    try:
+        days = max(1, min(90, int(raw_days)))
+    except (TypeError, ValueError):
+        days = 7
+    try:
+        payload = await asyncio.to_thread(quality_service.stats, days)
+    except Exception as e:  # noqa: BLE001 - endpoint must not return 500
+        return JSONResponse(
+            {"ok": False, "error_code": "internal_error", "error": str(e)}
+        )
+    return JSONResponse({"ok": True, "stats": payload})
+
+
 REST_ROUTES = [
     Route("/api/summarize", endpoint=api_summarize, methods=["POST"]),
     Route("/api/read", endpoint=api_read, methods=["POST"]),
     Route("/api/llm/chat", endpoint=api_llm_chat, methods=["POST"]),
+    Route("/api/quality/score", endpoint=api_quality_score, methods=["POST"]),
+    Route(
+        "/api/quality/score_batch",
+        endpoint=api_quality_score_batch,
+        methods=["POST"],
+    ),
+    Route("/api/quality/stats", endpoint=api_quality_stats, methods=["GET"]),
 ]
