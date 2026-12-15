@@ -17,6 +17,17 @@ class ArticleExtractTest(unittest.TestCase):
             out = article.extract_article(BODY)
         self.assertTrue(out.startswith("# 标题"))
 
+    def test_requests_links_from_extractor(self):
+        seen = {}
+
+        def fake(*args, **kwargs):
+            seen.update(kwargs)
+            return "# 标题\n\n" + "正文" * 120
+
+        with patch.object(article, "_extract", fake):
+            article.extract_article(BODY)
+        self.assertTrue(seen.get("include_links"))
+
     def test_falls_back_when_extractor_returns_short_text(self):
         with patch.object(article, "_extract", lambda *a, **k: "短"):
             out = article.extract_article(BODY)
