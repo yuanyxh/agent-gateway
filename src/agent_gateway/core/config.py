@@ -80,6 +80,21 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "RANK_SIGNAL_RECENCY": ("memory.rankSignal.recency", "text"),
     "RANK_SIGNAL_ACCESS": ("memory.rankSignal.access", "text"),
     "RANK_SIGNAL_QUALITY": ("memory.rankSignal.quality", "text"),
+    "QUALITY_ENABLED": ("quality.enabled", "text"),
+    "QUALITY_PIPELINE": ("quality.pipeline", "csv"),
+    "QUALITY_PROFILES": ("quality.profiles", "json"),
+    "QUALITY_DB_PATH": ("quality.dbPath", "text"),
+    "QUALITY_LLM_TIMEOUT": ("quality.llm.timeout", "text"),
+    "QUALITY_LLM_MAX_TOKENS": ("quality.llm.maxTokens", "text"),
+    "QUALITY_LLM_CONCURRENCY": ("quality.llm.concurrency", "text"),
+    "QUALITY_LLM_MAX_ATTEMPTS": ("quality.llm.maxAttempts", "text"),
+    "QUALITY_LLM_CIRCUIT_THRESHOLD": ("quality.llm.circuitThreshold", "text"),
+    "QUALITY_LLM_CIRCUIT_COOLDOWN": ("quality.llm.circuitCooldown", "text"),
+    "QUALITY_RULES_MIN_CHARS": ("quality.rules.minChars", "text"),
+    "QUALITY_CACHE_ENABLED": ("quality.cache.enabled", "text"),
+    "QUALITY_CACHE_TTL_DAYS": ("quality.cache.ttlDays", "text"),
+    "QUALITY_CACHE_MAX_ENTRIES": ("quality.cache.maxEntries", "text"),
+    "QUALITY_STATS_RETENTION_DAYS": ("quality.observe.statsRetentionDays", "text"),
 }
 
 

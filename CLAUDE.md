@@ -40,6 +40,8 @@
 - 宿主随包分发本仓 wheel，首启装进 venv；依赖只从 wheel extras（`proxy,memory,server`）来，不另发 `requirements.txt`
 - 提示词与 `scanner/ast-js` 必须留在包内（wheel 里），宿主读的是打包时拷出的副本；新增或修改提示词后，utility 仓 `Sources/Gateway/prompts/` 副本必须同步
 - `read_url` 的 render tier 只读 env `GATEWAY_RENDER_PROVIDER`（`{"command": [...], "timeout": 30}`）；未配置时记 `renderer_unavailable` 并回退原有 tier，不得让读取本身失败
+- `extract_article` 调用 trafilatura 必须传 `include_links=True`；关闭会丢掉正文中的全部链接，导致周刊拆解链路拿不到外链
+- 通用 REST 能力面含 `/api/quality/score`、`/api/quality/score_batch`、`/api/quality/stats`；配置在 `agent-gateway.yaml` 的 `quality.*`，env 为 `QUALITY_*`；新引擎在 `services/quality/engines.py` 经 `register_engine` 登记，质量判定输入必须是原始正文
 - i18n 语言包自持：`src/agent_gateway/locales/<lang>.json`（扁平 `{key: text}`），
   `core/l10n.py` 启动时加载；不再由宿主生成，两仓各自维护自己的语言包
 - MCP 通知（含 `notifications/progress`）依赖 SSE 响应流：`build_asgi` 的 `json_response` 必须为 `False`；

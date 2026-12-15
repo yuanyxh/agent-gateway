@@ -1,0 +1,688 @@
+"""Quality scoring orchestration with cache, circuit breaker, and deadlines."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+
+from agent_gateway.core import trace_context
+from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.prompt_loader import template as prompt_template
+from agent_gateway.llm import client as llm_client
+from agent_gateway.services.quality import config as quality_config
+from agent_gateway.services.quality.engines import resolve_engines
+from agent_gateway.services.quality.store import QualityStore
+from agent_gateway.services.quality.types import (
+    ERROR_CIRCUIT_OPEN,
+    ERROR_DEADLINE_EXCEEDED,
+    ERROR_DISABLED,
+    ERROR_EMPTY_ITEMS,
+    ERROR_EMPTY_TEXT,
+    ERROR_INTERNAL,
+    ERROR_NO_ENGINE,
+    ERROR_TOO_MANY_CHARS,
+    ERROR_TOO_MANY_ITEMS,
+    ERROR_UNKNOWN_PROFILE,
+    EngineResult,
+    QualityInput,
+)
+
+logger = setup_logging("quality", json_format=True)
+
+_STATE_LOCK = threading.RLock()
+_STORE: QualityStore | None = None
+_BREAKER: dict[str, dict] = {}
+
+
+class _DeadlineExceeded(Exception):
+    pass
+
+
+class _ConcurrencyLimiter:
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._active = 0
+
+    @contextmanager
+    def slot(self, limit: int, deadline: float):
+        limit = max(1, int(limit))
+        with self._cond:
+            while self._active >= limit:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _DeadlineExceeded()
+                self._cond.wait(timeout=min(remaining, 0.2))
+            self._active += 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._active -= 1
+                self._cond.notify()
+
+
+_LIMITER = _ConcurrencyLimiter()
+
+
+def reset_state() -> None:
+    global _STORE
+    with _STATE_LOCK:
+        if _STORE is not None:
+            _STORE.close()
+        _STORE = None
+        _BREAKER.clear()
+
+
+def _store_for(cfg: quality_config.QualityConfig) -> QualityStore:
+    global _STORE
+    with _STATE_LOCK:
+        if _STORE is None or _STORE.db_path != cfg.db_path:
+            if _STORE is not None:
+                _STORE.close()
+            _STORE = QualityStore(cfg.db_path)
+        return _STORE
+
+
+def _breaker_allow(profile: str, cfg: quality_config.QualityConfig) -> bool:
+    with _STATE_LOCK:
+        state = _BREAKER.get(profile)
+        if not state:
+            return True
+        open_until = float(state.get("open_until", 0.0))
+        if open_until <= 0:
+            return True
+        if time.monotonic() < open_until:
+            return False
+        state["open_until"] = 0.0
+        state["failures"] = max(0, cfg.llm.circuit_threshold - 1)
+        return True
+
+
+def _breaker_record(profile: str, cfg: quality_config.QualityConfig, ok: bool) -> None:
+    with _STATE_LOCK:
+        state = _BREAKER.setdefault(profile, {"failures": 0, "open_until": 0.0})
+        if ok:
+            state["failures"] = 0
+            state["open_until"] = 0.0
+            return
+        state["failures"] = int(state.get("failures", 0)) + 1
+        if state["failures"] >= cfg.llm.circuit_threshold:
+            state["open_until"] = time.monotonic() + cfg.llm.circuit_cooldown
+
+
+def _ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+def _result(
+    *,
+    item_id: str,
+    trace_id: str,
+    ok: bool,
+    score: float | None = None,
+    dimensions: list[dict] | None = None,
+    reasons: list[str] | None = None,
+    signals: list[str] | None = None,
+    engine: str = "",
+    degraded: bool = False,
+    truncated: bool = False,
+    cached: bool = False,
+    error_code: str = "",
+    chars: int = 0,
+    elapsed_ms: int = 0,
+) -> dict:
+    return {
+        "id": item_id,
+        "ok": ok,
+        "score": score,
+        "dimensions": dimensions or [],
+        "reasons": reasons or [],
+        "signals": signals or [],
+        "engine": engine,
+        "degraded": degraded,
+        "truncated": truncated,
+        "cached": cached,
+        "error_code": error_code,
+        "chars": chars,
+        "elapsed_ms": elapsed_ms,
+        "trace_id": trace_id,
+    }
+
+
+def _emit(result: dict, profile: str, store: QualityStore, retention_days: int) -> dict:
+    try:
+        store.record_event(result, profile=profile, retention_days=retention_days)
+    except Exception as exc:  # noqa: BLE001 - observability never breaks scoring
+        logger.warning("quality event write failed: %s", exc)
+    logger.info(
+        json.dumps(
+            {
+                "msg": "quality_score",
+                "trace_id": result.get("trace_id"),
+                "profile": profile,
+                "status": _log_status(result),
+                "ok": bool(result.get("ok")),
+                "score": result.get("score"),
+                "engine": result.get("engine"),
+                "cached": bool(result.get("cached")),
+                "truncated": bool(result.get("truncated")),
+                "error_code": result.get("error_code"),
+                "elapsed_ms": result.get("elapsed_ms"),
+            },
+            ensure_ascii=False,
+        )
+    )
+    return result
+
+
+def _log_status(result: dict) -> str:
+    if result.get("cached"):
+        return "cached"
+    if not result.get("ok"):
+        return "error"
+    if result.get("engine") == "rules":
+        return "short_circuit"
+    if result.get("degraded"):
+        return "degraded"
+    return "ok"
+
+
+def _clamp_int(value: object, default: int, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return max(low, min(high, int(value)))
+
+
+def _clamp_float(value: object, default: float, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return max(low, min(high, float(value)))
+
+
+def _prompt_fingerprint(feature: str) -> str:
+    try:
+        tpl = prompt_template(feature)
+        return hashlib.sha256(tpl.text.encode("utf-8")).hexdigest()[:16]
+    except Exception:  # noqa: BLE001 - cache degrades to missing fingerprint
+        return "missing"
+
+
+def _cache_key(
+    profile: quality_config.QualityProfile,
+    clipped: str,
+    *,
+    title: str,
+    source: str,
+    reason_language: str,
+    cfg: quality_config.QualityConfig,
+) -> str:
+    model = ""
+    try:
+        model = llm_client.default_target().model
+    except Exception:  # noqa: BLE001 - optional cache input
+        model = ""
+    dims = "|".join(f"{d.name}:{d.weight}" for d in profile.dimensions)
+    engines = ",".join(profile.resolved_engines(cfg.pipeline))
+    raw = "\x1f".join(
+        [
+            profile.name,
+            profile.prompt,
+            _prompt_fingerprint(profile.prompt),
+            model,
+            dims,
+            engines,
+            str(cfg.rules.min_chars),
+            reason_language or "",
+            title or "",
+            source or "",
+            clipped,
+        ]
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _score_item(
+    *,
+    item_id: str,
+    text: str,
+    title: str,
+    source: str,
+    profile_name: str,
+    reason_language: str,
+    max_chars: int | None,
+    cfg: quality_config.QualityConfig,
+    store: QualityStore,
+    timeout: float,
+    trace_id: str,
+) -> dict:
+    started = time.perf_counter()
+    raw = text if isinstance(text, str) else ""
+    retention = cfg.observe.stats_retention_days
+
+    def fail(code: str, engine: str = "", signals: list[str] | None = None) -> dict:
+        result = _result(
+            item_id=item_id,
+            trace_id=trace_id,
+            ok=False,
+            engine=engine,
+            degraded=True,
+            signals=signals,
+            error_code=code,
+            chars=len(raw),
+            elapsed_ms=_ms(started),
+        )
+        return _emit(result, profile_name, store, retention)
+
+    if not raw.strip():
+        return fail(ERROR_EMPTY_TEXT)
+    profile = cfg.profile(profile_name)
+    if profile is None:
+        return fail(ERROR_UNKNOWN_PROFILE)
+    requested = profile.max_chars if max_chars is None else max_chars
+    effective = _clamp_int(
+        requested,
+        profile.max_chars,
+        quality_config.MIN_CHARS_FLOOR,
+        quality_config.MAX_CHARS_CAP,
+    )
+    clipped = raw[:effective]
+    truncated = len(raw) > effective
+    key = _cache_key(
+        profile,
+        clipped,
+        title=title or "",
+        source=source or "",
+        reason_language=reason_language or "",
+        cfg=cfg,
+    )
+
+    if cfg.cache.enabled:
+        try:
+            cached = store.cache_get(key)
+        except Exception as exc:  # noqa: BLE001 - cache never breaks scoring
+            logger.warning("quality cache read failed: %s", exc)
+            cached = None
+        if isinstance(cached, dict):
+            result = dict(cached)
+            result.update(
+                {
+                    "id": item_id,
+                    "ok": True,
+                    "cached": True,
+                    "truncated": truncated,
+                    "chars": len(raw),
+                    "elapsed_ms": _ms(started),
+                    "trace_id": trace_id,
+                }
+            )
+            return _emit(result, profile.name, store, retention)
+
+    engines = resolve_engines(profile.resolved_engines(cfg.pipeline))
+    if not engines:
+        return fail(ERROR_NO_ENGINE)
+    inp = QualityInput(
+        item_id=item_id,
+        text=clipped,
+        title=title or "",
+        source=source or "",
+        reason_language=reason_language or "",
+    )
+    all_signals: list[str] = []
+    final: EngineResult | None = None
+    deadline = time.monotonic() + max(0.1, timeout)
+    for engine in engines:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            final = EngineResult(
+                engine=engine.name,
+                ok=False,
+                error_code=ERROR_DEADLINE_EXCEEDED,
+                degraded=True,
+            )
+            break
+        if engine.name == "llm" and not _breaker_allow(profile.name, cfg):
+            final = EngineResult(
+                engine="llm",
+                ok=False,
+                error_code=ERROR_CIRCUIT_OPEN,
+                degraded=True,
+            )
+            break
+        try:
+            if engine.name == "llm":
+                with _LIMITER.slot(cfg.llm.concurrency, deadline):
+                    res = engine.evaluate(inp, profile, cfg, timeout=remaining)
+            else:
+                res = engine.evaluate(inp, profile, cfg, timeout=remaining)
+        except _DeadlineExceeded:
+            res = EngineResult(
+                engine=engine.name,
+                ok=False,
+                error_code=ERROR_DEADLINE_EXCEEDED,
+                degraded=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - engine error isolation
+            logger.warning("quality engine %s failed: %s", engine.name, exc)
+            res = EngineResult(
+                engine=engine.name,
+                ok=False,
+                error_code=ERROR_INTERNAL,
+                degraded=True,
+            )
+        if engine.name == "llm":
+            _breaker_record(profile.name, cfg, res.ok)
+        if res.signals:
+            for signal in res.signals:
+                if signal not in all_signals:
+                    all_signals.append(signal)
+            inp = replace(inp, signals=tuple(all_signals))
+        final = res
+        if not res.ok or res.short_circuit:
+            break
+    if final is None:
+        final = EngineResult(
+            engine="",
+            ok=False,
+            error_code=ERROR_NO_ENGINE,
+            degraded=True,
+        )
+    signals = all_signals or list(final.signals)
+    if final.ok and final.score is not None:
+        result = _result(
+            item_id=item_id,
+            trace_id=trace_id,
+            ok=True,
+            score=final.score,
+            dimensions=final.dimensions,
+            reasons=final.reasons,
+            signals=signals,
+            engine=final.engine,
+            degraded=final.degraded,
+            truncated=truncated,
+            chars=len(raw),
+            elapsed_ms=_ms(started),
+        )
+        if cfg.cache.enabled:
+            payload = {
+                key_: value
+                for key_, value in result.items()
+                if key_ not in ("id", "trace_id", "elapsed_ms", "cached", "truncated")
+            }
+            try:
+                store.cache_put(
+                    key,
+                    payload,
+                    ttl_days=cfg.cache.ttl_days,
+                    max_entries=cfg.cache.max_entries,
+                )
+            except Exception as exc:  # noqa: BLE001 - cache never breaks scoring
+                logger.warning("quality cache write failed: %s", exc)
+    else:
+        code = final.error_code or (ERROR_NO_ENGINE if final.ok else ERROR_INTERNAL)
+        result = _result(
+            item_id=item_id,
+            trace_id=trace_id,
+            ok=False,
+            reasons=final.reasons,
+            signals=signals,
+            engine=final.engine,
+            degraded=True,
+            truncated=truncated,
+            error_code=code,
+            chars=len(raw),
+            elapsed_ms=_ms(started),
+        )
+    return _emit(result, profile.name, store, retention)
+
+
+def score_text(
+    text: str,
+    *,
+    title: str = "",
+    source: str = "",
+    profile: str = "default",
+    reason_language: str = "",
+    max_chars: int | None = None,
+    timeout: float | None = None,
+    item_id: str = "",
+    caller: str = "api",
+    trace_id: str = "",
+) -> dict:
+    cfg = quality_config.load_quality_config()
+    trace = trace_id or trace_context.new_id()
+    if not cfg.enabled:
+        return _result(
+            item_id=item_id,
+            trace_id=trace,
+            ok=False,
+            error_code=ERROR_DISABLED,
+            chars=len(text) if isinstance(text, str) else 0,
+        )
+    store = _store_for(cfg)
+    budget = _clamp_float(
+        timeout,
+        cfg.llm.timeout,
+        0.1,
+        float(quality_config.MAX_BATCH_TIMEOUT),
+    )
+    return _score_item(
+        item_id=item_id,
+        text=text,
+        title=title,
+        source=source,
+        profile_name=profile or quality_config.DEFAULT_PROFILE_NAME,
+        reason_language=reason_language,
+        max_chars=max_chars,
+        cfg=cfg,
+        store=store,
+        timeout=budget,
+        trace_id=trace,
+    )
+
+
+def score_batch(
+    items: list[dict],
+    *,
+    profile: str = "default",
+    reason_language: str = "",
+    max_chars: int | None = None,
+    timeout: float | None = None,
+    concurrency: int | None = None,
+    caller: str = "api",
+    trace_id: str = "",
+) -> dict:
+    cfg = quality_config.load_quality_config()
+    trace = trace_id or trace_context.new_id()
+    started = time.perf_counter()
+    empty_stats = {
+        "total": 0,
+        "ok": 0,
+        "failed": 0,
+        "cached": 0,
+        "degraded": 0,
+        "elapsed_ms": 0,
+    }
+
+    def reject(code: str) -> dict:
+        return {
+            "ok": False,
+            "trace_id": trace,
+            "results": [],
+            "stats": empty_stats,
+            "error_code": code,
+        }
+
+    if not cfg.enabled:
+        return reject(ERROR_DISABLED)
+    if not isinstance(items, list) or not items:
+        return reject(ERROR_EMPTY_ITEMS)
+    if len(items) > quality_config.MAX_BATCH_ITEMS:
+        return reject(ERROR_TOO_MANY_ITEMS)
+    profile_name = profile or quality_config.DEFAULT_PROFILE_NAME
+    profile_obj = cfg.profile(profile_name)
+    if profile_obj is None:
+        return reject(ERROR_UNKNOWN_PROFILE)
+    requested = profile_obj.max_chars if max_chars is None else max_chars
+    effective = _clamp_int(
+        requested,
+        profile_obj.max_chars,
+        quality_config.MIN_CHARS_FLOOR,
+        quality_config.MAX_CHARS_CAP,
+    )
+    total_chars = sum(
+        min(len(item.get("text", "")), effective)
+        for item in items
+        if isinstance(item, dict) and isinstance(item.get("text", ""), str)
+    )
+    if total_chars > quality_config.MAX_TOTAL_CHARS:
+        return reject(ERROR_TOO_MANY_CHARS)
+    budget = _clamp_float(
+        timeout,
+        quality_config.DEFAULT_BATCH_TIMEOUT,
+        quality_config.MIN_BATCH_TIMEOUT,
+        quality_config.MAX_BATCH_TIMEOUT,
+    )
+    width = _clamp_int(
+        concurrency,
+        cfg.llm.concurrency,
+        1,
+        quality_config.MAX_CONCURRENCY,
+    )
+    deadline = time.monotonic() + budget
+    store = _store_for(cfg)
+    retention = cfg.observe.stats_retention_days
+
+    def work(index: int, item: object) -> dict:
+        if not isinstance(item, dict):
+            result = _result(
+                item_id=str(index),
+                trace_id=trace,
+                ok=False,
+                degraded=True,
+                error_code=ERROR_EMPTY_TEXT,
+                elapsed_ms=0,
+            )
+            return _emit(result, profile_name, store, retention)
+        item_id = str(item.get("id", index))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            result = _result(
+                item_id=item_id,
+                trace_id=trace,
+                ok=False,
+                degraded=True,
+                error_code=ERROR_DEADLINE_EXCEEDED,
+                chars=len(str(item.get("text", "") or "")),
+                elapsed_ms=0,
+            )
+            return _emit(result, profile_name, store, retention)
+        return _score_item(
+            item_id=item_id,
+            text=str(item.get("text", "") or ""),
+            title=str(item.get("title", "") or ""),
+            source=str(item.get("source", "") or ""),
+            profile_name=profile_name,
+            reason_language=reason_language,
+            max_chars=max_chars,
+            cfg=cfg,
+            store=store,
+            timeout=remaining,
+            trace_id=trace,
+        )
+
+    results: list[dict | None] = [None] * len(items)
+    with ThreadPoolExecutor(max_workers=min(width, len(items))) as pool:
+        futures = [pool.submit(work, i, item) for i, item in enumerate(items)]
+        for index, future in enumerate(futures):
+            try:
+                results[index] = future.result()
+            except Exception as exc:  # noqa: BLE001 - per-item isolation
+                logger.warning("quality worker %s failed: %s", index, exc)
+                result = _result(
+                    item_id=str(index),
+                    trace_id=trace,
+                    ok=False,
+                    degraded=True,
+                    error_code=ERROR_INTERNAL,
+                )
+                results[index] = _emit(result, profile_name, store, retention)
+    final_results = [item for item in results if item is not None]
+    elapsed = _ms(started)
+    stats_payload = {
+        "total": len(final_results),
+        "ok": sum(1 for item in final_results if item.get("ok")),
+        "failed": sum(1 for item in final_results if not item.get("ok")),
+        "cached": sum(1 for item in final_results if item.get("cached")),
+        "degraded": sum(1 for item in final_results if item.get("degraded")),
+        "elapsed_ms": elapsed,
+    }
+    logger.info(
+        json.dumps(
+            {
+                "msg": "quality_batch",
+                "trace_id": trace,
+                "profile": profile_name,
+                "caller": caller,
+                "total": stats_payload["total"],
+                "ok": stats_payload["ok"],
+                "failed": stats_payload["failed"],
+                "elapsed_ms": elapsed,
+            },
+            ensure_ascii=False,
+        )
+    )
+    return {
+        "ok": True,
+        "trace_id": trace,
+        "results": final_results,
+        "stats": stats_payload,
+        "error_code": "",
+    }
+
+
+def stats(days: int = 7) -> dict:
+    clamped = max(1, min(90, int(days))) if isinstance(days, (int, float)) else 7
+    cfg = quality_config.load_quality_config()
+    store = _store_for(cfg)
+    payload = store.stats(days=clamped)
+    if store.last_error:
+        payload["store_error"] = store.last_error
+    return payload
+
+
+def health_snapshot() -> dict:
+    cfg = quality_config.load_quality_config()
+    store = _store_for(cfg)
+    with _STATE_LOCK:
+        now = time.monotonic()
+        circuit_open = sorted(
+            name
+            for name, state in _BREAKER.items()
+            if float(state.get("open_until", 0.0)) > now
+        )
+    try:
+        configured = llm_client.is_configured()
+    except Exception as exc:  # noqa: BLE001 - health must answer
+        return {
+            "enabled": cfg.enabled,
+            "profiles": sorted(cfg.profiles),
+            "llm_configured": False,
+            "cache_enabled": cfg.cache.enabled,
+            "store_ok": False,
+            "store_error": str(exc),
+            "circuit_open": circuit_open,
+        }
+    return {
+        "enabled": cfg.enabled,
+        "profiles": sorted(cfg.profiles),
+        "llm_configured": bool(configured),
+        "cache_enabled": cfg.cache.enabled,
+        "store_ok": store.healthy(),
+        "store_error": store.last_error,
+        "circuit_open": circuit_open,
+    }

@@ -61,6 +61,20 @@
   离屏渲染命令（`GATEWAY_RENDER_PROVIDER`），把渲染后的 HTML 仍交给同一转换链。
 - 内置搜索缓存、按引擎限速与可选的首页抓取。
 
+### 内容质量评分
+
+- `services/quality` 通过可配置管线为原始内容打分：先做确定性规则前置（过短、
+  链接占比高、行重复度高），再进入可注册引擎链（内置 `rules`、`llm`，自定义引擎按名注册）。
+- profile 定义提示词、输入字符上限、引擎链与加权维度；默认 profile 对技术深度、
+  原创性、证据、信息密度与可操作性打 0-100 分并加权汇总。
+- 配置位于 `agent-gateway.yaml` 的 `quality.*`，可用 `QUALITY_*` 环境变量覆盖并导出到
+  `contracts/env.json`。默认单次 LLM 调用超时 60 s、并发 4、最多 2 次尝试、连续 5 次
+  失败熔断 30 s，内容哈希缓存 TTL 30 天，事件保留 30 天，存放在 `quality.sqlite`。
+- 逐条隔离错误；批量默认总时限 180 s，拒绝超过 50 条或总字符超过 600000 的请求，
+  并返回逐条错误码与部分结果。
+- 可观测：`quality.log` 结构化日志、`quality.sqlite` 事件、`GET /api/quality/stats?days=7`、
+  `/health` 的 `quality` 状态，以及响应 trace id。
+
 ### 模型网关
 
 - token 代理在 `/v1/*` 上接收 Anthropic 与 OpenAI 两种协议的流量，并提供 `/open/*`
@@ -114,6 +128,7 @@ flowchart TD
 | Search | `src/agent_gateway/services/search/` | 搜索引擎注册与执行 |
 | Read / fetch | `src/agent_gateway/services/read/`、`fetch/`、`markdown/` | 页面抓取与 Markdown 转换 |
 | Proxy | `src/agent_gateway/services/proxy/` | token 代理、提供方路由、用量统计 |
+| Quality | `src/agent_gateway/services/quality/` | 内容质量评分、缓存与统计 |
 | Summarize | `src/agent_gateway/services/summarize/` | 记忆摘要管线 |
 | Scanner | `src/agent_gateway/scanner/` | AST 符号提取器与 JS 辅助脚本 |
 
@@ -227,6 +242,46 @@ agent-gateway --serve --service proxy
 协议路径；代理会根据客户端与提供方格式追加 `v1/messages` 或
 `v1/chat/completions`。
 
+### 配置内容质量评分
+
+REST 端点使用内置默认值即可工作；可在 `quality` 下覆盖：
+
+```yaml
+quality:
+  enabled: true
+  pipeline: [rules, llm]
+  llm:
+    timeout: 60
+    maxTokens: 512
+    concurrency: 4
+    maxAttempts: 2
+    circuitThreshold: 5
+    circuitCooldown: 30
+  rules:
+    minChars: 200
+  cache:
+    enabled: true
+    ttlDays: 30
+    maxEntries: 20000
+  observe:
+    statsRetentionDays: 30
+  profiles:
+    default:
+      prompt: quality_score
+      maxChars: 12000
+      dimensions:
+        - {name: depth, weight: 0.25, description: 技术深度}
+        - {name: originality, weight: 0.20, description: 原创洞察}
+        - {name: evidence, weight: 0.20, description: 具体事实与示例}
+        - {name: density, weight: 0.20, description: 信息密度}
+        - {name: actionability, weight: 0.15, description: 可复用方法}
+```
+
+每个键都有对应的 `QUALITY_*` 环境变量覆盖。新增引擎时在
+`services/quality/engines.py` 实现 `ScorerEngine.evaluate` 协议，用
+`register_engine(name, factory)` 注册，并把名称加入 `quality.pipeline` 或
+profile 的 `engines`。
+
 ## MCP 工具
 
 | 工具 | 用途 |
@@ -265,6 +320,9 @@ MCP 服务在同一端口提供通用 REST 能力：
 | `POST` | `/api/summarize` | 按指令总结文本 |
 | `POST` | `/api/read` | 抓取 URL 并返回 Markdown |
 | `POST` | `/api/llm/chat` | 执行一次模型对话 |
+| `POST` | `/api/quality/score` | 为单条内容评分 |
+| `POST` | `/api/quality/score_batch` | 为最多 50 条内容评分并返回逐条结果 |
+| `GET` | `/api/quality/stats` | 质量评分计数、分数分布、延迟与错误 |
 | `POST` | `/api/memory/add_knowledge` | 写入冷层知识 |
 | `GET` | `/api/memories/recent` | 列出最近记忆 |
 | `POST` | `/api/memories/processed` | 更新记忆处理状态 |
@@ -337,6 +395,7 @@ server:
 | `AI_API_KEY`、`AI_LLM_TIMEOUT`、`SUMMARY_MODEL`、`SUMMARY_API_URL` | 模型访问 |
 | `RETRIEVAL_TRACE`、`RETRIEVAL_TRACE_DAYS` | 检索追踪 |
 | `GATEWAY_SEARCH_*` | 搜索引擎列表、顺序、提供方与运行时限制 |
+| `QUALITY_*` | 内容质量评分开关、预算、缓存与 profile |
 
 `UTILITY_DATA_DIR`、`UTILITY_LANG`、`UTILITY_LOG_*` 与 `UTILITY_USER_ID` 作为
 已弃用别名保留一个发布周期。
@@ -350,6 +409,7 @@ server:
 | `server.mcp`、`server.proxy` | 启用开关、端口、提供方、输出过滤、工具输出去重 |
 | `memory`、`notes` | Qdrant、嵌入模型、记忆上限、笔记路径与规则 |
 | `search` | 引擎列表、顺序、各引擎端点与限速 |
+| `quality` | 内容质量评分管线、profile、LLM、规则、缓存与统计 |
 | `summary`、`graph` | 产品模块与项目图配置 |
 
 `memory.neuron` 配置关联网络：`enabled`、`build`、`maintenance` 开关，扩散

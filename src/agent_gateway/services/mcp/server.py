@@ -254,6 +254,12 @@ async def health_check(request):
         payload["memory_network"] = await asyncio.to_thread(network.stats)
     except Exception as e:  # noqa: BLE001 - health must answer even without a graph
         payload["memory_network"] = {"error": str(e)}
+    try:
+        from agent_gateway.services.quality import service as quality_service
+
+        payload["quality"] = await asyncio.to_thread(quality_service.health_snapshot)
+    except Exception as e:  # noqa: BLE001 - health must answer even without quality
+        payload["quality"] = {"error": str(e)}
     return JSONResponse(payload)
 
 
