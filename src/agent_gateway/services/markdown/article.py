@@ -34,6 +34,7 @@ def extract_article(raw: str, base_url: str = "", max_chars: int = 0) -> str:
                 output_format="markdown",
                 include_comments=False,
                 include_tables=True,
+                include_links=True,
             )
         except Exception:  # a broken page must not break the fetch path
             text = None
