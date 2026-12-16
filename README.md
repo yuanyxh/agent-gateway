@@ -49,8 +49,11 @@ HTTP endpoints and JSON contracts instead of importing internals.
 
 ### Retrieval
 
-- Three retrieval arms — dense hot memory, dense cold memory and lexical project
-  notes — are fused and gated by a single pipeline.
+- Dense hot memory, dense cold memory, full-scan lexical memory and lexical project
+  notes are fused and gated by a single pipeline. The full-scan arm
+  (`LexicalMemoryArm`) scans active `memory_nodes` rows with IDF-weighted raw terms
+  and CJK bigrams, caps scores at 0.60 and only fills gaps left by semantic
+  candidates; `SemanticArm` matches `entity_aliases` as well as canonical names.
 - Relevance floors are calibrated per embedding model and can be re-calibrated when
   the model changes.
 - Recall responses are layered: `results` holds confirmed hits only (may be empty),
@@ -60,10 +63,11 @@ HTTP endpoints and JSON contracts instead of importing internals.
   reranker accepts takes a free result slot with `promoted_candidate` and then
   reports `weak_match`; with no free slot it stays a `below_floor` candidate.
   `weak_match` means the hits are lexical or related
-  context rather than semantic matches. Short queries (≤3 terms), where the
-  cross-encoder is unreliable, rescue term-matched rejects into `results` with
-  `rerank_rescued`; they never outrank rerank-passed rows. Trace metadata joins a
-  result back to its arms. Failed web reads also record `error_code` as trace `error`.
+  context rather than semantic matches. Rerank-rejected lexical-memory hits always
+  return to `results` with `rerank_rescued`; short queries (≤3 terms), where the
+  cross-encoder is unreliable, also rescue term-matched rejects when coverage passes.
+  Rescued rows never outrank rerank-passed rows. Trace metadata joins a result back
+  to its arms. Failed web reads also record `error_code` as trace `error`.
 
 ### Project intelligence
 
