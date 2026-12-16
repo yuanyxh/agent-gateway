@@ -57,6 +57,8 @@ def _assess(text: str) -> str:
     stripped = (text or "").strip()
     if not stripped:
         return "empty"
+    if http.looks_like_paywall(stripped):
+        return "paywall"
     head = stripped[:8000].lower()
     if any(marker in head for marker in _SHELL_MARKERS):
         return "shell"
@@ -150,9 +152,15 @@ def _exception_code(exc: Exception) -> tuple[str, bool]:
     A 404/410 means the URL is wrong, so trying proxy tiers cannot help.
     SSL and generic network failures are retryable through the proxy cascade.
     """
+    if isinstance(exc, http.Paywall):
+        return "paywall", True
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code in (404, 410):
             return f"http_{exc.code}", True
+        if exc.code == 402:
+            return "paywall", True
+        if exc.code in (401, 403, 429):
+            return f"http_{exc.code}", False
         return "http_error", False
     text = f"{type(exc).__name__}: {exc}"
     reason = getattr(exc, "reason", None)
@@ -169,6 +177,11 @@ def _exception_code(exc: Exception) -> tuple[str, bool]:
 
 
 def _dominant_failure(attempts: list[dict]) -> str:
+    if any(
+        a.get("error_code") == "paywall" or a.get("status") == "paywall"
+        for a in attempts
+    ):
+        return "paywall"
     for code in ("network_ssl", "network_error", "fetch_failed"):
         if any(a.get("error_code") == code for a in attempts):
             return code
@@ -179,6 +192,10 @@ def _dominant_failure(attempts: list[dict]) -> str:
         return "empty_content"
     if any(a.get("status") == "shell" for a in attempts):
         return "login_shell"
+    if any(
+        a.get("error_code") in ("http_401", "http_403", "http_429") for a in attempts
+    ):
+        return "blocked"
     return "unknown"
 
 
@@ -363,13 +380,18 @@ def read_url(
             }
         )
         if terminal:
+            hint = (
+                "content requires a subscription or login"
+                if code == "paywall"
+                else "verify the URL; a 404/410 will not improve through proxy tiers"
+            )
             return _failure(
                 requested=requested,
                 error_code=code,
                 message=f"URL fetch stopped at the local tier: {code}",
                 attempts=attempts,
                 failure_kind=code,
-                hint="verify the URL; a 404/410 will not improve through proxy tiers",
+                hint=hint,
             )
     else:
         state = _assess(local_text)
@@ -507,7 +529,9 @@ def read_url(
         )
 
     failure_kind = _dominant_failure(attempts)
-    if failure_kind == "network_ssl":
+    if failure_kind == "paywall":
+        hint = "content requires a subscription or login; it is behind a paywall"
+    elif failure_kind == "network_ssl":
         hint = "TLS certificate verification failed; verify the URL or its certificate"
     elif failure_kind == "network_error":
         hint = "the network request failed; check connectivity or retry later"

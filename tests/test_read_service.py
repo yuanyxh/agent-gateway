@@ -47,6 +47,43 @@ class ReadFailureTraceTest(unittest.TestCase):
             )
         self.assertEqual(record.call_args[0][0]["error"], "all_tiers_failed")
 
+    def test_paywall_exception_is_terminal_and_classified(self):
+        from agent_gateway.services.fetch import http
+
+        with mock.patch.object(
+            read_service, "_fetch_local", side_effect=http.Paywall("subscription")
+        ):
+            result = read_service.read_url("https://lwn.example/article")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "paywall")
+        self.assertEqual(result["failure_kind"], "paywall")
+        self.assertEqual(
+            read_service._exception_code(http.Paywall("p")), ("paywall", True)
+        )
+
+    def test_paywall_markers_detected_in_assess_and_http(self):
+        from agent_gateway.services.fetch import http
+
+        page = "Subscription required. This article is for subscribers only."
+        self.assertEqual(read_service._assess(page), "paywall")
+        self.assertTrue(http.looks_like_paywall(page))
+        self.assertFalse(http.looks_like_paywall("A normal technical article."))
+        long_article = ("Technical paragraph about systems engineering.\n\n" * 60) + (
+            "Already a subscriber? Sign in. Subscribe to read more."
+        )
+        self.assertFalse(http.looks_like_paywall(long_article))
+        self.assertEqual(read_service._assess(long_article), "ok")
+        long_discussion = ("Discussion of paywalls. " * 80) + (
+            " This article explains why subscription required banners exist."
+        )
+        self.assertFalse(http.looks_like_paywall(long_discussion))
+        self.assertEqual(
+            read_service._dominant_failure([{"status": "paywall"}]), "paywall"
+        )
+        self.assertEqual(
+            read_service._dominant_failure([{"error_code": "http_403"}]), "blocked"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

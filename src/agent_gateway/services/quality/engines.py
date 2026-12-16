@@ -11,6 +11,8 @@ from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.prompt_loader import missing_json_keys, prompt
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.quality.types import (
+    CONTENT_CATEGORIES,
+    CONTENT_TYPES,
     ERROR_INTERNAL,
     ERROR_INVALID_RESPONSE,
     ERROR_LLM_TIMEOUT,
@@ -119,6 +121,28 @@ def _parse_reasons(parsed: dict) -> list[str] | None:
     return reasons
 
 
+def _parse_category(parsed: dict) -> str | None:
+    raw = parsed.get("category")
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip().lower()
+    return value if value in CONTENT_CATEGORIES else "other"
+
+
+def _parse_types(parsed: dict) -> list[str] | None:
+    raw = parsed.get("types")
+    if not isinstance(raw, list):
+        return None
+    types: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        value = item.strip().lower()
+        if value in CONTENT_TYPES and value not in types:
+            types.append(value)
+    return types
+
+
 class LLMEngine:
     name = "llm"
 
@@ -212,7 +236,14 @@ class LLMEngine:
                 continue
             dimensions = _parse_dimensions(parsed, profile)
             reasons = _parse_reasons(parsed)
-            if dimensions is None or reasons is None:
+            category = _parse_category(parsed)
+            types = _parse_types(parsed)
+            if (
+                dimensions is None
+                or reasons is None
+                or category is None
+                or types is None
+            ):
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
             dims, score = dimensions
@@ -222,6 +253,8 @@ class LLMEngine:
                 score=score,
                 dimensions=dims,
                 reasons=reasons,
+                category=category,
+                types=types,
             )
         return last
 

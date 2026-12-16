@@ -59,6 +59,15 @@
 - `read_url` 用 trafilatura 把页面转成 Markdown；短页面或空页面退回轻量转换器，
   并丢弃模板噪声。调用方显式传 `render=true` 时，本地与代理都失败后会调用宿主注入的
   离屏渲染命令（`GATEWAY_RENDER_PROVIDER`），把渲染后的 HTML 仍交给同一转换链。
+- 失败读取返回 `error_code`、`failure_kind` 与 `hint`；`failure_kind` 取值为 `paywall`、
+  `network_ssl`、`network_error`、`fetch_failed`、`renderer_unavailable`、`render_timeout`、
+  `render_failed`、`empty_content`、`login_shell`、`blocked` 或 `unknown`。付费墙识别会扫描
+  转换后的正文与 gzip/deflate 解压后的 HTTP 401/402/403 响应体中的订阅标记：短页面命中任一
+  标记即判定，长页面需要多个强标记，或一个强标记加两个弱标记。HTTP 401/402/403 响应体
+  命中标记或状态为 402 时，本地 tier 直接以 `error_code` 与 `failure_kind` 为 `paywall`
+  终止；转换后的正文命中付费墙标记记 `status: paywall`，所有 tier 失败后
+  `failure_kind` 为 `paywall`。未命中标记的 HTTP 401/403/429 仍会尝试代理 tier，全部失败后
+  归为 `blocked`。
 - 内置搜索缓存、按引擎限速与可选的首页抓取。
 
 ### 内容质量评分
@@ -66,7 +75,14 @@
 - `services/quality` 通过可配置管线为原始内容打分：先做确定性规则前置（过短、
   链接占比高、行重复度高），再进入可注册引擎链（内置 `rules`、`llm`，自定义引擎按名注册）。
 - profile 定义提示词、输入字符上限、引擎链与加权维度；默认 profile 对技术深度、
-  原创性、证据、信息密度与可操作性打 0-100 分并加权汇总。
+  原创性、证据、信息密度与可操作性打 0-100 分并加权汇总。评分结果同时带
+  `category` 内容类别：`text`、`media`、`document` 或 `other`，以及 `types` 内容类型数组
+  （`personal_narrative`、`statistics_only`、`release_announcement`、`advertisement`、
+  `tool_showcase`、`duplicate`、`outdated`、`shallow`、`policy_advocacy`、
+  `institutional_statement`、`product_launch`、`podcast_episode`、`security_roundup`、
+  `dataset_release`、`opinion_roundup`）。未知 `category` 回退为 `other`，未知或重复的
+  `types` 被丢弃；LLM JSON 缺少 `category`/`types` 或类型不符时按无效响应重试。两个字段在
+  响应、缓存与 `quality.log` 中保留。
 - 配置位于 `agent-gateway.yaml` 的 `quality.*`，可用 `QUALITY_*` 环境变量覆盖并导出到
   `contracts/env.json`。默认单次 LLM 调用超时 60 s、并发 4、最多 2 次尝试、连续 5 次
   失败熔断 30 s，内容哈希缓存 TTL 30 天，事件保留 30 天，存放在 `quality.sqlite`。

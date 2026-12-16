@@ -19,7 +19,7 @@
 | `collaboration.md` | 变更可审查、契约先行、决策留痕、协作交接 |
 | `data-integrity.md` | 自动化输入用原始正文、截断显式、派生字段完整、链路审计 |
 | `design.md` | 重复再抽取、抽象有界、职责单一、依赖单向 |
-| `documentation.md` | 文档分型、目录命名、与代码同版本、标题与代码块规范 |
+| `documentation.md` | 文档分型、目录命名、与代码同版本、标题与代码块规范、配置与契约同步 |
 | `documentation-audience.md` | 人类文档与 Agent 文档分工、共享事实单一权威源 |
 | `engineering.md` | 格式化、静态检查、类型检查、依赖锁定、本地与 CI 一致 |
 | `observability.md` | 关键路径可观测、告警可行动、成本可见、日志不含敏感信息 |

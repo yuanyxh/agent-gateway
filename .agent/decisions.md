@@ -105,3 +105,4 @@
 | 2026-12-11 | D1 | 下线知识卡片：删除两仓 `services/knowledge`、knowledge 提示词、测试与配置，契约移除 `knowledgeRefill` 与 `KNOWLEDGE_*`；`knowledge.sqlite` 按用户后续指令移入废纸篓 | 用户 | 用户判定知识卡片作用未体现，要求移除全部代码/配置/建表；随后追加删除数据库文件 | 按 git 历史恢复；被删文件与 `knowledge.sqlite` 均可在废纸篓找回 |
 
 | 2026-12-14 | D1 | 记忆图写入守卫：`merge_fact` 自动补建 subject/object 端点实体；空 memory_id 不写 mention；节点写入 `importance_source`（scored/default）与 `title_truncated`；契约导出器识别 `_ENV` 后缀；`memory_expand` 支持 point id 回退；新增 `scripts/repair_memory_graph.py` 清理存量悬空边并回填标记 | Agent | 2026-12-13 审查 P1：fact 边 75.9% 端点缺失；importance 5 分占 69.1%；81% title 截断无标记；`GATEWAY_RENDER_PROVIDER` 未进 env.json | 回滚对应写入分支；治理前已 `VACUUM INTO ~/.Trash` 备份，可整库恢复 |
+| 2026-12-16 | D1 | 新增或修改配置键、对外接口、失败分类、提示词与契约导出必须在同一次改动同步文档契约；暴露给 utility 配置面的键还须同步 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog` 与表单、i18n 及 README 双语并跑两侧验证 | 用户 | utility 2026-12-16 全量配置可视化与文档契约同步后要求 gateway 落规则；规则写入 `.agent/rules/documentation.md` DOC-17 | 删除 DOC-17 与 `CLAUDE.md` 对应条目 |

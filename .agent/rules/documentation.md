@@ -111,3 +111,11 @@
 **禁止**：只靠人工记忆执行格式规范。
 
 **验证**：不合规文档在提交或合并前被拦截。
+
+## DOC-17 配置键与对外契约同步
+
+**规则**：新增、重命名或删除配置键，或变更对外接口、失败分类、提示词与契约导出时，必须在同一次改动内同步文档契约：README 双语、`CLAUDE.md` 中对应接口与失败分类说明，以及受影响的 `contracts/*.json`。凡暴露给 utility 配置面的键，还必须同步 utility 仓的 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog` 与 `Sources/App/Settings/` 表单、中英文 i18n 及 README 双语。
+
+**禁止**：只改实现不更新文档契约；只加配置键不接入 utility 设置界面；只改 utility 设置界面不同步默认模板与文档契约。
+
+**验证**：gateway 侧全量测试与 `ruff check`/`ruff format --check` 通过，重新导出 `contracts/*.json` 与仓库一致；utility 侧测试与 `scripts/e2e-settings.sh` 通过。

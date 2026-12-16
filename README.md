@@ -76,6 +76,17 @@ HTTP endpoints and JSON contracts instead of importing internals.
   converter for short or empty pages, and discards boilerplate. With `render=true`
   it invokes the host-injected offscreen renderer (`GATEWAY_RENDER_PROVIDER`) after
   local and proxy tiers fail, then converts the rendered HTML through the same chain.
+- Failed reads return `error_code`, `failure_kind` and `hint`. `failure_kind` is one of
+  `paywall`, `network_ssl`, `network_error`, `fetch_failed`, `renderer_unavailable`,
+  `render_timeout`, `render_failed`, `empty_content`, `login_shell`, `blocked` or
+  `unknown`. Paywall detection scans converted content and gzip/deflate-decoded HTTP
+  401/402/403 bodies for subscription markers: short pages match any marker, long pages
+  need multiple strong markers or one strong plus two weak markers. An HTTP 401/402/403
+  response carrying a marker or HTTP 402 alone stops the local tier with `error_code` and
+  `failure_kind` set to `paywall`; converted paywall content is recorded as
+  `status: paywall` and yields `failure_kind: paywall` if every tier fails. Plain HTTP
+  401/403/429 stay retryable through proxy tiers and collapse to `blocked` when every
+  tier fails.
 - Search caching, per-engine rate limits and optional top-page fetching are built in.
 
 ### Content quality scoring
@@ -85,7 +96,15 @@ HTTP endpoints and JSON contracts instead of importing internals.
   engine registry (`rules`, `llm`; custom engines register by name).
 - Profiles define prompt, max input chars, engine chain and weighted dimensions. The
   default profile scores depth, originality, evidence, density and actionability as
-  0-100 integers and aggregates a weighted overall score.
+  0-100 integers and aggregates a weighted overall score. Each scored item also carries
+  a `category`: `text`, `media`, `document` or `other`, plus a `types` array from the
+  content-type taxonomy (`personal_narrative`, `statistics_only`, `release_announcement`,
+  `advertisement`, `tool_showcase`, `duplicate`, `outdated`, `shallow`, `policy_advocacy`,
+  `institutional_statement`, `product_launch`, `podcast_episode`, `security_roundup`,
+  `dataset_release`, `opinion_roundup`). An unknown `category` falls back to `other`;
+  unknown or duplicate `types` are dropped; a missing or mistyped `category`/`types` in
+  the LLM JSON is an invalid response and retried. Both fields are preserved in
+  responses, cache entries and `quality.log` lines.
 - Configuration lives under `quality.*` in `agent-gateway.yaml` with `QUALITY_*` env
   overrides, exported through `contracts/env.json`. Defaults: 60 s per LLM call,
   concurrency 4, two attempts, circuit breaker at 5 failures for 30 s, content-hash
