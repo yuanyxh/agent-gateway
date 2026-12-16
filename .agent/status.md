@@ -294,3 +294,9 @@
 
 - seed_version 1.6.0 → 1.6.1：更新 `DOC-13` 英文标点空格；`build`/`hunt`/`review`/`init` 补 1.6.0 回路要求；`UIX-06` 因 `ui.has_ui: false` 跳过并登记。
 - 验证：`verify-instantiation.sh` 0 errors / 1 warning（既有：`stack.lockfile: none`）。
+
+## 基座升级（2026-12-16）
+
+- seed_version 1.6.1 → 1.7.1：新增规则 `.agent/rules/documentation-audience.md`（`DOC-15` 人类文档与 Agent 文档分工、`DOC-16` 共享事实单一权威源）；`documentation` 规则保持 113 行，避免 1.7.0 合并版 129 行超出 120 行预算。
+- 验证：`verify-instantiation.sh` 0 errors / 1 warning（既有：stack.lockfile 未声明）。
+- 回退：按 git 历史回退本次文件并恢复 `seed_version: 1.6.1`。

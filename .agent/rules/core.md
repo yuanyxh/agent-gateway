@@ -20,6 +20,7 @@
 | `data-integrity.md` | 自动化输入用原始正文、截断显式、派生字段完整、链路审计 |
 | `design.md` | 重复再抽取、抽象有界、职责单一、依赖单向 |
 | `documentation.md` | 文档分型、目录命名、与代码同版本、标题与代码块规范 |
+| `documentation-audience.md` | 人类文档与 Agent 文档分工、共享事实单一权威源 |
 | `engineering.md` | 格式化、静态检查、类型检查、依赖锁定、本地与 CI 一致 |
 | `observability.md` | 关键路径可观测、告警可行动、成本可见、日志不含敏感信息 |
 | `testing.md` | 验证行为、缺陷先失败、独立可重复、质量门以命令为准 |
