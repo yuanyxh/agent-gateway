@@ -44,12 +44,22 @@ class SemanticArm:
         if not text:
             return ArmResult(name=self.name, items=[])
         with store.connect(self.db_path) as connection:
-            rows = connection.execute(
-                "SELECT e.name, m.memory_id, m.confidence FROM entities e "
+            name_rows = connection.execute(
+                "SELECT e.name, m.memory_id, m.confidence, e.name FROM entities e "
                 "JOIN entity_mentions m ON m.entity_id = e.entity_id "
                 "WHERE instr(?, e.name) > 0 LIMIT ?",
                 (text, max(limit * 5, 20)),
             ).fetchall()
+            alias_rows = connection.execute(
+                "SELECT e.name, m.memory_id, m.confidence, matched.alias "
+                "FROM (SELECT entity_id, alias FROM entity_aliases "
+                "WHERE instr(lower(?), lower(alias)) > 0 "
+                "OR instr(lower(?), alias_key) > 0 LIMIT ?) matched "
+                "JOIN entities e ON e.entity_id = matched.entity_id "
+                "JOIN entity_mentions m ON m.entity_id = matched.entity_id",
+                (text, text, max(limit * 5, 20)),
+            ).fetchall()
+            rows = [*name_rows, *alias_rows]
             ids = sorted({str(row[1]) for row in rows})
             nodes: dict[str, tuple] = {}
             if ids:
@@ -63,9 +73,9 @@ class SemanticArm:
         items: list[RetrievedItem] = []
         seen: set[str] = set()
         stats = {"raw": len(rows), "fragment_rejected": 0}
-        for name, memory_id, confidence in rows:
+        for name, memory_id, confidence, surface in rows:
             memory_id = str(memory_id)
-            if not entity_hit(str(name), text):
+            if not entity_hit(str(surface or name), text):
                 stats["fragment_rejected"] += 1
                 continue
             if memory_id in seen or memory_id not in nodes:

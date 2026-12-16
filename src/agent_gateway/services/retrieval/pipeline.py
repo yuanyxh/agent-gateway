@@ -384,7 +384,7 @@ class Pipeline:
                     for item in merged:
                         if item.id in ranked_ids:
                             continue
-                        if (
+                        if item.extra.get("lexical_match") or (
                             len(text.split()) <= RERANK_RESCUE_MAX_TOKENS
                             and _term_coverage(item.content, needles) >= need
                         ):

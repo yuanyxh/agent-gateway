@@ -848,6 +848,30 @@ class RerankFallbackTest(unittest.TestCase):
         self.assertEqual(out["results"], [])
         self.assertEqual(out["candidates"], [])
 
+    def test_lexical_match_survives_reranker_on_long_query(self):
+        lexical = item("s", 0.6, content="wife memory", extra={"lexical_match": True})
+        pipeline = Pipeline(
+            name="t",
+            arms=[FakeArm("a", [lexical])],
+            fusion=RRFFusion(),
+            gate=LayerPresenceGate(),
+            reranker=lambda q, rows: [],
+            layered=True,
+        )
+
+        out = pipeline.run_query(
+            Query(
+                text="老婆 妻子 配偶 wife",
+                language="mixed",
+                root_text="老婆 妻子 配偶 wife",
+            ),
+            limit=2,
+        )
+
+        self.assertEqual([row["id"] for row in out["results"]], ["s"])
+        self.assertTrue(out["results"][0]["rerank_rescued"])
+        self.assertEqual(out["status"], "weak_match")
+
     def test_stopwords_do_not_count_as_covered_terms(self):
         pipeline = Pipeline(
             name="t",

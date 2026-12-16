@@ -111,6 +111,7 @@ from agent_gateway.services.memory import link as memory_link
 from agent_gateway.services.memory import project_infer
 from agent_gateway.services.memory import store as memory_store
 from agent_gateway.services.memory import strength as memory_strength
+from agent_gateway.services.retrieval.arms.lexical import LexicalMemoryArm
 from agent_gateway.services.retrieval.arms.recall import (
     ColdMemoryArm,
     HotMemoryArm,
@@ -1615,6 +1616,19 @@ def _build_recall_pipeline(
             ColdMemoryArm(
                 min_score=floors["cold"],
                 include_archived=include_archived,
+            )
+        )
+    layers = tuple(
+        name
+        for name, enabled in (("hot", hot_enabled), ("cold", cold_enabled))
+        if enabled
+    )
+    if layers:
+        memory_arms.append(
+            LexicalMemoryArm(
+                include_archived=include_archived,
+                include_superseded=include_superseded,
+                layers=layers,
             )
         )
     arms.extend(memory_arms)

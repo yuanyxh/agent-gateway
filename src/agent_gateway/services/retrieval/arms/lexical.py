@@ -1,0 +1,262 @@
+"""Full-scan lexical memory arm with IDF-weighted term matching."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from agent_gateway.core.memory_lifecycle import visible_to
+from agent_gateway.services.memory import store
+from agent_gateway.services.retrieval.text.analyzer import split_terms
+from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedItem
+
+from .recall import row_dimensions
+
+_DOC_CACHE: dict[tuple, tuple[tuple, list[tuple[str, str, str, str, str, str]]]] = {}
+
+
+def _stat_pair(path: str) -> tuple[int, int]:
+    try:
+        stat = os.stat(path)
+        return (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def _db_signature(path: str) -> tuple[int, int, int, int]:
+    main_mtime, main_size = _stat_pair(path)
+    wal_mtime, wal_size = _stat_pair(path + "-wal")
+    return (main_mtime, main_size, wal_mtime, wal_size)
+
+
+class LexicalMemoryArm:
+    """Scan active memory nodes for literal query terms outside the vector window."""
+
+    name = "lexical_memory"
+    fallback_only = False
+
+    MAX_SCORE = 0.60
+    BASE_SCORE = 0.40
+    SCORE_SPAN = 0.20
+    MIN_DISTINCTIVE_DF = 30
+    MAX_DISTINCTIVE_DF_RATIO = 0.05
+
+    def __init__(
+        self,
+        *,
+        db_path: str | None = None,
+        include_archived: bool = False,
+        include_superseded: bool = False,
+        layers: tuple[str, ...] = ("hot", "cold"),
+    ):
+        self.db_path = db_path
+        self._include_archived = include_archived
+        self._include_superseded = include_superseded
+        self._layers = tuple(layers)
+
+    def _statuses(self) -> tuple[str, ...]:
+        statuses = ["active"]
+        if self._include_archived:
+            statuses.append("archived")
+        if self._include_superseded:
+            statuses.append("superseded")
+        return tuple(statuses)
+
+    @staticmethod
+    def _clean_raw_term(term: str) -> str:
+        term = term.strip().lower()
+        if not term or len(term) > 32:
+            return ""
+        if any(char in term for char in "，。！？；：,.;:!?"):
+            return ""
+        if term.isascii() and len(term) < 2:
+            return ""
+        return term
+
+    def _needles(self, query: Query) -> list[tuple[str, float]]:
+        source = query.root_text or query.text
+        raw_terms = list(query.terms) if query.terms else source.split()
+        weights: dict[str, float] = {}
+
+        def add(term: str, weight: float) -> None:
+            term = term.strip().lower()
+            if not term:
+                return
+            if term.isascii() and len(term) < 2:
+                return
+            weights[term] = max(weights.get(term, 0.0), weight)
+
+        for token in raw_terms:
+            cleaned = self._clean_raw_term(str(token))
+            if cleaned:
+                add(cleaned, 2.0)
+        for term in split_terms(source):
+            add(term, 1.0)
+        return list(weights.items())
+
+    @staticmethod
+    def _serialize_row(row) -> tuple[str, str, str, str, str, str]:
+        node_id, layer, status, title, metadata = row
+        title = str(title or "")
+        metadata = str(metadata or "")
+        haystack = f"{title} {metadata}".lower()
+        return (str(node_id), str(layer), str(status), title, metadata, haystack)
+
+    def _load_docs(
+        self, db_path: str, statuses: tuple[str, ...]
+    ) -> tuple[list[tuple[str, str, str, str, str, str]], str | None]:
+        layers = tuple(self._layers)
+        key = (db_path, statuses, layers)
+        signature = _db_signature(db_path)
+        cached = _DOC_CACHE.get(key)
+        if cached is not None and cached[0] == signature:
+            return cached[1], None
+        marks = ",".join("?" * len(statuses))
+        layer_marks = ",".join("?" * len(layers)) if layers else "''"
+        try:
+            with store.connect(db_path) as connection:
+                rows = connection.execute(
+                    "SELECT node_id, layer, status, title, metadata "
+                    f"FROM memory_nodes WHERE status IN ({marks}) "
+                    f"AND layer IN ({layer_marks})",
+                    (*statuses, *layers),
+                ).fetchall()
+        except Exception as e:  # noqa: BLE001 - lexical arm must not kill recall
+            return [], str(e)
+        docs = [self._serialize_row(row) for row in rows]
+        _DOC_CACHE.clear()
+        _DOC_CACHE[key] = (signature, docs)
+        return docs, None
+
+    @staticmethod
+    def _matches(needle: str, search: Any | None, haystack: str) -> bool:
+        if needle not in haystack:
+            return False
+        return bool(search(haystack)) if search else True
+
+    def retrieve(
+        self,
+        query: Query,
+        limit: int,
+        filters: dict[str, Any] | None = None,
+    ) -> ArmResult:
+        started = time.perf_counter()
+        needles = self._needles(query)
+        if not needles:
+            return ArmResult(name=self.name, items=[], stats={"no_terms": 1})
+        db_path = self.db_path or str(store.graph_db_path())
+        if not Path(db_path).is_file():
+            return ArmResult(name=self.name, items=[], stats={"unavailable": 1})
+        reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
+        statuses = self._statuses()
+        docs, error = self._load_docs(db_path, statuses)
+        if error is not None:
+            return ArmResult(
+                name=self.name,
+                elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
+                error=error,
+                stats={"unavailable": 1},
+            )
+        if not docs:
+            return ArmResult(
+                name=self.name,
+                items=[],
+                elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
+                stats={"scanned": 0},
+            )
+        compiled: list[tuple[str, float, Any | None]] = []
+        for term, weight in needles:
+            search = None
+            if term.isascii():
+                search = re.compile(
+                    rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])"
+                ).search
+            compiled.append((term, weight, search))
+        count = len(docs)
+        df = [0] * len(compiled)
+        doc_matches: list[list[int]] = []
+        for doc in docs:
+            haystack = doc[5]
+            matched: list[int] = []
+            for index, (term, _, search) in enumerate(compiled):
+                if self._matches(term, search, haystack):
+                    matched.append(index)
+                    df[index] += 1
+            doc_matches.append(matched)
+        idf = [math.log((count + 1) / (df[i] + 1)) + 1 for i in range(len(df))]
+        total_idf = sum(
+            idf[i] * compiled[i][1] for i in range(len(compiled)) if df[i] > 0
+        )
+        cutoff = max(
+            self.MIN_DISTINCTIVE_DF,
+            int(count * self.MAX_DISTINCTIVE_DF_RATIO),
+        )
+        distinctive = {index for index, value in enumerate(df) if 0 < value <= cutoff}
+        ranked: list[tuple[float, str, float, int]] = []
+        for doc_index, matched in enumerate(doc_matches):
+            if not matched or not any(i in distinctive for i in matched):
+                continue
+            matched_idf = sum(idf[i] * compiled[i][1] for i in matched)
+            ratio = matched_idf / total_idf if total_idf else 0.0
+            score = min(self.MAX_SCORE, self.BASE_SCORE + self.SCORE_SPAN * ratio)
+            ranked.append((matched_idf, docs[doc_index][0], score, doc_index))
+        ranked.sort(key=lambda item: (-item[0], item[1]))
+        items: list[RetrievedItem] = []
+        hidden = 0
+        for _, _, score, doc_index in ranked:
+            node_id, layer, status, title, raw_meta, _ = docs[doc_index]
+            meta: dict[str, Any] = {}
+            if raw_meta:
+                try:
+                    parsed = json.loads(raw_meta)
+                    if isinstance(parsed, dict):
+                        meta = parsed
+                except (TypeError, ValueError):
+                    meta = {}
+            if not visible_to(meta, reader_agent):
+                hidden += 1
+                continue
+            fact = str(meta.get("fact") or "")
+            content = fact or title
+            extra: dict[str, Any] = {}
+            context = str(meta.get("context") or "")
+            if context:
+                extra["context"] = context
+            metadata = {key: meta[key] for key in ("tags", "confidence") if key in meta}
+            metadata["status"] = status
+            extra["metadata"] = metadata
+            episode = str(meta.get("episode_id") or "").strip()
+            if episode:
+                extra["episode_id"] = episode
+            extra["lexical_match"] = True
+            extra.update(row_dimensions(meta, content))
+            items.append(
+                RetrievedItem(
+                    id=node_id,
+                    kind="memory",
+                    score=round(float(score), 4),
+                    score_kind="lexical",
+                    content=content,
+                    layer=layer,
+                    match_kind="lexical",
+                    extra=extra,
+                )
+            )
+            if len(items) >= limit:
+                break
+        return ArmResult(
+            name=self.name,
+            items=items,
+            elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
+            stats={
+                "scanned": len(docs),
+                "matched": len(ranked),
+                "hidden": hidden,
+                "kept": len(items),
+            },
+        )

@@ -56,6 +56,27 @@ class SemanticArmTests(unittest.TestCase):
         self.assertEqual([item.id for item in result.items], ["m1"])
         self.assertEqual(result.items[0].match_kind, "semantic_fact")
 
+    def test_entity_alias_hits_memory(self):
+        now = "2026-06-01T00:00:00"
+        with store.connect(self.db) as connection:
+            entities.upsert_entities(
+                connection,
+                "m1",
+                {
+                    "entities": [
+                        {
+                            "name": "绣仪",
+                            "type": "person",
+                            "aliases": ["Xiuyi"],
+                        }
+                    ]
+                },
+                now=now,
+            )
+        arm = SemanticArm(db_path=self.db)
+        result = arm.retrieve(Query(text="Xiuyi 最近怎么样"), 5)
+        self.assertEqual([item.id for item in result.items], ["m1"])
+
     def test_archived_memory_is_excluded(self):
         arm = SemanticArm(db_path=self.db)
         result = arm.retrieve(Query(text="绣仪"), 5)
