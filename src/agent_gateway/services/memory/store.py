@@ -23,7 +23,7 @@ from agent_gateway.core.paths import gateway_home
 logger = setup_logging("server")
 
 #: Bump whenever SCHEMA gains a table or index; `connect` only replays DDL below it.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 #: Controlled edge vocabulary; free-text predicates live in ``predicate``.
 CONTROLLED_EDGE_TYPES = (
@@ -171,6 +171,33 @@ CREATE TABLE IF NOT EXISTS entity_mentions (
 );
 CREATE INDEX IF NOT EXISTS idx_mentions_memory ON entity_mentions(memory_id);
 
+CREATE TABLE IF NOT EXISTS anchors (
+  entity_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT '',
+  priority INTEGER NOT NULL DEFAULT 5,
+  status TEXT NOT NULL DEFAULT 'active',
+  protected INTEGER NOT NULL DEFAULT 0,
+  implicit INTEGER NOT NULL DEFAULT 0,
+  use_count INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT,
+  embedding BLOB,
+  embedding_model TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  metadata TEXT
+);
+
+CREATE TABLE IF NOT EXISTS entity_aliases (
+  alias_key TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  entity_id TEXT NOT NULL,
+  alias TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (alias_key, scope)
+);
+CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
+
 CREATE TABLE IF NOT EXISTS activation_buffer (
   neuron_id TEXT PRIMARY KEY,
   activation REAL NOT NULL DEFAULT 0.0,
@@ -196,6 +223,8 @@ INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_neurons_kind ON neurons(kind);
 CREATE INDEX IF NOT EXISTS idx_syn_kind ON synapses(kind, polarity);
 CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(name);
+CREATE INDEX IF NOT EXISTS idx_anchors_status ON anchors(status, scope);
+CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
 CREATE INDEX IF NOT EXISTS idx_buffer_updated ON activation_buffer(updated_at);
 """
 
@@ -339,6 +368,53 @@ def _backup_before_upgrade(
     connection.execute("VACUUM INTO ?", (str(target),))
 
 
+def _backup_before_upgrade_v5(
+    connection: sqlite3.Connection, path: str, version: int
+) -> None:
+    """Back up existing data once before the v5 anchor tables are added."""
+    if version <= 0 or version >= 5:
+        return
+    source = Path(path)
+    if not source.is_file():
+        return
+    if list(source.parent.glob(f"{source.stem}.pre-v5-*.sqlite")):
+        return
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    target = source.with_name(f"{source.stem}.pre-v5-{stamp}.sqlite")
+    connection.execute("VACUUM INTO ?", (str(target),))
+
+
+def backfill_aliases_v5(connection: sqlite3.Connection, now: str | None = None) -> int:
+    """Seed entity_aliases from entities.name and entities.aliases JSON."""
+    from agent_gateway.services.memory.entities import normalize
+
+    now = now or datetime.now().isoformat()
+    written = 0
+    rows = connection.execute(
+        "SELECT entity_id, name, aliases FROM entities"
+    ).fetchall()
+    for entity_id, name, raw_aliases in rows:
+        aliases = [str(name or "").strip()]
+        try:
+            parsed = json.loads(raw_aliases) if raw_aliases else []
+        except (TypeError, ValueError):
+            parsed = []
+        if isinstance(parsed, list):
+            aliases.extend(str(item).strip() for item in parsed if str(item).strip())
+        for alias in aliases:
+            key = normalize(alias)
+            if not key:
+                continue
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO entity_aliases "
+                "(alias_key, scope, entity_id, alias, created_at) "
+                "VALUES (?, '', ?, ?, ?)",
+                (key, str(entity_id), alias, now),
+            )
+            written += cursor.rowcount
+    return written
+
+
 def upgrade_edges_v4(connection: sqlite3.Connection) -> bool:
     """Rebuild the edge table so free-text predicates leave ``type``.
 
@@ -401,11 +477,15 @@ def connect(
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         if version < SCHEMA_VERSION:
             _backup_before_upgrade(connection, path, version)
+            _backup_before_upgrade_v5(connection, path, version)
             connection.executescript(SCHEMA)
             ensure_columns(connection)
             upgrade_edges_v4(connection)
             connection.executescript(INDEXES)
+            if version < 5:
+                backfill_aliases_v5(connection)
             connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            connection.commit()
         yield connection
 
 

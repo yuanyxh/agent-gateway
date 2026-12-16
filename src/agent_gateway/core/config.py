@@ -77,6 +77,23 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "MEMORY_BRAIN_BUFFER": ("memory.brain.buffer", "text"),
     "MEMORY_BRAIN_REPLAY": ("memory.brain.replay", "text"),
     "MEMORY_BRAIN_SEMANTIC": ("memory.brain.semantic", "text"),
+    "MEMORY_ANCHORS_ENABLED": ("memory.anchors.enabled", "text"),
+    "MEMORY_ANCHORS_AUTO_PROMOTE": ("memory.anchors.autoPromote", "text"),
+    "MEMORY_ANCHORS_MIN_MENTIONS": ("memory.anchors.minMentions", "text"),
+    "MEMORY_ANCHORS_MIN_FACT_DEGREE": ("memory.anchors.minFactDegree", "text"),
+    "MEMORY_ANCHORS_MIN_IMPORTANCE": ("memory.anchors.minImportance", "text"),
+    "MEMORY_ANCHORS_AUTO_MAX": ("memory.anchors.autoMax", "text"),
+    "MEMORY_ANCHORS_FUZZY_MATCH": ("memory.anchors.fuzzyMatch", "text"),
+    "MEMORY_ANCHORS_FUZZY_FLOOR": ("memory.anchors.fuzzyFloor", "text"),
+    "MEMORY_ANCHORS_RECALL_MAX_ANCHORS": (
+        "memory.anchors.recall.maxAnchors",
+        "text",
+    ),
+    "MEMORY_ANCHORS_RECALL_MAX_RELATED": (
+        "memory.anchors.recall.maxRelated",
+        "text",
+    ),
+    "MEMORY_ANCHORS_RECALL_MAX_CHARS": ("memory.anchors.recall.maxChars", "text"),
     "RANK_SIGNAL_RECENCY": ("memory.rankSignal.recency", "text"),
     "RANK_SIGNAL_ACCESS": ("memory.rankSignal.access", "text"),
     "RANK_SIGNAL_QUALITY": ("memory.rankSignal.quality", "text"),
@@ -339,6 +356,57 @@ def memory_brain_sparse_floor() -> float:
     except ValueError:
         return 0.0
     return max(0.0, min(1.0, value))
+
+
+def memory_anchors_enabled() -> bool:
+    return _flag(get("MEMORY_ANCHORS_ENABLED", ""), True)
+
+
+def memory_anchors_auto_promote() -> bool:
+    return _flag(get("MEMORY_ANCHORS_AUTO_PROMOTE", ""), True)
+
+
+def memory_anchors_min_mentions() -> int:
+    return max(1, _int(get("MEMORY_ANCHORS_MIN_MENTIONS", ""), 3))
+
+
+def memory_anchors_min_fact_degree() -> int:
+    return max(0, _int(get("MEMORY_ANCHORS_MIN_FACT_DEGREE", ""), 2))
+
+
+def memory_anchors_min_importance() -> int:
+    return max(1, min(10, _int(get("MEMORY_ANCHORS_MIN_IMPORTANCE", ""), 7)))
+
+
+def memory_anchors_auto_max() -> int:
+    return max(1, _int(get("MEMORY_ANCHORS_AUTO_MAX", ""), 200))
+
+
+def memory_anchors_fuzzy_match() -> bool:
+    return _flag(get("MEMORY_ANCHORS_FUZZY_MATCH", ""), True)
+
+
+def memory_anchors_fuzzy_floor() -> float:
+    raw = get("MEMORY_ANCHORS_FUZZY_FLOOR", "").strip()
+    if not raw:
+        return 0.55
+    try:
+        value = float(raw)
+    except ValueError:
+        return 0.55
+    return max(0.0, min(1.0, value))
+
+
+def memory_anchors_recall_max_anchors() -> int:
+    return max(1, min(20, _int(get("MEMORY_ANCHORS_RECALL_MAX_ANCHORS", ""), 3)))
+
+
+def memory_anchors_recall_max_related() -> int:
+    return max(0, min(20, _int(get("MEMORY_ANCHORS_RECALL_MAX_RELATED", ""), 3)))
+
+
+def memory_anchors_recall_max_chars() -> int:
+    return max(0, _int(get("MEMORY_ANCHORS_RECALL_MAX_CHARS", ""), 2000))
 
 
 def memory_neuron_review_concurrency() -> int:

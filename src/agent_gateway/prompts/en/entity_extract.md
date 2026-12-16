@@ -15,6 +15,9 @@ Return JSON:
 
 Rules:
 - Every record must appear in the output; use empty arrays when nothing is found
-- Prefer the entity names listed for that record in subject and object
+- Use canonical full entity names; aliases list short names, English names or other common spellings
+- Stable personal facts (residence, preferences, projects, devices) must be emitted as subject/predicate/object with a concrete entity name as object
+- One-off trips, temporary states and single actions must not be written as long-term attributes or facts
+- Use short English snake_case predicates or stable predicates from the source text; prefer the entity names listed for that record in subject and object
 - confidence is between 0.0 and 1.0
 Return only a strict JSON object, no code block.

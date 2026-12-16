@@ -105,6 +105,7 @@ from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_RECALL_MAX_CHARS,
 )
 from agent_gateway.services.mcp.server_utils import dumps, int_arg
+from agent_gateway.services.memory import anchors as memory_anchors
 from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import link as memory_link
 from agent_gateway.services.memory import project_infer
@@ -819,6 +820,29 @@ async def _persist_semantics(memory_id: str, result: dict | None) -> None:
         await asyncio.to_thread(memory_entities.store_facts, parsed)
     except Exception as e:  # noqa: BLE001 - semantic layer is a side index
         logger.warning(f"[entities] write failed for {memory_id}: {e}")
+    if config.memory_anchors_enabled():
+        try:
+            await asyncio.to_thread(
+                memory_anchors.ensure_default_anchors, DEFAULT_USER_ID
+            )
+            if config.memory_anchors_auto_promote():
+                names = [
+                    str(entry.get("name") or "").strip()
+                    for entry in entities
+                    if isinstance(entry, dict)
+                ]
+                for fact in facts:
+                    if not isinstance(fact, dict):
+                        continue
+                    names.append(str(fact.get("subject") or "").strip())
+                    names.append(str(fact.get("object") or "").strip())
+                ids = sorted(
+                    {memory_anchors.canonical_entity_id(name) for name in names if name}
+                )
+                if ids:
+                    await asyncio.to_thread(memory_anchors.auto_promote, ids)
+        except Exception as e:  # noqa: BLE001 - anchor promotion is best-effort
+            logger.warning(f"[anchors] auto promote failed: {e}")
 
 
 async def _extract_semantics(content: str, memory_id: str) -> None:
@@ -1388,17 +1412,52 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
         )
 
     out = await asyncio.to_thread(_run)
+    anchors_payload: list[dict] = []
+    anchors_truncated = False
+    if config.memory_anchors_enabled():
+        try:
+            await asyncio.to_thread(
+                memory_anchors.ensure_default_anchors, DEFAULT_USER_ID
+            )
+            anchor_limit = config.memory_anchors_recall_max_chars()
+            anchor_budget = (
+                min(anchor_limit, max_chars // 4) if max_chars > 0 else anchor_limit
+            )
+            if anchor_budget >= 64:
+                anchor_text = " ".join(part for part in (text, semantic) if part)
+                anchor_meta: dict = {}
+                anchors_payload, _ = await asyncio.to_thread(
+                    memory_anchors.recall_anchors,
+                    anchor_text,
+                    user_id=DEFAULT_USER_ID,
+                    limit=config.memory_anchors_recall_max_anchors(),
+                    max_related=config.memory_anchors_recall_max_related(),
+                    max_chars=anchor_budget,
+                    fuzzy=config.memory_anchors_fuzzy_match(),
+                    fuzzy_floor=config.memory_anchors_fuzzy_floor(),
+                    touch=not memory_neuron_eval_freeze(),
+                    meta=anchor_meta,
+                )
+                anchors_truncated = bool(anchor_meta.get("all_dropped")) or any(
+                    bool(item.get("truncated")) for item in anchors_payload
+                )
+        except Exception as e:  # noqa: BLE001 - anchors must not break recall
+            logger.warning(f"[anchors] recall anchors failed: {e}")
+            anchors_payload = []
+            anchors_truncated = False
+    anchor_chars = len(dumps(anchors_payload)) if anchors_payload else 0
+    result_budget = max(1, max_chars - anchor_chars) if max_chars > 0 else max_chars
     top = out["results"]
     related = out["related"]
     candidates = out.get("candidates") or []
     # The budget is spent on the primary results first, then candidates and
     # related context, so entry points never crowd out confirmed hits.
-    top, top_truncated, used = _bound_catch_up_results(top, max_chars)
+    top, top_truncated, used = _bound_catch_up_results(top, result_budget)
     if top_truncated:
         related = []
         candidates = []
-    elif max_chars > 0:
-        remaining = max_chars - used
+    elif result_budget > 0:
+        remaining = result_budget - used
         candidates, _, candidate_used = (
             _bound_catch_up_results(candidates, remaining)
             if remaining > 0
@@ -1431,6 +1490,8 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
         "results": top,
         "candidates": candidates,
         "related": related,
+        "anchors": anchors_payload,
+        "anchors_truncated": anchors_truncated,
         "count": len(top),
         # Rows a dimension filter removed, so an empty result is explainable.
         "filtered": filtered,
@@ -1465,6 +1526,53 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
             "No memory cleared the relevance floor; try a more specific topic."
         )
     return [TextContent(type="text", text=dumps(payload))]
+
+
+@_register("anchor_get")
+async def _handle_anchor_get(arguments: dict) -> list[TextContent]:
+    anchor = str(arguments.get("anchor") or "").strip()
+    if not anchor:
+        return [
+            TextContent(
+                type="text",
+                text=dumps({"ok": False, "error_code": "anchor_not_found"}),
+            )
+        ]
+    await asyncio.to_thread(memory_anchors.ensure_default_anchors, DEFAULT_USER_ID)
+    profile = await asyncio.to_thread(
+        memory_anchors.anchor_profile,
+        anchor,
+        user_id=DEFAULT_USER_ID,
+        max_related=config.memory_anchors_recall_max_related(),
+    )
+    if profile is None:
+        return [
+            TextContent(
+                type="text",
+                text=dumps({"ok": False, "error_code": "anchor_not_found"}),
+            )
+        ]
+    return [TextContent(type="text", text=dumps({"ok": True, "anchor": profile}))]
+
+
+@_register("anchor_list")
+async def _handle_anchor_list(arguments: dict) -> list[TextContent]:
+    query = str(arguments.get("query") or "")
+    limit = max(1, min(int_arg(arguments, "limit", 20), 100))
+    include_implicit = bool(arguments.get("include_implicit", False))
+    await asyncio.to_thread(memory_anchors.ensure_default_anchors, DEFAULT_USER_ID)
+    rows = await asyncio.to_thread(
+        memory_anchors.list_anchors,
+        query,
+        limit=limit,
+        include_implicit=include_implicit,
+    )
+    return [
+        TextContent(
+            type="text",
+            text=dumps({"anchors": rows, "count": len(rows)}),
+        )
+    ]
 
 
 def _recall_rerank_enabled() -> bool:

@@ -55,6 +55,12 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
         "Max JSON characters returned; default 24000, 0 = unlimited. Related rows "
         "are dropped when the primary results fill the budget"
     ),
+    "param.anchor": "Anchor entity ID, canonical name, or alias.",
+    "param.anchor_query": "Optional substring to filter anchors by name or alias.",
+    "param.anchor_limit": "Max anchors returned; default 20, max 100",
+    "param.anchor_include_implicit": (
+        "Include the default implicit self anchor; default false"
+    ),
     "param.memory_ids": "Memory IDs",
     "param.memory_node_id": (
         "A valid memory UUID returned by recall, remember, or memory_graph. "

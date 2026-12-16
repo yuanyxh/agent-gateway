@@ -41,6 +41,11 @@ HTTP endpoints and JSON contracts instead of importing internals.
   attractor activation, co-recalled memories reinforce synapses, and nightly replay
   adds low-weight inferred edges (revoked after 14 days without review). The weekly
   pass tiers neurons into active, warm, archive and trash with timed physical cleanup.
+- **Memory anchors.** Entities with durable evidence are promoted to anchors; one
+  implicit self anchor uses the canonical name `用户` with `我` and `用户` sharing the
+  same entity. Anchors resolve from query text by exact alias or vector similarity and
+  inject bounded fact/memory profiles into `recall`, while `anchor_get` and
+  `anchor_list` expose the full profile and catalogue.
 
 ### Retrieval
 
@@ -333,7 +338,9 @@ profile's `engines`.
 | --- | --- |
 | `remember` | Write one fact with context, type, sources, importance and lifecycle links |
 | `remember_batch` | Write several facts in one call |
-| `recall` | Search hot memory, cold knowledge and project notes |
+| `recall` | Search hot memory, cold knowledge and project notes; matched memory anchors are returned in `anchors` |
+| `anchor_get` | Read one memory anchor by entity id, name or alias with all facts and evidence memories |
+| `anchor_list` | List active memory anchors; implicit self anchor is hidden unless requested |
 | `catch_up` | Read recent memories since a number of days, with pagination |
 | `forget` | Delete a memory or knowledge point |
 | `set_memory_processed` | Set or clear processing bits on memories |
@@ -468,6 +475,20 @@ into `agent-gateway.yaml`, so edit the user `config.yaml` and restart. `neurons.
 share the active `EMBEDDER_MODEL` space: after switching models, run
 `scripts/memory_centroids.py` and then `memory_brain_backfill.py --sparse --force`;
 cosine across different models is meaningless.
+
+The gateway-native `memory.anchors` section controls memory anchors through
+`MEMORY_ANCHORS_*` environment overrides: `enabled`, `autoPromote`, `minMentions` (3),
+`minFactDegree` (2), `minImportance` (7), `autoMax` (200 active non-implicit anchors),
+`fuzzyMatch`, `fuzzyFloor` (0.55), and `recall.maxAnchors` (3), `recall.maxRelated` (3),
+`recall.maxChars` (2000; actual budget is `min(maxChars, recall max_chars / 4)`).
+The graph schema version is 5 with `anchors` and `entity_aliases` tables; alias sync,
+default self anchor creation, historical `我`/`用户` merge, promotion and embeddings can
+be backfilled with
+`python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]`.
+A real run first writes `memory_graph.pre-anchor-backfill-<stamp>.sqlite` via
+`VACUUM INTO`; `--dry-run` is read-only and reports the same summary counters.
+`--limit` caps vector updates only, and `--embeddings-only` requires schema v5 and
+only recomputes embeddings.
 
 `contracts/env.json` is generated from the implementation and lists every
 environment variable the package reads. `contracts/entries.json` lists the module
