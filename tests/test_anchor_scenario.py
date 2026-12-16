@@ -1,0 +1,336 @@
+"""Isolated scenario tests for memory anchors and backfill."""
+
+import importlib.util
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
+
+import numpy as np  # noqa: E402
+
+from agent_gateway.services.memory import anchors, entities, store  # noqa: E402
+from agent_gateway.services.mcp import server_embed  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+_SPEC = importlib.util.spec_from_file_location(
+    "backfill_memory_anchors", ROOT / "scripts" / "backfill_memory_anchors.py"
+)
+backfill = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(backfill)
+
+
+def _insert_entity(connection, name: str, aliases=None):
+    entity_id = entities.entity_id(name)
+    connection.execute(
+        "INSERT OR IGNORE INTO entities "
+        "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
+        "VALUES (?, ?, '', ?, '{}', 't', 't')",
+        (
+            entity_id,
+            name,
+            json.dumps(aliases or [], ensure_ascii=False),
+        ),
+    )
+    return entity_id
+
+
+def _seed_legacy(db_path: str) -> None:
+    with store.connect(db_path):
+        pass
+    connection = sqlite3.connect(db_path)
+    try:
+        for node_id, fact in (
+            ("m1", "我住在龙华"),
+            ("m2", "用户住在龙华"),
+            ("m3", "从龙华到五指峰看雾凇"),
+        ):
+            connection.execute(
+                "INSERT INTO memory_nodes "
+                "(node_id, layer, type, status, content_hash, title, source_file, "
+                "created_at, updated_at, metadata) VALUES "
+                "(?, 'hot', '', 'active', ?, ?, '', 't', 't', ?)",
+                (
+                    node_id,
+                    node_id,
+                    node_id,
+                    json.dumps({"fact": fact, "importance": 5}, ensure_ascii=False),
+                ),
+            )
+        self_legacy = _insert_entity(connection, "我")
+        user_canonical = _insert_entity(connection, "用户", ["我", "自己"])
+        longhua = _insert_entity(connection, "龙华")
+        wuzhifeng = _insert_entity(connection, "五指峰")
+        for memory_id, entity_id in (
+            ("m1", self_legacy),
+            ("m2", user_canonical),
+            ("m3", wuzhifeng),
+            ("m1", longhua),
+            ("m2", longhua),
+            ("m3", longhua),
+        ):
+            connection.execute(
+                "INSERT INTO entity_mentions "
+                "(entity_id, memory_id, role, confidence, created_at) "
+                "VALUES (?, ?, 'mention', 1.0, 't') "
+                "ON CONFLICT(entity_id, memory_id, role) DO NOTHING",
+                (entity_id, memory_id),
+            )
+        facts = (
+            (self_legacy, longhua, "lives_in", {"evidence": ["m1"]}),
+            (user_canonical, longhua, "lives_in", {"evidence": ["m2"]}),
+            (longhua, wuzhifeng, "route_to", {"evidence": ["m3"]}),
+        )
+        for from_id, to_id, predicate, metadata in facts:
+            connection.execute(
+                "INSERT INTO memory_edges "
+                "(from_id, to_id, type, predicate, weight, created_at, metadata, "
+                "valid_from, supports, contradicts) "
+                "VALUES (?, ?, 'fact', ?, 1.0, 't', ?, 't', 1, 0)",
+                (
+                    from_id,
+                    to_id,
+                    predicate,
+                    json.dumps(metadata, ensure_ascii=False),
+                ),
+            )
+        connection.execute("DROP TABLE anchors")
+        connection.execute("DROP TABLE entity_aliases")
+        connection.execute("PRAGMA user_version=4")
+        connection.commit()
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.execute("PRAGMA journal_mode=DELETE")
+    finally:
+        connection.close()
+
+
+def _vectors(texts):
+    vectors = []
+    for text in texts:
+        vectors.append(
+            np.asarray([0.0, 1.0] if "龙华" in text else [1.0, 0.0], dtype=np.float32)
+        )
+    return vectors
+
+
+def _fake_embed(texts):
+    return _vectors(texts)
+
+
+class AnchorScenarioTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self._tmp.name, "memory_graph.sqlite")
+        _seed_legacy(self.db)
+        self._patches = [
+            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
+            mock.patch.object(server_embed, "EMBEDDER_DIMS", 2),
+            mock.patch.object(server_embed, "embed_texts", side_effect=_fake_embed),
+            mock.patch.object(server_embed, "embedder_loaded", return_value=False),
+        ]
+        for patch in self._patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _counts(self):
+        connection = sqlite3.connect(self.db)
+        try:
+            return {
+                table: connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in (
+                    "entities",
+                    "entity_mentions",
+                    "memory_edges",
+                    "memory_nodes",
+                )
+            }
+        finally:
+            connection.close()
+
+    def test_dry_run_is_readonly_and_matches_real_summary(self):
+        before = self._counts()
+        dry = backfill.run(self.db, dry_run=True, user_id="u-test")
+        self.assertEqual(self._counts(), before)
+        first = backfill.run(self.db, user_id="u-test")
+        for key in (
+            "aliases_added",
+            "entities_scanned",
+            "promoted",
+            "demoted",
+            "embeddings_updated",
+            "merged_self_entities",
+        ):
+            self.assertEqual(first[key], dry[key], key)
+        self.assertEqual(dry["promoted"], 1)
+        self.assertEqual(dry["merged_self_entities"], 1)
+        self.assertTrue(dry["dry_run"])
+        self.assertFalse(first["dry_run"])
+
+        backup = Path(first["backup"])
+        self.assertTrue(backup.is_file())
+        backup_connection = sqlite3.connect(str(backup))
+        try:
+            self.assertEqual(
+                backup_connection.execute("PRAGMA user_version").fetchone()[0], 4
+            )
+            table = backup_connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anchors'"
+            ).fetchone()
+            self.assertIsNone(table)
+        finally:
+            backup_connection.close()
+
+        with store.connect(self.db) as connection:
+            anchors_rows = connection.execute(
+                "SELECT a.entity_id, a.status, a.protected, a.implicit, e.name "
+                "FROM anchors a JOIN entities e ON e.entity_id=a.entity_id "
+                "WHERE a.status='active'"
+            ).fetchall()
+            self.assertEqual(len(anchors_rows), 2)
+            self.assertIn(
+                (entities.entity_id("用户"), "active", 1, 1, "用户"),
+                anchors_rows,
+            )
+            alias_row = connection.execute(
+                "SELECT entity_id FROM entity_aliases WHERE alias_key='我' AND scope=''"
+            ).fetchone()
+            self.assertEqual(alias_row[0], entities.entity_id("用户"))
+            merged_edges = connection.execute(
+                "SELECT metadata, supports FROM memory_edges "
+                "WHERE from_id=? AND to_id=? AND predicate='lives_in'",
+                (entities.entity_id("用户"), entities.entity_id("龙华")),
+            ).fetchall()
+            self.assertEqual(len(merged_edges), 1)
+            evidence = set(json.loads(merged_edges[0][0])["evidence"])
+            self.assertEqual(evidence, {"m1", "m2"})
+            self.assertGreaterEqual(int(merged_edges[0][1] or 0), 2)
+            embeddings = connection.execute(
+                "SELECT COUNT(*) FROM anchors WHERE embedding_model='test-model' "
+                "AND embedding IS NOT NULL"
+            ).fetchone()[0]
+            self.assertEqual(embeddings, 2)
+
+        second_dry = backfill.run(self.db, dry_run=True, user_id="u-test")
+        second = backfill.run(self.db, user_id="u-test")
+        self.assertEqual(second["aliases_added"], 0)
+        self.assertEqual(second["promoted"], 0)
+        self.assertEqual(second["demoted"], 0)
+        self.assertEqual(second["merged_self_entities"], 0)
+        self.assertEqual(second["embeddings_updated"], 0)
+        self.assertEqual(second_dry["merged_self_entities"], 0)
+        self.assertEqual(second_dry["promoted"], 0)
+        self.assertEqual(second_dry["embeddings_updated"], 0)
+
+    def test_recall_profile_and_fuzzy_match_after_backfill(self):
+        backfill.run(self.db, user_id="u-test")
+        profiles, _ = anchors.recall_anchors(
+            "我准备从龙华去看五指峰雾凇",
+            user_id="u-test",
+            fuzzy=False,
+            db_path=self.db,
+        )
+        by_name = {profile["name"]: profile for profile in profiles}
+        self.assertIn("用户", by_name)
+        self.assertEqual(by_name["用户"]["matched_alias"], "我")
+        facts = by_name["用户"]["facts"]
+        self.assertEqual(
+            [(item["predicate"], item["object"]) for item in facts],
+            [("lives_in", "龙华")],
+        )
+        self.assertEqual(
+            {item["id"] for item in by_name["用户"]["memories"]}, {"m1", "m2"}
+        )
+        self.assertEqual([item["id"] for item in by_name["龙华"]["memories"]], ["m3"])
+        query = np.asarray([0.0, 1.0], dtype=np.float32)
+        with mock.patch.object(server_embed, "embed_query", return_value=query):
+            fuzzy = anchors.resolve_anchors(
+                "浦东", fuzzy=True, fuzzy_floor=0.55, db_path=self.db
+            )
+        self.assertEqual(fuzzy[0]["name"], "龙华")
+        self.assertEqual(fuzzy[0]["match_kind"], "fuzzy")
+
+    def test_embeddings_only_requires_v5_schema(self):
+        with self.assertRaises(ValueError):
+            backfill.run(self.db, embeddings_only=True)
+
+    def test_dry_run_excludes_implicit_self_and_matches_real_count(self):
+        connection = sqlite3.connect(self.db)
+        try:
+            for name in ("用户", "我"):
+                entity_id = entities.entity_id(name)
+                for memory_id in ("m1", "m2", "m3"):
+                    connection.execute(
+                        "INSERT OR IGNORE INTO entity_mentions "
+                        "(entity_id, memory_id, role, confidence, created_at) "
+                        "VALUES (?, ?, 'mention', 1.0, 't')",
+                        (entity_id, memory_id),
+                    )
+                connection.execute(
+                    "INSERT OR IGNORE INTO memory_edges "
+                    "(from_id, to_id, type, predicate, weight, created_at, metadata, "
+                    "valid_from, supports, contradicts) VALUES "
+                    "(?, ?, 'fact', 'route_to', 1.0, 't', '{\"evidence\": [\"m3\"]}', "
+                    "'t', 1, 0)",
+                    (entity_id, entities.entity_id("五指峰")),
+                )
+            connection.commit()
+        finally:
+            connection.close()
+        dry = backfill.run(self.db, dry_run=True, user_id="u-test")
+        self.assertEqual(dry["promoted"], 1)
+        real = backfill.run(self.db, user_id="u-test")
+        self.assertEqual(real["promoted"], dry["promoted"])
+        self.assertEqual(real["embeddings_updated"], dry["embeddings_updated"])
+
+    def test_embeddings_only_dry_run_matches_real_on_v5(self):
+        backfill.run(self.db, user_id="u-test")
+        dry = backfill.run(
+            self.db, dry_run=True, user_id="u-test", embeddings_only=True
+        )
+        real = backfill.run(self.db, user_id="u-test", embeddings_only=True)
+        self.assertEqual(dry["promoted"], 0)
+        self.assertEqual(dry["aliases_added"], 0)
+        self.assertEqual(dry["merged_self_entities"], 0)
+        self.assertEqual(dry["embeddings_updated"], real["embeddings_updated"])
+        self.assertEqual(real["default_anchor"], entities.entity_id("用户"))
+
+    def test_dry_run_force_matches_real_force(self):
+        backfill.run(self.db, user_id="u-test")
+        dry = backfill.run(self.db, dry_run=True, user_id="u-test", force=True)
+        real = backfill.run(self.db, user_id="u-test", force=True)
+        self.assertEqual(real["embeddings_updated"], 2)
+        self.assertEqual(dry["embeddings_updated"], real["embeddings_updated"])
+
+    def test_cli_dry_run_without_qdrant_path(self):
+        env = {key: value for key, value in os.environ.items() if key != "QDRANT_PATH"}
+        env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "backfill_memory_anchors.py"),
+                "--db",
+                self.db,
+                "--dry-run",
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertTrue(payload["dry_run"])
+        self.assertEqual(payload["promoted"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

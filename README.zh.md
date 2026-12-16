@@ -31,6 +31,10 @@
   LLM 审查建边，写入权重用原始余弦（0.62 门槛），稀疏码参与候选排序。检索可沿最强
   路径做吸引子扩散，同批召回会强化突触，夜间重放生成低权重推断边（14 天未采纳撤销）；
   每周任务把神经元归入 active、warm、archive、trash 并按时限物理清理。
+- **记忆锚点。** 有持续证据的实体自动晋升为锚点；隐式自我锚点规范名为 `用户`，`我`
+  与 `用户` 归并到同一实体。锚点按查询文本的别名精确匹配或向量相似度解析，并把受预算
+  约束的事实与证据画像注入 `recall`；`anchor_get` 与 `anchor_list` 分别提供完整画像与
+  锚点目录。
 
 ### 检索
 
@@ -304,7 +308,9 @@ profile 的 `engines`。
 | --- | --- |
 | `remember` | 写入一条事实，可带上下文、类型、来源、重要度与生命周期关联 |
 | `remember_batch` | 一次写入多条事实 |
-| `recall` | 检索热层记忆、冷层知识与项目笔记 |
+| `recall` | 检索热层记忆、冷层知识与项目笔记；命中锚点通过 `anchors` 返回 |
+| `anchor_get` | 按实体 id、名称或别名读取单个记忆锚点及全部事实与证据记忆 |
+| `anchor_list` | 列出活跃记忆锚点，默认隐藏隐式自我锚点 |
 | `catch_up` | 读取最近若干天的记忆，支持分页 |
 | `forget` | 删除一条记忆或知识条目 |
 | `set_memory_processed` | 设置或清除记忆的处理位 |
@@ -438,6 +444,18 @@ server:
 `neurons.centroid` 必须与现役 `EMBEDDER_MODEL` 同源同维：换模型后用
 `scripts/memory_centroids.py` 重算质心，再 `memory_brain_backfill.py --sparse --force`
 重算稀疏码；跨模型的余弦不可比较。
+
+网关原生 `memory.anchors` 配置段通过 `MEMORY_ANCHORS_*` 环境变量覆盖：`enabled`、
+`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、
+`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及
+`recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000，实际预算为
+`min(maxChars, recall max_chars / 4)`）。图 schema 版本为 5，新增 `anchors` 与
+`entity_aliases` 表；别名补齐、默认自我锚点创建、历史 `我`/`用户` 合并、晋升与向量回填
+可执行
+`python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]`。
+真实运行会先用 `VACUUM INTO` 写出 `memory_graph.pre-anchor-backfill-<stamp>.sqlite`；
+`--dry-run` 只读并返回相同的摘要计数；`--limit` 只限制向量回填数量，`--embeddings-only`
+要求 schema v5 且只重算向量。
 
 `contracts/env.json` 从实现生成，列出本包读取的全部环境变量；
 `contracts/entries.json` 列出宿主可以启动的模块入口。消费方可以基于这些文件校验，

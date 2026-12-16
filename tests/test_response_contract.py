@@ -31,6 +31,8 @@ RECALL_TOP_KEYS = {
     "rerank_rejected_count",
     "errors",
     "trace_id",
+    "anchors",
+    "anchors_truncated",
 }
 RECALL_ITEM_KEYS = {
     "id",

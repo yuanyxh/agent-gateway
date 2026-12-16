@@ -227,7 +227,9 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Same trigger as remember. "
         "Optional episode_id and dimensions apply to the whole batch."
     ),
-    "recall": "Trigger: anytime you are unsure, blocked, debugging, about to change unfamiliar code, or the user refers to earlier work. Search shared memory, knowledge base, and notes first, before guessing or re-deriving. results are confirmed hits and may be empty; near misses promoted by the reranker carry promoted_candidate, and promoted or rerank_rescued rows only appear with status weak_match. candidates are unconfirmed entry points, each carrying a reason (below_floor / filter_miss); rows the reranker rejected are dropped. Short queries may return term-matched rejects flagged rerank_rescued. A short or empty result does not mean the store is empty; same-episode context is returned in related.",
+    "recall": "Trigger: anytime you are unsure, blocked, debugging, about to change unfamiliar code, or the user refers to earlier work. Search shared memory, knowledge base, and notes first, before guessing or re-deriving. results are confirmed hits and may be empty; near misses promoted by the reranker carry promoted_candidate, and promoted or rerank_rescued rows only appear with status weak_match. candidates are unconfirmed entry points, each carrying a reason (below_floor / filter_miss); rows the reranker rejected are dropped. Short queries may return term-matched rejects flagged rerank_rescued. A short or empty result does not mean the store is empty; same-episode context is returned in related. Matched memory anchors are returned in anchors with a bounded profile.",
+    "anchor_get": "Trigger: you need all active facts and supporting memories for one memory anchor. Accepts an anchor entity ID, canonical name, or alias.",
+    "anchor_list": "Trigger: you need to inspect or search memory anchors. Lists active anchors; the implicit self anchor is hidden by default.",
     "catch_up": "Trigger: user says just now/last time/previously/recently, or asks what was done, the progress, or what remains unresolved. Do not substitute git log.",
     "forget": "Trigger: user asks to delete a memory, or a memory is wrong/outdated. Deletes it permanently.",
     "project_lookup": "Locate a symbol or file and return its definition with one-hop caller context. Prefer over grep for definition lookup. Omit query for a graph overview (files, symbols, edges, languages), or omit query and set file_path to list files under that path.",
@@ -396,6 +398,43 @@ def build_tools() -> list[Tool]:
                     **RECALL_BOOST_PROPERTIES,
                 },
                 "required": ["keywords"],
+            },
+        ),
+        Tool(
+            name="anchor_get",
+            description=TOOL_DESCRIPTIONS["anchor_get"],
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "anchor": {
+                        "type": "string",
+                        "description": param_text("param.anchor"),
+                    },
+                },
+                "required": ["anchor"],
+            },
+        ),
+        Tool(
+            name="anchor_list",
+            description=TOOL_DESCRIPTIONS["anchor_list"],
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": param_text("param.anchor_query"),
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "default": 20,
+                        "description": param_text("param.anchor_limit"),
+                    },
+                    "include_implicit": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": param_text("param.anchor_include_implicit"),
+                    },
+                },
             },
         ),
         Tool(

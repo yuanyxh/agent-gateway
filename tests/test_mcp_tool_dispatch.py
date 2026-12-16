@@ -25,6 +25,8 @@ MINIMAL_ARGS = {
     "tool_resource": {"parentName": "write_plan", "path": "references/x.md"},
     "websearch_engine": {"query": "q"},
     "read_url": {"url": "https://example.com"},
+    "anchor_get": {"anchor": "龙华"},
+    "anchor_list": {},
 }
 
 

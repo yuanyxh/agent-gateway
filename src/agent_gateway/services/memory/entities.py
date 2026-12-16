@@ -8,9 +8,11 @@ import uuid
 from datetime import datetime
 
 from agent_gateway.core import prompt_loader
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import store
 
+logger = setup_logging("server")
 BATCH = 10
 TIMEOUT = 90.0
 _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/entity")
@@ -22,6 +24,27 @@ def normalize(name: str) -> str:
 
 def entity_id(name: str) -> str:
     return str(uuid.uuid5(_NAMESPACE, normalize(name)))
+
+
+def _anchors_module():
+    from agent_gateway.services.memory import anchors
+
+    return anchors
+
+
+def _canonical_entity_id(name: str) -> str:
+    return _anchors_module().canonical_entity_id(name)
+
+
+def _refresh_changed_anchors(entity_ids: set[str], db_path: str | None) -> None:
+    if not entity_ids:
+        return
+    anchors = _anchors_module()
+    for entity_id in sorted(entity_ids):
+        try:
+            anchors.refresh_anchor_embedding(entity_id, db_path=db_path)
+        except Exception as e:  # noqa: BLE001 - alias refresh is best-effort
+            logger.warning(f"[anchors] alias refresh failed for {entity_id}: {e}")
 
 
 def parse_batch(raw: str) -> dict[str, dict]:
@@ -77,7 +100,12 @@ async def extract_batch(memories: list[dict], *, lang: str = "") -> dict[str, di
 
 
 def upsert_entities(
-    connection, memory_id: str, parsed: dict, *, now: str | None = None
+    connection,
+    memory_id: str,
+    parsed: dict,
+    *,
+    now: str | None = None,
+    changed: set[str] | None = None,
 ) -> int:
     now = now or datetime.now().isoformat()
     written = 0
@@ -85,7 +113,9 @@ def upsert_entities(
         name = str(entry.get("name") or "").strip()
         if not name:
             continue
-        key = entity_id(name)
+        key = _canonical_entity_id(name)
+        anchors = _anchors_module()
+        canonical_name = anchors.IMPLICIT_SELF_NAME if key != entity_id(name) else name
         raw_aliases = entry.get("aliases")
         aliases = (
             [str(alias) for alias in raw_aliases if str(alias).strip()]
@@ -101,13 +131,18 @@ def upsert_entities(
             "ELSE excluded.aliases END, updated_at=excluded.updated_at",
             (
                 key,
-                name,
+                canonical_name,
                 str(entry.get("type") or ""),
                 json.dumps(aliases, ensure_ascii=False),
                 now,
                 now,
             ),
         )
+        written_aliases = anchors.record_aliases(
+            connection, key, [name] + aliases, now=now
+        )
+        if changed is not None and written_aliases:
+            changed.add(key)
         connection.execute(
             "INSERT OR REPLACE INTO entity_mentions (entity_id, memory_id, role, "
             "confidence, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -150,15 +185,22 @@ def _fact_meta(fact: dict, evidence: str, existing=None) -> str:
     return json.dumps(meta, ensure_ascii=False)
 
 
-def _ensure_entity(connection, name: str, now: str) -> str:
+def _ensure_entity(
+    connection, name: str, now: str, changed: set[str] | None = None
+) -> str:
     """Return an existing entity id, inserting a bare row when the fact names it first."""
-    key = entity_id(name)
+    key = _canonical_entity_id(name)
+    anchors = _anchors_module()
+    written_aliases = anchors.record_aliases(connection, key, [name], now=now)
+    if changed is not None and written_aliases:
+        changed.add(key)
     row = connection.execute(
         "SELECT entity_id FROM entities WHERE entity_id=?", (key,)
     ).fetchone()
     if row is not None:
         return str(row[0])
-    name = str(name).strip()
+    canonical_name = anchors.IMPLICIT_SELF_NAME if key != entity_id(name) else name
+    name = str(canonical_name).strip()
     connection.execute(
         "INSERT OR IGNORE INTO entities (entity_id, name, type, aliases, metadata, "
         "created_at, updated_at) VALUES (?, ?, '', '[]', '{}', ?, ?)",
@@ -176,6 +218,7 @@ def merge_fact(
     evidence_memory_id: str,
     *,
     now: str | None = None,
+    changed: set[str] | None = None,
 ) -> str:
     """Insert or reinforce one subject-predicate-object fact; returns the action."""
     now = now or datetime.now().isoformat()
@@ -184,8 +227,8 @@ def merge_fact(
     obj = str(fact.get("object") or "").strip()
     if not subject or not predicate or not obj:
         return "skipped"
-    left = _ensure_entity(connection, subject, now)
-    right = _ensure_entity(connection, obj, now)
+    left = _ensure_entity(connection, subject, now, changed)
+    right = _ensure_entity(connection, obj, now, changed)
     evidence = str(evidence_memory_id or "").strip()
     row = connection.execute(
         "SELECT edge_id, valid_to, metadata FROM memory_edges "
@@ -227,7 +270,7 @@ def current_facts(connection, subject: str) -> list[dict]:
         "SELECT to_id, predicate, supports, contradicts, valid_from FROM memory_edges "
         "WHERE from_id=? AND type='fact' AND valid_to IS NULL "
         "ORDER BY supports DESC, predicate",
-        (entity_id(subject),),
+        (_canonical_entity_id(subject),),
     ).fetchall()
     return [
         {
@@ -245,13 +288,17 @@ def store_facts(
     parsed: dict[str, dict], *, db_path: str | None = None, now: str | None = None
 ) -> dict[str, int]:
     counts = {"inserted": 0, "updated": 0, "skipped": 0}
+    changed: set[str] = set()
     with store.connect(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         for memory_id, item in parsed.items():
             for fact in item.get("facts") or []:
-                action = merge_fact(connection, fact, memory_id, now=now)
+                action = merge_fact(
+                    connection, fact, memory_id, now=now, changed=changed
+                )
                 counts[action] = counts.get(action, 0) + 1
         connection.commit()
+    _refresh_changed_anchors(changed, db_path)
     return counts
 
 
@@ -278,7 +325,11 @@ def store_batch(
     if not results:
         return 0
     total = 0
+    changed: set[str] = set()
     with store.connect(db_path) as connection:
         for memory_id, parsed in results.items():
-            total += upsert_entities(connection, memory_id, parsed, now=now)
+            total += upsert_entities(
+                connection, memory_id, parsed, now=now, changed=changed
+            )
+    _refresh_changed_anchors(changed, db_path)
     return total

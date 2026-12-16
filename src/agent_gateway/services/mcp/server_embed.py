@@ -246,6 +246,11 @@ class PooledEmbedder:
             yield from emb.embed(documents, **kwargs)
 
 
+def embedder_loaded() -> bool:
+    """True when the shared embedder is already loaded in this process."""
+    return _shared_embedder is not None
+
+
 def embed_texts(texts: list[str]) -> list[np.ndarray]:
     """Embed passages (document side); empty input or no embedder returns []."""
     if not texts:

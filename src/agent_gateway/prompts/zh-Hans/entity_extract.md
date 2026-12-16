@@ -15,6 +15,9 @@ json_keys: [memories]
 
 要求：
 - 每条记忆都要出现在返回里，没有实体时给空数组
-- subject 与 object 优先使用本记忆列出的实体名
+- 实体名用规范全称；aliases 列出简称、英文名或其他常见写法
+- 稳定个人事实（常住地、偏好、所属项目、设备等）必须输出为 subject/predicate/object，对象为具体实体名
+- 一次性行程、临时状态或一次性动作不得写成长期属性或事实
+- predicate 用简短英文 snake_case 或原文稳定谓词；subject 与 object 优先使用本记忆列出的实体名
 - confidence 取 0.0 到 1.0
 只返回严格标准的 JSON 对象, 不要代码块。

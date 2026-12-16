@@ -430,6 +430,36 @@ def register_tools(mcp, handlers: dict[str, Callable]) -> None:
             ),
         )
 
+    @tool(name="anchor_get", description=TOOL_DESCRIPTIONS["anchor_get"])
+    async def anchor_get(
+        anchor: Annotated[str, Field(description=param_text("param.anchor"))],
+    ) -> str:
+        return await _run(handlers, "anchor_get", {"anchor": anchor})
+
+    @tool(name="anchor_list", description=TOOL_DESCRIPTIONS["anchor_list"])
+    async def anchor_list(
+        query: Annotated[str, Field(description=param_text("param.anchor_query"))] = "",
+        limit: Annotated[
+            int, Field(default=20, description=param_text("param.anchor_limit"))
+        ] = 20,
+        include_implicit: Annotated[
+            bool,
+            Field(
+                default=False,
+                description=param_text("param.anchor_include_implicit"),
+            ),
+        ] = False,
+    ) -> str:
+        return await _run(
+            handlers,
+            "anchor_list",
+            {
+                "query": query,
+                "limit": limit,
+                "include_implicit": include_implicit,
+            },
+        )
+
     @tool(name="catch_up", description=TOOL_DESCRIPTIONS["catch_up"])
     async def catch_up(
         since_days: Annotated[
