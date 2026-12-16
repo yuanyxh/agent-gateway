@@ -40,8 +40,11 @@
 - 宿主随包分发本仓 wheel，首启装进 venv；依赖只从 wheel extras（`proxy,memory,server`）来，不另发 `requirements.txt`
 - 提示词与 `scanner/ast-js` 必须留在包内（wheel 里），宿主读的是打包时拷出的副本；新增或修改提示词后，utility 仓 `Sources/Gateway/prompts/` 副本必须同步
 - `read_url` 的 render tier 只读 env `GATEWAY_RENDER_PROVIDER`（`{"command": [...], "timeout": 30}`）；未配置时记 `renderer_unavailable` 并回退原有 tier，不得让读取本身失败
+- `read_url` 付费墙与失败分类：gzip/deflate 解压后的 HTTP 401/402/403 响应体命中订阅标记或状态为 402 时，本地 tier 直接以 `error_code`/`failure_kind` = `paywall` 终止；转换正文命中付费墙标记记 `status=paywall`，所有 tier 失败后 `failure_kind=paywall`；未命中标记的普通 401/403/429 仍可走代理 tier，全部失败归 `failure_kind=blocked`
 - `extract_article` 调用 trafilatura 必须传 `include_links=True`；关闭会丢掉正文中的全部链接，导致周刊拆解链路拿不到外链
 - 通用 REST 能力面含 `/api/quality/score`、`/api/quality/score_batch`、`/api/quality/stats`；配置在 `agent-gateway.yaml` 的 `quality.*`，env 为 `QUALITY_*`；新引擎在 `services/quality/engines.py` 经 `register_engine` 登记，质量判定输入必须是原始正文
+- 质量评分结果含 `category`（`text`/`media`/`document`/`other`，未知值回退 `other`）与 `types`（15 类内容类型，未知或重复项丢弃）；LLM JSON 缺失或类型不符按 `invalid_response` 重试，两个字段在响应、缓存与 `quality.log` 中保留
+- 新增或修改配置键、对外接口、失败分类、提示词或契约导出时，必须在同一次改动中同步 README 双语、本契约与 `contracts/*.json`（规则见 `.agent/rules/documentation.md` DOC-17）；暴露给 utility 配置面的键还须同步 utility 的 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog` 与表单、i18n 及 README 双语，并跑两侧验证
 - i18n 语言包自持：`src/agent_gateway/locales/<lang>.json`（扁平 `{key: text}`），
   `core/l10n.py` 启动时加载；不再由宿主生成，两仓各自维护自己的语言包
 - MCP 通知（含 `notifications/progress`）依赖 SSE 响应流：`build_asgi` 的 `json_response` 必须为 `False`；

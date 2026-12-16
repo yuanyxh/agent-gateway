@@ -21,6 +21,12 @@
 
 ## 最近完成
 
+2026-12-16 质量类别、付费墙失败分类与文档契约同步（mesh 任务）：
+
+- 文档补齐：README 双语与 `CLAUDE.md` 记录质量评分 `category`/`types` 解析规则与 `read_url` 付费墙识别及 `failure_kind` 取值；`.agent/rules/documentation.md` 新增 DOC-17（配置键与对外契约同步，含 utility 配置面全链路同步与两侧验证），`core.md` 索引同步，决策记入 `.agent/decisions.md`。
+- 一致性：gateway `quality_score.md` 中英与 utility `Sources/Gateway/prompts/` 副本逐字节一致；utility 已删 `rss_filter`/`rss_meta`，gateway 无对应提示词；15 个内容类型键与 utility `RSSFilterType` 一致；契约导出与仓库 `contracts/` 逐字节一致（venv 内 site-packages 为旧安装副本，导出须带 `PYTHONPATH=src`）。
+- 验证：全量 1069 tests OK；`ruff format --check`（346 文件）与 `ruff check` 通过。
+
 2026-12-11 MCP 工具描述与 memory_graph 输出修正（mesh 任务）：
 
 - `server_tool_schema.py` 用 `MEMORY_TASK_TYPES` / `MEMORY_ROLES` join 生成 task_type、role 描述，remember、remember_batch、recall 签名共用同一常量；`tool_text.py` 明确 project_dir 为目标项目绝对路径、memory_node_id 为记忆 UUID（仍接受 cold point id）。

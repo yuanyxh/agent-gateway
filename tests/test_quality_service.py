@@ -107,15 +107,21 @@ class QualityServiceTest(unittest.TestCase):
                 score=80.0,
                 dimensions=[{"name": "depth", "score": 80.0, "weight": 1.0}],
                 reasons=["solid"],
+                category="media",
+                types=["release_announcement"],
             )
         )
         with self._patch_engines(fake):
             first = service.score_text(long_text, item_id="a")
             second = service.score_text(long_text, item_id="b")
         self.assertTrue(first["ok"])
+        self.assertEqual(first["category"], "media")
+        self.assertEqual(first["types"], ["release_announcement"])
         self.assertFalse(first["cached"])
         self.assertTrue(second["ok"])
         self.assertTrue(second["cached"])
+        self.assertEqual(second["category"], "media")
+        self.assertEqual(second["types"], ["release_announcement"])
         self.assertEqual(fake.calls, 1)
         self.assertEqual(second["id"], "b")
 

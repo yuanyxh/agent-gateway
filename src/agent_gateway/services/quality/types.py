@@ -23,6 +23,26 @@ ERROR_CIRCUIT_OPEN = "circuit_open"
 ERROR_NO_ENGINE = "no_engine"
 ERROR_INTERNAL = "internal_error"
 
+CONTENT_CATEGORIES = ("text", "media", "document", "other")
+
+CONTENT_TYPES = (
+    "personal_narrative",
+    "statistics_only",
+    "release_announcement",
+    "advertisement",
+    "tool_showcase",
+    "duplicate",
+    "outdated",
+    "shallow",
+    "policy_advocacy",
+    "institutional_statement",
+    "product_launch",
+    "podcast_episode",
+    "security_roundup",
+    "dataset_release",
+    "opinion_roundup",
+)
+
 
 @dataclass(frozen=True)
 class DimensionSpec:
@@ -61,6 +81,8 @@ class EngineResult:
     dimensions: list[dict] = field(default_factory=list)
     signals: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    category: str = ""
+    types: list[str] = field(default_factory=list)
     error_code: str = ""
     degraded: bool = False
     short_circuit: bool = False

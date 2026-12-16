@@ -57,6 +57,42 @@ class Blocked(Exception):
     """The server answered with a challenge page instead of content."""
 
 
+class Paywall(Exception):
+    """The server answered with a subscription or paywall page."""
+
+
+_STRONG_PAYWALL_MARKERS = (
+    "subscription required",
+    "subscribers only",
+    "subscribe to continue",
+    "subscribe to keep reading",
+    "this article is for subscribers",
+    "付费阅读",
+    "订阅后查看",
+    "仅限订阅者",
+)
+
+_WEAK_PAYWALL_MARKERS = (
+    "subscribe to read",
+    "become a subscriber",
+    "already a subscriber",
+    "behind a paywall",
+    "premium content",
+    "付费墙",
+    "订阅会员",
+)
+
+
+def looks_like_paywall(text: str) -> bool:
+    body = (text or "").strip()
+    head = body[:20000].lower()
+    strong = sum(1 for marker in _STRONG_PAYWALL_MARKERS if marker in head)
+    weak = sum(1 for marker in _WEAK_PAYWALL_MARKERS if marker in head)
+    if len(body) < 1500:
+        return strong + weak > 0
+    return strong >= 2 or (strong >= 1 and weak >= 2)
+
+
 def _proxy_map() -> dict:
     """System proxy settings (macOS `_scproxy` + env), re-read when an opener is built."""
     try:
@@ -168,7 +204,36 @@ def _request(
     detect_challenge: bool = True,
 ):
     req = urllib.request.Request(url, headers=headers or default_headers(profile))
-    with _opener(profile).open(req, timeout=timeout) as resp:
+    try:
+        response = _opener(profile).open(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 402, 403):
+            try:
+                body = exc.read(20000)
+            except Exception:
+                body = b""
+            encoding = (
+                (exc.headers.get("Content-Encoding") or "").lower()
+                if exc.headers
+                else ""
+            )
+            if "gzip" in encoding:
+                try:
+                    body = gzip.decompress(body)
+                except (OSError, EOFError):
+                    pass
+            elif "deflate" in encoding:
+                try:
+                    body = zlib.decompress(body)
+                except zlib.error:
+                    pass
+            charset = (
+                exc.headers.get_content_charset() if exc.headers else None
+            ) or "utf-8"
+            if looks_like_paywall(body.decode(charset, errors="ignore")):
+                raise Paywall(f"http {exc.code} paywall page") from exc
+        raise
+    with response as resp:
         raw = resp.read()
         encoding = (resp.headers.get("Content-Encoding") or "").lower()
         if "gzip" in encoding:
@@ -246,6 +311,8 @@ def get_text(
             if attempt < retries and _can_wait(2.0 * (attempt + 1)):
                 time.sleep(2.0 * (attempt + 1))
                 continue
+            raise
+        except Paywall:
             raise
         except urllib.error.HTTPError as exc:
             last = exc
