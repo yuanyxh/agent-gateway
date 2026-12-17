@@ -127,6 +127,7 @@ def _result(
     score: float | None = None,
     dimensions: list[dict] | None = None,
     reasons: list[str] | None = None,
+    deduction: str = "",
     signals: list[str] | None = None,
     category: str = "",
     types: list[str] | None = None,
@@ -144,6 +145,7 @@ def _result(
         "score": score,
         "dimensions": dimensions or [],
         "reasons": reasons or [],
+        "deduction": deduction,
         "signals": signals or [],
         "category": category,
         "types": types or [],
@@ -225,6 +227,7 @@ def _cache_key(
     title: str,
     source: str,
     reason_language: str,
+    truncated: bool,
     cfg: quality_config.QualityConfig,
 ) -> str:
     model = ""
@@ -243,6 +246,7 @@ def _cache_key(
             dims,
             engines,
             str(cfg.rules.min_chars),
+            "1" if truncated else "0",
             reason_language or "",
             title or "",
             source or "",
@@ -265,6 +269,7 @@ def _score_item(
     store: QualityStore,
     timeout: float,
     trace_id: str,
+    truncated_hint: bool = False,
 ) -> dict:
     started = time.perf_counter()
     raw = text if isinstance(text, str) else ""
@@ -297,13 +302,14 @@ def _score_item(
         quality_config.MAX_CHARS_CAP,
     )
     clipped = raw[:effective]
-    truncated = len(raw) > effective
+    truncated = truncated_hint or len(raw) > effective
     key = _cache_key(
         profile,
         clipped,
         title=title or "",
         source=source or "",
         reason_language=reason_language or "",
+        truncated=truncated,
         cfg=cfg,
     )
 
@@ -337,8 +343,9 @@ def _score_item(
         title=title or "",
         source=source or "",
         reason_language=reason_language or "",
+        signals=("truncated",) if truncated else (),
     )
-    all_signals: list[str] = []
+    all_signals: list[str] = ["truncated"] if truncated else []
     final: EngineResult | None = None
     deadline = time.monotonic() + max(0.1, timeout)
     for engine in engines:
@@ -406,6 +413,7 @@ def _score_item(
             score=final.score,
             dimensions=final.dimensions,
             reasons=final.reasons,
+            deduction=final.deduction,
             signals=signals,
             category=final.category,
             types=final.types,
@@ -437,6 +445,7 @@ def _score_item(
             trace_id=trace_id,
             ok=False,
             reasons=final.reasons,
+            deduction=final.deduction,
             signals=signals,
             engine=final.engine,
             degraded=True,
@@ -601,6 +610,7 @@ def score_batch(
             store=store,
             timeout=remaining,
             trace_id=trace,
+            truncated_hint=bool(item.get("truncated")),
         )
 
     results: list[dict | None] = [None] * len(items)

@@ -89,8 +89,11 @@
   `tool_showcase`、`duplicate`、`outdated`、`shallow`、`policy_advocacy`、
   `institutional_statement`、`product_launch`、`podcast_episode`、`security_roundup`、
   `dataset_release`、`opinion_roundup`）。未知 `category` 回退为 `other`，未知或重复的
-  `types` 被丢弃；LLM JSON 缺少 `category`/`types` 或类型不符时按无效响应重试。两个字段在
-  响应、缓存与 `quality.log` 中保留。
+  `types` 被丢弃；LLM JSON 缺少 `category`/`types` 或类型不符时按无效响应重试。结果同时返回
+  必填 `deduction`（过滤时的主要扣分依据）与 `reasons`；`types` 只描述内容体裁，不是质量扣分项。
+  若 `types` 含 `shallow` 且加权分 ≥ 60，视为矛盾响应并按无效响应重试。截断输入会以 `truncated`
+  规则信号传给模型；提示词指纹与 `truncated` 均纳入缓存 key。`category`/`types` 在响应、缓存与
+  `quality.log` 中保留，`deduction` 在响应与缓存中保留。
 - 配置位于 `agent-gateway.yaml` 的 `quality.*`，可用 `QUALITY_*` 环境变量覆盖并导出到
   `contracts/env.json`。默认单次 LLM 调用超时 60 s、并发 4、最多 2 次尝试、连续 5 次
   失败熔断 30 s，内容哈希缓存 TTL 30 天，事件保留 30 天，存放在 `quality.sqlite`。

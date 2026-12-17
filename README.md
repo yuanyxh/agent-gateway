@@ -112,8 +112,14 @@ HTTP endpoints and JSON contracts instead of importing internals.
   `institutional_statement`, `product_launch`, `podcast_episode`, `security_roundup`,
   `dataset_release`, `opinion_roundup`). An unknown `category` falls back to `other`;
   unknown or duplicate `types` are dropped; a missing or mistyped `category`/`types` in
-  the LLM JSON is an invalid response and retried. Both fields are preserved in
-  responses, cache entries and `quality.log` lines.
+  the LLM JSON is an invalid response and retried. Each response also carries a required
+  `deduction` string (the main filter-time deduction) and `reasons`; `types` describe
+  content form only and are not quality penalties. A response marking `shallow` with a
+  weighted score of at least 60 is treated as contradictory and retried as invalid.
+  Truncated inputs are passed to the model as a `truncated` pre-check signal; both the
+  prompt fingerprint and the truncation flag are part of the cache key. `category` and
+  `types` are preserved in responses, cache entries and `quality.log` lines; `deduction`
+  is preserved in responses and cache entries.
 - Configuration lives under `quality.*` in `agent-gateway.yaml` with `QUALITY_*` env
   overrides, exported through `contracts/env.json`. Defaults: 60 s per LLM call,
   concurrency 4, two attempts, circuit breaker at 5 failures for 30 s, content-hash
