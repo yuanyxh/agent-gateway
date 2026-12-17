@@ -85,7 +85,8 @@ class PromptContractTest(unittest.TestCase):
                 },
             )
             self.assertEqual(
-                tpl.json_keys, ("category", "types", "dimensions", "reasons")
+                tpl.json_keys,
+                ("category", "types", "dimensions", "reasons", "deduction"),
             )
 
 
@@ -103,6 +104,7 @@ class LLMEngineTest(unittest.TestCase):
                     "actionability": score,
                 },
                 "reasons": ["concrete analysis"],
+                "deduction": "lacks benchmarks",
             },
             ensure_ascii=False,
         )
@@ -123,6 +125,7 @@ class LLMEngineTest(unittest.TestCase):
                     "actionability": 20,
                 },
                 "reasons": ["good"],
+                "deduction": "",
             }
         )
         with mock.patch.object(
@@ -138,6 +141,7 @@ class LLMEngineTest(unittest.TestCase):
         expected = round(100 * 0.25 + 80 * 0.2 + 60 * 0.2 + 40 * 0.2 + 20 * 0.15, 1)
         self.assertEqual(result.score, expected)
         self.assertEqual(result.reasons, ["good"])
+        self.assertEqual(result.deduction, "")
         self.assertEqual(result.category, "media")
         self.assertEqual(result.types, ["dataset_release"])
         kwargs = chat.call_args.kwargs
@@ -160,6 +164,65 @@ class LLMEngineTest(unittest.TestCase):
             )
         self.assertTrue(result.ok)
         self.assertEqual(result.category, "other")
+
+    def test_missing_or_invalid_deduction_invalidates_response(self):
+        engine = engines.LLMEngine()
+        for mutate in (
+            lambda d: d.pop("deduction"),
+            lambda d: d.__setitem__("deduction", None),
+        ):
+            parsed = json.loads(self._valid_payload())
+            mutate(parsed)
+            with mock.patch.object(
+                engines.llm_client, "chat", return_value=json.dumps(parsed)
+            ) as chat:
+                result = engine.evaluate(
+                    QualityInput(item_id="1", text="body"),
+                    quality_config.default_profile(),
+                    _cfg(),
+                    timeout=5.0,
+                )
+            self.assertFalse(result.ok)
+            self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
+            self.assertEqual(chat.call_count, 2)
+
+    def test_high_score_with_shallow_retries_then_accepts_clean_response(self):
+        engine = engines.LLMEngine()
+        bad = json.loads(self._valid_payload(score=90))
+        bad["types"] = ["shallow"]
+        good = json.loads(self._valid_payload(score=90))
+        with mock.patch.object(
+            engines.llm_client,
+            "chat",
+            side_effect=[json.dumps(bad), json.dumps(good)],
+        ) as chat:
+            result = engine.evaluate(
+                QualityInput(item_id="1", text="body"),
+                quality_config.default_profile(),
+                _cfg(),
+                timeout=5.0,
+            )
+        self.assertTrue(result.ok)
+        self.assertEqual(result.score, 90)
+        self.assertEqual(result.types, [])
+        self.assertEqual(chat.call_count, 2)
+
+    def test_low_score_with_shallow_stays_valid(self):
+        engine = engines.LLMEngine()
+        payload = json.loads(self._valid_payload(score=30))
+        payload["types"] = ["shallow"]
+        with mock.patch.object(
+            engines.llm_client, "chat", return_value=json.dumps(payload)
+        ) as chat:
+            result = engine.evaluate(
+                QualityInput(item_id="1", text="body"),
+                quality_config.default_profile(),
+                _cfg(),
+                timeout=5.0,
+            )
+        self.assertTrue(result.ok)
+        self.assertEqual(result.types, ["shallow"])
+        self.assertEqual(chat.call_count, 1)
 
     def test_missing_category_invalidates_response(self):
         engine = engines.LLMEngine()

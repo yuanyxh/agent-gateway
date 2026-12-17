@@ -81,6 +81,7 @@ class EngineResult:
     dimensions: list[dict] = field(default_factory=list)
     signals: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    deduction: str = ""
     category: str = ""
     types: list[str] = field(default_factory=list)
     error_code: str = ""

@@ -136,6 +136,60 @@ class QualityServiceTest(unittest.TestCase):
             service.score_text(long_text, reason_language="en", title="t2", source="s")
         self.assertEqual(fake.calls, 3)
 
+    def test_cache_key_includes_prompt_fingerprint(self):
+        long_text = "meaningful " * 40
+        fake = FakeLLM(
+            lambda inp, timeout: EngineResult(engine="llm", ok=True, score=80.0)
+        )
+        tpl = mock.Mock()
+        with (
+            self._patch_engines(fake),
+            mock.patch.object(service, "prompt_template", return_value=tpl),
+        ):
+            tpl.text = "prompt-a"
+            service.score_text(long_text)
+            tpl.text = "prompt-b"
+            service.score_text(long_text)
+        self.assertEqual(fake.calls, 2)
+
+    def test_cache_key_includes_truncated_hint(self):
+        long_text = "meaningful " * 40
+        fake = FakeLLM(
+            lambda inp, timeout: EngineResult(engine="llm", ok=True, score=80.0)
+        )
+        with self._patch_engines(fake):
+            service.score_batch([{"id": "a", "text": long_text}], timeout=30)
+            service.score_batch(
+                [{"id": "b", "text": long_text, "truncated": True}], timeout=30
+            )
+        self.assertEqual(fake.calls, 2)
+
+    def test_batch_truncated_hint_reaches_engine_and_result(self):
+        seen = []
+
+        def fn(inp, timeout):
+            seen.append(inp.signals)
+            return EngineResult(
+                engine="llm",
+                ok=True,
+                score=70.0,
+                reasons=["ok"],
+                deduction="missing depth",
+                category="text",
+                types=[],
+            )
+
+        fake = FakeLLM(fn)
+        items = [{"id": "0", "text": "good text " * 30, "truncated": True}]
+        with self._patch_engines(fake):
+            response = service.score_batch(items, timeout=30)
+        result = response["results"][0]
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["deduction"], "missing depth")
+        self.assertIn("truncated", seen[0])
+        self.assertIn("truncated", result["signals"])
+
     def test_global_concurrency_limit_across_batches(self):
         def fn(inp, timeout):
             time.sleep(0.05)

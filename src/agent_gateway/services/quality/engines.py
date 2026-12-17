@@ -26,6 +26,8 @@ from agent_gateway.services.quality.types import (
 
 logger = setup_logging("quality_engines")
 
+SHALLOW_CONTRADICTION_SCORE = 60.0
+
 _URL_RE = re.compile(r"https?://\S+")
 _MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
 
@@ -127,6 +129,13 @@ def _parse_category(parsed: dict) -> str | None:
         return None
     value = raw.strip().lower()
     return value if value in CONTENT_CATEGORIES else "other"
+
+
+def _parse_deduction(parsed: dict) -> str | None:
+    raw = parsed.get("deduction")
+    if not isinstance(raw, str):
+        return None
+    return raw.strip()
 
 
 def _parse_types(parsed: dict) -> list[str] | None:
@@ -236,23 +245,29 @@ class LLMEngine:
                 continue
             dimensions = _parse_dimensions(parsed, profile)
             reasons = _parse_reasons(parsed)
+            deduction = _parse_deduction(parsed)
             category = _parse_category(parsed)
             types = _parse_types(parsed)
             if (
                 dimensions is None
                 or reasons is None
+                or deduction is None
                 or category is None
                 or types is None
             ):
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
             dims, score = dimensions
+            if "shallow" in types and score >= SHALLOW_CONTRADICTION_SCORE:
+                last = self._backoff(attempt, attempts, deadline, invalid)
+                continue
             return EngineResult(
                 engine=self.name,
                 ok=True,
                 score=score,
                 dimensions=dims,
                 reasons=reasons,
+                deduction=deduction,
                 category=category,
                 types=types,
             )
