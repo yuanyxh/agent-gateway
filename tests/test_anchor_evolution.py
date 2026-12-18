@@ -1,0 +1,299 @@
+"""End-to-end scenarios for fact evolution after schema v6."""
+
+import asyncio
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from agent_gateway.services.mcp import server_embed
+from agent_gateway.services.memory import anchors, entities, entity_merge, facts, store
+from tests.test_schema_v6 import V5_EDGE_TABLE
+
+
+class AnchorEvolutionTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self._tmp.name, "graph.sqlite")
+        self.embed_patch = mock.patch.object(
+            server_embed, "embed_texts", return_value=[]
+        )
+        self.embed_patch.start()
+        self.addCleanup(self.embed_patch.stop)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _add_node(self, node_id, fact):
+        with store.connect(self.db) as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO memory_nodes "
+                "(node_id, layer, type, status, content_hash, title, source_file, "
+                "created_at, updated_at, metadata) VALUES "
+                "(?, 'hot', '', 'active', ?, ?, '', 't', 't', ?)",
+                (
+                    node_id,
+                    node_id,
+                    node_id,
+                    json.dumps({"fact": fact}, ensure_ascii=False),
+                ),
+            )
+            connection.commit()
+
+    def _add_fact(self, fact, evidence):
+        with store.connect(self.db) as connection:
+            entities.merge_fact(connection, fact, evidence)
+            connection.commit()
+
+    def test_v5_upgrade_then_evolution_keeps_multi_value_facts(self):
+        connection = sqlite3.connect(self.db)
+        try:
+            connection.executescript(V5_EDGE_TABLE)
+            connection.execute("PRAGMA user_version=5")
+            connection.commit()
+        finally:
+            connection.close()
+        with store.connect(self.db) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 6)
+        self.assertEqual(
+            len(list(Path(self._tmp.name).glob("graph.pre-v6-*.sqlite"))), 1
+        )
+        self._add_fact(
+            {
+                "subject": "用户",
+                "predicate": "居住于",
+                "object": "北京",
+                "category": "profile",
+                "slot": "residence",
+                "confidence": 0.8,
+            },
+            "m1",
+        )
+        self._add_fact(
+            {
+                "subject": "用户",
+                "predicate": "居住于",
+                "object": "上海",
+                "category": "profile",
+                "slot": "residence",
+                "confidence": 0.9,
+            },
+            "m2",
+        )
+        self._add_fact(
+            {
+                "subject": "用户",
+                "predicate": "购买",
+                "object": "尼康 Z6 III",
+                "category": "device",
+                "confidence": 0.95,
+            },
+            "m3",
+        )
+        self._add_fact(
+            {
+                "subject": "用户",
+                "predicate": "购买",
+                "object": "尼康 24-120mm",
+                "category": "device",
+                "confidence": 0.9,
+            },
+            "m4",
+        )
+        with store.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT predicate, valid_to IS NULL, category, slot FROM memory_edges "
+                "WHERE type='fact' ORDER BY edge_id"
+            ).fetchall()
+        self.assertEqual(rows[0][1], 0)
+        self.assertEqual(rows[1][1], 1)
+        self.assertEqual(rows[1][2], "profile")
+        self.assertEqual(rows[1][3], "residence")
+        purchases = [row for row in rows if row[0] == "购买"]
+        self.assertEqual(len(purchases), 2)
+        self.assertTrue(all(row[1] == 1 for row in purchases))
+
+    def test_recall_filters_noise_degrades_and_anchor_get_keeps_all(self):
+        anchors.ensure_default_anchors("u1", db_path=self.db)
+        specs = [
+            (
+                {
+                    "subject": "用户",
+                    "predicate": "居住于",
+                    "object": "上海",
+                    "category": "profile",
+                    "slot": "residence",
+                    "polarity": "positive",
+                    "confidence": 0.8,
+                },
+                "m2",
+            ),
+            (
+                {
+                    "subject": "用户",
+                    "predicate": "使用",
+                    "object": "尼康 Z6 III",
+                    "category": "device",
+                    "slot": "camera",
+                    "polarity": "positive",
+                    "confidence": 0.95,
+                },
+                "m3",
+            ),
+            (
+                {
+                    "subject": "用户",
+                    "predicate": "处理",
+                    "object": "某任务",
+                    "category": "task_meta",
+                    "confidence": 0.9,
+                },
+                "m4",
+            ),
+            (
+                {
+                    "subject": "用户",
+                    "predicate": "不喜欢",
+                    "object": "折耳根",
+                    "category": "preference",
+                    "slot": "preference",
+                    "polarity": "negative",
+                    "confidence": 0.9,
+                },
+                "m5",
+            ),
+            (
+                {
+                    "subject": "用户",
+                    "predicate": "喜欢",
+                    "object": "徒步",
+                    "category": "preference",
+                    "slot": "preference",
+                    "polarity": "positive",
+                    "confidence": 0.9,
+                },
+                "m6",
+            ),
+        ]
+        for fact, memory_id in specs:
+            self._add_node(memory_id, f"{fact['predicate']} {fact['object']}")
+            if memory_id != "m6":
+                self._add_fact(fact, memory_id)
+            else:
+                with store.connect(self.db) as connection:
+                    subject_id = entities._ensure_entity(connection, "用户", "t")
+                    object_id = entities._ensure_entity(connection, fact["object"], "t")
+                    columns = facts.fact_columns(fact)
+                    connection.execute(
+                        "INSERT INTO memory_edges (from_id, to_id, type, predicate, "
+                        "weight, created_at, metadata, valid_from, supports, contradicts, "
+                        "category, slot, polarity, confidence) VALUES "
+                        "(?, ?, 'fact', ?, 1.0, 't', '{}', 't', 1, 0, ?, ?, ?, ?)",
+                        (
+                            subject_id,
+                            object_id,
+                            fact["predicate"],
+                            columns["category"],
+                            columns["slot"],
+                            columns["polarity"],
+                            columns["confidence"],
+                        ),
+                    )
+                    connection.commit()
+        self._add_node("m7", "喜欢 摄影")
+        self._add_fact(
+            {
+                "subject": "用户",
+                "predicate": "喜欢",
+                "object": "摄影",
+                "category": "preference",
+                "slot": "preference",
+                "polarity": "positive",
+                "confidence": 0.9,
+            },
+            "m7",
+        )
+        with (
+            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                anchors.llm_client, "chat", side_effect=TimeoutError("slow")
+            ),
+        ):
+            profiles, _ = anchors.recall_anchors(
+                "我准备去西藏摄影",
+                user_id="u1",
+                max_chars=100000,
+                fuzzy=False,
+                query_text="我准备去西藏摄影",
+                db_path=self.db,
+            )
+        self_anchor = next(item for item in profiles if item["name"] == "用户")
+        self.assertTrue(self_anchor["relevance_degraded"])
+        objects = [fact["object"] for fact in self_anchor["facts"]]
+        self.assertEqual(objects, ["尼康 Z6 III", "上海", "摄影"])
+        full = anchors.anchor_profile("用户", user_id="u1", db_path=self.db)
+        self.assertEqual(len(full["facts"]), 6)
+        self.assertIn("task_meta", {fact["category"] for fact in full["facts"]})
+
+    def test_entity_merge_writes_audit_for_auto_and_candidate(self):
+        with store.connect(self.db) as connection:
+            for name in ("龙华", "龙华区", "深圳", "深圳湾"):
+                connection.execute(
+                    "INSERT INTO entities "
+                    "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
+                    "VALUES (?, ?, '', '[]', '{}', 't', 't')",
+                    (entities.entity_id(name), name),
+                )
+            connection.commit()
+        with mock.patch.object(
+            entity_merge,
+            "judge_merge_candidate",
+            new=mock.AsyncMock(
+                return_value={
+                    "same_entity": True,
+                    "confidence": 0.9,
+                    "reason": "same place",
+                }
+            ),
+        ):
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [entities.entity_id("龙华区")],
+                    {entities.entity_id("龙华区"): "龙华区"},
+                    {entities.entity_id("龙华区"): "place"},
+                    db_path=self.db,
+                )
+            )
+        with mock.patch.object(
+            entity_merge,
+            "judge_merge_candidate",
+            new=mock.AsyncMock(
+                return_value={
+                    "same_entity": False,
+                    "confidence": 0.3,
+                    "reason": "uncertain",
+                }
+            ),
+        ):
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [entities.entity_id("深圳湾")],
+                    {entities.entity_id("深圳湾"): "深圳湾"},
+                    {entities.entity_id("深圳湾"): "place"},
+                    db_path=self.db,
+                )
+            )
+        with store.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT decision, reason FROM entity_merges ORDER BY merge_id"
+            ).fetchall()
+        self.assertIn(("auto", "same place"), rows)
+        self.assertTrue(any(row[0] == "candidate" for row in rows))
+
+
+if __name__ == "__main__":
+    unittest.main()

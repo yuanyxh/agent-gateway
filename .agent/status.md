@@ -2,15 +2,13 @@
 
 ## 当前目标
 
-2026-11-28 记忆体收尾执行完成：T1-T5 全部跑完，证据在 `tests/eval/*/2026-11-28*`。
+2026-12-17/18 memory fact 迭代 T1-T14 代码/测试/文档/隔离 L3 与生产回填全部完成（详见 `.agent/plans/2026-12-17-memory-fact-iteration/evidence/prod-fact-backfill.md`）：
 
-- T1 复验：dry-run 不落盘、归档过滤、摘要折叠通过；矛盾判定并发化后 5 对 30.1 s，达标（原 61-96 s）
-- T2 诊断：孤立率 30.2%，抽样 199 个孤立神经元 top1 余弦中位 0.786、95.5% ≥0.56，判定为存量无回补；已实现日任务孤立补扫（`MEMORY_NEURON_ORPHAN_SWEEP` 默认 200，LLM 不可用时跳过）
-- T3 A/B：30 条真实 query，关联臂新增 45 条，强相关 13（28.9%）、强+弱 68.9%，延迟 p95 897 ms
-- T4 治理检查点 B：50 组抽检 34 决策，准确率 94.1%、解析失败 0；全量 823 候选 347 决策、模拟应用生效 41 条后单条组占比 85.67%→86.32%（-0.65pp），第三项不通过，停 MVP；4 条单条对系 `MAX_CANDIDATES` 挤压，非近邻稀少（4867/4897 有合格近邻）
-- T5 归档评估：热层归档 263/9211（2.86%），低于推荐阈值 10%，维持只评估
-- 2026-11-28 按用户决定彻底移除分组治理：模块、提示词、日/周任务调用、`MEMORY_GOVERNANCE_APPLY`、评测/回滚脚本与宿主配置字段全部删除
-- 全量 996 例（移除 33 例治理测试）、ruff 全过；契约已导出 `MEMORY_NEURON_ORPHAN_SWEEP` 且不含 `MEMORY_GOVERNANCE_APPLY`
+- schema v6、`facts.py`、`entity_merge.py`、提示词 5 组（与 utility 副本一致）、锚点过滤/相关性、回填脚本（含 extract 并发 1..4）、文档契约同步落地；全量 1173 tests、`ruff check`、`ruff format --check` 通过；`contracts/env.json` 与 utility 一致
+- 生产全量 fact 分类完成：18182 条带 `fact_classified` 标记；核心范围实体归并完成：effective auto=131、candidate=3387、rollback=26、suspicious=0
+- 生产历史抽取全量完成：新增活跃 fact 边 23102 条、去重覆盖 7389 条记忆，活跃 fact 19102→42207；剩余 1 条为乱码噪音 `xxyyzz112233` 不可抽取；最终备份 `pre-fact-backfill-20261218134447.sqlite`，`quick_check=ok`
+- 部署后 MCP 线上验证（L3）：`anchor_get("我")` 全量 418 条含新字段且按画像排序；`recall("我准备去西藏拍风光")` 仅注入 5 条 personal/positive/有证据事实，`related` 命中西藏计划记忆
+- 改动已准备提交推送（用户 2026-12-18 `/goal` 授权全部提交推送）
 
 ## 下一步
 

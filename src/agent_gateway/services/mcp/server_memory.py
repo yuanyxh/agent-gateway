@@ -138,6 +138,7 @@ from agent_gateway.services.retrieval.text.analyzer import detect_language, spli
 from agent_gateway.services.retrieval.types import Query
 
 logger = setup_logging("server")
+_MERGE_TASKS: set = set()
 
 HANDLERS: dict[str, callable] = {}
 
@@ -806,6 +807,21 @@ def _write_memory(item: dict, now_iso: str, db_path: str | None = None) -> dict:
     }
 
 
+def _entity_resolution_maps(entries: list[tuple[str, str]], entity_merge_module):
+    from agent_gateway.services.memory import store as memory_store
+
+    name_map: dict[str, str] = {}
+    kind_map: dict[str, str] = {}
+    with memory_store.connect() as connection:
+        for name, kind in entries:
+            eid = entity_merge_module.find_exact_entity(connection, name)
+            if eid is None:
+                eid = memory_anchors.canonical_entity_id(name)
+            name_map[eid] = name
+            kind_map[eid] = kind
+    return name_map, kind_map
+
+
 async def _persist_semantics(memory_id: str, result: dict | None) -> None:
     """Store entities/facts mined by the LLM; never block the memory write."""
     if not result or not config.memory_brain_semantic():
@@ -844,6 +860,31 @@ async def _persist_semantics(memory_id: str, result: dict | None) -> None:
                     await asyncio.to_thread(memory_anchors.auto_promote, ids)
         except Exception as e:  # noqa: BLE001 - anchor promotion is best-effort
             logger.warning(f"[anchors] auto promote failed: {e}")
+    if llm_client.is_configured():
+        try:
+            from agent_gateway.services.memory import entity_merge
+
+            entries = [
+                (
+                    str(entry.get("name") or "").strip(),
+                    str(entry.get("type") or ""),
+                )
+                for entry in entities
+                if isinstance(entry, dict) and str(entry.get("name") or "").strip()
+            ]
+            name_map, kind_map = await asyncio.to_thread(
+                _entity_resolution_maps, entries, entity_merge
+            )
+            if name_map:
+                task = asyncio.create_task(
+                    entity_merge.resolve_entity_async(
+                        sorted(name_map), name_map, kind_map
+                    )
+                )
+                _MERGE_TASKS.add(task)
+                task.add_done_callback(_MERGE_TASKS.discard)
+        except Exception as e:  # noqa: BLE001 - entity resolution is best-effort
+            logger.warning(f"[entities] resolution scheduling failed: {e}")
 
 
 async def _extract_semantics(content: str, memory_id: str) -> None:
@@ -1104,7 +1145,9 @@ def _contradiction_band(rows: list, memory_id: str) -> list[dict]:
     ]
 
 
-async def _contradiction_check_hot(content: str, memory_id: str) -> None:
+async def _contradiction_check_hot(
+    search_text: str, memory_id: str, content_text: str
+) -> None:
     if not get_hot_memory():
         return
     try:
@@ -1112,7 +1155,7 @@ async def _contradiction_check_hot(content: str, memory_id: str) -> None:
         # `if rerank and self.reranker` is always false — passing it is a no-op that only
         # adds confusion.
         similar_raw = get_hot_memory().search(
-            content,
+            search_text,
             top_k=CONTRADICTION_TOP_K,
             threshold=0.0,
             filters={"user_id": DEFAULT_USER_ID},
@@ -1124,9 +1167,9 @@ async def _contradiction_check_hot(content: str, memory_id: str) -> None:
         )
         band = _contradiction_band(similar_list, memory_id)
         if not band:
-            await _extract_semantics(content, memory_id)
+            await _extract_semantics(content_text, memory_id)
         else:
-            result = await _check_contradiction(content, band)
+            result = await _check_contradiction(content_text, band)
             await _persist_semantics(memory_id, result)
             if result and result.get("relation") == "contradiction":
                 cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
@@ -1250,7 +1293,11 @@ async def _handle_remember(arguments: dict) -> list[TextContent]:
     result = _write_memory(arguments, now_iso)
     if result.get("memory_id") and not result.get("deduped"):
         spawn_contradiction_check(
-            _contradiction_check_hot(_embed_text(arguments), result["memory_id"])
+            _contradiction_check_hot(
+                _embed_text(arguments),
+                result["memory_id"],
+                str(arguments.get("content") or ""),
+            )
         )
     return [TextContent(type="text", text=dumps(result))]
 
@@ -1304,7 +1351,11 @@ async def _handle_remember_batch(arguments: dict) -> list[TextContent]:
         results.append(item_result)
         if item_result.get("memory_id") and not item_result.get("deduped"):
             spawn_contradiction_check(
-                _contradiction_check_hot(_embed_text(item), item_result["memory_id"])
+                _contradiction_check_hot(
+                    _embed_text(item),
+                    item_result["memory_id"],
+                    str(item.get("content") or ""),
+                )
             )
     return [
         TextContent(
@@ -1437,6 +1488,7 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
                     fuzzy=config.memory_anchors_fuzzy_match(),
                     fuzzy_floor=config.memory_anchors_fuzzy_floor(),
                     touch=not memory_neuron_eval_freeze(),
+                    query_text=anchor_text,
                     meta=anchor_meta,
                 )
                 anchors_truncated = bool(anchor_meta.get("all_dropped")) or any(

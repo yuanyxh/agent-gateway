@@ -62,13 +62,18 @@ def _add_fact(
     supports: int = 1,
     valid_from: str = "2026-12-16T10:00:00",
     valid_to: str | None = None,
+    category: str = "profile",
+    slot: str = "",
+    polarity: str = "",
+    confidence: float | None = None,
 ):
     meta = {"evidence": list(evidence or [])}
     connection.execute(
         "INSERT INTO memory_edges "
         "(from_id, to_id, type, predicate, weight, created_at, metadata, "
-        "valid_from, valid_to, supports, contradicts) "
-        "VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, ?, ?, 0) "
+        "valid_from, valid_to, supports, contradicts, category, slot, polarity, "
+        "confidence) "
+        "VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) "
         "ON CONFLICT(from_id, to_id, type, predicate) DO UPDATE SET "
         "supports=excluded.supports, valid_to=excluded.valid_to",
         (
@@ -80,6 +85,10 @@ def _add_fact(
             valid_from,
             valid_to,
             supports,
+            category,
+            slot,
+            polarity,
+            confidence,
         ),
     )
 
@@ -389,7 +398,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
             touch=False,
             db_path=self.db,
         )
-        self.assertEqual(len(full[0]["facts"]), 16)
+        self.assertEqual(len(full[0]["facts"]), 8)
         self.assertEqual(len(full[0]["memories"]), 9)
         self.assertFalse(full[0]["truncated"])
 
@@ -424,6 +433,71 @@ class ProfileAndBudgetTests(unittest.TestCase):
         )
         queried = anchors.list_anchors("龙", db_path=self.db)
         self.assertEqual([row["name"] for row in queried], ["龙华"])
+
+    def test_recall_keeps_only_personal_positive_evidence_facts(self):
+        with _connect(self.db) as connection:
+            anchor_id = _add_entity(connection, "龙华", "place")
+            keep = _add_entity(connection, "保留事实")
+            noisy = _add_entity(connection, "任务噪音")
+            negated = _add_entity(connection, "否定事实")
+            bare = _add_entity(connection, "无证据")
+            _add_fact(
+                connection,
+                anchor_id,
+                keep,
+                "keep",
+                evidence=["m0"],
+                category="profile",
+                slot="residence",
+                confidence=0.9,
+            )
+            _add_fact(
+                connection,
+                anchor_id,
+                noisy,
+                "noise",
+                evidence=["m0"],
+                category="task_meta",
+                confidence=0.9,
+            )
+            _add_fact(
+                connection,
+                anchor_id,
+                negated,
+                "neg",
+                evidence=["m0"],
+                category="preference",
+                polarity="negative",
+                confidence=0.9,
+            )
+            _add_fact(
+                connection,
+                anchor_id,
+                bare,
+                "bare",
+                evidence=[],
+                category="profile",
+                confidence=0.9,
+            )
+            _add_node(connection, "m0", "证据", created_at="2026-12-16T10:00:00")
+        anchors.promote_entity(anchor_id, explicit=True, kind="place", db_path=self.db)
+        profile = anchors.anchor_profile("龙华", user_id="u1", db_path=self.db)
+        self.assertEqual(len(profile["facts"]), 4)
+        self.assertTrue(profile["facts"][0]["personal"])
+        fields = set(profile["facts"][0])
+        for name in ("edge_id", "category", "slot", "polarity", "personal"):
+            self.assertIn(name, fields)
+        profiles, _ = anchors.recall_anchors(
+            "龙华",
+            user_id="u1",
+            max_chars=100000,
+            fuzzy=False,
+            touch=False,
+            db_path=self.db,
+        )
+        recalled = [fact["predicate"] for fact in profiles[0]["facts"]]
+        self.assertEqual(recalled, ["keep"])
+        self.assertFalse(profiles[0]["truncated"])
 
     def test_ascii_alias_uses_word_boundary_and_single_char_skipped(self):
         with _connect(self.db) as connection:
@@ -473,10 +547,23 @@ class ProfileAndBudgetTests(unittest.TestCase):
             "memory_anchors_recall_max_anchors": 3,
             "memory_anchors_recall_max_related": 3,
             "memory_anchors_recall_max_chars": 2000,
+            "memory_anchors_recall_relevance": True,
+            "memory_anchors_recall_max_facts": 8,
         }
         for name, value in expected.items():
             with self.subTest(name=name):
                 self.assertEqual(getattr(config, name)(), value)
+
+    def test_recall_max_facts_clamps_to_range(self):
+        for raw, expected in (("0", 1), ("50", 20), ("12", 12)):
+            with mock.patch.object(
+                config, "get", side_effect=lambda key, default="", raw=raw: raw
+            ):
+                self.assertEqual(config.memory_anchors_recall_max_facts(), expected)
+        with mock.patch.object(
+            config, "get", side_effect=lambda key, default="": "false"
+        ):
+            self.assertFalse(config.memory_anchors_recall_relevance())
 
 
 if __name__ == "__main__":

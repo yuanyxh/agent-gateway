@@ -186,7 +186,7 @@ class FactTimelineTests(unittest.TestCase):
         self.assertEqual(rows[0][2], 2)
         self.assertIsNone(rows[0][1])
 
-    def test_conflicting_object_closes_previous(self):
+    def test_multi_value_predicate_keeps_both_objects(self):
         with store.connect(self.db) as connection:
             entities.merge_fact(connection, self.fact("折耳根"), "m1", now=self.now)
         later = "2026-07-01T00:00:00"
@@ -194,22 +194,55 @@ class FactTimelineTests(unittest.TestCase):
             entities.merge_fact(connection, self.fact("香菜"), "m2", now=later)
         rows = self.rows()
         self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row[1] is None for row in rows))
+
+    def test_single_value_slot_closes_previous(self):
+        first = {
+            "subject": "用户",
+            "predicate": "居住于",
+            "object": "北京",
+            "slot": "residence",
+            "category": "profile",
+        }
+        second = {
+            "subject": "用户",
+            "predicate": "居住于",
+            "object": "上海",
+            "slot": "residence",
+            "category": "profile",
+        }
+        with store.connect(self.db) as connection:
+            entities.merge_fact(connection, first, "m1", now=self.now)
+        later = "2026-07-01T00:00:00"
+        with store.connect(self.db) as connection:
+            entities.merge_fact(connection, second, "m2", now=later)
+        rows = self.rows()
+        self.assertEqual(len(rows), 2)
         closed = [row for row in rows if row[1] is not None]
         active = [row for row in rows if row[1] is None]
         self.assertEqual(len(closed), 1)
         self.assertEqual(closed[0][3], 1)
         self.assertEqual(len(active), 1)
-        self.assertEqual(active[0][1] is None, True)
 
     def test_current_facts_returns_only_active(self):
+        first = {
+            "subject": "用户",
+            "predicate": "居住于",
+            "object": "北京",
+            "slot": "residence",
+        }
+        second = {
+            "subject": "用户",
+            "predicate": "居住于",
+            "object": "上海",
+            "slot": "residence",
+        }
         with store.connect(self.db) as connection:
-            entities.merge_fact(connection, self.fact("折耳根"), "m1", now=self.now)
-            entities.merge_fact(
-                connection, self.fact("香菜"), "m2", now="2026-07-01T00:00:00"
-            )
-            facts = entities.current_facts(connection, "绣仪")
+            entities.merge_fact(connection, first, "m1", now=self.now)
+            entities.merge_fact(connection, second, "m2", now="2026-07-01T00:00:00")
+            facts = entities.current_facts(connection, "用户")
         self.assertEqual(len(facts), 1)
-        self.assertEqual(facts[0]["predicate"], "不吃")
+        self.assertEqual(facts[0]["predicate"], "居住于")
 
     def test_consolidate_promotes_supported_only(self):
         with store.connect(self.db) as connection:
@@ -251,6 +284,55 @@ class FactTimelineTests(unittest.TestCase):
         self.assertEqual(meta["polarity"], "negative")
         self.assertEqual(meta["confidence"], 0.9)
         self.assertEqual(meta["evidence"], ["m1"])
+
+    def test_update_keeps_existing_classification_when_incoming_defaults(self):
+        first = {
+            "subject": "用户",
+            "predicate": "居住于",
+            "object": "上海",
+            "category": "profile",
+            "slot": "residence",
+            "polarity": "positive",
+            "confidence": 0.9,
+        }
+        with store.connect(self.db) as connection:
+            entities.merge_fact(connection, first, "m1", now=self.now)
+        with store.connect(self.db) as connection:
+            entities.merge_fact(
+                connection,
+                {"subject": "用户", "predicate": "居住于", "object": "上海"},
+                "m2",
+            )
+            row = connection.execute(
+                "SELECT supports, category, slot, polarity, confidence FROM memory_edges"
+            ).fetchone()
+        self.assertEqual(row, (2, "profile", "residence", "positive", 0.9))
+
+    def test_update_closes_other_single_value_slot_edge(self):
+        first = {
+            "subject": "用户",
+            "predicate": "居住于",
+            "object": "北京",
+            "category": "profile",
+            "slot": "residence",
+        }
+        second = {
+            "subject": "用户",
+            "predicate": "居住于",
+            "object": "上海",
+            "category": "profile",
+            "slot": "residence",
+        }
+        with store.connect(self.db) as connection:
+            entities.merge_fact(connection, first, "m1", now=self.now)
+            entities.merge_fact(connection, second, "m2", now="2026-07-01T00:00:00")
+        with store.connect(self.db) as connection:
+            entities.merge_fact(connection, second, "m3", now="2026-08-01T00:00:00")
+            rows = connection.execute(
+                "SELECT to_id, valid_to IS NULL FROM memory_edges ORDER BY edge_id"
+            ).fetchall()
+        self.assertEqual(len([row for row in rows if row[1]]), 1)
+        self.assertEqual(len([row for row in rows if not row[1]]), 1)
 
     def test_store_facts_is_idempotent_per_evidence(self):
         parsed = {

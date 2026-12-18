@@ -91,8 +91,9 @@ def _seed_legacy(db_path: str) -> None:
             connection.execute(
                 "INSERT INTO memory_edges "
                 "(from_id, to_id, type, predicate, weight, created_at, metadata, "
-                "valid_from, supports, contradicts) "
-                "VALUES (?, ?, 'fact', ?, 1.0, 't', ?, 't', 1, 0)",
+                "valid_from, supports, contradicts, category, polarity, confidence) "
+                "VALUES (?, ?, 'fact', ?, 1.0, 't', ?, 't', 1, 0, 'profile', "
+                "'positive', 0.9)",
                 (
                     from_id,
                     to_id,
@@ -277,9 +278,9 @@ class AnchorScenarioTest(unittest.TestCase):
                 connection.execute(
                     "INSERT OR IGNORE INTO memory_edges "
                     "(from_id, to_id, type, predicate, weight, created_at, metadata, "
-                    "valid_from, supports, contradicts) VALUES "
+                    "valid_from, supports, contradicts, category, confidence) VALUES "
                     "(?, ?, 'fact', 'route_to', 1.0, 't', '{\"evidence\": [\"m3\"]}', "
-                    "'t', 1, 0)",
+                    "'t', 1, 0, 'profile', 0.9)",
                     (entity_id, entities.entity_id("五指峰")),
                 )
             connection.commit()

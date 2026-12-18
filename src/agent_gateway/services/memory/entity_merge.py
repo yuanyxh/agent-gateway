@@ -1,0 +1,771 @@
+"""Entity alias resolution, same-entity merging and merge audit records."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sqlite3
+import unicodedata
+from datetime import datetime
+
+from agent_gateway.core import prompt_loader
+from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.llm import client as llm_client
+from agent_gateway.services.memory import facts as fact_rules
+from agent_gateway.services.memory import store
+
+logger = setup_logging("server")
+
+_URL_RE = re.compile(r"^(?:[a-z][a-z0-9+.-]*://|www\.)", re.IGNORECASE)
+_PATH_RE = re.compile(r"^(?:/|~/|\./|\.\./)|^[A-Za-z]:[\\/]")
+
+
+def auto_merge_allowed(
+    source_name: str,
+    source_kind: str,
+    target_name: str,
+    target_kind: str,
+) -> tuple[bool, str]:
+    target = str(target_name or "").strip()
+    source = str(source_name or "").strip()
+    if not target or not source:
+        return False, "empty_name"
+    if _URL_RE.match(target) or "://" in target:
+        return False, "url_target"
+    if (
+        _PATH_RE.match(target)
+        or "\\" in target
+        or "*" in target
+        or any(ch in target for ch in "\r\n`'\"")
+        or "--" in target
+        or re.search(r":\d+", target)
+        or (
+            "/" in target
+            and not re.fullmatch(r"[A-Za-z0-9]+/[A-Za-z0-9]+", target)
+            and not any(ord(ch) > 127 for ch in target)
+        )
+    ):
+        return False, "path_target"
+    if target.startswith("."):
+        return False, "dot_target"
+    left_kind = str(source_kind or "").strip().lower()
+    right_kind = str(target_kind or "").strip().lower()
+    if (
+        left_kind
+        and right_kind
+        and left_kind != "other"
+        and right_kind != "other"
+        and left_kind != right_kind
+    ):
+        return False, "type_mismatch"
+    left_key = normalize_entity_name(source)
+    right_key = normalize_entity_name(target)
+    if left_key and len(right_key) > len(left_key) and left_key in right_key:
+        leftover = right_key.replace(left_key, "", 1)
+        has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in leftover)
+        ascii_alnum = any(ch.isascii() and ch.isalnum() for ch in leftover)
+        if not (has_cjk and not ascii_alnum):
+            return False, "target_extends_source"
+    return True, ""
+
+
+ENTITY_MERGE_AUTO_CONFIDENCE = 0.8
+ENTITY_MERGE_MAX_CANDIDATES = 3
+ENTITY_MERGE_LLM_TIMEOUT = 8.0
+ENTITY_MERGE_CANDIDATE_FLOOR = 0.5
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat()
+
+
+def _alias_key(name: str) -> str:
+    return re.sub(r"\s+", " ", str(name or "").strip()).casefold()
+
+
+def normalize_entity_name(name: str) -> str:
+    text = unicodedata.normalize("NFKC", str(name or ""))
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _json_dict(raw) -> dict:
+    try:
+        loaded = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _merge_evidence_metadata(first, second) -> str:
+    merged: dict = {}
+    evidence: list[str] = []
+    for raw in (first, second):
+        loaded = _json_dict(raw)
+        merged.update(loaded)
+        items = loaded.get("evidence")
+        if isinstance(items, list):
+            for item in items:
+                text = str(item)
+                if text and text not in evidence:
+                    evidence.append(text)
+    if evidence:
+        merged["evidence"] = evidence[-50:]
+    return json.dumps(merged, ensure_ascii=False)
+
+
+def _follow_merged(connection, entity_id: str) -> str:
+    current = str(entity_id or "")
+    seen: set[str] = set()
+    while current and current not in seen:
+        seen.add(current)
+        row = connection.execute(
+            "SELECT metadata FROM entities WHERE entity_id=?", (current,)
+        ).fetchone()
+        if row is None:
+            return current
+        target = str(_json_dict(row[0]).get("merged_into") or "")
+        if not target:
+            return current
+        current = target
+    return current
+
+
+def find_exact_entity(connection, name: str) -> str | None:
+    raw = str(name or "").strip()
+    if not raw:
+        return None
+    row = connection.execute(
+        "SELECT entity_id FROM entities WHERE name=? COLLATE NOCASE", (raw,)
+    ).fetchone()
+    if row is None:
+        keys = list(
+            dict.fromkeys(
+                [
+                    _alias_key(raw),
+                    normalize_entity_name(raw),
+                ]
+            )
+        )
+        placeholders = ",".join("?" for _ in keys)
+        row = connection.execute(
+            "SELECT entity_id FROM entity_aliases "
+            f"WHERE scope='' AND alias_key IN ({placeholders}) "
+            "ORDER BY created_at LIMIT 1",
+            keys,
+        ).fetchone()
+    if row is None:
+        return None
+    entity_id = _follow_merged(connection, str(row[0]))
+    exists = connection.execute(
+        "SELECT 1 FROM entities WHERE entity_id=?", (entity_id,)
+    ).fetchone()
+    return entity_id if exists is not None else str(row[0])
+
+
+def _bigrams(text: str) -> set[str]:
+    return {text[index : index + 2] for index in range(max(0, len(text) - 1))}
+
+
+def _name_similarity(left: str, right: str) -> float:
+    a = _bigrams(left)
+    b = _bigrams(right)
+    if not a or not b:
+        return 0.0
+    overlap = len(a & b)
+    return max(overlap / len(a | b), overlap / min(len(a), len(b)))
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def semantic_candidates(
+    connection,
+    name: str,
+    *,
+    limit: int = ENTITY_MERGE_MAX_CANDIDATES,
+) -> list[dict]:
+    key = normalize_entity_name(name)
+    if len(key) < 2:
+        return []
+    prefix = key[:2]
+    full = f"%{_like_escape(key)}%"
+    prefix_like = f"{_like_escape(prefix)}%"
+    rows = connection.execute(
+        "SELECT DISTINCT e.entity_id, e.name, COALESCE(e.type, ''), e.metadata "
+        "FROM entities e LEFT JOIN entity_aliases a ON a.entity_id=e.entity_id "
+        "WHERE a.alias_key LIKE ? ESCAPE '\\' OR a.alias_key LIKE ? ESCAPE '\\' "
+        "OR e.name LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\' LIMIT 500",
+        (full, prefix_like, full, prefix_like),
+    ).fetchall()
+    scored = []
+    for entity_id, cand_name, kind, raw_meta in rows:
+        if _json_dict(raw_meta).get("merged_into"):
+            continue
+        cand_key = normalize_entity_name(str(cand_name or ""))
+        if not cand_key or cand_key == key:
+            continue
+        score = _name_similarity(key, cand_key)
+        if score < ENTITY_MERGE_CANDIDATE_FLOOR:
+            continue
+        scored.append(
+            {
+                "entity_id": str(entity_id),
+                "name": str(cand_name or ""),
+                "kind": str(kind or ""),
+                "score": round(float(score), 4),
+            }
+        )
+    scored.sort(key=lambda item: (-item["score"], item["entity_id"]))
+    return scored[: max(0, int(limit))]
+
+
+async def judge_merge_candidate(
+    name_a: str, kind_a: str, name_b: str, kind_b: str
+) -> dict | None:
+    if not llm_client.is_configured():
+        return None
+    try:
+        prompt = prompt_loader.prompt(
+            "entity_merge",
+            name_a=name_a,
+            kind_a=kind_a or "unknown",
+            name_b=name_b,
+            kind_b=kind_b or "unknown",
+        )
+        raw = await llm_client.achat(
+            prompt,
+            temperature=0,
+            timeout=ENTITY_MERGE_LLM_TIMEOUT,
+            disable_thinking=True,
+            label="Entity merge judgment failed",
+        )
+    except Exception as e:  # noqa: BLE001 - merge judgment must degrade
+        logger.warning(f"[entity_merge] judgment failed: {e}")
+        return None
+    parsed = llm_client.parse_json(str(raw or ""))
+    if not isinstance(parsed, dict) or "same_entity" not in parsed:
+        logger.warning("[entity_merge] judgment returned invalid JSON")
+        return None
+    try:
+        confidence = float(parsed.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return {
+        "same_entity": bool(parsed.get("same_entity")),
+        "confidence": max(0.0, min(1.0, confidence)),
+        "reason": str(parsed.get("reason") or ""),
+    }
+
+
+def _insert_merge_record(
+    connection,
+    source_id: str,
+    target_id: str,
+    *,
+    decision: str,
+    reason: str,
+    score: float | None,
+    now: str,
+    metadata: dict | None = None,
+) -> int:
+    cursor = connection.execute(
+        "INSERT INTO entity_merges (source_id, target_id, decision, reason, "
+        "score, merged_at, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            source_id,
+            target_id,
+            decision,
+            str(reason or ""),
+            score,
+            now,
+            json.dumps(metadata or {}, ensure_ascii=False),
+        ),
+    )
+    return int(cursor.lastrowid or 0)
+
+
+def record_merge_candidate(
+    source_id: str,
+    target_id: str,
+    *,
+    reason: str = "",
+    score: float | None = None,
+    db_path: str | None = None,
+    overwrite: bool = False,
+) -> bool:
+    source = str(source_id or "")
+    target = str(target_id or "")
+    if not source or not target or source == target:
+        return False
+    now = _now()
+    with store.connect(db_path) as connection:
+        exists = connection.execute(
+            "SELECT merge_id FROM entity_merges WHERE source_id=? AND target_id=? "
+            "AND decision='candidate' LIMIT 1",
+            (source, target),
+        ).fetchone()
+        if exists is not None:
+            if not overwrite:
+                return False
+            connection.execute(
+                "UPDATE entity_merges SET reason=?, score=?, merged_at=? "
+                "WHERE merge_id=?",
+                (str(reason or ""), score, now, exists[0]),
+            )
+            connection.commit()
+            return True
+        try:
+            _insert_merge_record(
+                connection,
+                source,
+                target,
+                decision="candidate",
+                reason=reason,
+                score=score,
+                now=now,
+            )
+            connection.commit()
+        except sqlite3.IntegrityError:
+            connection.rollback()
+            return False
+    return True
+
+
+def _merge_v6_columns(keep: tuple, incoming: tuple) -> tuple:
+    keep_category, keep_slot, keep_polarity, keep_confidence = keep
+    src_category, src_slot, src_polarity, src_confidence = incoming
+    category = (
+        keep_category if keep_category and keep_category != "other" else src_category
+    )
+    slot = keep_slot or src_slot
+    polarity = keep_polarity or src_polarity
+    confidences = [c for c in (keep_confidence, src_confidence) if c is not None]
+    confidence = max(confidences) if confidences else None
+    return (category, slot, polarity, confidence)
+
+
+def _enforce_single_value_slots(connection, from_ids: set[str], now: str) -> None:
+    for from_id in sorted(from_ids):
+        rows = connection.execute(
+            "SELECT edge_id, slot, confidence, supports, valid_from FROM memory_edges "
+            "WHERE from_id=? AND type='fact' AND valid_to IS NULL AND slot!=''",
+            (from_id,),
+        ).fetchall()
+        by_slot: dict[str, list] = {}
+        for row in rows:
+            if fact_rules.is_single_value(str(row[1] or "")):
+                by_slot.setdefault(str(row[1]), []).append(row)
+        for group in by_slot.values():
+            if len(group) < 2:
+                continue
+            group.sort(
+                key=lambda row: (
+                    row[2] is not None,
+                    row[2] or 0.0,
+                    int(row[3] or 0),
+                    str(row[4] or ""),
+                    int(row[0]),
+                ),
+                reverse=True,
+            )
+            for edge_id, *_ in group[1:]:
+                connection.execute(
+                    "UPDATE memory_edges SET valid_to=?, contradicts=contradicts+1 "
+                    "WHERE edge_id=?",
+                    (now, edge_id),
+                )
+
+
+def merge_entities(
+    source_id: str,
+    target_id: str,
+    *,
+    decision: str = "auto",
+    reason: str = "",
+    score: float | None = None,
+    db_path: str | None = None,
+    refresh_embedding: bool = False,
+    allow_blocked_target: bool = False,
+) -> dict:
+    source = str(source_id or "")
+    target = str(target_id or "")
+    if not source or not target or source == target:
+        return {"mentions": 0, "edges": 0, "aliases": 0}
+    now = _now()
+    with store.connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        source_row = connection.execute(
+            "SELECT metadata FROM entities WHERE entity_id=?", (source,)
+        ).fetchone()
+        target_row = connection.execute(
+            "SELECT metadata FROM entities WHERE entity_id=?", (target,)
+        ).fetchone()
+        if (
+            source_row is None
+            or target_row is None
+            or _json_dict(source_row[0]).get("merged_into")
+            or _json_dict(target_row[0]).get("merged_into")
+            or not allow_blocked_target
+            and _entity_blocked(connection, target)
+        ):
+            connection.rollback()
+            return {"mentions": 0, "edges": 0, "aliases": 0}
+        mentions = connection.execute(
+            "SELECT COUNT(*) FROM entity_mentions WHERE entity_id=?", (source,)
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT OR IGNORE INTO entity_mentions "
+            "(entity_id, memory_id, role, confidence, created_at) "
+            "SELECT ?, memory_id, role, confidence, created_at "
+            "FROM entity_mentions WHERE entity_id=?",
+            (target, source),
+        )
+        connection.execute("DELETE FROM entity_mentions WHERE entity_id=?", (source,))
+        aliases = 0
+        alias_rows = connection.execute(
+            "SELECT alias_key, scope, alias, created_at FROM entity_aliases "
+            "WHERE entity_id=?",
+            (source,),
+        ).fetchall()
+        for alias_key, scope, alias, created_at in alias_rows:
+            owner = connection.execute(
+                "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=?",
+                (alias_key, scope),
+            ).fetchone()
+            if owner is not None and str(owner[0]) not in (target, source):
+                continue
+            connection.execute(
+                "DELETE FROM entity_aliases WHERE alias_key=? AND scope=?",
+                (alias_key, scope),
+            )
+            cursor = connection.execute(
+                "INSERT INTO entity_aliases "
+                "(alias_key, scope, entity_id, alias, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (alias_key, scope, target, alias, created_at),
+            )
+            aliases += cursor.rowcount
+        source_name_row = connection.execute(
+            "SELECT name FROM entities WHERE entity_id=?", (source,)
+        ).fetchone()
+        source_name = str(source_name_row[0] or "").strip() if source_name_row else ""
+        key = _alias_key(source_name)
+        if key:
+            owner = connection.execute(
+                "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=''",
+                (key,),
+            ).fetchone()
+            if owner is None or str(owner[0]) in (target, source):
+                connection.execute(
+                    "DELETE FROM entity_aliases WHERE alias_key=? AND scope=''",
+                    (key,),
+                )
+                cursor = connection.execute(
+                    "INSERT OR IGNORE INTO entity_aliases "
+                    "(alias_key, scope, entity_id, alias, created_at) "
+                    "VALUES (?, '', ?, ?, ?)",
+                    (key, target, source_name, now),
+                )
+                aliases += cursor.rowcount
+        edges = 0
+        edge_rows = connection.execute(
+            "SELECT edge_id, from_id, to_id, type, predicate, weight, metadata, "
+            "valid_from, valid_to, supports, contradicts, category, slot, "
+            "polarity, confidence FROM memory_edges "
+            "WHERE from_id=? OR to_id=?",
+            (source, source),
+        ).fetchall()
+        for row in edge_rows:
+            (
+                edge_id,
+                from_id,
+                to_id,
+                etype,
+                predicate,
+                weight,
+                metadata,
+                valid_from,
+                valid_to,
+                supports,
+                contradicts,
+                category,
+                slot,
+                polarity,
+                confidence,
+            ) = row
+            new_from = target if from_id == source else from_id
+            new_to = target if to_id == source else to_id
+            if new_from == new_to:
+                connection.execute(
+                    "DELETE FROM memory_edges WHERE edge_id=?", (edge_id,)
+                )
+                edges += 1
+                continue
+            existing = connection.execute(
+                "SELECT edge_id, metadata, valid_from, valid_to, supports, "
+                "contradicts, weight, category, slot, polarity, confidence "
+                "FROM memory_edges WHERE from_id=? AND to_id=? AND type=? "
+                "AND predicate=? AND edge_id!=?",
+                (new_from, new_to, etype, predicate, edge_id),
+            ).fetchone()
+            if existing is not None:
+                (
+                    keep_id,
+                    keep_meta,
+                    keep_from,
+                    keep_to,
+                    keep_supports,
+                    keep_contradicts,
+                    keep_weight,
+                    keep_category,
+                    keep_slot,
+                    keep_polarity,
+                    keep_confidence,
+                ) = existing
+                starts = [x for x in (keep_from, valid_from) if x]
+                merged_from = min(starts) if starts else None
+                active = keep_to in (None, "") or valid_to in (None, "")
+                ends = [x for x in (keep_to, valid_to) if x]
+                merged_to = None if active else (max(ends) if ends else None)
+                merged_v6 = _merge_v6_columns(
+                    (keep_category, keep_slot, keep_polarity, keep_confidence),
+                    (category, slot, polarity, confidence),
+                )
+                connection.execute(
+                    "UPDATE memory_edges SET weight=?, metadata=?, valid_from=?, "
+                    "valid_to=?, supports=?, contradicts=?, category=?, slot=?, "
+                    "polarity=?, confidence=? WHERE edge_id=?",
+                    (
+                        max(float(keep_weight or 0), float(weight or 0)),
+                        _merge_evidence_metadata(keep_meta, metadata),
+                        merged_from,
+                        merged_to,
+                        int(keep_supports or 0) + int(supports or 0),
+                        int(keep_contradicts or 0) + int(contradicts or 0),
+                        merged_v6[0],
+                        merged_v6[1],
+                        merged_v6[2],
+                        merged_v6[3],
+                        keep_id,
+                    ),
+                )
+                connection.execute(
+                    "DELETE FROM memory_edges WHERE edge_id=?", (edge_id,)
+                )
+            else:
+                connection.execute(
+                    "UPDATE memory_edges SET from_id=?, to_id=? WHERE edge_id=?",
+                    (new_from, new_to, edge_id),
+                )
+            edges += 1
+        _enforce_single_value_slots(connection, {target}, now)
+        source_anchor = connection.execute(
+            "SELECT kind, scope, priority, metadata FROM anchors WHERE entity_id=?",
+            (source,),
+        ).fetchone()
+        if source_anchor is not None:
+            meta = _json_dict(source_anchor[3])
+            meta["merged_into"] = target
+            connection.execute(
+                "UPDATE anchors SET status='merged', metadata=?, updated_at=? "
+                "WHERE entity_id=?",
+                (json.dumps(meta, ensure_ascii=False), now, source),
+            )
+            target_anchor = connection.execute(
+                "SELECT 1 FROM anchors WHERE entity_id=?", (target,)
+            ).fetchone()
+            if target_anchor is None:
+                connection.execute(
+                    "INSERT INTO anchors "
+                    "(entity_id, kind, scope, priority, status, protected, "
+                    "implicit, use_count, created_at, updated_at, metadata) "
+                    "VALUES (?, ?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}')",
+                    (
+                        target,
+                        str(source_anchor[0] or ""),
+                        str(source_anchor[1] or ""),
+                        int(source_anchor[2] or 5),
+                        now,
+                        now,
+                    ),
+                )
+            else:
+                connection.execute(
+                    "UPDATE anchors SET status='active', updated_at=? "
+                    "WHERE entity_id=?",
+                    (now, target),
+                )
+        source_meta = connection.execute(
+            "SELECT metadata FROM entities WHERE entity_id=?", (source,)
+        ).fetchone()
+        meta = _json_dict(source_meta[0]) if source_meta is not None else {}
+        meta["merged_into"] = target
+        meta["merged_at"] = now
+        connection.execute(
+            "UPDATE entities SET metadata=?, updated_at=? WHERE entity_id=?",
+            (json.dumps(meta, ensure_ascii=False), now, source),
+        )
+        merge_id = _insert_merge_record(
+            connection,
+            source,
+            target,
+            decision=decision,
+            reason=reason,
+            score=score,
+            now=now,
+            metadata={
+                "mentions": int(mentions or 0),
+                "edges": edges,
+                "aliases": aliases,
+            },
+        )
+        connection.commit()
+    _ = merge_id
+    if refresh_embedding:
+        try:
+            from agent_gateway.services.memory import anchors
+
+            anchors.refresh_anchor_embedding(target, db_path=db_path, now=now)
+        except Exception as e:  # noqa: BLE001 - embedding is best effort
+            logger.warning(f"[entity_merge] anchor refresh failed for {target}: {e}")
+    return {
+        "mentions": int(mentions or 0),
+        "edges": edges,
+        "aliases": aliases,
+    }
+
+
+def _entity_blocked(connection, entity_id: str) -> bool:
+    row = connection.execute(
+        "SELECT status, protected, implicit FROM anchors WHERE entity_id=?",
+        (entity_id,),
+    ).fetchone()
+    if row is None:
+        return False
+    status, protected, implicit = str(row[0] or ""), bool(row[1]), bool(row[2])
+    return status != "active" or protected or implicit
+
+
+def _load_merge_candidates(
+    entity_id: str, name: str, db_path: str | None
+) -> list[dict]:
+    with store.connect(db_path) as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM entities WHERE entity_id=?", (entity_id,)
+        ).fetchone()
+        if exists is None or _entity_blocked(connection, entity_id):
+            return []
+        current = _follow_merged(connection, entity_id)
+        if current != entity_id:
+            return []
+        candidates = semantic_candidates(connection, name)
+        allowed = []
+        for candidate in candidates:
+            target = str(candidate["entity_id"])
+            if target == entity_id or _entity_blocked(connection, target):
+                continue
+            target_row = connection.execute(
+                "SELECT metadata FROM entities WHERE entity_id=?", (target,)
+            ).fetchone()
+            if target_row is not None and _json_dict(target_row[0]).get("merged_into"):
+                continue
+            allowed.append(candidate)
+        return allowed
+
+
+async def resolve_entity_async(
+    entity_ids: list[str],
+    names: dict[str, str],
+    kinds: dict[str, str],
+    *,
+    db_path: str | None = None,
+) -> None:
+    for entity_id in entity_ids:
+        name = str(names.get(entity_id) or "").strip()
+        if not name:
+            continue
+        try:
+            candidates = await asyncio.to_thread(
+                _load_merge_candidates, entity_id, name, db_path
+            )
+            for candidate in candidates:
+                target = str(candidate["entity_id"])
+                if target == entity_id:
+                    continue
+                allowed, blocked_reason = auto_merge_allowed(
+                    name,
+                    kinds.get(entity_id, ""),
+                    candidate["name"],
+                    candidate.get("kind", ""),
+                )
+                if not allowed:
+                    await asyncio.to_thread(
+                        record_merge_candidate,
+                        entity_id,
+                        target,
+                        reason=blocked_reason or "invalid_target",
+                        score=None,
+                        db_path=db_path,
+                    )
+                    continue
+                result = await judge_merge_candidate(
+                    name,
+                    kinds.get(entity_id, ""),
+                    candidate["name"],
+                    candidate.get("kind", ""),
+                )
+                if result is None:
+                    await asyncio.to_thread(
+                        record_merge_candidate,
+                        entity_id,
+                        target,
+                        reason="judge_unavailable",
+                        score=None,
+                        db_path=db_path,
+                    )
+                    continue
+                confidence = float(result.get("confidence") or 0.0)
+                if (
+                    result.get("same_entity")
+                    and confidence >= ENTITY_MERGE_AUTO_CONFIDENCE
+                ):
+                    allowed, reason = auto_merge_allowed(
+                        name,
+                        kinds.get(entity_id, ""),
+                        candidate["name"],
+                        candidate.get("kind", ""),
+                    )
+                    if not allowed:
+                        await asyncio.to_thread(
+                            record_merge_candidate,
+                            entity_id,
+                            target,
+                            reason=reason or "invalid_target",
+                            score=confidence,
+                            db_path=db_path,
+                        )
+                        continue
+                    await asyncio.to_thread(
+                        merge_entities,
+                        entity_id,
+                        target,
+                        decision="auto",
+                        reason=str(result.get("reason") or ""),
+                        score=confidence,
+                        db_path=db_path,
+                        refresh_embedding=True,
+                    )
+                    break
+                if confidence < ENTITY_MERGE_AUTO_CONFIDENCE:
+                    await asyncio.to_thread(
+                        record_merge_candidate,
+                        entity_id,
+                        target,
+                        reason=str(result.get("reason") or "low_confidence"),
+                        score=confidence,
+                        db_path=db_path,
+                    )
+        except Exception as e:  # noqa: BLE001 - resolution must not break writes
+            logger.warning(f"[entity_merge] resolution failed for {name}: {e}")

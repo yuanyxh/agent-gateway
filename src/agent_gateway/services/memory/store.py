@@ -23,7 +23,7 @@ from agent_gateway.core.paths import gateway_home
 logger = setup_logging("server")
 
 #: Bump whenever SCHEMA gains a table or index; `connect` only replays DDL below it.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: Controlled edge vocabulary; free-text predicates live in ``predicate``.
 CONTROLLED_EDGE_TYPES = (
@@ -65,6 +65,10 @@ CREATE TABLE IF NOT EXISTS memory_edges (
   valid_to TEXT,
   supports INTEGER DEFAULT 1,
   contradicts INTEGER DEFAULT 0,
+  category TEXT NOT NULL DEFAULT 'other',
+  slot TEXT NOT NULL DEFAULT '',
+  polarity TEXT NOT NULL DEFAULT '',
+  confidence REAL,
   UNIQUE(from_id, to_id, type, predicate)
 );
 CREATE INDEX IF NOT EXISTS idx_edges_from ON memory_edges(from_id);
@@ -216,6 +220,19 @@ CREATE TABLE IF NOT EXISTS replay_runs (
   cost_tokens INTEGER DEFAULT 0,
   metadata TEXT
 );
+
+CREATE TABLE IF NOT EXISTS entity_merges (
+  merge_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  decision TEXT NOT NULL DEFAULT 'auto',
+  reason TEXT NOT NULL DEFAULT '',
+  score REAL,
+  merged_at TEXT NOT NULL,
+  metadata TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_entity_merges_source ON entity_merges(source_id);
+CREATE INDEX IF NOT EXISTS idx_entity_merges_target ON entity_merges(target_id);
 """
 
 #: Created after `_ensure_columns`, so old tables get their new columns first.
@@ -226,6 +243,10 @@ CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(name);
 CREATE INDEX IF NOT EXISTS idx_anchors_status ON anchors(status, scope);
 CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
 CREATE INDEX IF NOT EXISTS idx_buffer_updated ON activation_buffer(updated_at);
+CREATE INDEX IF NOT EXISTS idx_edges_fact_profile
+  ON memory_edges(from_id, category, slot) WHERE type='fact';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_merges_candidate
+  ON entity_merges(source_id, target_id) WHERE decision='candidate';
 """
 
 NODE_FIELDS = (
@@ -326,12 +347,34 @@ V3_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 
+#: Columns added in v6 for fact classification and entity merge auditing.
+V6_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "memory_edges": (
+        ("category", "TEXT NOT NULL DEFAULT 'other'"),
+        ("slot", "TEXT NOT NULL DEFAULT ''"),
+        ("polarity", "TEXT NOT NULL DEFAULT ''"),
+        ("confidence", "REAL"),
+    ),
+}
+
 
 def ensure_columns(connection: sqlite3.Connection) -> list[str]:
     """Add missing v3 columns; returns the `table.column` names it created."""
+    return _ensure_schema_columns(connection, V3_COLUMNS)
+
+
+def ensure_columns_v6(connection: sqlite3.Connection) -> list[str]:
+    """Add missing v6 fact columns; returns the `table.column` names it created."""
+    return _ensure_schema_columns(connection, V6_COLUMNS)
+
+
+def _ensure_schema_columns(
+    connection: sqlite3.Connection,
+    schema_columns: dict[str, tuple[tuple[str, str], ...]],
+) -> list[str]:
     tables = table_names(connection)
     added: list[str] = []
-    for table, columns in V3_COLUMNS.items():
+    for table, columns in schema_columns.items():
         if table not in tables:
             continue
         existing = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
@@ -381,6 +424,22 @@ def _backup_before_upgrade_v5(
         return
     stamp = datetime.now().strftime("%Y%m%d%H%M%S")
     target = source.with_name(f"{source.stem}.pre-v5-{stamp}.sqlite")
+    connection.execute("VACUUM INTO ?", (str(target),))
+
+
+def _backup_before_upgrade_v6(
+    connection: sqlite3.Connection, path: str, version: int
+) -> None:
+    """Back up existing data once before the v6 fact columns are added."""
+    if version <= 0 or version >= 6:
+        return
+    source = Path(path)
+    if not source.is_file():
+        return
+    if list(source.parent.glob(f"{source.stem}.pre-v6-*.sqlite")):
+        return
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    target = source.with_name(f"{source.stem}.pre-v6-{stamp}.sqlite")
     connection.execute("VACUUM INTO ?", (str(target),))
 
 
@@ -478,9 +537,11 @@ def connect(
         if version < SCHEMA_VERSION:
             _backup_before_upgrade(connection, path, version)
             _backup_before_upgrade_v5(connection, path, version)
+            _backup_before_upgrade_v6(connection, path, version)
             connection.executescript(SCHEMA)
             ensure_columns(connection)
             upgrade_edges_v4(connection)
+            ensure_columns_v6(connection)
             connection.executescript(INDEXES)
             if version < 5:
                 backfill_aliases_v5(connection)
@@ -491,11 +552,11 @@ def connect(
 
 @contextmanager
 def readonly_connect(db_path: str) -> Iterator[sqlite3.Connection]:
-    """Open an existing graph without creating files or writing its WAL."""
+    """Open an existing graph read-only, including uncheckpointed WAL frames."""
     path = Path(db_path)
     if not path.is_file():
         raise FileNotFoundError(str(path))
-    uri = path.resolve().as_uri() + "?mode=ro&immutable=1"
+    uri = path.resolve().as_uri() + "?mode=ro"
     connection = sqlite3.connect(uri, uri=True, timeout=5.0)
     try:
         yield connection
