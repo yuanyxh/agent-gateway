@@ -79,7 +79,7 @@ class AnchorMigrationTest(unittest.TestCase):
         }
         columns = {row[1] for row in connection.execute("PRAGMA table_info(anchors)")}
         connection.close()
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
         self.assertIn("anchors", tables)
         self.assertIn("entity_aliases", tables)
         for name in ("implicit", "embedding", "embedding_model", "scope"):
@@ -105,7 +105,7 @@ class AnchorMigrationTest(unittest.TestCase):
             again = connection.execute(
                 "SELECT COUNT(*) FROM entity_aliases"
             ).fetchone()[0]
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
         self.assertEqual(again, 3)
         self.assertEqual(
             len(list(Path(self._tmp.name).glob("memory_graph.pre-v5-*.sqlite"))), 1
@@ -144,7 +144,7 @@ class AnchorMigrationTest(unittest.TestCase):
             aliases = connection.execute(
                 "SELECT COUNT(*) FROM entity_aliases"
             ).fetchone()[0]
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
         self.assertGreaterEqual(aliases, 3)
 
 

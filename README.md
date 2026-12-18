@@ -490,15 +490,24 @@ The gateway-native `memory.anchors` section controls memory anchors through
 `MEMORY_ANCHORS_*` environment overrides: `enabled`, `autoPromote`, `minMentions` (3),
 `minFactDegree` (2), `minImportance` (7), `autoMax` (200 active non-implicit anchors),
 `fuzzyMatch`, `fuzzyFloor` (0.55), and `recall.maxAnchors` (3), `recall.maxRelated` (3),
-`recall.maxChars` (2000; actual budget is `min(maxChars, recall max_chars / 4)`).
-The graph schema version is 5 with `anchors` and `entity_aliases` tables; alias sync,
+`recall.maxChars` (2000; actual budget is `min(maxChars, recall max_chars / 4)`),
+`recall.relevance` (true, relevance judge for injected facts), `recall.maxFacts` (8, clamped 1..20).
+The graph schema version is 6: `anchors` and `entity_aliases` hold anchors and aliases,
+`memory_edges(type='fact')` adds `category`/`slot`/`polarity`/`confidence` columns with the
+partial index `idx_edges_fact_profile`, and `entity_merges` audits resolved merges. Fact
+extraction and contradiction checks use only raw content; single-value slots close previous
+edges while multi-value facts coexist; recall injects personal, non-negative facts with
+evidence ordered by `profile_sort_key`, and `anchor_get` still returns all facts. Alias sync,
 default self anchor creation, historical `我`/`用户` merge, promotion and embeddings can
 be backfilled with
 `python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]`.
 A real run first writes `memory_graph.pre-anchor-backfill-<stamp>.sqlite` via
 `VACUUM INTO`; `--dry-run` is read-only and reports the same summary counters.
 `--limit` caps vector updates only, and `--embeddings-only` requires schema v5 and
-only recomputes embeddings.
+only recomputes embeddings. Historical fact classification, extraction and entity merges can
+be backfilled with
+`python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--reclassify] [--extract] [--merge-entities] [--merge-scope all|core] [--min-mentions N] [--rollback-invalid-merges] [--anchor NAME] [--limit N] [--batch N] [--classify-batch N] [--concurrency 1..4] [--force]`;
+a real run first writes `memory_graph.pre-fact-backfill-<stamp>.sqlite` via `VACUUM INTO`.
 
 `contracts/env.json` is generated from the implementation and lists every
 environment variable the package reads. `contracts/entries.json` lists the module

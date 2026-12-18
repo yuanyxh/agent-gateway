@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 import numpy as np
 
-from agent_gateway.core import config
+from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import entities as entity_store
+from agent_gateway.services.memory import facts as fact_rules
 from agent_gateway.services.memory import store
 
 logger = setup_logging("server")
@@ -26,6 +30,13 @@ def normalize_alias(text: str) -> str:
 
 
 _SELF_ALIAS_KEYS = frozenset(normalize_alias(a) for a in IMPLICIT_SELF_ALIASES)
+RECALL_SELF_ALIASES = frozenset({"我", "自己", "me", "my", "i", "myself"})
+_RECALL_SELF_KEYS = frozenset(normalize_alias(a) for a in RECALL_SELF_ALIASES)
+RELEVANCE_MAX_CANDIDATES = 20
+RELEVANCE_TIMEOUT = 2.5
+RELEVANCE_CACHE_SIZE = 128
+RELEVANCE_CACHE_TTL = 600
+_RELEVANCE_CACHE: "OrderedDict[tuple, tuple[float, list[int]]]" = OrderedDict()
 
 
 def is_self_alias(name: str) -> bool:
@@ -424,6 +435,26 @@ def merge_anchors(
     db_path: str | None = None,
     refresh_embedding: bool = True,
 ) -> dict:
+    from agent_gateway.services.memory import entity_merge
+
+    return entity_merge.merge_entities(
+        source_entity_id,
+        target_entity_id,
+        decision="auto",
+        reason="merge_anchors",
+        db_path=db_path,
+        refresh_embedding=refresh_embedding,
+        allow_blocked_target=True,
+    )
+
+
+def _legacy_merge_anchors(
+    source_entity_id: str,
+    target_entity_id: str,
+    *,
+    db_path: str | None = None,
+    refresh_embedding: bool = True,
+) -> dict:
     source = str(source_entity_id or "")
     target = str(target_entity_id or "")
     if not source or not target or source == target:
@@ -601,7 +632,7 @@ def merge_anchors(
 def _fetch_alias_rows(connection, user_id: str) -> list[tuple]:
     return connection.execute(
         "SELECT ea.alias_key, ea.alias, ea.entity_id, e.name, a.kind, "
-        "a.priority, a.use_count FROM entity_aliases ea "
+        "a.priority, a.use_count, a.implicit FROM entity_aliases ea "
         "JOIN anchors a ON a.entity_id=ea.entity_id "
         "JOIN entities e ON e.entity_id=a.entity_id "
         "WHERE a.status='active' AND (a.scope='' OR a.scope=?) "
@@ -636,6 +667,7 @@ def resolve_anchors(
     limit: int = 3,
     fuzzy: bool = True,
     fuzzy_floor: float = 0.55,
+    recall: bool = False,
     db_path: str | None = None,
 ) -> list[dict]:
     raw = str(text or "").strip()
@@ -646,7 +678,18 @@ def resolve_anchors(
     best: dict[str, dict] = {}
     with store.connect(db_path) as connection:
         rows = _fetch_alias_rows(connection, user_id)
-        for alias_key, alias, entity_id, name, kind, priority, use_count in rows:
+        for (
+            alias_key,
+            alias,
+            entity_id,
+            name,
+            kind,
+            priority,
+            use_count,
+            implicit,
+        ) in rows:
+            if recall and implicit and str(alias_key) not in _RECALL_SELF_KEYS:
+                continue
             if not _alias_matches(str(alias_key), normalized):
                 continue
             match_len = len(str(alias_key))
@@ -673,7 +716,11 @@ def resolve_anchors(
             ),
         )[:limit]
         if fuzzy and len(results) < limit:
-            results.extend(_fuzzy_matches(connection, raw, results, limit, fuzzy_floor))
+            results.extend(
+                _fuzzy_matches(
+                    connection, raw, results, limit, fuzzy_floor, recall=recall
+                )
+            )
     for item in results:
         item.pop("_len", None)
         item.pop("_use_count", None)
@@ -686,6 +733,8 @@ def _fuzzy_matches(
     existing: list[dict],
     limit: int,
     fuzzy_floor: float,
+    *,
+    recall: bool = False,
 ) -> list[dict]:
     try:
         from agent_gateway.services.mcp import server_embed
@@ -701,7 +750,7 @@ def _fuzzy_matches(
     seen = {item["entity_id"] for item in existing}
     rows = connection.execute(
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.use_count, "
-        "a.embedding, a.embedding_model FROM anchors a "
+        "a.embedding, a.embedding_model, a.implicit FROM anchors a "
         "JOIN entities e ON e.entity_id=a.entity_id "
         "WHERE a.status='active' AND a.embedding IS NOT NULL "
         "ORDER BY a.priority DESC, a.use_count DESC, a.entity_id ASC "
@@ -709,9 +758,20 @@ def _fuzzy_matches(
     ).fetchall()
     scored: list[dict] = []
     mismatched = 0
-    for entity_id, name, kind, priority, use_count, blob, embed_model in rows:
+    for (
+        entity_id,
+        name,
+        kind,
+        priority,
+        use_count,
+        blob,
+        embed_model,
+        implicit,
+    ) in rows:
         entity_id = str(entity_id)
         if entity_id in seen:
+            continue
+        if recall and implicit:
             continue
         if str(embed_model or "") != model:
             mismatched += 1
@@ -808,14 +868,15 @@ def anchor_profile(
         related: list[dict] = []
         now_dt = datetime.now().astimezone()
         fact_rows = connection.execute(
-            "SELECT me.to_id, me.predicate, me.supports, me.contradicts, "
-            "me.metadata, me.valid_from, e.name FROM memory_edges me "
+            "SELECT me.edge_id, me.to_id, me.predicate, me.supports, "
+            "me.contradicts, me.metadata, me.valid_from, e.name, me.category, "
+            "me.slot, me.polarity, me.confidence FROM memory_edges me "
             "LEFT JOIN entities e ON e.entity_id=me.to_id "
-            "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL "
-            "ORDER BY me.supports DESC, me.contradicts ASC, me.valid_from DESC",
+            "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL",
             (entity_id,),
         ).fetchall()
         for (
+            edge_id,
             to_id,
             predicate,
             supports,
@@ -823,26 +884,44 @@ def anchor_profile(
             metadata,
             valid_from,
             to_name,
+            category,
+            slot,
+            polarity,
+            confidence,
         ) in fact_rows:
             if not _is_current(valid_from, None, now_dt):
                 continue
-            meta = _json_dict(metadata)
             ev = _evidence_ids(metadata)
             for item in ev:
                 if item not in evidence:
                     evidence.append(item)
             facts.append(
                 {
+                    "edge_id": int(edge_id),
                     "predicate": str(predicate or ""),
                     "object": str(to_name or to_id),
                     "object_id": str(to_id),
                     "supports": int(supports or 0),
                     "contradicts": int(contradicts or 0),
-                    "confidence": meta.get("confidence"),
+                    "confidence": confidence,
+                    "category": str(category or "other"),
+                    "slot": str(slot or ""),
+                    "polarity": str(polarity or ""),
+                    "personal": fact_rules.is_personal(category),
                     "evidence_count": len(ev),
                     "valid_from": valid_from,
                 }
             )
+        facts.sort(
+            key=lambda item: fact_rules.profile_sort_key(
+                category=item["category"],
+                confidence=item["confidence"],
+                valid_from=item["valid_from"],
+                supports=item["supports"],
+                evidence_count=item["evidence_count"],
+                edge_id=item["edge_id"],
+            )
+        )
         related_rows = connection.execute(
             "SELECT me.to_id, e.name, a.kind, me.predicate, me.supports, "
             "me.valid_from FROM memory_edges me "
@@ -976,6 +1055,108 @@ def list_anchors(
     ]
 
 
+def _fact_line(fact: dict) -> str:
+    return " | ".join(
+        (
+            str(fact.get("edge_id")),
+            str(fact.get("predicate") or ""),
+            str(fact.get("object") or ""),
+            str(fact.get("category") or ""),
+            "" if fact.get("confidence") is None else str(fact.get("confidence")),
+            str(fact.get("valid_from") or ""),
+        )
+    )
+
+
+def _relevance_cache_key(query_text: str, facts: list[dict]) -> tuple:
+    signature = tuple(
+        (fact.get("edge_id"), fact.get("predicate"), fact.get("object"))
+        for fact in facts
+    )
+    return (str(query_text or "").strip(), signature)
+
+
+def _judge_relevant_facts(query_text: str, candidates: list[dict]) -> list[int] | None:
+    key = _relevance_cache_key(query_text, candidates)
+    now = time.monotonic()
+    cached = _RELEVANCE_CACHE.get(key)
+    if cached is not None:
+        stamped, ids = cached
+        if now - stamped <= RELEVANCE_CACHE_TTL:
+            _RELEVANCE_CACHE.move_to_end(key)
+            return list(ids)
+        _RELEVANCE_CACHE.pop(key, None)
+    if not llm_client.is_configured():
+        return None
+    facts_text = "\n".join(_fact_line(fact) for fact in candidates)
+    try:
+        prompt = prompt_loader.prompt(
+            "anchor_relevance", query_text=query_text, facts_text=facts_text
+        )
+        raw = llm_client.chat(
+            prompt,
+            temperature=0.0,
+            timeout=RELEVANCE_TIMEOUT,
+            disable_thinking=True,
+            label="Anchor relevance failed",
+        )
+    except Exception as e:  # noqa: BLE001 - relevance is an enhancement
+        logger.warning(f"[anchors] relevance judge failed: {e}")
+        return None
+    parsed = llm_client.parse_json(raw)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("relevant"), list):
+        logger.warning("[anchors] relevance judge returned invalid JSON")
+        return None
+    allowed = {int(fact["edge_id"]) for fact in candidates}
+    ids: list[int] = []
+    for value in parsed["relevant"]:
+        try:
+            edge_id = int(str(value).strip())
+        except (TypeError, ValueError):
+            continue
+        if edge_id in allowed and edge_id not in ids:
+            ids.append(edge_id)
+    _RELEVANCE_CACHE[key] = (now, ids)
+    while len(_RELEVANCE_CACHE) > RELEVANCE_CACHE_SIZE:
+        _RELEVANCE_CACHE.popitem(last=False)
+    return list(ids)
+
+
+def select_relevant_facts(
+    facts: list[dict],
+    query_text: str,
+    *,
+    limit: int,
+    core_slots: frozenset[str] | set[str] = fact_rules.CORE_SLOTS,
+) -> tuple[list[dict], bool]:
+    if not facts or int(limit) <= 0:
+        return [], False
+    limit = int(limit)
+    core = [fact for fact in facts if fact.get("slot") in core_slots][:3]
+    core_ids = {fact.get("edge_id") for fact in core}
+    rest = [fact for fact in facts if fact.get("edge_id") not in core_ids]
+    candidates = rest[:RELEVANCE_MAX_CANDIDATES]
+    fallback = (core + candidates)[:limit]
+    if (
+        not str(query_text or "").strip()
+        or not config.memory_anchors_recall_relevance()
+        or not candidates
+    ):
+        return fallback, False
+    ids = _judge_relevant_facts(query_text, candidates)
+    if ids is None:
+        return fallback, True
+    by_id = {fact.get("edge_id"): fact for fact in candidates}
+    selected = list(core)
+    selected_ids = set(core_ids)
+    for edge_id in ids:
+        fact = by_id.get(edge_id)
+        if fact is not None and edge_id not in selected_ids:
+            selected.append(fact)
+            selected_ids.add(edge_id)
+    return selected[:limit], False
+
+
 def recall_anchors(
     text: str,
     *,
@@ -986,6 +1167,7 @@ def recall_anchors(
     fuzzy: bool = True,
     fuzzy_floor: float = 0.55,
     touch: bool = True,
+    query_text: str = "",
     db_path: str | None = None,
     meta: dict | None = None,
 ) -> tuple[list[dict], int]:
@@ -995,8 +1177,10 @@ def recall_anchors(
         limit=limit,
         fuzzy=fuzzy,
         fuzzy_floor=fuzzy_floor,
+        recall=True,
         db_path=db_path,
     )
+    max_facts = config.memory_anchors_recall_max_facts()
     profiles: list[dict] = []
     for item in resolved:
         profile = anchor_profile(
@@ -1008,6 +1192,18 @@ def recall_anchors(
         )
         if profile is None:
             continue
+        profile["facts"] = [
+            fact
+            for fact in profile.get("facts") or []
+            if fact.get("personal")
+            and fact.get("polarity") != "negative"
+            and int(fact.get("evidence_count") or 0) > 0
+        ]
+        profile["facts"], degraded = select_relevant_facts(
+            profile["facts"], query_text, limit=max_facts
+        )
+        if degraded:
+            profile["relevance_degraded"] = True
         profile["matched_alias"] = item.get("matched_alias") or profile["name"]
         profile["match_kind"] = item.get("match_kind") or "alias"
         profile["score"] = item.get("score")

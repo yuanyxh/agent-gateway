@@ -113,9 +113,17 @@ def upsert_entities(
         name = str(entry.get("name") or "").strip()
         if not name:
             continue
-        key = _canonical_entity_id(name)
+        from agent_gateway.services.memory import entity_merge
+
+        existing = entity_merge.find_exact_entity(connection, name)
+        key = existing or _canonical_entity_id(name)
         anchors = _anchors_module()
-        canonical_name = anchors.IMPLICIT_SELF_NAME if key != entity_id(name) else name
+        if existing is not None:
+            canonical_name = name
+        else:
+            canonical_name = (
+                anchors.IMPLICIT_SELF_NAME if key != entity_id(name) else name
+            )
         raw_aliases = entry.get("aliases")
         aliases = (
             [str(alias) for alias in raw_aliases if str(alias).strip()]
@@ -163,7 +171,9 @@ def _evidence_ids(metadata) -> list[str]:
     return [str(item) for item in items] if isinstance(items, list) else []
 
 
-def _fact_meta(fact: dict, evidence: str, existing=None) -> str:
+def _fact_meta(fact: dict, evidence: str, existing=None, columns=None) -> str:
+    from agent_gateway.services.memory import facts as fact_rules
+
     meta = {}
     if existing:
         try:
@@ -176,12 +186,13 @@ def _fact_meta(fact: dict, evidence: str, existing=None) -> str:
     if evidence and evidence not in seen:
         seen.append(evidence)
     meta["evidence"] = seen[-50:]
-    polarity = str(fact.get("polarity") or "").strip()
-    if polarity:
-        meta["polarity"] = polarity
-    confidence = fact.get("confidence")
-    if isinstance(confidence, (int, float)):
-        meta["confidence"] = float(confidence)
+    columns = columns or fact_rules.fact_columns(fact)
+    if columns["polarity"]:
+        meta["polarity"] = columns["polarity"]
+    if columns["confidence"] is not None:
+        meta["confidence"] = columns["confidence"]
+    meta["category"] = columns["category"]
+    meta["slot"] = columns["slot"]
     return json.dumps(meta, ensure_ascii=False)
 
 
@@ -189,8 +200,16 @@ def _ensure_entity(
     connection, name: str, now: str, changed: set[str] | None = None
 ) -> str:
     """Return an existing entity id, inserting a bare row when the fact names it first."""
-    key = _canonical_entity_id(name)
+    from agent_gateway.services.memory import entity_merge
+
     anchors = _anchors_module()
+    existing = entity_merge.find_exact_entity(connection, name)
+    if existing is not None:
+        written = anchors.record_aliases(connection, existing, [name], now=now)
+        if changed is not None and written:
+            changed.add(existing)
+        return existing
+    key = _canonical_entity_id(name)
     written_aliases = anchors.record_aliases(connection, key, [name], now=now)
     if changed is not None and written_aliases:
         changed.add(key)
@@ -212,6 +231,42 @@ def _ensure_entity(
     return str(row[0]) if row is not None else key
 
 
+def _merge_fact_columns(existing: tuple, incoming: dict) -> dict:
+    category, slot, polarity, confidence = existing
+    return {
+        "category": (
+            incoming["category"]
+            if incoming["category"] != "other"
+            else (category or "other")
+        ),
+        "slot": incoming["slot"] or (slot or ""),
+        "polarity": incoming["polarity"] or (polarity or ""),
+        "confidence": (
+            incoming["confidence"] if incoming["confidence"] is not None else confidence
+        ),
+    }
+
+
+def _close_single_value_slot(
+    connection, from_id: str, slot: str, now: str, keep_edge_id: int | None
+) -> None:
+    if not slot:
+        return
+    rows = connection.execute(
+        "SELECT edge_id FROM memory_edges "
+        "WHERE from_id=? AND type='fact' AND slot=? AND valid_to IS NULL",
+        (from_id, slot),
+    ).fetchall()
+    for (edge_id,) in rows:
+        if keep_edge_id is not None and edge_id == keep_edge_id:
+            continue
+        connection.execute(
+            "UPDATE memory_edges SET valid_to=?, contradicts=contradicts+1 "
+            "WHERE edge_id=?",
+            (now, edge_id),
+        )
+
+
 def merge_fact(
     connection,
     fact: dict,
@@ -221,6 +276,8 @@ def merge_fact(
     changed: set[str] | None = None,
 ) -> str:
     """Insert or reinforce one subject-predicate-object fact; returns the action."""
+    from agent_gateway.services.memory import facts as fact_rules
+
     now = now or datetime.now().isoformat()
     subject = str(fact.get("subject") or "").strip()
     predicate = str(fact.get("predicate") or "").strip()
@@ -230,37 +287,56 @@ def merge_fact(
     left = _ensure_entity(connection, subject, now, changed)
     right = _ensure_entity(connection, obj, now, changed)
     evidence = str(evidence_memory_id or "").strip()
+    columns = fact_rules.fact_columns(fact)
     row = connection.execute(
-        "SELECT edge_id, valid_to, metadata FROM memory_edges "
+        "SELECT edge_id, valid_to, metadata, category, slot, polarity, confidence "
+        "FROM memory_edges "
         "WHERE from_id=? AND to_id=? AND type='fact' AND predicate=?",
         (left, right, predicate),
     ).fetchone()
     if row is not None and row[1] is None:
         if evidence and evidence in _evidence_ids(row[2]):
             return "duplicate"
+        merged = _merge_fact_columns(tuple(row[3:7]), columns)
         connection.execute(
-            "UPDATE memory_edges SET supports=supports+1, metadata=? WHERE edge_id=?",
-            (_fact_meta(fact, evidence, row[2]), row[0]),
+            "UPDATE memory_edges SET supports=supports+1, metadata=?, "
+            "category=?, slot=?, polarity=?, confidence=? WHERE edge_id=?",
+            (
+                _fact_meta(fact, evidence, row[2], merged),
+                merged["category"],
+                merged["slot"],
+                merged["polarity"],
+                merged["confidence"],
+                row[0],
+            ),
         )
+        if fact_rules.is_single_value(merged["slot"]):
+            _close_single_value_slot(connection, left, merged["slot"], now, row[0])
         return "updated"
-    closed = connection.execute(
-        "SELECT edge_id FROM memory_edges "
-        "WHERE from_id=? AND type='fact' AND predicate=? AND valid_to IS NULL",
-        (left, predicate),
-    ).fetchall()
-    for (edge_id,) in closed:
-        connection.execute(
-            "UPDATE memory_edges SET valid_to=?, contradicts=contradicts+1 "
-            "WHERE edge_id=?",
-            (now, edge_id),
-        )
+    keep_edge_id = int(row[0]) if row is not None else None
+    if fact_rules.is_single_value(columns["slot"]):
+        _close_single_value_slot(connection, left, columns["slot"], now, keep_edge_id)
     connection.execute(
         "INSERT INTO memory_edges (from_id, to_id, type, predicate, weight, "
-        "created_at, metadata, valid_from, supports, contradicts) "
-        "VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, 1, 0) "
+        "created_at, metadata, valid_from, supports, contradicts, category, "
+        "slot, polarity, confidence) VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, 1, 0, "
+        "?, ?, ?, ?) "
         "ON CONFLICT(from_id, to_id, type, predicate) DO UPDATE SET "
-        "valid_to=NULL, valid_from=excluded.valid_from, metadata=excluded.metadata",
-        (left, right, predicate, now, _fact_meta(fact, evidence), now),
+        "valid_to=NULL, valid_from=excluded.valid_from, metadata=excluded.metadata, "
+        "category=excluded.category, slot=excluded.slot, "
+        "polarity=excluded.polarity, confidence=excluded.confidence",
+        (
+            left,
+            right,
+            predicate,
+            now,
+            _fact_meta(fact, evidence),
+            now,
+            columns["category"],
+            columns["slot"],
+            columns["polarity"],
+            columns["confidence"],
+        ),
     )
     return "inserted"
 

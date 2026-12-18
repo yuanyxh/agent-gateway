@@ -456,13 +456,19 @@ server:
 `autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、
 `autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及
 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000，实际预算为
-`min(maxChars, recall max_chars / 4)`）。图 schema 版本为 5，新增 `anchors` 与
-`entity_aliases` 表；别名补齐、默认自我锚点创建、历史 `我`/`用户` 合并、晋升与向量回填
-可执行
+`min(maxChars, recall max_chars / 4)`）、`recall.relevance`（true，注入事实的相关性判定）、
+`recall.maxFacts`（8，裁剪 1..20）。图 schema 版本为 6：`anchors` 与 `entity_aliases`
+保存锚点与别名，`memory_edges(type='fact')` 新增 `category`/`slot`/`polarity`/`confidence`
+四列与部分索引 `idx_edges_fact_profile`，`entity_merges` 审计实体归并；事实抽取与矛盾判定
+只用原始正文，单值槽位关闭同槽旧边、多值并存；recall 注入个人类、非 negative 且有证据的
+事实并按 `profile_sort_key` 排序，`anchor_get` 仍返回全量。别名补齐、默认自我锚点创建、
+历史 `我`/`用户` 合并、晋升与向量回填可执行
 `python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]`。
 真实运行会先用 `VACUUM INTO` 写出 `memory_graph.pre-anchor-backfill-<stamp>.sqlite`；
 `--dry-run` 只读并返回相同的摘要计数；`--limit` 只限制向量回填数量，`--embeddings-only`
-要求 schema v5 且只重算向量。
+要求 schema v5 且只重算向量。历史事实分类、抽取与实体归并可执行
+`python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--reclassify] [--extract] [--merge-entities] [--merge-scope all|core] [--min-mentions N] [--rollback-invalid-merges] [--anchor NAME] [--limit N] [--batch N] [--classify-batch N] [--concurrency 1..4] [--force]`；
+真实运行会先用 `VACUUM INTO` 写出 `memory_graph.pre-fact-backfill-<stamp>.sqlite`。
 
 `contracts/env.json` 从实现生成，列出本包读取的全部环境变量；
 `contracts/entries.json` 列出宿主可以启动的模块入口。消费方可以基于这些文件校验，
