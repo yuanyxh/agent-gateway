@@ -37,7 +37,8 @@ HTTP endpoints and JSON contracts instead of importing internals.
   fold summary budgets, so the hot layer does not grow without limit.
 - **Associative network.** Episode groups become neurons joined by weighted synapses
   built by a daily vector-neighbour search plus LLM review; edges use raw cosine with a
-  0.62 gate and sparse engram codes rank candidates. Recall spreads through an
+  configurable gate (`retrieval.network.minSynapseWeight`, default 0.62) and sparse
+  engram codes rank candidates. Recall spreads through an
   attractor activation, co-recalled memories reinforce synapses, and nightly replay
   adds low-weight inferred edges (revoked after 14 days without review). The weekly
   pass tiers neurons into active, warm, archive and trash with timed physical cleanup.
@@ -56,6 +57,10 @@ HTTP endpoints and JSON contracts instead of importing internals.
   candidates; `SemanticArm` matches `entity_aliases` as well as canonical names.
 - Relevance floors are calibrated per embedding model and can be re-calibrated when
   the model changes.
+- Pipeline limits, lexical scoring, recall expansion, associative spread, attractor
+  weights, network gates and search ranking thresholds live under `retrieval.*` in
+  `agent-gateway.yaml`; each signal has an independent enable switch, and omitted keys
+  keep their baseline values.
 - Recall responses are layered: `results` holds confirmed hits only (may be empty),
   `candidates` holds unconfirmed entry points with a `reason` (`below_floor` /
   `filter_miss`), and `status` is `ok` / `weak_match` / `candidates_only` /
@@ -75,6 +80,8 @@ HTTP endpoints and JSON contracts instead of importing internals.
   Python, Swift, JavaScript/TypeScript/TSX, Java, Kotlin, Objective-C and Vue.
 - `project_lookup` returns definitions with one-hop caller context.
 - `project_impact` walks callers or callees to show what a change touches.
+- Project inference for workspace paths uses configured names from `memory.projects`
+  (or `MEMORY_PROJECTS` JSON), falling back to repository directory names.
 
 ### Web access
 
@@ -96,6 +103,9 @@ HTTP endpoints and JSON contracts instead of importing internals.
   `status: paywall` and yields `failure_kind: paywall` if every tier fails. Plain HTTP
   401/403/429 stay retryable through proxy tiers and collapse to `blocked` when every
   tier fails.
+- Hosts rejected with `unsupported_site` come from `read.unsupportedHosts` (or
+  `READ_UNSUPPORTED_HOSTS` JSON); the default list is empty. Query synonym expansion is
+  user-defined via `MCP_SYNONYMS` with no built-in table.
 - Search caching, per-engine rate limits and optional top-page fetching are built in.
 
 ### Content quality scoring
@@ -141,7 +151,8 @@ HTTP endpoints and JSON contracts instead of importing internals.
   and per-request accounting are handled in one place.
 - Optional request/response rewrites include tool-output compaction, repeated skill
   de-duplication and a per-request annotation of what was rewritten; classifier
-  requests skip the annotation so a plain-text verdict stays intact.
+  requests skip the annotation and request rule injection so the strict verdict
+  format stays intact.
 - Usage is stored in SQLite and exposed through `/usage/summary`, `/usage/tools` and
   `/usage/layers`.
 - Every request gets a trace id: the response carries `X-Trace-Id`, and the same id
@@ -458,6 +469,8 @@ is translated for one release (`GATEWAY_CONFIG_FORMAT=legacy` forces it).
 | `RETRIEVAL_TRACE`, `RETRIEVAL_TRACE_DAYS` | Retrieval tracing |
 | `GATEWAY_SEARCH_*` | Engine list, order, providers and runtime limits |
 | `QUALITY_*` | Content quality scoring switches, budgets, cache and profiles |
+| `MEMORY_PROJECTS` | JSON array of project names used for path-based project inference |
+| `READ_UNSUPPORTED_HOSTS` | JSON array of hosts rejected by `read_url` (`unsupported_site`) |
 
 `UTILITY_DATA_DIR`, `UTILITY_LANG`, `UTILITY_LOG_*` and `UTILITY_USER_ID` are
 accepted as deprecated aliases for one release.
@@ -472,6 +485,13 @@ Main `agent-gateway.yaml` sections:
 | `memory`, `notes` | Qdrant, embedder, memory limits, note paths/rules |
 | `search` | Engine list, order, per-engine endpoints and rate limits |
 | `quality` | Content quality scoring pipeline, profiles, LLM, rules, cache and stats |
+| `retrieval` | Retrieval pipeline, lexical, associative, attractor, network and search tuning |
+| `read` | Reader host restrictions, challenge/paywall markers and rendering provider settings |
+
+Optional tuning keys under `memory.dedupe.*`, `memory.episode.*`,
+`memory.contradiction.*`, `memory.strength.*`, `memory.forgetting.*`, `summary.*`
+and `read.*Markers` override the built-in defaults when present in
+`agent-gateway.yaml`; omitted keys keep the baseline values.
 | `summary`, `graph` | Product modules and project graph settings |
 
 `memory.neuron` configures the associative network: `enabled`, `build` and

@@ -51,6 +51,8 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "GATEWAY_LOG_BACKUP_COUNT": ("logging.backupCount", "text"),
     "NOTE_EXCLUDE_DIRS": ("notes.excludeDirs", "json"),
     "NOTE_EXTENSIONS": ("notes.extensions", "json"),
+    "MEMORY_PROJECTS": ("memory.projects", "json"),
+    "READ_UNSUPPORTED_HOSTS": ("read.unsupportedHosts", "json"),
     "MEMORY_PROTECT_IMPORTANCE": ("memory.protectImportance", "text"),
     "MEMORY_MAX_CONTENT_CHARS": ("memory.maxContentChars", "text"),
     "MEMORY_MAX_SUMMARIES": ("memory.maxSummaries", "text"),
@@ -425,6 +427,16 @@ def memory_anchors_recall_max_facts() -> int:
     return max(1, min(20, _int(get("MEMORY_ANCHORS_RECALL_MAX_FACTS", ""), 8)))
 
 
+def memory_projects() -> tuple[str, ...]:
+    """Optional project names used to infer the project dimension from paths."""
+    names: list[str] = []
+    for value in _json_strings(get("MEMORY_PROJECTS", "")):
+        name = value.strip()
+        if name and name not in names:
+            names.append(name)
+    return tuple(names)
+
+
 def memory_neuron_review_concurrency() -> int:
     """Parallel LLM review batches; 1 keeps the sequential behavior."""
     return max(1, min(32, _int(get("MEMORY_NEURON_REVIEW_CONCURRENCY", ""), 1)))
@@ -481,6 +493,16 @@ def _json_list(raw: str) -> list:
 
 def _json_strings(raw: str) -> list[str]:
     return [v for v in _json_list(raw) if isinstance(v, str)]
+
+
+def read_unsupported_hosts() -> tuple[str, ...]:
+    """Hosts rejected by read_url with unsupported_site; empty disables the rule."""
+    hosts: list[str] = []
+    for value in _json_strings(get("READ_UNSUPPORTED_HOSTS", "")):
+        host = value.strip().lower().split(":")[0]
+        if host and host not in hosts:
+            hosts.append(host)
+    return tuple(hosts)
 
 
 def note_exclude_dirs() -> set[str]:

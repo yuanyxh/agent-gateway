@@ -19,10 +19,10 @@ Decide the relation type and return JSON:
 - "unrelated": completely different subjects
 
 Also extract the durable semantic layer from the new memory:
-- "entities": named entities as {"name", "type", "aliases"}; type is one of person, project, system, file, concept, place, organization; use canonical full names and include short names or model abbreviations in aliases
+- "entities": named entities as {"name", "type", "aliases"}; type is one of person, project, system, file, concept, place, organization; use canonical full names and include short names or common aliases in aliases
 - "facts": subject-predicate-object triples as {"subject", "predicate", "object", "category", "slot", "polarity", "confidence"}, only when the memory explicitly states a stable fact
 - Fact extraction follows the entity extraction rules: only explicit statements; consultations, comparisons, recommendations, plans and hypotheticals must not become ownership/usage facts; task meta statements use task_meta, technical statements use technical, neither belongs to profile; negations use polarity=negative
-- category is one of profile, relation, preference, device, task_meta, technical, other; slot is one of residence, spouse, birthday, employer, occupation, camera, lens, preference or an empty string; when unsure use category other and an empty slot
+- category is one of profile, relation, preference, device, task_meta, technical, other; slot is one of residence, spouse, birthday, employer, occupation, preference or an empty string; when unsure use category other and an empty slot
 
 Return JSON: {"relation": "<type>", "reason": "<one-sentence reason>", "conflicting_id": "<id of the conflicting memory, only for contradiction>", "entities": [...], "facts": [...]}
 Return a strict JSON object only, not wrapped in a code block.

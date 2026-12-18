@@ -136,9 +136,9 @@ class AnchorEvolutionTest(unittest.TestCase):
                 {
                     "subject": "用户",
                     "predicate": "使用",
-                    "object": "尼康 Z6 III",
+                    "object": "示例设备",
                     "category": "device",
-                    "slot": "camera",
+                    "slot": "",
                     "polarity": "positive",
                     "confidence": 0.95,
                 },
@@ -234,7 +234,7 @@ class AnchorEvolutionTest(unittest.TestCase):
         self_anchor = next(item for item in profiles if item["name"] == "用户")
         self.assertTrue(self_anchor["relevance_degraded"])
         objects = [fact["object"] for fact in self_anchor["facts"]]
-        self.assertEqual(objects, ["尼康 Z6 III", "上海", "摄影"])
+        self.assertEqual(objects, ["上海", "示例设备", "摄影"])
         full = anchors.anchor_profile("用户", user_id="u1", db_path=self.db)
         self.assertEqual(len(full["facts"]), 6)
         self.assertIn("task_meta", {fact["category"] for fact in full["facts"]})

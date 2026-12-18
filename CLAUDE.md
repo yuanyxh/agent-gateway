@@ -47,6 +47,7 @@
 - 通用 REST 能力面含 `/api/quality/score`、`/api/quality/score_batch`、`/api/quality/stats`；配置在 `agent-gateway.yaml` 的 `quality.*`，env 为 `QUALITY_*`；新引擎在 `services/quality/engines.py` 经 `register_engine` 登记，质量判定输入必须是原始正文，宿主不得先经预览预算剥离代码块/链接
 - 质量评分结果含 `category`（`text`/`media`/`document`/`other`，未知值回退 `other`）、`types`（15 类内容类型，未知或重复项丢弃）与必填 `deduction`（过滤时的扣分依据）；LLM JSON 缺失或类型不符按 `invalid_response` 重试；`types` 含 `shallow` 且加权分 ≥ 60 视为矛盾响应重试；截断输入以 `truncated` 规则信号传入；`category`/`types` 在响应、缓存与 `quality.log` 保留，`deduction` 在响应与缓存保留；提示词指纹与 `truncated` 均进入缓存 key
 - 新增或修改配置键、对外接口、失败分类、提示词或契约导出时，必须在同一次改动中同步 README 双语、本契约与 `contracts/*.json`（规则见 `.agent/rules/documentation.md` DOC-17）；暴露给 utility 配置面的键还须同步 utility 的 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog` 与表单、i18n 及 README 双语，并跑两侧验证
+- 检索与记忆排序调参在 `agent-gateway.yaml` 的 `retrieval.*` 下，每个信号有独立开关；禁止新增无评测来源的固化阈值（规则见 utility 仓 `.claude/rules/retrieval-no-fitted-thresholds.md`）。查询同义词仅来自用户配置 `MCP_SYNONYMS`，无内置表；`read_url` 拒绝站点来自 `read.unsupportedHosts` / `READ_UNSUPPORTED_HOSTS`；项目推断用 `memory.projects` / `MEMORY_PROJECTS`
 - i18n 语言包自持：`src/agent_gateway/locales/<lang>.json`（扁平 `{key: text}`），
   `core/l10n.py` 启动时加载；不再由宿主生成，两仓各自维护自己的语言包
 - MCP 通知（含 `notifications/progress`）依赖 SSE 响应流：`build_asgi` 的 `json_response` 必须为 `False`；

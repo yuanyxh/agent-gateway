@@ -96,11 +96,7 @@ def _merge_into_file(
 
 
 def _sanitize_new_dir(dir_name: str) -> str:
-    """Sanitize the new directory given by the LLM: remove excluded directories; keep
-    multi-level nesting only when its top level is an existing top level, otherwise fall
-    back to a single level (defends against the LLM creating deep paths); when a new top
-    level is in the same topic domain as an existing top level, fall back to folding into
-    the existing directory (prevents cross-directory scattering + casually creating duplicate directories)."""
+    """Remove excluded directories and reject multi-level paths with a new top level."""
     raw = str(dir_name or "").strip().strip("/")
     parts = [p for p in Path(raw).parts if p and p not in SUMMARY_EXCLUDE_DIRS]
     if not parts:
@@ -111,26 +107,6 @@ def _sanitize_new_dir(dir_name: str) -> str:
             f"new multi-level directory {raw}, falling back to single-level directory {parts[0]}"
         )
         return parts[0]
-    # Shared-topic-word fallback: a new top-level directory name and some existing
-    # top-level directory contain each other ("面板系统" vs "面板", "工具集" vs
-    # "Utility工具集") -> same topic domain, fall back to folding into the existing
-    # directory. The 3-character floor filters out generic short words like "技术/笔记";
-    # matching in descending length order prefers the longer (more specific) existing
-    # directory ("Utility工具集" matched before "工具集", picking the closest topic).
-    if len(parts) == 1:
-        new_top = parts[0]
-        for top in sorted(existing_tops, key=len, reverse=True):
-            if top == new_top:
-                break
-            if (
-                len(new_top) >= 3
-                and len(top) >= 3
-                and (new_top in top or top in new_top)
-            ):
-                logger.warning(
-                    f"new directory {new_top} shares a topic domain with existing directory {top}, folding into {top}"
-                )
-                return top
     return "/".join(parts)
 
 

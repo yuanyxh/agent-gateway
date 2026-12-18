@@ -6,19 +6,34 @@ import itertools
 import math
 from datetime import datetime, timedelta, timezone
 
-from agent_gateway.core import config
+from agent_gateway.core import config, config_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.memory import forgetting, network, store
 
 logger = setup_logging("server")
 
-STRENGTH_HALF_LIFE_DAYS = 30
-SYNAPSE_HALF_LIFE_DAYS = 90
-ACCESS_REINFORCE = 0.15
-PATH_REINFORCE = 0.10
-COACTIVATE_REINFORCE = 0.20
-UNBIND_WEIGHT = 0.15
-UNBIND_DAYS = 60
+
+def _cfg_float(path: str, default: float) -> float:
+    try:
+        return float(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _cfg_int(path: str, default: int) -> int:
+    try:
+        return int(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
+STRENGTH_HALF_LIFE_DAYS = _cfg_float("memory.strength.halfLifeDays", 30)
+SYNAPSE_HALF_LIFE_DAYS = _cfg_float("memory.strength.synapseHalfLifeDays", 90)
+ACCESS_REINFORCE = _cfg_float("memory.strength.accessReinforce", 0.15)
+PATH_REINFORCE = _cfg_float("memory.strength.pathReinforce", 0.10)
+COACTIVATE_REINFORCE = _cfg_float("memory.strength.coactivateReinforce", 0.20)
+UNBIND_WEIGHT = _cfg_float("memory.strength.unbindWeight", 0.15)
+UNBIND_DAYS = _cfg_int("memory.strength.unbindDays", 60)
 
 
 def _now(value: datetime | None) -> datetime:

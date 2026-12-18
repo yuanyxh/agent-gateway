@@ -24,11 +24,9 @@ def _max_segment_similarity(new_content: str, existing_text: str) -> float:
     information -- coverage approaching 1 -> the generated section is basically a
     restatement of existing sections -> judged no addition and skipped.
     ratio is disturbed by length differences (long sections dilute, short sections
-    inflate), while coverage distinguishes "rewrite-style duplication" better (measured:
-    ScanTextUtil duplicate coverage 0.767 vs typical increment 0.595).
-    Sections are split on multi-level headings (#{1,6}) rather than H1 only: for a file
-    organized with multi-level headings (##/###), splitting by H1 degrades into one
-    whole-file section, diluting similarity with unrelated content (2026-08-07 root-cause fix).
+    inflate), while coverage distinguishes rewrite-style duplication better.
+    Sections are split on multi-level headings (#{1,6}) rather than H1 only so files
+    organized with ##/### do not collapse into one whole-file section.
     """
     if not new_content or not existing_text:
         return 0.0
@@ -46,15 +44,11 @@ def _max_segment_similarity(new_content: str, existing_text: str) -> float:
 
 
 def _relevant_segments(existing_text: str, facts: str, max_chars: int) -> str:
-    """Slice the existing sections most relevant to facts out of the target note, for the LLM's increment judgment during merge generation.
+    """Slice the existing sections most relevant to facts out of the target note.
 
-    The original implementation took the first N characters of existing_text: for a large
-    file the target section is at the file's end (e.g. existing sections appended at the
-    tail), so the LLM could not see the existing content and had no way to judge
-    duplication, directly restating relevant facts -> duplicate sections (2026-08-07
-    root-cause fix). Now it splits on multi-level headings, sorts sections by similarity to
-    facts, and takes the top relevant sections, capped at max_chars. With no relevant
-    section (empty facts / no sections), it falls back to the file head.
+    Splits on multi-level headings, sorts sections by similarity to facts, and takes the
+    top relevant sections capped at max_chars; with no relevant section it falls back to
+    the file head.
     """
     if not existing_text or not facts:
         return existing_text[:max_chars]

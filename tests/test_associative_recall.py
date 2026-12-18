@@ -140,7 +140,7 @@ class SpreadTest(_Base):
             floor=0.0,
         )
         by_id = {item["neuron_id"]: item["activation"] for item in result["activated"]}
-        hop = associative.HOP_DECAY * associative.NEIGHBOR_HEAT_FACTOR
+        hop = associative.hop_decay() * associative.neighbor_heat_factor()
         self.assertAlmostEqual(by_id["z"], hop**2, places=4)
 
     def test_visited_cap_truncates(self):

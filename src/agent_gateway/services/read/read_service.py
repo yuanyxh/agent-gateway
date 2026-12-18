@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.url_identity import url_id
 from agent_gateway.services.fetch import http
@@ -81,11 +82,9 @@ def _route(url: str) -> tuple[str, str | None]:
     if path.endswith(".pdf"):
         return url, "unsupported_format"
     host = urllib.parse.urlparse(url).netloc.lower().split(":")[0]
-    if (
-        host == "feishu.cn"
-        or host.endswith(".feishu.cn")
-        or host == "larksuite.com"
-        or host.endswith(".larksuite.com")
+    if any(
+        host == name or host.endswith("." + name)
+        for name in config.read_unsupported_hosts()
     ):
         return url, "unsupported_site"
     match = _GITHUB_BLOB_RE.match(url)
@@ -357,7 +356,7 @@ def read_url(
         return _failure(
             requested=requested,
             error_code="unsupported_site",
-            message="Feishu/Lark documents require an API adapter",
+            message="This host requires an API adapter and is not readable by the built-in reader",
             attempts=[],
             hint="export the document or use the browser",
         )

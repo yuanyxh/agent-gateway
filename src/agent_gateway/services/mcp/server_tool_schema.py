@@ -230,8 +230,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "recall": "Trigger: anytime you are unsure, blocked, debugging, about to change unfamiliar code, or the user refers to earlier work. Search shared memory, knowledge base, and notes first, before guessing or re-deriving. results are confirmed hits and may be empty; near misses promoted by the reranker carry promoted_candidate, and promoted or rerank_rescued rows only appear with status weak_match. candidates are unconfirmed entry points, each carrying a reason (below_floor / filter_miss); rows the reranker rejected are dropped. Short queries may return term-matched rejects flagged rerank_rescued. A short or empty result does not mean the store is empty; same-episode context is returned in related. Matched memory anchors are returned in anchors with a bounded profile.",
     "anchor_get": "Trigger: you need all active facts and supporting memories for one memory anchor. Accepts an anchor entity ID, canonical name, or alias.",
     "anchor_list": "Trigger: you need to inspect or search memory anchors. Lists active anchors; the implicit self anchor is hidden by default.",
-    "catch_up": "Trigger: user says just now/last time/previously/recently, or asks what was done, the progress, or what remains unresolved. Do not substitute git log.",
-    "forget": "Trigger: user asks to delete a memory, or a memory is wrong/outdated. Deletes it permanently.",
+    "catch_up": "Trigger: the user asks about recent work, current progress, or unresolved items. Do not substitute git log.",
+    "forget": "Trigger: the user asks to delete a memory, or a memory is wrong or outdated. Deletes it permanently.",
     "project_lookup": "Locate a symbol or file and return its definition with one-hop caller context. Prefer over grep for definition lookup. Omit query for a graph overview (files, symbols, edges, languages), or omit query and set file_path to list files under that path.",
     "project_impact": "Find callers or callees of a symbol with multi-hop traversal. Prefer over grep to answer what a change affects.",
     "tool_resource": "Load a file under references or a script under scripts when instructed.",
@@ -239,8 +239,8 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "memory_get": "Trigger: you have a memory id from recall or remember and need its full body, lifecycle status, or an archived entry.",
     "memory_expand": "Trigger: you already hold one memory id and want to jump along the neuron graph quickly. Walks the in-memory graph only: no SQL, no embedding, no LLM.",
     "memory_graph": "Trigger: you need the version chain, episode group, contradictions, source chain, synapses, or associative path around one memory id. Follows edges until the chain ends.",
-    "websearch_engine": "Trigger: user says web search/search online/look up/latest info. Returns result links and, when fetch_top>0, Markdown text of top pages.",
-    "read_url": "Trigger: user says read this link, check this URL, fetch this page, 看这个链接/读一下/抓取网页. when a link needs to be read, returns the page as Markdown.",
+    "websearch_engine": "Trigger: the user needs current web information or asks to search online. Returns result links and, when fetch_top>0, Markdown text of top pages.",
+    "read_url": "Trigger: a link or URL needs to be read as page content. Returns the page as Markdown.",
 }
 
 

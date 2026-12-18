@@ -12,8 +12,8 @@ json_keys: [facts]
 
 受控枚举：
 - category: profile（用户本人稳定身份/常住/生日/职业）, relation（人际关系）, preference（偏好与厌恶）, device（设备与工具）, task_meta（任务、咨询、计划、临时状态）, technical（技术/配置/代码类）, other（无法归类）
-- slot: residence, spouse, birthday, employer, occupation, camera, lens, preference, 空字符串（不匹配时留空）
-- polarity: positive, negative, neutral（否定句如"不吃/没有/不再"必须为 negative）
+- slot: residence, spouse, birthday, employer, occupation, preference, 空字符串（不匹配时留空）
+- polarity: positive, negative, neutral（否定陈述必须为 negative）
 
 要求：
 - 咨询、比较、推荐、假设、计划类语句归 task_meta，不得归为 profile 或 device

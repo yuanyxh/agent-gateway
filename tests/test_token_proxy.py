@@ -518,6 +518,103 @@ class RetryTests(ProxyTestBase):
         self.assertEqual(len(self.upstream.requests), 2)
 
 
+class ClassifierInjectionTests(ProxyTestBase):
+    provider_format = "anthropic"
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        fd, self.prompt_path = tempfile.mkstemp(suffix=".md")
+        os.close(fd)
+        with open(self.prompt_path, "w", encoding="utf-8") as fh:
+            fh.write("RULE-BODY")
+        self._orig_prompt = (
+            proxy_protocol.SYSTEM_PROMPTS_FILE,
+            proxy_protocol._sys_prompt_content,
+            proxy_protocol._sys_prompt_mtime,
+        )
+        proxy_protocol.SYSTEM_PROMPTS_FILE = self.prompt_path
+        proxy_protocol._sys_prompt_content = None
+        proxy_protocol._sys_prompt_mtime = 0
+
+    async def asyncTearDown(self) -> None:
+        (
+            proxy_protocol.SYSTEM_PROMPTS_FILE,
+            proxy_protocol._sys_prompt_content,
+            proxy_protocol._sys_prompt_mtime,
+        ) = self._orig_prompt
+        os.unlink(self.prompt_path)
+        await super().asyncTearDown()
+
+    @staticmethod
+    def _enqueue_response() -> dict:
+        return {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "test-model",
+            "content": [{"type": "text", "text": "<severity>5</severity>"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }
+
+    async def test_classifier_request_gets_no_rule_injection(self) -> None:
+        self.upstream.enqueue_json(self._enqueue_response())
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 64,
+                "stream": False,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "<user_claude_md>x</user_claude_md>",
+                            }
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "<transcript>{}</transcript>"},
+                            {
+                                "type": "text",
+                                "text": "Respond with <severity>N</severity> ONLY.",
+                            },
+                        ],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        sent = json.dumps(self.upstream.requests[0]["body"], ensure_ascii=False)
+        self.assertNotIn("RULE-BODY", sent)
+        self.assertNotIn("--rule_start", sent)
+
+    async def test_normal_request_still_gets_rule_injection(self) -> None:
+        self.upstream.enqueue_json(self._enqueue_response())
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 64,
+                "stream": False,
+                "messages": [
+                    {"role": "user", "content": "u1"},
+                    {"role": "assistant", "content": "a1"},
+                    {"role": "user", "content": "u2"},
+                ],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        messages = self.upstream.requests[0]["body"]["messages"]
+        self.assertIn("RULE-BODY", messages[0]["content"])
+        self.assertEqual(messages[1]["content"], "a1")
+        self.assertIn("RULE-BODY", messages[2]["content"])
+
+
 class InjectionTests(unittest.TestCase):
     """Every real user input carries the same full rule block."""
 
@@ -715,7 +812,11 @@ class RawEntryTests(ProxyTestBase):
         body = {
             "model": "test-model",
             "max_tokens": 16,
-            "messages": [{"role": "user", "content": "hello"}],
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "hi"},
+                {"role": "user", "content": "next"},
+            ],
         }
         await self.proxy.post("/v1/messages", json=body)
         await self.proxy.post("/raw/v1/messages", json=body)

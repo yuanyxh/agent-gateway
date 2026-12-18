@@ -166,17 +166,6 @@ def resolve_target_file(target_dir: Path, title: str) -> tuple[Path, bool]:
         if existing_slug == slug and existing_path.parent == target_dir:
             return existing_path, True
 
-    # Priority 2: substring match, limited to the same directory.
-    # A cross-directory hit would append to an old file and misplace content, so we do
-    # not match across directories; overly short slugs have a low fuzzy-match hit rate
-    # and misfire easily (e.g. "devflow" would match everything), so only enable for >=4 chars.
-    if len(slug) >= 4:
-        for existing_path, existing_slug in all_extract_files:
-            if existing_path.parent == target_dir and (
-                slug in existing_slug or existing_slug in slug
-            ):
-                return existing_path, True
-
     return filepath, False
 
 

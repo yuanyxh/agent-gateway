@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 
 from agent_gateway.services.retrieval.config import index_name, model_tag
-from agent_gateway.core import env_compat
+from agent_gateway.core import config_loader, env_compat
 from agent_gateway.core.config import (
     ai_api_key,
     note_exclude_dirs,
@@ -83,28 +83,43 @@ HOT_INIT_MAX_RUNTIME_FAILURES = 5
 
 PROCESSED_MAX_BIT = 7
 
+
+def _cfg_int(path: str, default: int) -> int:
+    try:
+        return int(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _cfg_float(path: str, default: float) -> float:
+    try:
+        return float(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
 # Write-time dedupe against active hot memories.
-DEDUPE_TOP_K = 3
-DEDUPE_EXACT_SIMILARITY = 0.97
-DEDUPE_NOTICE_SIMILARITY = 0.90
+DEDUPE_TOP_K = _cfg_int("memory.dedupe.topK", 3)
+DEDUPE_EXACT_SIMILARITY = _cfg_float("memory.dedupe.exactSimilarity", 0.97)
+DEDUPE_NOTICE_SIMILARITY = _cfg_float("memory.dedupe.noticeSimilarity", 0.90)
 
 # Group key shared by related memories. The inherit threshold sits below dedupe so
 # related facts join one group without being merged into a single memory.
 EPISODE_FIELD = "episode_id"
-EPISODE_INHERIT_SIMILARITY = 0.65
+EPISODE_INHERIT_SIMILARITY = _cfg_float("memory.episode.inheritSimilarity", 0.65)
 
 # Recall-time expansion: only the top hits seed a group, and expanded rows rank
 # behind the row that pulled them in.
-EPISODE_EXPAND_TOP_N = 3
-EPISODE_EXPAND_PER_GROUP = 3
-EPISODE_EXPAND_DECAY = 0.98
+EPISODE_EXPAND_TOP_N = _cfg_int("memory.episode.expandTopN", 3)
+EPISODE_EXPAND_PER_GROUP = _cfg_int("memory.episode.expandPerGroup", 3)
+EPISODE_EXPAND_DECAY = _cfg_float("memory.episode.expandDecay", 0.98)
 # Transitive inheritance rolls same-project memories into one giant group; the cap
 # opens a fresh group instead of letting a group swallow the whole project.
-EPISODE_MAX_GROUP_SIZE = 8
+EPISODE_MAX_GROUP_SIZE = _cfg_int("memory.episode.maxGroupSize", 8)
 # Cap the source-memory lookup when a cold summary inherits its group.
-EPISODE_COLD_LOOKUP_LIMIT = 200
+EPISODE_COLD_LOOKUP_LIMIT = _cfg_int("memory.episode.coldLookupLimit", 200)
 # A summary barely related to any source memory starts its own group.
-EPISODE_COLD_MIN_SIMILARITY = 0.45
+EPISODE_COLD_MIN_SIMILARITY = _cfg_float("memory.episode.coldMinSimilarity", 0.45)
 
 ERR_MEMORY_IDS_EMPTY = "memory_ids must not be empty"
 ERR_VALUE_INVALID = "value must be 0 (reset) or 1 (set)"
@@ -126,8 +141,7 @@ ARCHIVE_INTERVAL_HOURS = 24
 DEFAULT_USER_ID = env_compat.get("GATEWAY_USER_ID") or ""
 
 # Contradiction candidates sit in a similarity band: too close and they are the same
-# fact, too far apart and they are unrelated. The band is the reference implementation's
-# published default, not a value tuned on this store.
-CONTRADICTION_SIMILARITY_MIN = 0.4
-CONTRADICTION_SIMILARITY_MAX = 0.75
-CONTRADICTION_TOP_K = 5
+# fact, too far apart and they are unrelated.
+CONTRADICTION_SIMILARITY_MIN = _cfg_float("memory.contradiction.similarityMin", 0.4)
+CONTRADICTION_SIMILARITY_MAX = _cfg_float("memory.contradiction.similarityMax", 0.75)
+CONTRADICTION_TOP_K = _cfg_int("memory.contradiction.topK", 5)

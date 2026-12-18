@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Protocol
 
+from agent_gateway.core import synonyms
+
 CJK_RE = re.compile(r"[一-鿿]")
 LATIN_RE = re.compile(r"[A-Za-z0-9]")
 #: Connectors stay inside a Latin chunk: "agent-vibe" is one term, not two.
@@ -79,8 +81,7 @@ def _script_chunks(token: str) -> list[tuple[str, str]]:
     return chunks
 
 
-def split_terms(text: str) -> list[str]:
-    """Whitespace tokens are kept as boundaries, then split by script."""
+def _raw_terms(text: str) -> list[str]:
     terms: list[str] = []
     seen: set[str] = set()
     for token in (text or "").lower().split():
@@ -92,6 +93,27 @@ def split_terms(text: str) -> list[str]:
                 if term and term not in seen:
                     seen.add(term)
                     terms.append(term)
+    return terms
+
+
+def split_terms(text: str) -> list[str]:
+    """Whitespace tokens are split by script."""
+    return _raw_terms(text)
+
+
+def split_expanded_terms(text: str) -> list[str]:
+    """Raw terms plus user-configured synonym expansions."""
+    terms = _raw_terms(text)
+    seen = set(terms)
+    source = (text or "").lower()
+    for key, value in synonyms.load_synonyms().items():
+        needle = key.strip().lower()
+        if not needle or needle not in source:
+            continue
+        for term in _raw_terms(value):
+            if term not in seen:
+                seen.add(term)
+                terms.append(term)
     return terms
 
 

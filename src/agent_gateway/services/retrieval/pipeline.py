@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.retrieval import trace as trace_mod
+from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.fusion.score import RRFFusion
 from agent_gateway.services.retrieval.text.analyzer import detect_language, split_terms
 from agent_gateway.services.retrieval.types import (
@@ -24,46 +25,33 @@ Expander = Callable[
 ]
 Reranker = Callable[[Query, list[RetrievedItem]], list[RetrievedItem]]
 
-#: Candidates fetched per arm; fusion truncates to the caller's limit afterwards.
-PER_ARM_LIMIT = 10
-
-#: Extra single-term passes. Three covers the most specific keywords without
-#: multiplying arm latency by the whole list.
-MAX_TERM_VARIANTS = 3
-
-#: Each matching boost field lifts a row's rank by 10%; three fields cap the lift
-#: at 1.30. Only order changes, never the score the gate reads.
-BOOST_STEP = 0.10
-BOOST_MAX_FIELDS = 3
-
 #: Candidate order is provenance first: a near miss is a stronger entry point
 #: than a row the caller's own filter excluded.
 CANDIDATE_PRIORITY = {"below_floor": 0, "filter_miss": 1}
 
-#: Short queries make the cross-encoder unreliable, so a rejected row is rescued
-#: when its terms appear. The gate counts whitespace tokens: CJK has no word
-#: boundaries, and a no-space phrase is naturally one token. Two terms require
-#: both; longer queries allow one miss, because bigrams straddle CJK word edges.
-RERANK_RESCUE_MAX_TOKENS = 3
-#: Function words appear in every row and would count as a covered term.
-RERANK_RESCUE_STOPWORDS = frozenset(
-    {
-        "the",
-        "a",
-        "an",
-        "of",
-        "to",
-        "in",
-        "on",
-        "at",
-        "by",
-        "for",
-        "is",
-        "and",
-        "or",
-        "with",
-    }
-)
+
+def _rerank_rescue_stopwords() -> frozenset[str]:
+    return frozenset(
+        tuning.list_value("pipeline.rerankRescue.stopwords", _DEFAULT_STOPWORDS)
+    )
+
+
+_DEFAULT_STOPWORDS = [
+    "the",
+    "a",
+    "an",
+    "of",
+    "to",
+    "in",
+    "on",
+    "at",
+    "by",
+    "for",
+    "is",
+    "and",
+    "or",
+    "with",
+]
 
 
 def _term_coverage(content: str, needles: list[str]) -> float:
@@ -176,7 +164,7 @@ class Pipeline:
         # must reach the arm or fusion can never fill that limit. A constraint
         # narrows after retrieval, so the window widens to keep matches reachable.
         factor = 4 if query.filters else 1
-        arm_limit = max(PER_ARM_LIMIT, limit) * factor
+        arm_limit = max(tuning.int_value("pipeline.perArmLimit", 10), limit) * factor
         collected: list[ArmResult] = []
         seen: set[str] = set()
         for stage in self.stages:
@@ -237,7 +225,7 @@ class Pipeline:
                     ),
                 )
             )
-            if len(variants) >= MAX_TERM_VARIANTS:
+            if len(variants) >= tuning.int_value("pipeline.termVariants", 3):
                 break
         return variants
 
@@ -372,21 +360,29 @@ class Pipeline:
                 if self.layered:
                     ranked_ids = {item.id for item in ranked}
                     text = query.root_text or query.text
+                    stopwords = _rerank_rescue_stopwords()
                     needles = [
-                        term
-                        for term in split_terms(text)
-                        if term not in RERANK_RESCUE_STOPWORDS
+                        term for term in split_terms(text) if term not in stopwords
                     ]
                     need = (
                         1.0 if len(needles) <= 2 else (len(needles) - 1) / len(needles)
+                    )
+                    rescue_enabled = tuning.bool_value(
+                        "pipeline.rerankRescue.enabled", True
+                    )
+                    rescue_max_tokens = tuning.int_value(
+                        "pipeline.rerankRescue.maxTokens", 3
                     )
                     rescued: list[RetrievedItem] = []
                     for item in merged:
                         if item.id in ranked_ids:
                             continue
-                        if item.extra.get("lexical_match") or (
-                            len(text.split()) <= RERANK_RESCUE_MAX_TOKENS
-                            and _term_coverage(item.content, needles) >= need
+                        if rescue_enabled and (
+                            item.extra.get("lexical_match")
+                            or (
+                                len(text.split()) <= rescue_max_tokens
+                                and _term_coverage(item.content, needles) >= need
+                            )
                         ):
                             rescued.append(
                                 replace(
@@ -722,9 +718,11 @@ class Pipeline:
 
     def _prefer(self, query: Query, items: list[RetrievedItem]) -> list[RetrievedItem]:
         """Reorder rows a caller's preferred values point at; scores stay intact."""
-        if not query.boost:
+        if not query.boost or not tuning.bool_value("pipeline.boost.enabled", True):
             return items
         wanted = {key: self._allowed(value) for key, value in query.boost.items()}
+        step = tuning.float_value("pipeline.boost.step", 0.10)
+        max_fields = tuning.int_value("pipeline.boost.maxFields", 3)
         # Re-sorting must keep the order fusion established, so reuse its rank
         # key; a plain score sort would discard recency/access/quality weights.
         rank_key = getattr(self.fusion, "rank_key", None)
@@ -736,7 +734,7 @@ class Pipeline:
                 if str(item.extra.get(key) or "") in values
             )
             base = rank_key(item) if rank_key else float(item.score)
-            return float(base) * (1 + BOOST_STEP * min(hits, BOOST_MAX_FIELDS))
+            return float(base) * (1 + step * min(hits, max_fields))
 
         return sorted(items, key=lambda item: -lift(item))
 

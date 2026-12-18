@@ -239,14 +239,14 @@ class EngineParserTest(unittest.TestCase):
             ],
             "zzzz-no-such-query-12345",
         )
-        self.assertLess(ranked[0]["score"], engines._MIN_SCORE)
+        self.assertLess(ranked[0]["score"], engines._min_score())
 
     def test_single_common_word_cannot_carry_multiword_query(self):
         ranked = engines._score_results(
             [{"title": "No Zzz for Sims", "url": "https://x.test/1", "snippet": ""}],
             "zzzz-no-such-query-12345",
         )
-        self.assertLess(ranked[0]["score"], engines._MIN_SCORE)
+        self.assertLess(ranked[0]["score"], engines._min_score())
 
     def test_cjk_bigram_still_matches_substring(self):
         ranked = engines._score_results(
@@ -556,15 +556,22 @@ class ReadServiceTest(LocalServerTest):
         fetch.assert_not_called()
         self.assertEqual(result["error_code"], "unsupported_format")
 
-    def test_feishu_rejected(self):
-        self.assertEqual(
-            read.read_url("https://acme.feishu.cn/docx/abc")["error_code"],
-            "unsupported_site",
-        )
+    def test_configured_unsupported_host_is_rejected(self):
+        with patch.dict(
+            os.environ,
+            {"READ_UNSUPPORTED_HOSTS": '["feishu.cn","larksuite.com"]'},
+        ):
+            self.assertEqual(
+                read.read_url("https://acme.feishu.cn/docx/abc")["error_code"],
+                "unsupported_site",
+            )
 
-    def test_feishu_lookalike_host_is_not_rejected(self):
+    def test_lookalike_host_is_not_rejected(self):
         body = "# Article\n\n" + "\n".join(f"line {i}" for i in range(20))
-        with patch.object(read, "_fetch_local", lambda url: (url, body)):
+        with (
+            patch.dict(os.environ, {"READ_UNSUPPORTED_HOSTS": '["feishu.cn"]'}),
+            patch.object(read, "_fetch_local", lambda url: (url, body)),
+        ):
             result = read.read_url("https://notfeishu.cn/doc")
         self.assertTrue(result["ok"])
 

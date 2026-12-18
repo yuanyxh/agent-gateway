@@ -20,12 +20,12 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from agent_gateway.services.fetch import http
+from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.search import engine_config
 
 TIMEOUT = http.TIMEOUT
 
 WIKI_LANGS = ("zh", "en")
-WIKI_MIN_CHARS = 600
 
 #: Engine specs come from built-in defaults plus config/env overrides. A provider
 #: (for example Google through a browser helper) is injected by the caller; this
@@ -39,12 +39,21 @@ _WARMUP = tuple(name for name, spec in _ENGINES.items() if spec.warmup)
 #: Chinese queries hit the CN engines first; English queries avoid their noise.
 CJK_ORDER = _ORDER["cjk"]
 LATIN_ORDER = _ORDER["latin"]
+
+
 #: Stop cascading once this many candidates exist; IDF ranking needs a corpus.
-_CANDIDATE_TARGET = 15
-#: Drop candidates whose weighted token coverage is below this floor.
-_MIN_SCORE = 0.25
-#: CJK queries match on bigrams, so coverage runs lower than for ASCII words.
-_CJK_MIN_SCORE = 0.15
+def _candidate_target() -> int:
+    return tuning.int_value("search.candidateTarget", 15)
+
+
+def _min_score() -> float:
+    return tuning.float_value("search.minScore", 0.25)
+
+
+def _cjk_min_score() -> float:
+    return tuning.float_value("search.cjkMinScore", 0.15)
+
+
 ENGINE_COOLDOWN = 600.0
 SEARCH_BUDGET = _RUNTIME.timeout_seconds
 SEARCH_TIMEOUT = 12
@@ -635,8 +644,10 @@ def _wiki_find(term: str, lang: str):
     return _wiki_extract(alt, lang) if alt else None
 
 
-def wiki(term: str, langs=WIKI_LANGS, min_chars: int = WIKI_MIN_CHARS):
+def wiki(term: str, langs=WIKI_LANGS, min_chars: int | None = None):
     """Return the authoritative extract for a concept, or None."""
+    if min_chars is None:
+        min_chars = tuning.int_value("search.wikiMinChars", 600)
     try:
         return _wiki_lookup(term, langs, min_chars)
     except Exception:
@@ -818,13 +829,14 @@ def _contains_token(text: str, token: str) -> bool:
     return token in text
 
 
-_SNIPPET_MIN_CHARS = 20
-_SNIPPET_PENALTY = 0.15
-
-
 def _rank_key(result: dict) -> tuple[float, int]:
     snippet = (result.get("snippet") or "").strip()
-    penalty = _SNIPPET_PENALTY if len(snippet) < _SNIPPET_MIN_CHARS else 0.0
+    min_chars = tuning.int_value("search.snippetMinChars", 20)
+    penalty = (
+        tuning.float_value("search.snippetPenalty", 0.15)
+        if len(snippet) < min_chars
+        else 0.0
+    )
     return (-(result["score"] - penalty), len(result["title"]))
 
 
@@ -842,19 +854,21 @@ def _score_results(results: list, query: str) -> list:
     }
     total = sum(weights.values()) or 1.0
     unique = set(tokens)
+    doc_boost = tuning.float_value("search.exactInDocBoost", 1.0)
+    title_boost = tuning.float_value("search.exactInTitleBoost", 0.5)
+    token_boost = tuning.float_value("search.titleTokenBoost", 0.1)
     for result, doc in zip(results, docs):
         title = result["title"].lower()
         matched = {t for t in unique if _contains_token(doc, t)}
         score = sum(weights[t] for t in matched) / total
         if q in doc:
-            score += 1.0
+            score += doc_boost
         elif len(unique) >= 3 and len(matched) < 2:
-            # A single common word ("no") is not evidence for a multi-word query.
             score = 0.0
         if q in title:
-            score += 0.5
+            score += title_boost
         elif any(_contains_token(title, t) for t in tokens):
-            score += 0.1
+            score += token_boost
         result["score"] = round(score, 4)
     return sorted(results, key=_rank_key)
 
@@ -927,7 +941,7 @@ def _cascade_parallel(
     stopped_at = None
     pool = ThreadPoolExecutor(max_workers=_RUNTIME.concurrency)
     futures = {
-        pool.submit(_run_engine, engine, query, _CANDIDATE_TARGET, deadline): engine
+        pool.submit(_run_engine, engine, query, _candidate_target(), deadline): engine
         for engine in runnable
     }
     remaining = max(0.0, deadline - time.monotonic())
@@ -946,7 +960,7 @@ def _cascade_parallel(
                 )
             status[engine] = info
             out.extend(r for r in parsed if not _is_engine_page(r["url"]))
-            if len(out) >= _CANDIDATE_TARGET:
+            if len(out) >= _candidate_target():
                 stopped_at = engine
                 break
     except TimeoutError:
@@ -991,17 +1005,17 @@ def search_report(query: str, engines=None, min_results: int = 5):
                 status[engine] = {"status": "skipped_budget"}
                 continue
             attempted += 1
-            parsed, info = _run_engine(engine, query, _CANDIDATE_TARGET, deadline)
+            parsed, info = _run_engine(engine, query, _candidate_target(), deadline)
             status[engine] = info
             out.extend(r for r in parsed if not _is_engine_page(r["url"]))
-            if len(out) >= _CANDIDATE_TARGET:
+            if len(out) >= _candidate_target():
                 stopped_at = engine
                 break
     ranked = _score_results(_resolve_jumps(_dedup(out), deadline), query)
     # Jump resolution can land back on an engine's own result page (Sogou does
     # this for some queries), so the filter has to run again after resolution.
     ranked = [r for r in ranked if not is_engine_page(r["url"])]
-    min_score = _CJK_MIN_SCORE if _CJK_RE.search(query) else _MIN_SCORE
+    min_score = _cjk_min_score() if _CJK_RE.search(query) else _min_score()
     results = [r for r in ranked if r.get("score", 0) >= min_score][:min_results]
     for engine, info in status.items():
         if info.get("status") == "ok":

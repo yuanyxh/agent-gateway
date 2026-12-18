@@ -4,6 +4,7 @@ import os
 import re
 from pathlib import Path
 
+from agent_gateway.core import config_loader
 from agent_gateway.core.config import (
     data_dir,
     notes_dir,
@@ -17,6 +18,22 @@ from agent_gateway.services.summarize.summary_llm import (
 )
 
 logger = _log_setup("summarize")
+
+
+def _cfg_int(path: str, default: int) -> int:
+    try:
+        return int(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _cfg_float(path: str, default: float) -> float:
+    try:
+        return float(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
 NOTES_DIR = Path(notes_dir())
 
 # Empty string = injected by the Swift layer via an environment variable; when not injected, related features are disabled
@@ -30,21 +47,21 @@ SUMMARY_EXCLUDE_DIRS = note_exclude_dirs()
 #: Extensions listed in the notes-tree prompt. Empty config = markdown only.
 SUMMARY_NOTE_EXTENSIONS = note_extensions((".md",))
 
-SUMMARY_MEMORY_DAYS = 3
+SUMMARY_MEMORY_DAYS = _cfg_int("summary.memoryDays", 3)
 
-SUMMARY_MEMORY_LIMIT = 200
+SUMMARY_MEMORY_LIMIT = _cfg_int("summary.memoryLimit", 200)
 
 EXTRACTS_DIR = NOTES_DIR / "Extracts"
 
-SUMMARY_MIN_CONTENT_LEN = 150
+SUMMARY_MIN_CONTENT_LEN = _cfg_int("summary.minContentLen", 150)
 
-SUMMARY_GIT_TIMEOUT = 30
+SUMMARY_GIT_TIMEOUT = _cfg_int("summary.gitTimeout", 30)
 
-AGGREGATE_BATCH_THRESHOLD = 60
+AGGREGATE_BATCH_THRESHOLD = _cfg_int("summary.aggregateBatchThreshold", 60)
 
-AGGREGATE_BATCH_SIZE = 60
+AGGREGATE_BATCH_SIZE = _cfg_int("summary.aggregateBatchSize", 60)
 
-AGGREGATE_LLM_TEMPERATURE = 0.2
+AGGREGATE_LLM_TEMPERATURE = _cfg_float("summary.aggregateLlmTemperature", 0.2)
 
 #: LLM timeout for batch aggregation. Same source (config `ai.llmTimeout`) -- the
 #: aggregate output is longer (max_tokens relaxed to 16384), but it hits the same
@@ -52,31 +69,31 @@ AGGREGATE_LLM_TEMPERATURE = 0.2
 #: writing its own.
 AGGREGATE_LLM_TIMEOUT = SUMMARY_LLM_TIMEOUT
 
-AGGREGATE_MAX_ROUNDS = 3
+AGGREGATE_MAX_ROUNDS = _cfg_int("summary.aggregateMaxRounds", 3)
 
-SUMMARY_KEYWORD_MAX_TOKENS = 8192
+SUMMARY_KEYWORD_MAX_TOKENS = _cfg_int("summary.keywordMaxTokens", 8192)
 
-SUMMARY_JUDGE_MAX_TOKENS = 8192
+SUMMARY_JUDGE_MAX_TOKENS = _cfg_int("summary.judgeMaxTokens", 8192)
 
-SUMMARY_GEN_MAX_TOKENS = 16384
+SUMMARY_GEN_MAX_TOKENS = _cfg_int("summary.genMaxTokens", 16384)
 
-SUMMARY_SEARCH_LIMIT = 5
+SUMMARY_SEARCH_LIMIT = _cfg_int("summary.searchLimit", 5)
 
-SEARCH_MIN_TOKEN_LEN = 2
+SEARCH_MIN_TOKEN_LEN = _cfg_int("summary.searchMinTokenLen", 2)
 
-SUMMARY_KEYWORD_COUNT = 8
+SUMMARY_KEYWORD_COUNT = _cfg_int("summary.keywordCount", 8)
 
-SUMMARY_MERGE_LOOKBACK_CHARS = 8000
+SUMMARY_MERGE_LOOKBACK_CHARS = _cfg_int("summary.mergeLookbackChars", 8000)
 
-SUMMARY_FACTS_MAX_CHARS = 20000
+SUMMARY_FACTS_MAX_CHARS = _cfg_int("summary.factsMaxChars", 20000)
 
-SUMMARY_RULE_SUMMARY_MAX_CHARS = 2000
+SUMMARY_RULE_SUMMARY_MAX_CHARS = _cfg_int("summary.ruleSummaryMaxChars", 2000)
 
-SUMMARY_DUP_SIM_THRESHOLD = 0.7
+SUMMARY_DUP_SIM_THRESHOLD = _cfg_float("summary.dupSimThreshold", 0.7)
 
-SUMMARY_TOPIC_JACCARD = 0.05
+SUMMARY_TOPIC_JACCARD = _cfg_float("summary.topicJaccard", 0.05)
 
-SUMMARY_FRAGMENT_LINE_MIN = 10
+SUMMARY_FRAGMENT_LINE_MIN = _cfg_int("summary.fragmentLineMin", 10)
 
 
 def _marker_set(key: str) -> tuple[str, ...]:
@@ -93,26 +110,19 @@ def _marker_set(key: str) -> tuple[str, ...]:
 
 SUMMARY_PLACEHOLDER_PATTERNS = _marker_set("mcp.summary.placeholder_markers")
 
-MEMORY_QUALITY_MIN_LEN = 15
+MEMORY_QUALITY_MIN_LEN = _cfg_int("summary.memoryQuality.minLen", 15)
 
-MEMORY_QUALITY_RESIDUAL_MIN = 12
+MEMORY_QUALITY_RESIDUAL_MIN = _cfg_int("summary.memoryQuality.residualMin", 12)
 
-MEMORY_QUALITY_HALF_MAX = 60
+MEMORY_QUALITY_HALF_MAX = _cfg_int("summary.memoryQuality.halfMax", 60)
 
-MEMORY_QUALITY_CN_SHORT_MAX = 50
+MEMORY_QUALITY_CN_SHORT_MAX = _cfg_int("summary.memoryQuality.cnShortMax", 50)
 
-MEMORY_QUALITY_REVIEW_VOTES = 3
+MEMORY_QUALITY_REVIEW_VOTES = _cfg_int("summary.memoryQuality.reviewVotes", 3)
 
-MEMORY_QUALITY_LLM_THREADS = 4
+MEMORY_QUALITY_LLM_THREADS = _cfg_int("summary.memoryQuality.llmThreads", 4)
 
 QUALITY_TRUNC_PLACEHOLDERS = _marker_set("mcp.summary.truncation_markers")
-
-_QUALITY_TRUNC_RE = re.compile(
-    r"(?:内容|相关)?内容截断[（(]?[，,、]?(?:时|此处)?[）)]?仅?保留(?:已有|此)(?:信息|内容)"
-    r"|(?:content\s+)?truncated[,;:]?\s*(?:only\s+)?(?:the\s+)?(?:existing\s+)?information\s+(?:kept|retained)"
-    r"|only\s+(?:the\s+)?(?:existing|this)\s+information\s+(?:kept|retained)",
-    re.IGNORECASE,
-)
 
 QUALITY_NONTRUNC_PLACEHOLDERS = _marker_set("mcp.summary.placeholder_markers")
 
@@ -120,24 +130,7 @@ QUALITY_PLACEHOLDER_SUBS = _marker_set("mcp.summary.placeholder_subterms")
 
 _QUALITY_EMPTY_TITLE = re.compile(r"^[-*#]?\s*(?:\*\*)?[^：:]{2,40}(?:\*\*)?：\s*$")
 
-_QUALITY_HALF_TRUNC = re.compile(r"(?:\.{3,}$|Stre$|undefi$|lody_ses$|：$|->\s*$)")
-
-_QUALITY_HALF_CN = re.compile(r"(?:配置文|说明文|使用方|处理方|的具体|的详细)$")
-
-_QUALITY_USER_SNAPSHOT = re.compile(r"^(User|User's)\b", re.IGNORECASE)
-
-_QUALITY_CN_STATE_VERBS = (
-    "完成",
-    "测试",
-    "验证",
-    "回归",
-    "配置",
-    "通过",
-    "运行",
-    "部署",
-    "发布",
-    "检查",
-)
+_QUALITY_HALF_TRUNC = re.compile(r"(?:\.{3,}$|…$|：$|->\s*$)")
 
 _QUALITY_QUOTE_PAIRS = [("“", "”"), ("「", "」"), ("『", "』"), ("'", "'"), ('"', '"')]
 

@@ -13,7 +13,7 @@ Candidate facts (each line format: edge_id | predicate | object | category | con
 {facts_text}
 
 Rules:
-- Return only fact ids relevant to the current query; implicit links are allowed (for example, residence matters when the query involves a departure city)
+- Return only fact ids relevant to the current query; implicit semantic or category-level links are allowed, but unrelated entries must not be returned
 - Prefer fewer over more; do not return unrelated noise
 - relevant may only contain edge_id values present in the candidate list, ordered from most to least relevant
 

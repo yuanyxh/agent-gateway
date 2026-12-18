@@ -12,8 +12,8 @@ Assign category, slot, polarity and confidence to every fact.
 
 Controlled enums:
 - category: profile (stable identity, residence, birthday, occupation), relation (personal relationships), preference (likes and dislikes), device (devices and tools), task_meta (tasks, consultations, plans, temporary states), technical (technical/config/code facts), other (unclassifiable)
-- slot: residence, spouse, birthday, employer, occupation, camera, lens, preference, or an empty string when none applies
-- polarity: positive, negative, neutral (negations such as "does not eat" or "no longer" must be negative)
+- slot: residence, spouse, birthday, employer, occupation, preference, or an empty string when none applies
+- polarity: positive, negative, neutral (negations must be negative)
 
 Rules:
 - Consultations, comparisons, recommendations, hypotheticals and plans belong to task_meta, never profile or device

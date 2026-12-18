@@ -25,6 +25,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
+os.environ.setdefault("READ_UNSUPPORTED_HOSTS", '["feishu.cn","larksuite.com"]')
 
 from agent_gateway.services.fetch import http as h
 from agent_gateway.services.read import read_service as r
@@ -103,7 +104,7 @@ def selftest() -> None:
     )
     check(
         "rank: gibberish below floor",
-        gibberish[0]["score"] < w._MIN_SCORE,
+        gibberish[0]["score"] < w.engine_layer._min_score(),
         str(gibberish[0]),
     )
     check(

@@ -12,7 +12,11 @@ from typing import Any
 
 from agent_gateway.core.memory_lifecycle import visible_to
 from agent_gateway.services.memory import store
-from agent_gateway.services.retrieval.text.analyzer import split_terms
+from agent_gateway.services.retrieval import tuning
+from agent_gateway.services.retrieval.text.analyzer import (
+    split_expanded_terms,
+    split_terms,
+)
 from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedItem
 
 from .recall import row_dimensions
@@ -40,12 +44,6 @@ class LexicalMemoryArm:
     name = "lexical_memory"
     fallback_only = False
 
-    MAX_SCORE = 0.60
-    BASE_SCORE = 0.40
-    SCORE_SPAN = 0.20
-    MIN_DISTINCTIVE_DF = 30
-    MAX_DISTINCTIVE_DF_RATIO = 0.05
-
     def __init__(
         self,
         *,
@@ -58,6 +56,14 @@ class LexicalMemoryArm:
         self._include_archived = include_archived
         self._include_superseded = include_superseded
         self._layers = tuple(layers)
+        self._enabled = tuning.bool_value("lexical.enabled", True)
+        self._max_score = tuning.float_value("lexical.maxScore", 0.60)
+        self._base_score = tuning.float_value("lexical.baseScore", 0.40)
+        self._score_span = tuning.float_value("lexical.scoreSpan", 0.20)
+        self._min_distinctive_df = tuning.int_value("lexical.minDistinctiveDf", 30)
+        self._max_distinctive_df_ratio = tuning.float_value(
+            "lexical.maxDistinctiveDfRatio", 0.05
+        )
 
     def _statuses(self) -> tuple[str, ...]:
         statuses = ["active"]
@@ -78,26 +84,36 @@ class LexicalMemoryArm:
             return ""
         return term
 
-    def _needles(self, query: Query) -> list[tuple[str, float]]:
+    def _needles(self, query: Query) -> list[tuple[str, float, bool]]:
         source = query.root_text or query.text
         raw_terms = list(query.terms) if query.terms else source.split()
-        weights: dict[str, float] = {}
+        weights: dict[str, tuple[float, bool]] = {}
 
-        def add(term: str, weight: float) -> None:
+        def add(term: str, weight: float, expansion: bool) -> None:
             term = term.strip().lower()
             if not term:
                 return
             if term.isascii() and len(term) < 2:
                 return
-            weights[term] = max(weights.get(term, 0.0), weight)
+            existing = weights.get(term)
+            if (
+                existing is None
+                or (existing[1] and not expansion)
+                or (existing[1] == expansion and weight > existing[0])
+            ):
+                weights[term] = (weight, expansion)
 
         for token in raw_terms:
             cleaned = self._clean_raw_term(str(token))
             if cleaned:
-                add(cleaned, 2.0)
+                add(cleaned, 2.0, False)
         for term in split_terms(source):
-            add(term, 1.0)
-        return list(weights.items())
+            add(term, 1.0, False)
+        for term in split_expanded_terms(source):
+            add(term, 0.5, True)
+        return [
+            (term, weight, expansion) for term, (weight, expansion) in weights.items()
+        ]
 
     @staticmethod
     def _serialize_row(row) -> tuple[str, str, str, str, str, str]:
@@ -146,6 +162,8 @@ class LexicalMemoryArm:
         filters: dict[str, Any] | None = None,
     ) -> ArmResult:
         started = time.perf_counter()
+        if not self._enabled:
+            return ArmResult(name=self.name, items=[], stats={"disabled": 1})
         needles = self._needles(query)
         if not needles:
             return ArmResult(name=self.name, items=[], stats={"no_terms": 1})
@@ -169,32 +187,37 @@ class LexicalMemoryArm:
                 elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
                 stats={"scanned": 0},
             )
-        compiled: list[tuple[str, float, Any | None]] = []
-        for term, weight in needles:
+        compiled: list[tuple[str, float, bool, Any | None]] = []
+        for term, weight, expansion in needles:
             search = None
             if term.isascii():
                 search = re.compile(
                     rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])"
                 ).search
-            compiled.append((term, weight, search))
+            compiled.append((term, weight, expansion, search))
         count = len(docs)
         df = [0] * len(compiled)
         doc_matches: list[list[int]] = []
         for doc in docs:
             haystack = doc[5]
             matched: list[int] = []
-            for index, (term, _, search) in enumerate(compiled):
+            for index, (term, _, _, search) in enumerate(compiled):
                 if self._matches(term, search, haystack):
                     matched.append(index)
                     df[index] += 1
             doc_matches.append(matched)
         idf = [math.log((count + 1) / (df[i] + 1)) + 1 for i in range(len(df))]
-        total_idf = sum(
+        raw_total = sum(
+            idf[i] * compiled[i][1]
+            for i in range(len(compiled))
+            if df[i] > 0 and not compiled[i][2]
+        )
+        all_total = sum(
             idf[i] * compiled[i][1] for i in range(len(compiled)) if df[i] > 0
         )
         cutoff = max(
-            self.MIN_DISTINCTIVE_DF,
-            int(count * self.MAX_DISTINCTIVE_DF_RATIO),
+            self._min_distinctive_df,
+            int(count * self._max_distinctive_df_ratio),
         )
         distinctive = {index for index, value in enumerate(df) if 0 < value <= cutoff}
         ranked: list[tuple[float, str, float, int]] = []
@@ -202,8 +225,13 @@ class LexicalMemoryArm:
             if not matched or not any(i in distinctive for i in matched):
                 continue
             matched_idf = sum(idf[i] * compiled[i][1] for i in matched)
-            ratio = matched_idf / total_idf if total_idf else 0.0
-            score = min(self.MAX_SCORE, self.BASE_SCORE + self.SCORE_SPAN * ratio)
+            matched_raw = sum(
+                idf[i] * compiled[i][1] for i in matched if not compiled[i][2]
+            )
+            ratio_raw = matched_raw / raw_total if raw_total else 0.0
+            ratio_all = matched_idf / all_total if all_total else 0.0
+            ratio = max(ratio_raw, ratio_all)
+            score = min(self._max_score, self._base_score + self._score_span * ratio)
             ranked.append((matched_idf, docs[doc_index][0], score, doc_index))
         ranked.sort(key=lambda item: (-item[0], item[1]))
         items: list[RetrievedItem] = []
