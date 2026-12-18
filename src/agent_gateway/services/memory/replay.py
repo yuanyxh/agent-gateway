@@ -14,11 +14,12 @@ from agent_gateway.services.memory import graph_index, store
 
 logger = setup_logging("server")
 
-DEFAULT_CALLS = 40
-DEFAULT_SECONDS = 1200
-WIDTH = 5
-HOPS = 4
-REINFORCE_DELTA = 0.05
+DEFAULT_CALLS = int(config.yaml_value("memory.replay.defaultCalls", 40))
+DEFAULT_SECONDS = float(config.yaml_value("memory.replay.defaultSeconds", 1200))
+WIDTH = int(config.yaml_value("memory.replay.width", 5))
+HOPS = int(config.yaml_value("memory.replay.hops", 4))
+REINFORCE_DELTA = float(config.yaml_value("memory.replay.reinforceDelta", 0.05))
+SEED_SCAN_LIMIT = int(config.yaml_value("memory.replay.seedScanLimit", 500))
 
 
 def sample_seeds(
@@ -39,7 +40,7 @@ def sample_seeds(
             "SELECT 1 FROM synapses s WHERE s.status='active' "
             "AND (s.from_neuron = n.neuron_id OR s.to_neuron = n.neuron_id)) "
             "GROUP BY n.neuron_id "
-            "ORDER BY n.importance DESC LIMIT 500"
+            f"ORDER BY n.importance DESC LIMIT {max(1, int(SEED_SCAN_LIMIT))}"
         ).fetchall()
     scored = []
     for neuron_id, importance, strength, last_at in rows:
@@ -236,9 +237,9 @@ def _title_connection(db_path: str | None, neuron_id: str) -> str:
         return _title(connection, neuron_id)
 
 
-INFER_WEIGHT = 0.35
-INFER_ACCEPT_WEIGHT = 0.6
-INFER_DAYS = 14
+INFER_WEIGHT = float(config.yaml_value("memory.replay.inferWeight", 0.35))
+INFER_ACCEPT_WEIGHT = float(config.yaml_value("memory.replay.inferAcceptWeight", 0.6))
+INFER_DAYS = int(config.yaml_value("memory.replay.inferDays", 14))
 
 
 def write_inference(

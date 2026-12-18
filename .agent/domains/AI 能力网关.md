@@ -45,7 +45,7 @@
 
 - `agent-gateway --check` 通过。
 - 单测覆盖配置优先级、端口解析、协议转换、记忆写入语义。
-- wheel 在干净 venv 安装后，prompts 与 ast-js 资源可读、入口可执行。
+- wheel 在干净 venv 安装后，prompts 资源可读、入口可执行。
 
 ## pitfalls
 

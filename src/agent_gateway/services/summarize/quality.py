@@ -129,7 +129,9 @@ def _quality_llm_judge_once(text: str) -> str:
         prompt_loader.prompt("quality_judge_user", text=text),
         temperature=0,
         max_tokens=200,
-        system_prompt=prompt_loader.prompt("quality_judge"),
+        system_prompt=prompt_loader.prompt(
+            "quality_judge", min_len=str(MEMORY_QUALITY_MIN_LEN)
+        ),
     )
     if not raw:
         return "ERR"

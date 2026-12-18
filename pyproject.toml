@@ -77,5 +77,4 @@ Issues = "https://github.com/yuanyxh/agent-gateway/issues"
 packages = ["src/agent_gateway"]
 exclude = [
     "**/__pycache__",
-    "src/agent_gateway/scanner/ast-js/node_modules",
 ]

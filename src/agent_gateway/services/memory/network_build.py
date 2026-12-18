@@ -20,11 +20,11 @@ from agent_gateway.services.retrieval import tuning
 
 logger = setup_logging("server")
 
-PAGE_SIZE = 2000
-LLM_PAIRS = 200
-LLM_BATCH = 10
-LLM_MAX_CALLS = 20
-MAX_SYNAPSE_DEGREE = 20
+PAGE_SIZE = int(config.yaml_value("memory.network.pageSize", 2000))
+LLM_PAIRS = int(config.yaml_value("memory.network.llmPairs", 200))
+LLM_BATCH = int(config.yaml_value("memory.network.llmBatch", 10))
+LLM_MAX_CALLS = int(config.yaml_value("memory.network.llmMaxCalls", 20))
+MAX_SYNAPSE_DEGREE = int(config.yaml_value("memory.network.maxSynapseDegree", 20))
 RELATIONS = ("same_task", "follow_up", "cause", "reference", "none")
 _ALL_MEMBERS = 10_000_000
 _ALL_SYNAPSES = 10_000_000
@@ -195,21 +195,6 @@ def sync_episode_change(
     network.remove_member(memory_id, db_path=db_path)
     network.upsert_member(new_episode, memory_id, db_path=db_path)
     return True
-
-
-def sync_episode_updates(
-    updates: dict[str, dict], nodes: dict[str, dict], *, db_path: str | None = None
-) -> dict:
-    moved = 0
-    for memory_id, patch in updates.items():
-        new_episode = str(patch.get("episode_id") or "")
-        old_episode = str(
-            ((nodes.get(memory_id) or {}).get("metadata") or {}).get("episode_id") or ""
-        )
-        if sync_episode_change(memory_id, old_episode, new_episode, db_path=db_path):
-            moved += 1
-    reconciled = reconcile_network(db_path=db_path)
-    return {"moved": moved, **reconciled}
 
 
 def merge_neurons(source: str, target: str, *, db_path: str | None = None) -> dict:
@@ -731,7 +716,7 @@ def merge_weight(cosine: float, strength: float) -> float:
     return round(0.5 * float(cosine) + 0.5 * float(strength), 3)
 
 
-PROMPT_PAIR_CHARS = 120_000
+PROMPT_PAIR_CHARS = int(config.yaml_value("memory.network.promptPairChars", 120_000))
 
 
 def _pair_chars(pair: dict) -> int:
@@ -1068,8 +1053,8 @@ def write_synapses(
 
 
 BRIDGE_KIND = "bridge"
-BRIDGE_MAX_MAIN = 4000
-_VECTOR_CHUNK = 500
+BRIDGE_MAX_MAIN = int(config.yaml_value("memory.network.bridgeMaxMain", 4000))
+_VECTOR_CHUNK = int(config.yaml_value("memory.network.vectorChunk", 500))
 
 
 def _components(edges) -> list[list[str]]:

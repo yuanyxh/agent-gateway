@@ -5,7 +5,6 @@ import os
 
 import aiohttp
 from aiohttp import web
-from agent_gateway.core import env_compat
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_client import (
     load_client_accel,
@@ -40,7 +39,8 @@ PROVIDERS_JSON = os.environ.get("MODEL_PROXY_PROVIDERS", "")
 CLIENT_ACCEL_JSON = os.environ.get("MODEL_PROXY_CLIENT_ACCEL", "")
 # Byte-identical tool_result dedup switch (server.proxy.toolOutputDedup → env). On by
 # default: repeated identical tool output is collapsed to a short note after the first copy.
-TOOL_OUTPUT_DEDUP_ENABLED = env_compat.flag("MODEL_PROXY_TOOL_OUTPUT_DEDUP", True)
+_DEDUP_RAW = os.environ.get("MODEL_PROXY_TOOL_OUTPUT_DEDUP")
+TOOL_OUTPUT_DEDUP_ENABLED = True if _DEDUP_RAW is None else _DEDUP_RAW.strip() != "0"
 # Tool-output slimming config (server.proxy.outputFilter → env, JSON string).
 # Empty string by default means the Python-side built-in default (on, max_bytes 8000),
 # isomorphic with tool-output dedup.

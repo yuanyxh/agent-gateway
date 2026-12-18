@@ -130,6 +130,7 @@ def _result(
     deduction: str = "",
     signals: list[str] | None = None,
     category: str = "",
+    kind: str = "article",
     types: list[str] | None = None,
     engine: str = "",
     degraded: bool = False,
@@ -148,6 +149,7 @@ def _result(
         "deduction": deduction,
         "signals": signals or [],
         "category": category,
+        "kind": kind or "article",
         "types": types or [],
         "engine": engine,
         "degraded": degraded,
@@ -212,6 +214,19 @@ def _clamp_float(value: object, default: float, low: float, high: float) -> floa
     return max(low, min(high, float(value)))
 
 
+def _filter_types(value: list[str] | tuple[str, ...] | None) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        text = " ".join(item.split())
+        if text and text not in out:
+            out.append(text)
+    return tuple(out)
+
+
 def _prompt_fingerprint(feature: str) -> str:
     try:
         tpl = prompt_template(feature)
@@ -229,6 +244,7 @@ def _cache_key(
     reason_language: str,
     truncated: bool,
     cfg: quality_config.QualityConfig,
+    filter_types: tuple[str, ...] = (),
 ) -> str:
     model = ""
     try:
@@ -250,6 +266,7 @@ def _cache_key(
             reason_language or "",
             title or "",
             source or "",
+            "\x1e".join(filter_types),
             clipped,
         ]
     )
@@ -270,6 +287,7 @@ def _score_item(
     timeout: float,
     trace_id: str,
     truncated_hint: bool = False,
+    filter_types: tuple[str, ...] = (),
 ) -> dict:
     started = time.perf_counter()
     raw = text if isinstance(text, str) else ""
@@ -311,6 +329,7 @@ def _score_item(
         reason_language=reason_language or "",
         truncated=truncated,
         cfg=cfg,
+        filter_types=filter_types,
     )
 
     if cfg.cache.enabled:
@@ -321,6 +340,7 @@ def _score_item(
             cached = None
         if isinstance(cached, dict):
             result = dict(cached)
+            result.setdefault("kind", "article")
             result.update(
                 {
                     "id": item_id,
@@ -344,6 +364,7 @@ def _score_item(
         source=source or "",
         reason_language=reason_language or "",
         signals=("truncated",) if truncated else (),
+        filter_types=filter_types,
     )
     all_signals: list[str] = ["truncated"] if truncated else []
     final: EngineResult | None = None
@@ -416,6 +437,7 @@ def _score_item(
             deduction=final.deduction,
             signals=signals,
             category=final.category,
+            kind=final.kind,
             types=final.types,
             engine=final.engine,
             degraded=final.degraded,
@@ -469,6 +491,7 @@ def score_text(
     item_id: str = "",
     caller: str = "api",
     trace_id: str = "",
+    filter_types: list[str] | tuple[str, ...] | None = None,
 ) -> dict:
     cfg = quality_config.load_quality_config()
     trace = trace_id or trace_context.new_id()
@@ -499,6 +522,7 @@ def score_text(
         store=store,
         timeout=budget,
         trace_id=trace,
+        filter_types=_filter_types(filter_types),
     )
 
 
@@ -512,6 +536,7 @@ def score_batch(
     concurrency: int | None = None,
     caller: str = "api",
     trace_id: str = "",
+    filter_types: list[str] | tuple[str, ...] | None = None,
 ) -> dict:
     cfg = quality_config.load_quality_config()
     trace = trace_id or trace_context.new_id()
@@ -573,6 +598,7 @@ def score_batch(
     deadline = time.monotonic() + budget
     store = _store_for(cfg)
     retention = cfg.observe.stats_retention_days
+    normalized_filter_types = _filter_types(filter_types)
 
     def work(index: int, item: object) -> dict:
         if not isinstance(item, dict):
@@ -611,6 +637,7 @@ def score_batch(
             timeout=remaining,
             trace_id=trace,
             truncated_hint=bool(item.get("truncated")),
+            filter_types=normalized_filter_types,
         )
 
     results: list[dict | None] = [None] * len(items)

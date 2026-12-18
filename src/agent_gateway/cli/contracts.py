@@ -12,10 +12,7 @@ from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
-_ENV_CALLS = {"get", "setdefault", "_json_env", "env_get", "flag"}
-
-#: Read through a constant rather than an ``env[...]`` assignment.
-_EXTRA_ENV = {"GATEWAY_CONFIG_FORMAT"}
+_ENV_CALLS = {"get", "setdefault", "_json_env", "flag"}
 
 #: Modules the host launches by name. Keys are the host-facing stable names
 #: (`GatewayEntry` in the macOS host); renaming one is a contract change.
@@ -23,7 +20,6 @@ ENTRIES: dict[str, str] = {
     "server": "agent_gateway.services.mcp.server",
     "tokenProxy": "agent_gateway.services.proxy.token_proxy",
     "summarize": "agent_gateway.services.summarize.summarize",
-    "astExtractor": "agent_gateway.scanner.ast_extractor",
     "graphIndexer": "agent_gateway.services.graph.indexer",
 }
 
@@ -70,7 +66,7 @@ def collect_env_names() -> list[str]:
             names |= _env_names(path.read_text(encoding="utf-8"))
         except (OSError, SyntaxError):
             continue
-    return sorted(names | _EXTRA_ENV)
+    return sorted(names)
 
 
 def _module_path(module: str) -> Path:

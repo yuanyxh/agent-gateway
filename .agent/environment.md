@@ -11,7 +11,7 @@
 | 构建后端 | 可用 | hatchling（构建时由 PEP 517 隔离安装） | 无 |
 | 格式化 / 静态检查 | 可用 | ruff 0.17.0 | 无 |
 | git | 可用 | 2.55.0 | 无 |
-| Node / npm | 可用 | v24.16.0 / 11.13.0 | 仅 scanner 的 `ast-js/parse.mjs` 需要；缺失时该分支降级 |
+| Node / npm | 可用 | v24.16.0 / 11.13.0 | 不再需要；legacy scanner 已删除 |
 | Docker | 缺失 | 未安装 | 当前 `deploy_target: none`，部署验证留到 workspace 开工 |
 | pip-audit | 缺失 | 交付门依赖它 | 首次执行前安装；未安装时登记为降级，不阻塞本地开发 |
 
@@ -27,7 +27,7 @@
 ## 判定
 
 - 质量门 `ruff`、`unittest`、`python -m build` 在当前环境可执行。
-- 可选 `ast-js` 解析依赖 Node；其余路径均为纯 Python。
+- 全部路径均为纯 Python；图形解析走 tree-sitter。
 - 容器化与远程发布暂不可验证，已登记，不作为当前阶段阻塞。
 
 ## 刷新规则

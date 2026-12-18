@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 
 from agent_gateway.services.retrieval.config import index_name, model_tag
-from agent_gateway.core import config_loader, env_compat
+from agent_gateway.core import config_loader
 from agent_gateway.core.config import (
     ai_api_key,
     note_exclude_dirs,
@@ -63,23 +63,39 @@ NOTE_EXTENSIONS = note_extensions(
 
 SUMMARY_LLM_MODEL = summary_model()
 SUMMARY_LLM_API_URL = summary_api_url()
-SUMMARY_LLM_TEMPERATURE = 0.1
 AI_API_KEY = ai_api_key()
 
-HOT_INIT_MAX_RETRIES = 3
-HOT_INIT_RETRY_BASE = 0.5
-HOT_INIT_RETRY_MAX = 8.0
+
+def _raw_cfg_int(path: str, default: int) -> int:
+    try:
+        return int(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _raw_cfg_float(path: str, default: float) -> float:
+    try:
+        return float(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
+SUMMARY_LLM_TEMPERATURE = _raw_cfg_float("memory.summary.llmTemperature", 0.1)
+
+HOT_INIT_MAX_RETRIES = _raw_cfg_int("memory.hotInit.maxRetries", 3)
+HOT_INIT_RETRY_BASE = _raw_cfg_float("memory.hotInit.retryBase", 0.5)
+HOT_INIT_RETRY_MAX = _raw_cfg_float("memory.hotInit.retryMax", 8.0)
 
 # Overridable via SERVER_TIMEOUT (Swift reads it from GeneralConfig.httpTimeout)
 DEFAULT_TIMEOUT = float(os.environ.get("SERVER_TIMEOUT", "60.0"))
 
-DEFAULT_HEAT_SCORE = 1.0
-HEAT_INCREMENT = 0.1
-HEAT_MAX = 1.0
-HEAT_DECAY_PER_DAY = 0.01
+DEFAULT_HEAT_SCORE = _raw_cfg_float("memory.heat.defaultScore", 1.0)
+HEAT_INCREMENT = _raw_cfg_float("memory.heat.increment", 0.1)
+HEAT_MAX = _raw_cfg_float("memory.heat.max", 1.0)
+HEAT_DECAY_PER_DAY = _raw_cfg_float("memory.heat.decayPerDay", 0.01)
 
-HOT_INIT_RUNTIME_COOLDOWN = 60
-HOT_INIT_MAX_RUNTIME_FAILURES = 5
+HOT_INIT_RUNTIME_COOLDOWN = _raw_cfg_int("memory.hotInit.runtimeCooldownSeconds", 60)
+HOT_INIT_MAX_RUNTIME_FAILURES = _raw_cfg_int("memory.hotInit.maxRuntimeFailures", 5)
 
 PROCESSED_MAX_BIT = 7
 
@@ -134,11 +150,11 @@ def err_bit_out_of_range(bit: int | None = None) -> str:
     )
 
 
-ARCHIVE_DAYS = 90
-ARCHIVE_INTERVAL_HOURS = 24
+ARCHIVE_DAYS = _raw_cfg_int("memory.archive.days", 90)
+ARCHIVE_INTERVAL_HOURS = _raw_cfg_int("memory.archive.intervalHours", 24)
 
 # Empty string = injected by the host (current system username)
-DEFAULT_USER_ID = env_compat.get("GATEWAY_USER_ID") or ""
+DEFAULT_USER_ID = os.environ.get("GATEWAY_USER_ID") or ""
 
 # Contradiction candidates sit in a similarity band: too close and they are the same
 # fact, too far apart and they are unrelated.

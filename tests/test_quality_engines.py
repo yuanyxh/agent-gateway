@@ -81,12 +81,13 @@ class PromptContractTest(unittest.TestCase):
                     "dimensions_text",
                     "signals_text",
                     "reason_language",
+                    "filter_types",
                     "content",
                 },
             )
             self.assertEqual(
                 tpl.json_keys,
-                ("category", "types", "dimensions", "reasons", "deduction"),
+                ("kind", "category", "types", "dimensions", "reasons", "deduction"),
             )
 
 
@@ -94,6 +95,7 @@ class LLMEngineTest(unittest.TestCase):
     def _valid_payload(self, score=80):
         return json.dumps(
             {
+                "kind": "article",
                 "category": "text",
                 "types": [],
                 "dimensions": {
@@ -115,6 +117,7 @@ class LLMEngineTest(unittest.TestCase):
         cfg = _cfg()
         payload = json.dumps(
             {
+                "kind": "article",
                 "category": "media",
                 "types": ["dataset_release", "unknown_type", "dataset_release"],
                 "dimensions": {
@@ -143,7 +146,7 @@ class LLMEngineTest(unittest.TestCase):
         self.assertEqual(result.reasons, ["good"])
         self.assertEqual(result.deduction, "")
         self.assertEqual(result.category, "media")
-        self.assertEqual(result.types, ["dataset_release"])
+        self.assertEqual(result.types, ["dataset_release", "unknown_type"])
         kwargs = chat.call_args.kwargs
         self.assertTrue(kwargs["disable_thinking"])
         self.assertEqual(kwargs["label"], "quality_score")

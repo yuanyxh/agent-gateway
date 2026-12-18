@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from agent_gateway.core import config
 from agent_gateway.services.memory import store
 
-TTL_MINUTES = 30
-DECAY_PER_5MIN = 0.9
-MAX_ROWS = 200
-KEEP = 0.01
+TTL_MINUTES = config.yaml_value("memory.buffer.ttlMinutes", 30)
+DECAY_PER_5MIN = config.yaml_value("memory.buffer.decayPer5Min", 0.9)
+MAX_ROWS = config.yaml_value("memory.buffer.maxRows", 200)
+KEEP = config.yaml_value("memory.buffer.keep", 0.01)
 
 
 def _parse(value) -> datetime | None:

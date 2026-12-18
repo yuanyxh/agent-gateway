@@ -29,13 +29,11 @@ side is uniformly snake_case):
 When either is absent (not injected), the built-in defaults are used; the defaults
 = historical behavior, hence **zero behavior change**.
 
-The config is **incremental supplementation** rather than override: the built-in
-defaults are always the baseline and config entries are appended (an entry with the
-same client name overrides the default of the same name). Rationale: under override
-semantics, writing just one field would silently clear the remaining defaults
-(adding only a continuation prefix → both tag cleanup and summary prefixes stop
-working, and summary text then leaks into `actual_user_input`) — precisely the
-class of silent failure this layer exists to eliminate.
+The config is **incremental supplementation** by default: built-in defaults are
+the baseline and config entries are appended (an entry with the same client name
+overrides the default of the same name). Set `"replace_defaults": true` to drop
+the built-in tables and use only configured entries; this is the explicit way to
+remove client-specific defaults without breaking existing incremental configs.
 """
 
 from __future__ import annotations
@@ -187,10 +185,10 @@ def load_client_accel(raw: str) -> ClientAccel:
 
     _warn_missing(parsed, ACCEL_CONTRACT_KEYS, "clientAccel")
 
-    # Built-in defaults are the baseline; config entries override by same name and
-    # append by different name (see the incremental-supplementation semantics in the
-    # module docstring)
-    matchers: list[ClientMatcher] = list(_builtin_matchers())
+    replace_defaults = parsed.get("replace_defaults") is True
+    matchers: list[ClientMatcher] = (
+        [] if replace_defaults else list(_builtin_matchers())
+    )
     for item in parsed.get("clients") or []:
         if not isinstance(item, dict):
             continue
@@ -238,11 +236,14 @@ def load_client_text(raw: str) -> ClientText:
 
     _warn_missing(parsed, CLIENT_TEXT_CONTRACT_KEYS, "clientText")
 
+    replace_defaults = parsed.get("replace_defaults") is True
+
     def _strs(key: str, fallback: tuple[str, ...]) -> tuple[str, ...]:
         value = parsed.get(key)
+        base = () if replace_defaults else fallback
         if not isinstance(value, list):
-            return fallback
-        return _merge(fallback, tuple(str(v) for v in value if str(v)))
+            return base
+        return _merge(base, tuple(str(v) for v in value if str(v)))
 
     return ClientText(
         continuation_prefixes=_strs(

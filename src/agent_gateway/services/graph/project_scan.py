@@ -41,16 +41,12 @@ class DiscoveredFile:
 
 def _config(root: str) -> dict:
     target = project_paths.project_state_dir(root) / "config.json"
-    legacy = os.path.join(root, ".utility", "config.json")
-    for path in (target, legacy):
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict):
-            return data
-    return {}
+    try:
+        with open(target, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _spec(patterns: object):
@@ -313,7 +309,6 @@ def sync(root: str, engine: str, schema: str) -> dict:
     started = time.perf_counter()
     current_head = _git_head(root)
     db_path = project_paths.graph_db_path(root)
-    project_paths.copy_legacy(project_paths.legacy_graph_db_path(root), db_path)
     db = store.GraphStore(str(db_path))
     try:
         discovered = _discover(root)

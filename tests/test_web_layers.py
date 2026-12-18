@@ -580,15 +580,27 @@ class ReadServiceTest(LocalServerTest):
             with self.subTest(url=url):
                 self.assertEqual(read.read_url(url)["error_code"], "invalid_url")
 
-    def test_github_blob_rewritten_to_raw(self):
+    def test_configured_url_rewrite_applied(self):
         captured = []
         body = "# Readme\n\n" + "\n".join(f"line {i}" for i in range(20))
+        rewrites = [
+            {
+                "pattern": r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$",
+                "replacement": r"https://raw.githubusercontent.com/\1/\2/\3/\4",
+            }
+        ]
 
         def fake_local(url):
             captured.append(url)
             return url, body
 
-        with patch.object(read, "_fetch_local", fake_local):
+        def fake_yaml(path, default):
+            return rewrites if path == "read.urlRewrites" else default
+
+        with (
+            patch.object(read.config, "yaml_value", side_effect=fake_yaml),
+            patch.object(read, "_fetch_local", fake_local),
+        ):
             result = read.read_url("https://github.com/o/r/blob/main/docs/a.md")
         self.assertTrue(result["ok"])
         self.assertEqual(

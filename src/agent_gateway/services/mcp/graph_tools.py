@@ -1,8 +1,7 @@
 """MCP project graph tools: symbol lookup and impact traversal.
 
-Both tools take a project root and read `<root>/.agent-gateway/graph.sqlite`
-(or a legacy `.utility/graph.sqlite`). Results carry provenance (file, line,
-resolver, confidence).
+Both tools take a project root and read `<root>/.agent-gateway/graph.sqlite`.
+Results carry provenance (file, line, resolver, confidence).
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ MAX_DEPTH = 10
 
 
 def _graph_db_path(project_path: str) -> str:
-    return str(project_paths.readable_graph_db(project_path))
+    return str(project_paths.graph_db_path(project_path))
 
 
 #: Edge kinds the graph stores; anything else is a known blind spot.

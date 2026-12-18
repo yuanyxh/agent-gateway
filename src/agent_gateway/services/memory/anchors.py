@@ -252,10 +252,13 @@ def _meets_threshold(metric: dict) -> bool:
 
 
 def _score(metric: dict) -> float:
+    mentions_weight = config.yaml_value("memory.anchors.score.mentionsWeight", 1.0)
+    degree_weight = config.yaml_value("memory.anchors.score.degreeWeight", 0.5)
+    importance_weight = config.yaml_value("memory.anchors.score.importanceWeight", 0.1)
     return (
-        float(metric["mentions"])
-        + 0.5 * float(metric["degree"])
-        + 0.1 * float(metric["importance"])
+        float(mentions_weight) * float(metric["mentions"])
+        + float(degree_weight) * float(metric["degree"])
+        + float(importance_weight) * float(metric["importance"])
     )
 
 
@@ -448,187 +451,6 @@ def merge_anchors(
     )
 
 
-def _legacy_merge_anchors(
-    source_entity_id: str,
-    target_entity_id: str,
-    *,
-    db_path: str | None = None,
-    refresh_embedding: bool = True,
-) -> dict:
-    source = str(source_entity_id or "")
-    target = str(target_entity_id or "")
-    if not source or not target or source == target:
-        return {"mentions": 0, "edges": 0, "aliases": 0}
-    now = _now()
-    with store.connect(db_path) as connection:
-        connection.execute("BEGIN IMMEDIATE")
-        mentions = connection.execute(
-            "SELECT COUNT(*) FROM entity_mentions WHERE entity_id=?", (source,)
-        ).fetchone()[0]
-        connection.execute(
-            "INSERT OR IGNORE INTO entity_mentions "
-            "(entity_id, memory_id, role, confidence, created_at) "
-            "SELECT ?, memory_id, role, confidence, created_at "
-            "FROM entity_mentions WHERE entity_id=?",
-            (target, source),
-        )
-        connection.execute("DELETE FROM entity_mentions WHERE entity_id=?", (source,))
-        aliases = 0
-        alias_rows = connection.execute(
-            "SELECT alias_key, scope, alias, created_at FROM entity_aliases "
-            "WHERE entity_id=?",
-            (source,),
-        ).fetchall()
-        for alias_key, scope, alias, created_at in alias_rows:
-            existing_alias = connection.execute(
-                "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=?",
-                (alias_key, scope),
-            ).fetchone()
-            if existing_alias is not None:
-                connection.execute(
-                    "DELETE FROM entity_aliases WHERE alias_key=? AND scope=?",
-                    (alias_key, scope),
-                )
-                if str(existing_alias[0]) == target:
-                    continue
-            cursor = connection.execute(
-                "INSERT INTO entity_aliases "
-                "(alias_key, scope, entity_id, alias, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (alias_key, scope, target, alias, created_at),
-            )
-            aliases += cursor.rowcount
-        connection.execute("DELETE FROM entity_aliases WHERE entity_id=?", (source,))
-        source_name = connection.execute(
-            "SELECT name FROM entities WHERE entity_id=?", (source,)
-        ).fetchone()
-        if source_name:
-            alias = str(source_name[0] or "").strip()
-            key = normalize_alias(alias)
-            if key:
-                cursor = connection.execute(
-                    "INSERT OR IGNORE INTO entity_aliases "
-                    "(alias_key, scope, entity_id, alias, created_at) "
-                    "VALUES (?, '', ?, ?, ?)",
-                    (key, target, alias, now),
-                )
-                aliases += cursor.rowcount
-        edges = 0
-        edge_rows = connection.execute(
-            "SELECT edge_id, from_id, to_id, type, predicate, weight, metadata, "
-            "valid_from, valid_to, supports, contradicts FROM memory_edges "
-            "WHERE from_id=? OR to_id=?",
-            (source, source),
-        ).fetchall()
-        for row in edge_rows:
-            (
-                edge_id,
-                from_id,
-                to_id,
-                etype,
-                predicate,
-                weight,
-                metadata,
-                valid_from,
-                valid_to,
-                supports,
-                contradicts,
-            ) = row
-            new_from = target if from_id == source else from_id
-            new_to = target if to_id == source else to_id
-            if new_from == new_to:
-                connection.execute(
-                    "DELETE FROM memory_edges WHERE edge_id=?", (edge_id,)
-                )
-                edges += 1
-                continue
-            existing = connection.execute(
-                "SELECT edge_id, metadata, valid_from, valid_to, supports, "
-                "contradicts, weight FROM memory_edges "
-                "WHERE from_id=? AND to_id=? AND type=? AND predicate=? "
-                "AND edge_id!=?",
-                (new_from, new_to, etype, predicate, edge_id),
-            ).fetchone()
-            if existing is not None:
-                (
-                    keep_id,
-                    keep_meta,
-                    keep_from,
-                    keep_to,
-                    keep_supports,
-                    keep_contradicts,
-                    keep_weight,
-                ) = existing
-                starts = [x for x in (keep_from, valid_from) if x]
-                merged_from = min(starts) if starts else None
-                active = keep_to in (None, "") or valid_to in (None, "")
-                ends = [x for x in (keep_to, valid_to) if x]
-                merged_to = None if active else (max(ends) if ends else None)
-                connection.execute(
-                    "UPDATE memory_edges SET weight=?, metadata=?, valid_from=?, "
-                    "valid_to=?, supports=?, contradicts=? WHERE edge_id=?",
-                    (
-                        max(float(keep_weight or 0), float(weight or 0)),
-                        _merge_evidence_metadata(keep_meta, metadata),
-                        merged_from,
-                        merged_to,
-                        int(keep_supports or 0) + int(supports or 0),
-                        int(keep_contradicts or 0) + int(contradicts or 0),
-                        keep_id,
-                    ),
-                )
-                connection.execute(
-                    "DELETE FROM memory_edges WHERE edge_id=?", (edge_id,)
-                )
-            else:
-                connection.execute(
-                    "UPDATE memory_edges SET from_id=?, to_id=? WHERE edge_id=?",
-                    (new_from, new_to, edge_id),
-                )
-            edges += 1
-        source_anchor = connection.execute(
-            "SELECT metadata FROM anchors WHERE entity_id=?", (source,)
-        ).fetchone()
-        if source_anchor is not None:
-            meta = _merge_evidence_metadata(source_anchor[0], None)
-            try:
-                parsed = json.loads(meta)
-            except ValueError:
-                parsed = {}
-            if not isinstance(parsed, dict):
-                parsed = {}
-            parsed["merged_into"] = target
-            connection.execute(
-                "UPDATE anchors SET status='merged', metadata=?, updated_at=? "
-                "WHERE entity_id=?",
-                (json.dumps(parsed, ensure_ascii=False), now, source),
-            )
-        target_anchor = connection.execute(
-            "SELECT 1 FROM anchors WHERE entity_id=?", (target,)
-        ).fetchone()
-        if target_anchor is None:
-            connection.execute(
-                "INSERT INTO anchors "
-                "(entity_id, kind, scope, priority, status, protected, implicit, "
-                "use_count, created_at, updated_at, metadata) "
-                "VALUES (?, '', '', 5, 'active', 0, 0, 0, ?, ?, '{}')",
-                (target, now, now),
-            )
-        elif source_anchor is not None:
-            connection.execute(
-                "UPDATE anchors SET status='active', updated_at=? WHERE entity_id=?",
-                (now, target),
-            )
-        connection.commit()
-    if refresh_embedding:
-        refresh_anchor_embedding(target, db_path=db_path, now=now)
-    return {
-        "mentions": int(mentions or 0),
-        "edges": int(edges or 0),
-        "aliases": int(aliases or 0),
-    }
-
-
 def _fetch_alias_rows(connection, user_id: str) -> list[tuple]:
     return connection.execute(
         "SELECT ea.alias_key, ea.alias, ea.entity_id, e.name, a.kind, "
@@ -638,7 +460,15 @@ def _fetch_alias_rows(connection, user_id: str) -> list[tuple]:
         "WHERE a.status='active' AND (a.scope='' OR a.scope=?) "
         "ORDER BY a.priority DESC, a.use_count DESC, ea.entity_id ASC "
         "LIMIT ?",
-        (str(user_id or ""), ALIAS_SCAN_LIMIT),
+        (
+            str(user_id or ""),
+            max(
+                1,
+                int(
+                    config.yaml_value("memory.anchors.aliasScanLimit", ALIAS_SCAN_LIMIT)
+                ),
+            ),
+        ),
     ).fetchall()
 
 
@@ -666,10 +496,12 @@ def resolve_anchors(
     user_id: str = "",
     limit: int = 3,
     fuzzy: bool = True,
-    fuzzy_floor: float = 0.55,
+    fuzzy_floor: float | None = None,
     recall: bool = False,
     db_path: str | None = None,
 ) -> list[dict]:
+    if fuzzy_floor is None:
+        fuzzy_floor = config.memory_anchors_fuzzy_floor()
     raw = str(text or "").strip()
     if not raw:
         return []
@@ -748,13 +580,17 @@ def _fuzzy_matches(
         return []
     query = np.asarray(query, dtype=np.float32)
     seen = {item["entity_id"] for item in existing}
+    candidate_limit = max(
+        1, int(config.yaml_value("memory.anchors.fuzzyCandidateLimit", 200))
+    )
     rows = connection.execute(
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.use_count, "
         "a.embedding, a.embedding_model, a.implicit FROM anchors a "
         "JOIN entities e ON e.entity_id=a.entity_id "
         "WHERE a.status='active' AND a.embedding IS NOT NULL "
         "ORDER BY a.priority DESC, a.use_count DESC, a.entity_id ASC "
-        "LIMIT 200"
+        "LIMIT ?",
+        (candidate_limit,),
     ).fetchall()
     scored: list[dict] = []
     mismatched = 0
@@ -1080,9 +916,12 @@ def _judge_relevant_facts(query_text: str, candidates: list[dict]) -> list[int] 
     key = _relevance_cache_key(query_text, candidates)
     now = time.monotonic()
     cached = _RELEVANCE_CACHE.get(key)
+    ttl = config.yaml_value(
+        "memory.anchors.relevance.cacheTtlSeconds", RELEVANCE_CACHE_TTL
+    )
     if cached is not None:
         stamped, ids = cached
-        if now - stamped <= RELEVANCE_CACHE_TTL:
+        if now - stamped <= ttl:
             _RELEVANCE_CACHE.move_to_end(key)
             return list(ids)
         _RELEVANCE_CACHE.pop(key, None)
@@ -1093,10 +932,13 @@ def _judge_relevant_facts(query_text: str, candidates: list[dict]) -> list[int] 
         prompt = prompt_loader.prompt(
             "anchor_relevance", query_text=query_text, facts_text=facts_text
         )
+        timeout = config.yaml_value(
+            "memory.anchors.relevance.timeoutSeconds", RELEVANCE_TIMEOUT
+        )
         raw = llm_client.chat(
             prompt,
             temperature=0.0,
-            timeout=RELEVANCE_TIMEOUT,
+            timeout=timeout,
             disable_thinking=True,
             label="Anchor relevance failed",
         )
@@ -1117,7 +959,15 @@ def _judge_relevant_facts(query_text: str, candidates: list[dict]) -> list[int] 
         if edge_id in allowed and edge_id not in ids:
             ids.append(edge_id)
     _RELEVANCE_CACHE[key] = (now, ids)
-    while len(_RELEVANCE_CACHE) > RELEVANCE_CACHE_SIZE:
+    cache_size = max(
+        1,
+        int(
+            config.yaml_value(
+                "memory.anchors.relevance.cacheSize", RELEVANCE_CACHE_SIZE
+            )
+        ),
+    )
+    while len(_RELEVANCE_CACHE) > cache_size:
         _RELEVANCE_CACHE.popitem(last=False)
     return list(ids)
 
@@ -1132,10 +982,19 @@ def select_relevant_facts(
     if not facts or int(limit) <= 0:
         return [], False
     limit = int(limit)
-    core = [fact for fact in facts if fact.get("slot") in core_slots][:3]
+    core_limit = max(0, int(config.yaml_value("memory.anchors.relevance.coreFacts", 3)))
+    core = [fact for fact in facts if fact.get("slot") in core_slots][:core_limit]
     core_ids = {fact.get("edge_id") for fact in core}
     rest = [fact for fact in facts if fact.get("edge_id") not in core_ids]
-    candidates = rest[:RELEVANCE_MAX_CANDIDATES]
+    max_candidates = max(
+        1,
+        int(
+            config.yaml_value(
+                "memory.anchors.relevance.maxCandidates", RELEVANCE_MAX_CANDIDATES
+            )
+        ),
+    )
+    candidates = rest[:max_candidates]
     fallback = (core + candidates)[:limit]
     if (
         not str(query_text or "").strip()
@@ -1165,7 +1024,7 @@ def recall_anchors(
     max_related: int = 3,
     max_chars: int = 2000,
     fuzzy: bool = True,
-    fuzzy_floor: float = 0.55,
+    fuzzy_floor: float | None = None,
     touch: bool = True,
     query_text: str = "",
     db_path: str | None = None,

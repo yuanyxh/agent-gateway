@@ -12,7 +12,6 @@ from agent_gateway.core.prompt_loader import missing_json_keys, prompt
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.quality.types import (
     CONTENT_CATEGORIES,
-    CONTENT_TYPES,
     ERROR_INTERNAL,
     ERROR_INVALID_RESPONSE,
     ERROR_LLM_TIMEOUT,
@@ -25,8 +24,6 @@ from agent_gateway.services.quality.types import (
 )
 
 logger = setup_logging("quality_engines")
-
-SHALLOW_CONTRADICTION_SCORE = 60.0
 
 _URL_RE = re.compile(r"https?://\S+")
 _MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
@@ -62,10 +59,13 @@ class RuleEngine:
                 short_circuit=True,
             )
         signals: list[str] = []
-        if _link_ratio(text) >= 0.5:
+        if _link_ratio(text) >= cfg.rules.link_heavy_ratio:
             signals.append("link_heavy")
         lines = [line.strip() for line in text.splitlines() if line.strip()]
-        if len(lines) >= 5 and len(set(lines)) / len(lines) < 0.5:
+        if (
+            len(lines) >= cfg.rules.low_variety_min_lines
+            and len(set(lines)) / len(lines) < cfg.rules.low_variety_ratio
+        ):
             signals.append("low_line_variety")
         return EngineResult(engine=self.name, ok=True, score=None, signals=signals)
 
@@ -146,10 +146,17 @@ def _parse_types(parsed: dict) -> list[str] | None:
     for item in raw:
         if not isinstance(item, str):
             continue
-        value = item.strip().lower()
-        if value in CONTENT_TYPES and value not in types:
+        value = " ".join(item.split())
+        if not value or len(value) > 80:
+            continue
+        if value not in types:
             types.append(value)
     return types
+
+
+def _parse_kind(parsed: dict) -> str:
+    raw = parsed.get("kind")
+    return "digest" if str(raw or "").strip().lower() == "digest" else "article"
 
 
 class LLMEngine:
@@ -179,6 +186,7 @@ class LLMEngine:
                     degraded=True,
                 )
             try:
+                filter_types = "\n".join(f"- {item}" for item in inp.filter_types)
                 rendered = prompt(
                     profile.prompt,
                     title=inp.title or "",
@@ -186,6 +194,7 @@ class LLMEngine:
                     dimensions_text=_dimensions_text(profile),
                     signals_text=signals_text,
                     reason_language=inp.reason_language or "",
+                    filter_types=filter_types or "(none)",
                     content=inp.text,
                 )
             except Exception as exc:  # noqa: BLE001 - prompt failure must not crash
@@ -247,6 +256,7 @@ class LLMEngine:
             reasons = _parse_reasons(parsed)
             deduction = _parse_deduction(parsed)
             category = _parse_category(parsed)
+            kind = _parse_kind(parsed)
             types = _parse_types(parsed)
             if (
                 dimensions is None
@@ -258,7 +268,7 @@ class LLMEngine:
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
             dims, score = dimensions
-            if "shallow" in types and score >= SHALLOW_CONTRADICTION_SCORE:
+            if "shallow" in types and score >= cfg.rules.shallow_contradiction_score:
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
             return EngineResult(
@@ -269,6 +279,7 @@ class LLMEngine:
                 reasons=reasons,
                 deduction=deduction,
                 category=category,
+                kind=kind,
                 types=types,
             )
         return last

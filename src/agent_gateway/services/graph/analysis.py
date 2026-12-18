@@ -1,4 +1,4 @@
-"""In-memory symbol table shared by the indexer and the scanner."""
+"""In-memory symbol table used by the graph indexer."""
 
 from __future__ import annotations
 

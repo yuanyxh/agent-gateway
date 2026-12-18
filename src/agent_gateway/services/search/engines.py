@@ -54,9 +54,18 @@ def _cjk_min_score() -> float:
     return tuning.float_value("search.cjkMinScore", 0.15)
 
 
+def _snippet_limit() -> int:
+    return max(1, tuning.int_value("search.snippetMaxChars", 200))
+
+
 ENGINE_COOLDOWN = 600.0
 SEARCH_BUDGET = _RUNTIME.timeout_seconds
 SEARCH_TIMEOUT = 12
+
+
+def _search_timeout() -> int:
+    return max(1, tuning.int_value("search.timeout", SEARCH_TIMEOUT))
+
 
 _CJK_RE = re.compile(r"[㐀-鿿]")
 
@@ -78,8 +87,10 @@ def _record_failure(engine: str) -> None:
     with _health_lock:
         state = _health.setdefault(engine, {"failures": 0, "until": 0.0})
         state["failures"] += 1
-        if state["failures"] >= 2:
-            state["until"] = time.monotonic() + ENGINE_COOLDOWN
+        threshold = max(1, tuning.int_value("search.failureThreshold", 2))
+        if state["failures"] >= threshold:
+            cooldown = tuning.float_value("search.engineCooldown", ENGINE_COOLDOWN)
+            state["until"] = time.monotonic() + cooldown
             state["failures"] = 0
 
 
@@ -312,7 +323,7 @@ def _parse_bing(raw: str) -> list:
                 "title": _text(m.group(2)),
                 "url": m.group(1),
                 "date": md.group(0) if md else "",
-                "snippet": snippet[:200],
+                "snippet": snippet[: _snippet_limit()],
             }
         )
     return out
@@ -342,7 +353,7 @@ def _parse_duckduckgo(raw: str) -> list:
                 "title": _text(m.group(2)),
                 "url": url,
                 "date": "",
-                "snippet": snippet[:200],
+                "snippet": snippet[: _snippet_limit()],
             }
         )
     return out
@@ -375,7 +386,7 @@ def _parse_brave(raw: str) -> list:
                 "title": _text(m.group(2)),
                 "url": m.group(1),
                 "date": date,
-                "snippet": snippet[:200],
+                "snippet": snippet[: _snippet_limit()],
             }
         )
     return out
@@ -411,7 +422,7 @@ def _parse_sogou(raw: str) -> list:
                 "title": _text(m.group(2)),
                 "url": url,
                 "date": "",
-                "snippet": snippet[:200],
+                "snippet": snippet[: _snippet_limit()],
             }
         )
     return out
@@ -446,7 +457,7 @@ def _parse_so360(raw: str) -> list:
                 "title": _text(m.group(2)),
                 "url": url,
                 "date": d.group(0) if d else "",
-                "snippet": snippet[:200],
+                "snippet": snippet[: _snippet_limit()],
             }
         )
     return out
@@ -539,7 +550,7 @@ def _parse_marginalia(raw: str) -> list:
                 "title": _text(m.group(2)),
                 "url": htmlmod.unescape(m.group(1)),
                 "date": "",
-                "snippet": snippet[:200],
+                "snippet": snippet[: _snippet_limit()],
             }
         )
     return out
@@ -564,8 +575,9 @@ WIKI_UA = "agent-gateway/0.1 (personal use)"
 
 
 def _wiki_get(url: str, retries: int = 2) -> dict:
+    gap = tuning.float_value("search.wikiGap", _WIKI_GAP)
     for attempt in range(retries + 1):
-        wait = _WIKI_GAP - (time.monotonic() - _wiki_clock[0])
+        wait = gap - (time.monotonic() - _wiki_clock[0])
         if wait > 0:
             time.sleep(wait)
         _wiki_clock[0] = time.monotonic()
@@ -619,7 +631,10 @@ def _wiki_title_for(term: str, lang: str):
     )
     for h in _wiki_get(url).get("query", {}).get("search", []):
         title = h["title"]
-        if _overlap(term.lower(), title.lower()) >= min(len(term), 4):
+        required = max(
+            1, min(len(term), tuning.int_value("search.wikiTitleOverlapChars", 4))
+        )
+        if _overlap(term.lower(), title.lower()) >= required:
             return title
     return None
 
@@ -692,7 +707,7 @@ def _marginalia_retry(raw: str, deadline: float | None = None) -> str:
         _, retried, _ = _get(
             "https://old-search.marginalia.nu" + htmlmod.unescape(match.group(1)),
             "marginalia",
-            timeout=max(1, int(min(SEARCH_TIMEOUT, remaining - 2.0))),
+            timeout=max(1, int(min(_search_timeout(), remaining - 2.0))),
             retries=0,
             deadline=deadline,
         )
@@ -863,7 +878,9 @@ def _score_results(results: list, query: str) -> list:
         score = sum(weights[t] for t in matched) / total
         if q in doc:
             score += doc_boost
-        elif len(unique) >= 3 and len(matched) < 2:
+        elif len(unique) >= tuning.int_value("search.scoreGateMinTokens", 3) and len(
+            matched
+        ) < tuning.int_value("search.scoreGateMinMatched", 2):
             score = 0.0
         if q in title:
             score += title_boost
@@ -914,7 +931,7 @@ def _run_engine(
         _, raw, _ = _get(
             url,
             engine,
-            timeout=int(max(1, min(SEARCH_TIMEOUT, remaining))),
+            timeout=int(max(1, min(_search_timeout(), remaining))),
             retries=1,
             deadline=deadline,
         )

@@ -17,7 +17,7 @@ import random
 import time
 from datetime import datetime
 
-from agent_gateway.core import prompt_loader
+from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.config import (
     memory_brain_pair_mode,
     memory_brain_sparse_floor,
@@ -49,21 +49,29 @@ from agent_gateway.services.retrieval.gate.thresholds import floors_for
 logger = setup_logging("server")
 
 #: Work budgets for one run.
-RELATION_PAIR_SAMPLE = 200
+RELATION_PAIR_SAMPLE = int(
+    config.yaml_value("memory.consolidate.relationPairSample", 200)
+)
 #: Contradiction judging is one LLM call per pair, so the weekly pass stops after
 #: this many judged pairs even when more sit inside the band.
-CONTRADICTION_JUDGE_BUDGET = 20
-CONTRADICTION_CONCURRENCY = 3
-LOAD_BATCH = 200
-NODE_SCAN_LIMIT = 5000
-CLUSTER_SIZE_CAP = 5
-COMPRESS_MIN_MEMBERS = 2
+CONTRADICTION_JUDGE_BUDGET = int(
+    config.yaml_value("memory.consolidate.contradictionJudgeBudget", 20)
+)
+CONTRADICTION_CONCURRENCY = int(
+    config.yaml_value("memory.consolidate.contradictionConcurrency", 3)
+)
+LOAD_BATCH = int(config.yaml_value("memory.consolidate.loadBatch", 200))
+NODE_SCAN_LIMIT = int(config.yaml_value("memory.consolidate.nodeScanLimit", 5000))
+CLUSTER_SIZE_CAP = int(config.yaml_value("memory.consolidate.clusterSizeCap", 5))
+COMPRESS_MIN_MEMBERS = int(
+    config.yaml_value("memory.consolidate.compressMinMembers", 2)
+)
 
 CONSOLIDATION_TAG = "consolidated"
 GENERATED_BY = "consolidation"
 SUMMARY_LEVEL_FIELD = "level"
 #: Depth ceiling so repeated folding cannot erase the details below it.
-SUMMARY_LEVEL_MAX = 3
+SUMMARY_LEVEL_MAX = int(config.yaml_value("memory.consolidate.summaryLevelMax", 3))
 
 
 def _dense(raw):

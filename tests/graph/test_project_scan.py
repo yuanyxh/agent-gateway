@@ -47,7 +47,6 @@ class ProjectScanTest(unittest.TestCase):
         self.assertEqual(result["stats"]["symbols"], 2)
         self.assertEqual(result["stats"]["edges"], 2)
         self.assertTrue((self.root / ".agent-gateway" / "graph.sqlite").is_file())
-        self.assertFalse((self.root / ".utility").exists())
 
     def test_sync_is_idempotent(self):
         project_scan.sync(str(self.root), "2", "1")

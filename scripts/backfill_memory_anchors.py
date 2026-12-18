@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from agent_gateway.core import config, env_compat
+from agent_gateway.core import config
 from agent_gateway.services.memory import anchors, entities, store
 
 
@@ -279,7 +280,7 @@ def run(
     force: bool = False,
     batch: int = 500,
 ) -> dict:
-    uid = user_id or env_compat.get("GATEWAY_USER_ID") or ""
+    uid = user_id or os.environ.get("GATEWAY_USER_ID") or ""
     if embeddings_only and _schema_version(db_path) < store.SCHEMA_VERSION:
         raise ValueError(
             "--embeddings-only requires schema "

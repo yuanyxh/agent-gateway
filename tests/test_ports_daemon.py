@@ -84,7 +84,7 @@ class PortsTest(unittest.TestCase):
 class RuntimeStateTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self._env = mock.patch.dict(os.environ, {"UTILITY_DATA_DIR": self._tmp.name})
+        self._env = mock.patch.dict(os.environ, {"GATEWAY_HOME": self._tmp.name})
         self._env.start()
 
     def tearDown(self):
@@ -103,7 +103,7 @@ class RuntimeStateTest(unittest.TestCase):
         self.assertIsNone(daemon.read_state(daemon.SERVICE_MCP))
 
     def test_missing_root_uses_default_home(self):
-        env = {"UTILITY_DATA_DIR": "", "GATEWAY_HOME": self._tmp.name}
+        env = {"GATEWAY_HOME": self._tmp.name}
         with mock.patch.dict(os.environ, env):
             self.assertEqual(daemon.state_dir(), Path(self._tmp.name) / "runtime")
             self.assertIsNotNone(daemon.write_state(daemon.SERVICE_PROXY, 8613))
