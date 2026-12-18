@@ -27,11 +27,15 @@ class CheckTest(unittest.TestCase):
     def test_check_passes_with_valid_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "config.yaml").write_text(
-                f"mcp:\n  port: {_free_port()}\nmodelProxy:\n  port: {_free_port()}\n",
+            (root / "agent-gateway.yaml").write_text(
+                f"server:\n"
+                f"  mcp:\n"
+                f"    port: {_free_port()}\n"
+                f"  proxy:\n"
+                f"    port: {_free_port()}\n",
                 encoding="utf-8",
             )
-            with mock.patch.dict(os.environ, {"UTILITY_DATA_DIR": str(root)}):
+            with mock.patch.dict(os.environ, {"GATEWAY_HOME": str(root)}):
                 config_loader.reset_cache()
                 with mock.patch("builtins.print"):
                     self.assertEqual(minod.check(), 0)
@@ -51,7 +55,7 @@ class EnvBuilderTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self._env = mock.patch.dict(os.environ, {"UTILITY_DATA_DIR": str(self.root)})
+        self._env = mock.patch.dict(os.environ, {"GATEWAY_HOME": str(self.root)})
         self._env.start()
         config_loader.reset_cache()
 
@@ -61,16 +65,16 @@ class EnvBuilderTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def _write(self, text):
-        (self.root / "config.yaml").write_text(text, encoding="utf-8")
+        (self.root / "agent-gateway.yaml").write_text(text, encoding="utf-8")
         config_loader.reset_cache()
 
     def test_mcp_environment_defaults(self):
-        self._write("mcp:\n  enabled: true\n")
+        self._write("server:\n  mcp:\n    enabled: true\n")
         env = env_builder.mcp_environment(9123)
         self.assertEqual(env["MCP_PORT"], "9123")
         self.assertEqual(env["MEMORY_SERVER_URL"], "http://127.0.0.1:9123")
         self.assertEqual(env["QDRANT_PATH"], str(self.root / "data" / "qdrant"))
-        # Derived from the active cache root, not a hardcoded legacy path.
+        # Derived from the active cache root, not a hardcoded path.
         self.assertEqual(
             Path(env["FASTEMBED_CACHE_PATH"]),
             Path(paths.gateway_cache()) / "fastembed",
@@ -79,15 +83,18 @@ class EnvBuilderTest(unittest.TestCase):
 
     def test_mcp_environment_tables(self):
         self._write(
-            "mcp:\n"
+            "memory:\n"
             "  qdrantPath: /tmp/qd\n"
-            "  embedderModel: my-embed\n"
-            "  embedderIdleUnloadSeconds: 600\n"
-            "  synonyms:\n"
-            "    部署: deploy\n"
-            "  toolDefaults:\n"
-            "    recall:\n"
-            "      limit: 3\n"
+            "  embedder:\n"
+            "    model: my-embed\n"
+            "    idleUnloadSeconds: 600\n"
+            "server:\n"
+            "  mcp:\n"
+            "    synonyms:\n"
+            "      部署: deploy\n"
+            "    toolDefaults:\n"
+            "      recall:\n"
+            "        limit: 3\n"
         )
         env = env_builder.mcp_environment(9001)
         self.assertEqual(env["QDRANT_PATH"], "/tmp/qd")
@@ -98,19 +105,20 @@ class EnvBuilderTest(unittest.TestCase):
 
     def test_proxy_environment_uses_snake_case_payloads(self):
         self._write(
-            "modelProxy:\n"
-            "  enabled: true\n"
-            "  providers:\n"
-            "    - name: p1\n"
-            "      url: 'http://x/v1'\n"
-            "      apiFormat: anthropic\n"
-            "      apiKey: k\n"
-            "      models: [m1]\n"
-            "  outputFilter:\n"
-            "    maxBytes: 500\n"
-            "    rules:\n"
-            "      - command: npm\n"
-            "        maxBytes: 100\n"
+            "server:\n"
+            "  proxy:\n"
+            "    enabled: true\n"
+            "    providers:\n"
+            "      - name: p1\n"
+            "        url: 'http://x/v1'\n"
+            "        apiFormat: anthropic\n"
+            "        apiKey: k\n"
+            "        models: [m1]\n"
+            "    outputFilter:\n"
+            "      maxBytes: 500\n"
+            "      rules:\n"
+            "        - command: npm\n"
+            "          maxBytes: 100\n"
         )
         env = env_builder.proxy_environment(8613)
         providers = json.loads(env["MODEL_PROXY_PROVIDERS"])
@@ -131,13 +139,15 @@ class EnvBuilderTest(unittest.TestCase):
         self.assertEqual(flt["rules"][0]["command"], "npm")
 
     def test_proxy_environment_falls_back_to_single_url(self):
-        self._write("modelProxy:\n  enabled: true\n  url: 'http://legacy/v1'\n")
+        self._write(
+            "server:\n  proxy:\n    enabled: true\n    url: 'http://legacy/v1'\n"
+        )
         env = env_builder.proxy_environment(8613)
         self.assertEqual(env["MODEL_PROXY_URL"], "http://legacy/v1")
         self.assertNotIn("MODEL_PROXY_PROVIDERS", env)
 
     def test_switches_are_always_injected(self):
-        self._write("modelProxy:\n  enabled: false\n")
+        self._write("server:\n  proxy:\n    enabled: false\n")
         env = env_builder.proxy_environment(8613)
         self.assertEqual(env["MODEL_PROXY_TOOL_OUTPUT_DEDUP"], "1")
         self.assertEqual(env["MODEL_PROXY_RESPONSE_NOTE"], "1")
@@ -149,21 +159,22 @@ class ServeTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.port = _free_port()
-        (self.root / "config.yaml").write_text(
-            "modelProxy:\n"
-            "  enabled: true\n"
-            f"  port: {self.port}\n"
-            "  providers:\n"
-            "    - name: fake\n"
-            "      url: 'http://127.0.0.1:1/v1'\n"
-            "      apiFormat: openai\n"
-            "      apiKey: ''\n"
-            "      models: [fake]\n",
+        (self.root / "agent-gateway.yaml").write_text(
+            "server:\n"
+            "  proxy:\n"
+            "    enabled: true\n"
+            f"    port: {self.port}\n"
+            "    providers:\n"
+            "      - name: fake\n"
+            "        url: 'http://127.0.0.1:1/v1'\n"
+            "        apiFormat: openai\n"
+            "        apiKey: ''\n"
+            "        models: [fake]\n",
             encoding="utf-8",
         )
         self.env = dict(
             os.environ,
-            UTILITY_DATA_DIR=str(self.root),
+            GATEWAY_HOME=str(self.root),
             GATEWAY_CACHE=str(self.root / "cache"),
             PYTHONPATH=str(ROOT / "src"),
         )

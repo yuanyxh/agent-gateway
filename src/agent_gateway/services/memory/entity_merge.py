@@ -9,7 +9,7 @@ import sqlite3
 import unicodedata
 from datetime import datetime
 
-from agent_gateway.core import prompt_loader
+from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import facts as fact_rules
@@ -110,7 +110,10 @@ def _merge_evidence_metadata(first, second) -> str:
                 if text and text not in evidence:
                     evidence.append(text)
     if evidence:
-        merged["evidence"] = evidence[-50:]
+        max_evidence = max(
+            1, int(config.yaml_value("memory.entityMerge.maxEvidence", 50))
+        )
+        merged["evidence"] = evidence[-max_evidence:]
     return json.dumps(merged, ensure_ascii=False)
 
 
@@ -173,7 +176,16 @@ def _name_similarity(left: str, right: str) -> float:
     if not a or not b:
         return 0.0
     overlap = len(a & b)
-    return max(overlap / len(a | b), overlap / min(len(a), len(b)))
+    mode = (
+        str(config.yaml_value("memory.entityMerge.similarityMode", "containment"))
+        .strip()
+        .lower()
+    )
+    if mode == "jaccard":
+        return overlap / len(a | b)
+    if mode == "dice":
+        return 2.0 * overlap / (len(a) + len(b))
+    return overlap / min(len(a), len(b))
 
 
 def _like_escape(text: str) -> str:
@@ -184,20 +196,24 @@ def semantic_candidates(
     connection,
     name: str,
     *,
-    limit: int = ENTITY_MERGE_MAX_CANDIDATES,
+    limit: int | None = None,
 ) -> list[dict]:
     key = normalize_entity_name(name)
     if len(key) < 2:
         return []
-    prefix = key[:2]
+    prefix_chars = max(1, int(config.yaml_value("memory.entityMerge.prefixChars", 2)))
+    prefix = key[:prefix_chars]
     full = f"%{_like_escape(key)}%"
     prefix_like = f"{_like_escape(prefix)}%"
+    scan_limit = max(
+        1, int(config.yaml_value("memory.entityMerge.candidateScanLimit", 500))
+    )
     rows = connection.execute(
         "SELECT DISTINCT e.entity_id, e.name, COALESCE(e.type, ''), e.metadata "
         "FROM entities e LEFT JOIN entity_aliases a ON a.entity_id=e.entity_id "
         "WHERE a.alias_key LIKE ? ESCAPE '\\' OR a.alias_key LIKE ? ESCAPE '\\' "
-        "OR e.name LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\' LIMIT 500",
-        (full, prefix_like, full, prefix_like),
+        "OR e.name LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\' LIMIT ?",
+        (full, prefix_like, full, prefix_like, scan_limit),
     ).fetchall()
     scored = []
     for entity_id, cand_name, kind, raw_meta in rows:
@@ -207,7 +223,10 @@ def semantic_candidates(
         if not cand_key or cand_key == key:
             continue
         score = _name_similarity(key, cand_key)
-        if score < ENTITY_MERGE_CANDIDATE_FLOOR:
+        floor = config.yaml_value(
+            "memory.entityMerge.candidateFloor", ENTITY_MERGE_CANDIDATE_FLOOR
+        )
+        if score < floor:
             continue
         scored.append(
             {
@@ -218,6 +237,10 @@ def semantic_candidates(
             }
         )
     scored.sort(key=lambda item: (-item["score"], item["entity_id"]))
+    if limit is None:
+        limit = config.yaml_value(
+            "memory.entityMerge.maxCandidates", ENTITY_MERGE_MAX_CANDIDATES
+        )
     return scored[: max(0, int(limit))]
 
 
@@ -234,10 +257,13 @@ async def judge_merge_candidate(
             name_b=name_b,
             kind_b=kind_b or "unknown",
         )
+        timeout = config.yaml_value(
+            "memory.entityMerge.llmTimeoutSeconds", ENTITY_MERGE_LLM_TIMEOUT
+        )
         raw = await llm_client.achat(
             prompt,
             temperature=0,
-            timeout=ENTITY_MERGE_LLM_TIMEOUT,
+            timeout=timeout,
             disable_thinking=True,
             label="Entity merge judgment failed",
         )
@@ -727,10 +753,11 @@ async def resolve_entity_async(
                     )
                     continue
                 confidence = float(result.get("confidence") or 0.0)
-                if (
-                    result.get("same_entity")
-                    and confidence >= ENTITY_MERGE_AUTO_CONFIDENCE
-                ):
+                auto_confidence = config.yaml_value(
+                    "memory.entityMerge.autoConfidence",
+                    ENTITY_MERGE_AUTO_CONFIDENCE,
+                )
+                if result.get("same_entity") and confidence >= auto_confidence:
                     allowed, reason = auto_merge_allowed(
                         name,
                         kinds.get(entity_id, ""),
@@ -758,7 +785,7 @@ async def resolve_entity_async(
                         refresh_embedding=True,
                     )
                     break
-                if confidence < ENTITY_MERGE_AUTO_CONFIDENCE:
+                if confidence < auto_confidence:
                     await asyncio.to_thread(
                         record_merge_candidate,
                         entity_id,

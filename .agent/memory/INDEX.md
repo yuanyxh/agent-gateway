@@ -11,4 +11,3 @@
 | mem-20261026-007 | 离线可用：宿主首启装 wheel 不依赖网络 | project | active | 2026-10-26 | README.md |
 | mem-20261026-008 | 不写入签名 app 包内文件，运行期只写配置目录 | project | active | 2026-10-26 | README.md |
 | mem-20261026-009 | mem0 / fastembed 目标平台 wheel 可用性待验证 | project | active | 2026-10-26 | README.md |
-| mem-20261026-010 | Node `ast-js` 在无 node_modules 时的行为待验证 | project | active | 2026-10-26 | README.md |

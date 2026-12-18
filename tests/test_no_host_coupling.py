@@ -8,14 +8,9 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "agent_gateway"
 
-# Migration and skip lists are the only places allowed to mention the legacy name.
+# Skip lists are the only place allowed to mention the legacy name.
 WHITELIST = {
-    "core/env_compat.py",
-    "core/project_paths.py",
     "services/graph/analysis.py",
-    "services/graph/project_scan.py",
-    "services/mcp/graph_tools.py",
-    "services/mcp/search_constants.py",
 }
 
 IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+utility\b", re.MULTILINE)

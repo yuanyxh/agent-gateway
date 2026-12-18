@@ -111,7 +111,15 @@ def quality_score_args(body: dict) -> dict:
         "reason_language": str(body.get("reason_language", "") or ""),
         "max_chars": _optional_int(body, "max_chars"),
         "timeout": _optional_float(body, "timeout"),
+        "filter_types": _filter_types(body),
     }
+
+
+def _filter_types(body: dict) -> list[str]:
+    raw = body.get("filter_types")
+    if not isinstance(raw, list):
+        return []
+    return [str(item) for item in raw if isinstance(item, str) and item.strip()]
 
 
 async def api_quality_score(request):
@@ -149,6 +157,7 @@ async def api_quality_score_batch(request):
             max_chars=_optional_int(body, "max_chars"),
             timeout=_optional_float(body, "timeout"),
             concurrency=_optional_int(body, "concurrency"),
+            filter_types=_filter_types(body),
         )
     except Exception as e:  # noqa: BLE001 - endpoint must not return 500
         return JSONResponse(

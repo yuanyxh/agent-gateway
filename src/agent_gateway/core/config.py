@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import os
 
-from agent_gateway.core import config_loader, env_compat, paths
+from agent_gateway.core import config_loader, paths
 
 # Empty string = injected by the Swift layer via env var; when not injected, the related feature is disabled
 _DEFAULT_SUMMARY_MODEL = ""
@@ -138,7 +138,7 @@ def _serialize(node: object, kind: str) -> str:
 
 def get(key: str, default: str = "") -> str:
     """Unified config read: env first, native YAML fallback, then `default`."""
-    raw = env_compat.get(key)
+    raw = os.environ.get(key)
     if raw is not None:
         return raw
     spec = _YAML_FALLBACKS.get(key)
@@ -148,6 +148,41 @@ def get(key: str, default: str = "") -> str:
     if node is None or node == "" or node == [] or node == {}:
         return default
     return _serialize(node, spec[1])
+
+
+def yaml_value(path: str, default):
+    """Read an un-env-mapped YAML tuning value with type-safe fallback."""
+    value = config_loader.value(path)
+    if value is None or value == "":
+        return default
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.strip().lower() not in ("0", "false", "no", "off", "")
+        return bool(value)
+    if isinstance(default, int):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+    if isinstance(default, float):
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return default
+        return parsed if parsed == parsed else default
+    if isinstance(default, (list, tuple)):
+        if isinstance(value, list):
+            items = [str(item) for item in value]
+        elif isinstance(value, str):
+            items = [item.strip() for item in value.split(",") if item.strip()]
+        else:
+            return default
+        return tuple(items) if isinstance(default, tuple) else items
+    if isinstance(default, dict):
+        return value if isinstance(value, dict) else dict(default)
+    return value
 
 
 def ai_api_key() -> str:
@@ -211,7 +246,7 @@ def notes_dir(default: str = _DEFAULT_NOTES_DIR) -> str:
 
 def data_dir(default: str = _DEFAULT_DATA_DIR) -> str:
     """State root: `GATEWAY_HOME`, then `default`, then the package home."""
-    raw = (env_compat.get("GATEWAY_HOME") or default or "").strip()
+    raw = (os.environ.get("GATEWAY_HOME") or default or "").strip()
     if not raw:
         return str(paths.gateway_home())
     return os.path.abspath(os.path.expanduser(raw))

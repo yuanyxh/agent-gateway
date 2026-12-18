@@ -12,11 +12,11 @@ from agent_gateway.services.memory import forgetting, network, network_build, st
 
 logger = setup_logging("server")
 
-ACTIVE_MIN_STRENGTH = 0.45
-WARM_MIN_STRENGTH = 0.20
-WEAK_IDLE_DAYS = 30
-WEAK_IMPORTANCE_MAX = 3
-ARCHIVE_IDLE_DAYS = 90
+ACTIVE_MIN_STRENGTH = config.yaml_value("memory.lifecycle.activeMinStrength", 0.45)
+WARM_MIN_STRENGTH = config.yaml_value("memory.lifecycle.warmMinStrength", 0.20)
+WEAK_IDLE_DAYS = config.yaml_value("memory.lifecycle.weakIdleDays", 30)
+WEAK_IMPORTANCE_MAX = config.yaml_value("memory.lifecycle.weakImportanceMax", 3)
+ARCHIVE_IDLE_DAYS = config.yaml_value("memory.lifecycle.archiveIdleDays", 90)
 
 
 def _nodes(db_path: str | None = None) -> dict[str, dict]:

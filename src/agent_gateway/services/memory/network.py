@@ -568,26 +568,6 @@ def synapses_of_many(
     return out
 
 
-def all_synapses(
-    *,
-    min_weight: float = 0.0,
-    limit: int = 5000,
-    status: str = "active",
-    db_path: str | None = None,
-    readonly: bool = False,
-) -> list[dict]:
-    sql = f"SELECT {', '.join(SYNAPSE_FIELDS)} FROM synapses WHERE weight>=?"
-    params: list[object] = [min_weight]
-    if status:
-        sql += " AND status=?"
-        params.append(status)
-    sql += " ORDER BY weight DESC, synapse_id LIMIT ?"
-    params.append(limit)
-    with store.connect(db_path, readonly=readonly) as connection:
-        rows = connection.execute(sql, params).fetchall()
-    return [_decode_synapse(row) for row in rows]
-
-
 def get_activation(node_id: str, db_path: str | None = None) -> dict | None:
     with store.connect(db_path) as connection:
         row = connection.execute(

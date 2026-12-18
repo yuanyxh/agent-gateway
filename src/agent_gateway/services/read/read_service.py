@@ -33,7 +33,7 @@ RENDER_PROVIDER_ENV = "GATEWAY_RENDER_PROVIDER"
 
 _MIN_CHARS = 200
 _MIN_LINES = 5
-_SHELL_MARKERS = (
+_DEFAULT_SHELL_MARKERS = (
     "sign in to continue",
     "please sign in",
     "log in to continue",
@@ -45,12 +45,7 @@ _SHELL_MARKERS = (
     "verify you are human",
     "访问验证",
 )
-#: Social sites answer anonymous requests with a short login/register shell.
-#: Only applied to short pages so an article's navigation does not trigger it.
-_SHORT_LOGIN_MARKERS = ("登录", "注册", "log in", "sign up")
-_GITHUB_BLOB_RE = re.compile(
-    r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$"
-)
+_DEFAULT_SHORT_LOGIN_MARKERS = ("登录", "注册", "log in", "sign up")
 
 
 def _assess(text: str) -> str:
@@ -60,13 +55,23 @@ def _assess(text: str) -> str:
         return "empty"
     if http.looks_like_paywall(stripped):
         return "paywall"
-    head = stripped[:8000].lower()
-    if any(marker in head for marker in _SHELL_MARKERS):
+    shell_markers = config.yaml_value("read.shellMarkers", _DEFAULT_SHELL_MARKERS)
+    short_markers = config.yaml_value(
+        "read.shortLoginMarkers", _DEFAULT_SHORT_LOGIN_MARKERS
+    )
+    short_page = config.yaml_value("read.shortPageChars", 1500)
+    head_chars = config.yaml_value("read.headChars", 8000)
+    min_chars = config.yaml_value("read.minChars", _MIN_CHARS)
+    min_lines = config.yaml_value("read.minLines", _MIN_LINES)
+    head = stripped[: max(1, int(head_chars))].lower()
+    if any(str(marker).lower() in head for marker in shell_markers):
         return "shell"
-    if len(stripped) < 1500 and any(marker in head for marker in _SHORT_LOGIN_MARKERS):
+    if len(stripped) < short_page and any(
+        str(marker).lower() in head for marker in short_markers
+    ):
         return "shell"
     lines = [line for line in stripped.splitlines() if line.strip()]
-    if len(stripped) < _MIN_CHARS or len(lines) < _MIN_LINES:
+    if len(stripped) < min_chars or len(lines) < min_lines:
         return "thin"
     return "ok"
 
@@ -74,6 +79,25 @@ def _assess(text: str) -> str:
 def _first_heading(text: str) -> str:
     match = re.search(r"^#\s+(.+)$", text or "", re.MULTILINE)
     return match.group(1).strip() if match else ""
+
+
+def _apply_url_rewrites(url: str) -> str:
+    rewrites = config.yaml_value("read.urlRewrites", [])
+    if not isinstance(rewrites, list):
+        return url
+    current = url
+    for item in rewrites:
+        if not isinstance(item, dict):
+            continue
+        pattern = str(item.get("pattern", "") or "").strip()
+        replacement = str(item.get("replacement", "") or "")
+        if not pattern:
+            continue
+        try:
+            current = re.sub(pattern, replacement, current)
+        except re.error as exc:
+            logger.warning("invalid read.urlRewrites pattern %r: %s", pattern, exc)
+    return current
 
 
 def _route(url: str) -> tuple[str, str | None]:
@@ -87,11 +111,7 @@ def _route(url: str) -> tuple[str, str | None]:
         for name in config.read_unsupported_hosts()
     ):
         return url, "unsupported_site"
-    match = _GITHUB_BLOB_RE.match(url)
-    if match:
-        owner, repo, ref, rest = match.groups()
-        return f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{rest}", None
-    return url, None
+    return _apply_url_rewrites(url), None
 
 
 def _success(

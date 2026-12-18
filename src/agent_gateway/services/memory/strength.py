@@ -34,6 +34,10 @@ PATH_REINFORCE = _cfg_float("memory.strength.pathReinforce", 0.10)
 COACTIVATE_REINFORCE = _cfg_float("memory.strength.coactivateReinforce", 0.20)
 UNBIND_WEIGHT = _cfg_float("memory.strength.unbindWeight", 0.15)
 UNBIND_DAYS = _cfg_int("memory.strength.unbindDays", 60)
+COACTIVATE_INITIAL_FACTOR = _cfg_float("memory.strength.coactivateInitialFactor", 0.3)
+LTD_DELTA = _cfg_float("memory.strength.ltdDelta", 0.05)
+STABILITY_FLOOR = _cfg_float("memory.strength.stabilityFloor", 1.0)
+STABILITY_FALLBACK = _cfg_float("memory.strength.stabilityFallback", 30.0)
 
 
 def _now(value: datetime | None) -> datetime:
@@ -184,8 +188,8 @@ def coactivate(
             {
                 "from_neuron": left,
                 "to_neuron": right,
-                "weight": COACTIVATE_REINFORCE * 0.3,
-                "base_weight": COACTIVATE_REINFORCE * 0.3,
+                "weight": COACTIVATE_REINFORCE * COACTIVATE_INITIAL_FACTOR,
+                "base_weight": COACTIVATE_REINFORCE * COACTIVATE_INITIAL_FACTOR,
                 "relation": "coactivation",
             },
             db_path=db_path,
@@ -255,10 +259,6 @@ def coactivate_recalled(
     return pairs
 
 
-LTD_DELTA = 0.05
-STABILITY_FLOOR = 1.0
-
-
 def apply_ltd(
     memory_id: str,
     *,
@@ -288,7 +288,7 @@ def apply_ltd(
         ).fetchone()
         stability = 0.0
         if row is not None:
-            stability = max(STABILITY_FLOOR, float(row[0] or 30.0) / 2.0)
+            stability = max(STABILITY_FLOOR, float(row[0] or STABILITY_FALLBACK) / 2.0)
             connection.execute(
                 "UPDATE memory_activation SET stability=? WHERE node_id=?",
                 (stability, memory_id),

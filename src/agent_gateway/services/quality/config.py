@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_gateway.core import paths
-from agent_gateway.core.config import get
+from agent_gateway.core.config import get, yaml_value
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.quality.types import DimensionSpec, QualityProfile
 
@@ -53,6 +53,10 @@ class LlmConfig:
 @dataclass(frozen=True)
 class RuleConfig:
     min_chars: int = 200
+    shallow_contradiction_score: float = 60.0
+    link_heavy_ratio: float = 0.5
+    low_variety_min_lines: int = 5
+    low_variety_ratio: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -231,7 +235,22 @@ def load_quality_config() -> QualityConfig:
             ),
         ),
         rules=RuleConfig(
-            min_chars=_as_int(get("QUALITY_RULES_MIN_CHARS", ""), 200, 0, 10000)
+            min_chars=_as_int(get("QUALITY_RULES_MIN_CHARS", ""), 200, 0, 10000),
+            shallow_contradiction_score=_as_float(
+                yaml_value("quality.rules.shallowContradictionScore", ""),
+                60.0,
+                0.0,
+                100.0,
+            ),
+            link_heavy_ratio=_as_float(
+                yaml_value("quality.rules.linkHeavyRatio", ""), 0.5, 0.0, 1.0
+            ),
+            low_variety_min_lines=_as_int(
+                yaml_value("quality.rules.lowVarietyMinLines", ""), 5, 1, 1000
+            ),
+            low_variety_ratio=_as_float(
+                yaml_value("quality.rules.lowVarietyRatio", ""), 0.5, 0.0, 1.0
+            ),
         ),
         cache=CacheConfig(
             enabled=_as_bool(get("QUALITY_CACHE_ENABLED", ""), True),

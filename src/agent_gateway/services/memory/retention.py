@@ -10,14 +10,18 @@ from __future__ import annotations
 
 from datetime import datetime
 
-ACCESS_COUNT_CAP = 10
-RECENCY_WINDOW_DAYS = 365
+from agent_gateway.core import config
+
+ACCESS_COUNT_CAP = config.yaml_value("memory.retention.accessCountCap", 10)
+RECENCY_WINDOW_DAYS = config.yaml_value("memory.retention.recencyWindowDays", 365)
 COMPLETENESS_FIELDS = ("tags", "episode_id", "type", "context")
 
-RETENTION_HIGH_DAYS = 365
-RETENTION_MID_DAYS = 180
-RETENTION_LOW_MIN_DAYS = 30
-RETENTION_LOW_MAX_DAYS = 90
+RETENTION_HIGH_DAYS = config.yaml_value("memory.retention.highDays", 365)
+RETENTION_MID_DAYS = config.yaml_value("memory.retention.midDays", 180)
+RETENTION_LOW_MIN_DAYS = config.yaml_value("memory.retention.lowMinDays", 30)
+RETENTION_LOW_MAX_DAYS = config.yaml_value("memory.retention.lowMaxDays", 90)
+RETENTION_HIGH_QUALITY = config.yaml_value("memory.retention.highQuality", 0.7)
+RETENTION_MID_QUALITY = config.yaml_value("memory.retention.midQuality", 0.5)
 
 
 def field(row: dict, key: str, default=None):
@@ -47,12 +51,15 @@ def quality_score(row: dict, now: datetime | None = None) -> float:
 
 
 def retention_days(quality: float) -> int:
-    if quality >= 0.7:
+    if quality >= RETENTION_HIGH_QUALITY:
         return RETENTION_HIGH_DAYS
-    if quality >= 0.5:
+    if quality >= RETENTION_MID_QUALITY:
         return RETENTION_MID_DAYS
     span = RETENTION_LOW_MAX_DAYS - RETENTION_LOW_MIN_DAYS
-    return int(RETENTION_LOW_MIN_DAYS + span * max(0.0, quality) / 0.5)
+    return int(
+        RETENTION_LOW_MIN_DAYS
+        + span * max(0.0, quality) / max(1e-9, RETENTION_MID_QUALITY)
+    )
 
 
 def last_touched(row: dict) -> str:

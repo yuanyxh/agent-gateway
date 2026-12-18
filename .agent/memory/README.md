@@ -30,7 +30,6 @@
 | 线索 | 需要的证据 |
 | --- | --- |
 | mem0 / fastembed 在目标平台的 wheel 可用性 | 干净 venv 中安装 `[memory]` 并启动 MCP |
-| Node `ast-js` 解析在无 node_modules 时的表现 | 无 node 环境下运行 scanner 用例 |
 
 ## 规则
 

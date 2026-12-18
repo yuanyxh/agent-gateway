@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="utility-proxy-test-")
-os.environ["UTILITY_DATA_DIR"] = _TMP
+os.environ["GATEWAY_HOME"] = _TMP
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 

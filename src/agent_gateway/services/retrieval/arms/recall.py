@@ -536,6 +536,12 @@ _EDGE_EXPAND_SEEDS = EPISODE_EXPAND_TOP_N
 _EDGE_EXPAND_PER_SEED = 5
 
 
+def _edge_expand_per_seed() -> int:
+    return max(
+        1, tuning.int_value("associative.edgeExpandPerSeed", _EDGE_EXPAND_PER_SEED)
+    )
+
+
 def expand_episodes(
     query: Query,
     items: list[RetrievedItem],
@@ -596,7 +602,7 @@ def _expand_edges(items, query_vec, min_score, reader_agent: str = "unknown"):
     for seed in seeds:
         try:
             edges = memory_graph.neighbors(
-                seed.id, types=_EDGE_EXPAND_TYPES, limit=_EDGE_EXPAND_PER_SEED
+                seed.id, types=_EDGE_EXPAND_TYPES, limit=_edge_expand_per_seed()
             )
         except Exception as e:  # noqa: BLE001 - graph is optional context
             logger.warning(f"Edge expansion failed: {e}")

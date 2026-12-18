@@ -21,7 +21,7 @@
 5. **凭据不入库**：密钥只从 `agent-gateway.yaml` 读取，不进入源码、日志与提交记录。
 6. **删除可恢复**：删除文件或数据优先移到废纸篓。
 7. **仓边界**：本仓只做能力层。服务端与 Agent 循环在 workspace 仓（Node/TS），禁止把服务端或移动端代码加入本仓。
-8. **配置唯一来源**：`agent-gateway.yaml`；env 只做覆盖；任何服务都必须能在没有宿主注入时独立启动。旧宿主形状只经 `core/config_compat.py` 翻译，保留一个发布周期。
+8. **配置唯一来源**：`agent-gateway.yaml`；env 只做覆盖；任何服务都必须能在没有宿主注入时独立启动。
 9. **跨仓契约用文件**：消费方读 `contracts/*.json`，不扫描源码。
 10. **变更后沉淀**：修复、发布、重构或用户纠正后运行 `learn`，无新事实不记录。
 11. **周期体检**：报告过期或增删 agent 资产前运行 `steward`，不触碰业务代码。
@@ -36,18 +36,18 @@
   宿主按模块名启动：`python -c "import sys; from <module> import main; sys.exit(main())"`，
   **没有脚本路径**，所以返回码要能通过 `sys.exit(main())` 传出去（int 返回值 = 退出码）
 - 当前入口：`services.mcp.server` / `services.proxy.token_proxy` / `services.summarize.summarize` /
-  `scanner.ast_extractor`
+  `services.graph.indexer`
 - 宿主随包分发本仓 wheel，首启装进 venv；依赖只从 wheel extras（`proxy,memory,server`）来，不另发 `requirements.txt`
-- 提示词与 `scanner/ast-js` 必须留在包内（wheel 里），宿主读的是打包时拷出的副本；新增或修改提示词后，utility 仓 `Sources/Gateway/prompts/` 副本必须同步
+- 提示词必须留在包内（wheel 里），宿主读的是打包时拷出的副本；新增或修改提示词后，utility 仓 `Sources/Gateway/prompts/` 副本必须同步
 - `read_url` 的 render tier 只读 env `GATEWAY_RENDER_PROVIDER`（`{"command": [...], "timeout": 30}`）；未配置时记 `renderer_unavailable` 并回退原有 tier，不得让读取本身失败
 - `read_url` 付费墙与失败分类：gzip/deflate 解压后的 HTTP 401/402/403 响应体命中订阅标记或状态为 402 时，本地 tier 直接以 `error_code`/`failure_kind` = `paywall` 终止；转换正文命中付费墙标记记 `status=paywall`，所有 tier 失败后 `failure_kind=paywall`；未命中标记的普通 401/403/429 仍可走代理 tier，全部失败归 `failure_kind=blocked`
-- `extract_article` 调用 trafilatura 必须传 `include_links=True`；关闭会丢掉正文中的全部链接，导致周刊拆解链路拿不到外链
+- `extract_article` 调用 trafilatura 必须传 `include_links=True`；关闭会丢掉正文中的全部链接，导致索引页拆解链路拿不到外链
 - 记忆锚点：schema v6 在 v5 `anchors`/`entity_aliases` 基础上给 `memory_edges(type='fact')` 加 `category`/`slot`/`polarity`/`confidence` 四列、部分索引与 `entity_merges` 审计表；单一隐式自我锚点规范名 `用户`，`我` 与 `用户` 必须归一到同一实体（`canonical_entity_id`），历史分叉由回填脚本合并；自动晋升需 mention ≥ `minMentions` 且（fact degree ≥ `minFactDegree` 或 importance ≥ `minImportance`），活跃非隐式锚点上限 `autoMax`，隐式/受保护不降级；别名精确匹配优先于向量模糊匹配，模糊向量必须同 `EMBEDDER_MODEL` 同维且余弦 ≥ `fuzzyFloor`；抽取与矛盾判定只用原始 content，单值 slot 关闭同槽旧边、多值并存，实体归并高置信自动、低置信记候选并写审计；画像 facts/memories 不设数量上限，仅按 recall 字符预算裁剪（`anchor_get` 返回全量），锚点异常只降级不打断 recall；recall 注入前只保留个人类（category 为 profile/relation/preference/device）、非 negative 且有证据的事实，按 `facts.profile_sort_key` 排序；隐式自我锚点在 recall 只匹配第一人称别名，依赖 `memory.anchors.recall.relevance`（`MEMORY_ANCHORS_RECALL_RELEVANCE`，默认 true）与 `memory.anchors.recall.maxFacts`（`MEMORY_ANCHORS_RECALL_MAX_FACTS`，默认 8，裁剪 1..20）做相关性判定与条数裁剪；回填用 `scripts/backfill_memory_facts.py`，先 `VACUUM INTO` 备份再写入，禁止把 `memory.anchors.*` 暴露为 utility 配置键
 - 召回词面兜底：`LexicalMemoryArm` 全量扫描 `memory_nodes` 活跃节点（按图层、状态与 visibility 过滤），用 IDF 加权原始关键词 + CJK bigram 匹配，分数封顶 0.60 低于 hot floor；词面命中被 reranker 判负仍按 `rerank_rescued` 保留并使整次状态为 `weak_match`。`SemanticArm` 同时匹配 `entity_aliases`，别名命中仍经 `entity_hit` 边界校验
 - 通用 REST 能力面含 `/api/quality/score`、`/api/quality/score_batch`、`/api/quality/stats`；配置在 `agent-gateway.yaml` 的 `quality.*`，env 为 `QUALITY_*`；新引擎在 `services/quality/engines.py` 经 `register_engine` 登记，质量判定输入必须是原始正文，宿主不得先经预览预算剥离代码块/链接
-- 质量评分结果含 `category`（`text`/`media`/`document`/`other`，未知值回退 `other`）、`types`（15 类内容类型，未知或重复项丢弃）与必填 `deduction`（过滤时的扣分依据）；LLM JSON 缺失或类型不符按 `invalid_response` 重试；`types` 含 `shallow` 且加权分 ≥ 60 视为矛盾响应重试；截断输入以 `truncated` 规则信号传入；`category`/`types` 在响应、缓存与 `quality.log` 保留，`deduction` 在响应与缓存保留；提示词指纹与 `truncated` 均进入缓存 key
+- 质量评分结果含 `kind`（`article`/`digest`，按页面结构判定、不依赖发布周期，缺失按 `article`）、`category`（`text`/`media`/`document`/`other`，未知值回退 `other`）、`types`（内置体裁 + 请求 `filter_types` 命中的自定义文本，任意规范化字符串去重保留）与必填 `deduction`（过滤时的扣分依据）；LLM JSON 缺失或类型不符按 `invalid_response` 重试；`types` 含 `shallow` 且加权分 ≥ `quality.rules.shallowContradictionScore`（默认 60）视为矛盾响应重试；截断输入以 `truncated` 规则信号传入；`kind`/`category`/`types` 在响应、缓存与 `quality.log` 保留，`deduction` 在响应与缓存保留；提示词指纹与 `truncated` 均进入缓存 key
 - 新增或修改配置键、对外接口、失败分类、提示词或契约导出时，必须在同一次改动中同步 README 双语、本契约与 `contracts/*.json`（规则见 `.agent/rules/documentation.md` DOC-17）；暴露给 utility 配置面的键还须同步 utility 的 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog` 与表单、i18n 及 README 双语，并跑两侧验证
-- 检索与记忆排序调参在 `agent-gateway.yaml` 的 `retrieval.*` 下，每个信号有独立开关；禁止新增无评测来源的固化阈值（规则见 utility 仓 `.claude/rules/retrieval-no-fitted-thresholds.md`）。查询同义词仅来自用户配置 `MCP_SYNONYMS`，无内置表；`read_url` 拒绝站点来自 `read.unsupportedHosts` / `READ_UNSUPPORTED_HOSTS`；项目推断用 `memory.projects` / `MEMORY_PROJECTS`
+- 检索与记忆排序调参在 `agent-gateway.yaml` 的 `retrieval.*` 下，每个信号有独立开关；禁止新增无评测来源的固化阈值（规则见 utility 仓 `.claude/rules/retrieval-no-fitted-thresholds.md`）。查询同义词仅来自用户配置 `MCP_SYNONYMS`，无内置表；`read_url` 拒绝站点来自 `read.unsupportedHosts` / `READ_UNSUPPORTED_HOSTS`，URL 重写来自 `read.urlRewrites`，正文判定阈值与标记词来自 `read.*`；项目推断用 `memory.projects` / `MEMORY_PROJECTS`；记忆生命周期/保留/重放/强度/缓冲/整理/网络与质量规则、搜索阈值均在 `agent-gateway.yaml` 对应 `memory.*` / `quality.rules.*` / `retrieval.search.*` 下可配
 - i18n 语言包自持：`src/agent_gateway/locales/<lang>.json`（扁平 `{key: text}`），
   `core/l10n.py` 启动时加载；不再由宿主生成，两仓各自维护自己的语言包
 - MCP 通知（含 `notifications/progress`）依赖 SSE 响应流：`build_asgi` 的 `json_response` 必须为 `False`；

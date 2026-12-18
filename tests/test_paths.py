@@ -12,14 +12,9 @@ def _resolved(value: str) -> Path:
 
 
 class PathsTest(unittest.TestCase):
-    def test_gateway_home_wins_over_legacy(self):
-        env = {"GATEWAY_HOME": "/tmp/gh", "UTILITY_DATA_DIR": "/tmp/ud"}
-        with patch.dict(os.environ, env, clear=True):
+    def test_gateway_home(self):
+        with patch.dict(os.environ, {"GATEWAY_HOME": "/tmp/gh"}, clear=True):
             self.assertEqual(paths.gateway_home(), _resolved("/tmp/gh"))
-
-    def test_legacy_data_dir_is_honored(self):
-        with patch.dict(os.environ, {"UTILITY_DATA_DIR": "/tmp/ud"}, clear=True):
-            self.assertEqual(paths.gateway_home(), _resolved("/tmp/ud"))
 
     def test_default_home_is_agent_gateway(self):
         with patch.dict(os.environ, {}, clear=True):
