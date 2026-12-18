@@ -20,15 +20,13 @@ SLOT_VALUES = (
     "birthday",
     "employer",
     "occupation",
-    "camera",
-    "lens",
     "preference",
     "",
 )
 SINGLE_VALUE_SLOTS = frozenset(
-    {"residence", "spouse", "birthday", "employer", "occupation", "camera"}
+    {"residence", "spouse", "birthday", "employer", "occupation"}
 )
-CORE_SLOTS = frozenset({"residence", "spouse", "camera"})
+CORE_SLOTS = frozenset({"residence", "spouse"})
 POLARITIES = ("positive", "negative", "neutral")
 
 

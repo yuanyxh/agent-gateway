@@ -19,13 +19,9 @@ from agent_gateway.services.summarize.constants import (
     QUALITY_NONTRUNC_PLACEHOLDERS,
     QUALITY_PLACEHOLDER_SUBS,
     QUALITY_TRUNC_PLACEHOLDERS,
-    _QUALITY_CN_STATE_VERBS,
     _QUALITY_EMPTY_TITLE,
-    _QUALITY_HALF_CN,
     _QUALITY_HALF_TRUNC,
     _QUALITY_QUOTE_PAIRS,
-    _QUALITY_TRUNC_RE,
-    _QUALITY_USER_SNAPSHOT,
 )
 
 
@@ -62,13 +58,13 @@ def _has_cjk(text: str) -> bool:
 
 
 def _quality_is_cn_short_snapshot(t: str) -> bool:
-    """Short CJK sentence + state verb -> possibly a state snapshot. Sent to the LLM for review (no hard drop), zero false positives."""
+    """Short CJK clause without sentence punctuation: defer to LLM review, never hard drop."""
     c = "".join(t.split())
     if len(c) >= MEMORY_QUALITY_CN_SHORT_MAX:
         return False
     if not _has_cjk(t):
         return False
-    return any(v in t for v in _QUALITY_CN_STATE_VERBS)
+    return not any(mark in t for mark in "。！？!?；;\n")
 
 
 def _quality_rule_judge(text: str) -> tuple[str, str]:
@@ -85,35 +81,22 @@ def _quality_rule_judge(text: str) -> tuple[str, str]:
         return "drop", f"too short ({len(compact)}<{MEMORY_QUALITY_MIN_LEN})"
     if _QUALITY_EMPTY_TITLE.match(t):
         return "drop", "empty-value title (no content after the title)"
-    # Half-word truncation: ends with a residual EN/CN word fragment and is short overall
-    if (_QUALITY_HALF_TRUNC.search(t) or _QUALITY_HALF_CN.search(t)) and len(
-        compact
-    ) < MEMORY_QUALITY_HALF_MAX:
+    if _QUALITY_HALF_TRUNC.search(t) and len(compact) < MEMORY_QUALITY_HALF_MAX:
         return "drop", "half-word truncation"
-    # Core: unquoted truncation placeholder string -> drop. strip_quoted first, then
-    # compact-normalize, so newlines/spaces no longer split the placeholder string
-    # (Workflow measured the missed-match form 「内容截断，保留已有\n信息」).
     outside = _quality_strip_quoted(t)
     outside_compact = "".join(outside.split()).lower()
     for p in QUALITY_TRUNC_PLACEHOLDERS:
         if "".join(p.split()).lower() in outside_compact:
             return "drop", f"unquoted truncation placeholder string ({p})"
-    if _QUALITY_TRUNC_RE.search(outside_compact):
-        return "drop", "unquoted truncation placeholder string (regex fallback)"
-    # Quoted truncation placeholder -> borderline (same compact match, likely meta-discussion)
     compact_all = "".join(t.split()).lower()
     if any(
         "".join(p.split()).lower() in compact_all for p in QUALITY_TRUNC_PLACEHOLDERS
-    ) or _QUALITY_TRUNC_RE.search(compact_all):
+    ):
         return (
             "review",
             "quoted truncation placeholder string (likely meta-discussion, sent to LLM for review)",
         )
-    # Other placeholder words -> residual-information judgment
     if any(p.lower() in t.lower() for p in QUALITY_NONTRUNC_PLACEHOLDERS):
-        # The residual metric counts CJK characters only; it reads every English-only text
-        # as "0 residual" and would hard-drop legitimate English memories. Defer those to
-        # the LLM judge instead.
         if not _has_cjk(t):
             return (
                 "keep",
@@ -129,16 +112,10 @@ def _quality_rule_judge(text: str) -> tuple[str, str]:
             "keep",
             f"placeholder word but sufficient residual information ({rc} chars)",
         )
-    # Borderline samples: English snapshot starting with User / short CJK state snapshot
-    if t and len(t) < 200 and _QUALITY_USER_SNAPSHOT.match(t):
-        return (
-            "review",
-            "English snapshot starting with User (possibly a state snapshot, sent to LLM for review)",
-        )
     if _quality_is_cn_short_snapshot(t):
         return (
             "review",
-            "short CJK sentence containing a state verb (possibly a state snapshot, sent to LLM for review)",
+            "short CJK clause without sentence punctuation (possibly a state snapshot, sent to LLM for review)",
         )
     return "keep", "passed as normal"
 

@@ -195,9 +195,8 @@ def _file_topic_feature(rel_path: str) -> str:
     """File topic feature = filename + all H1 headings + head content (before the first #).
 
     The matching basis for topical-attribution filtering: only the "topic a file declares
-    about itself" (filename/headings/opening) counts; body hits do not -- incidental
-    keyword appearances in the body are exactly the source of misplaced merges
-    (e.g. a SCHEME_PANEL_DEBRIEF keyword hitting the PanelManager text in a waza file's body).
+    about itself" (filename/headings/opening) counts; body hits do not, since incidental
+    keyword appearances in a body are a source of misplaced merges.
     """
     fp = EXTRACTS_DIR / rel_path
     try:
@@ -371,23 +370,11 @@ def _gen_merge(group: dict, target_file: Path, existing_text: str) -> dict | Non
 
 
 def _topical_related(kw1: list[str], kw2: list[str]) -> bool:
-    """Pre-aggregation merge decision: shared topic keywords + Jaccard >= SUMMARY_TOPIC_JACCARD (purely deterministic, 0 LLM).
+    """Pre-aggregation merge decision: shared topic keyword and Jaccard over the threshold.
 
-    Measured calibration (2026-08-06, real 20 unprocessed memories -> 12 groups -> 4 hit targets):
-    - same-family groups (e.g. the summarize.py quality-gate scheme / pendulum / 5bd2e21 /
-      placeholder list, all hitting the same RSS note): keyword sets share >=1 topic word, Jaccard 0.07-0.15;
-    - unrelated groups with the same target (e.g. the RSS daily read-marker convention vs the
-      summarize family): 0 shared words, Jaccard=0;
-    - whole-text SequenceMatcher ratio / char-bigram Jaccard overlap between within-family
-      (0.06-0.17) and cross-family (0.06-0.16) ranges, **no static threshold can separate
-      them** -- the old `_max_segment_similarity > 0.6` gate judged every group unrelated
-      (measured topic_merged=0, topic_blocked=22, the 5bd2e21 fragment root cause never converged).
-    So relevance is decided by "keyword sharing + Jaccard >= 0.05 (>=1 shared topic word)";
-    sharing a project/topic word is the same-family signal. The ffe8857 over-merge guard does
-    not degrade from loosening this gate: pre-aggregated groups still go through LLM final
-    review; and the count gate (a single target allows 1 merge per round) + after pre-aggregation
-    groups with the same target are mutually unrelated -> at most 1 merge write per target per
-    round, structurally preventing "6 sections at once" pileups.
+    The Jaccard threshold is configurable (`retrieval` defaults are not involved; see
+    SUMMARY_TOPIC_JACCARD). Groups sharing a project/topic word are treated as the same
+    family; pre-aggregated groups still go through final review.
     """
     set1 = {k.lower() for k in kw1 if k}
     set2 = {k.lower() for k in kw2 if k}
@@ -439,12 +426,9 @@ def _pre_aggregate_same_target(
 ) -> tuple[list[dict], dict, dict]:
     """Pre-aggregation: merge groups that hit the same target and are topically related into one group, curing same-family fragmentation.
 
-    Background: the root cause of 5bd2e21 over-splitting was "the 2nd+ group of a same-topic
-    family hits the same target and gets forced to new by merge_counts". Here, groups that hit
-    the same target and are _topical_related are merged into a single group **before** the count
-    decision -> a single merge write -> count never triggers; after pre-aggregation the groups in
-    a bucket are mutually unrelated, so count's semantics automatically degrade to "limit 1
-    unrelated merge", keeping the ffe8857 guard as-is.
+    Groups that hit the same target and are _topical_related are merged into a single group
+    before the count decision, so one merge write is produced and count does not trigger;
+    pre-aggregated buckets stay mutually unrelated, keeping the unrelated-merge guard intact.
 
     Merge: facts joined by newline, tags unioned (deduplicated, order preserved), target keeps
     the cache of the group merged in.
@@ -527,7 +511,7 @@ def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
         "new": 0,
         "merge": 0,
         "topic_merged": 0,  # pre-aggregation merged group count (same target, same family)
-        "topic_blocked": 0,  # count of same-target unrelated judgments (keeps the ffe8857 guard)
+        "topic_blocked": 0,  # count of same-target unrelated judgments
         "fallback_merge": 0,  # micro-fragment fallback merge count
         "fallback_dropped": 0,  # micro-fragment fallback failure / no-target count
         "hit_files": set(),
@@ -563,13 +547,9 @@ def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
             if hits:
                 stats["hit_files"].add(hits[0]["rel_path"])
 
-            # P0 topical-attribution filter: only hits whose "keywords hit the file topic
-            # feature (filename/H1/first section)" can be merge candidates. search_extracts is
-            # a body substring match, and an incidental body hit drags topic-irrelevant files
-            # into the candidates, causing misplaced merges (a SCHEME_PANEL_DEBRIEF hit on the
-            # PanelManager text in a waza file's body is one such case) -- this layer intercepts
-            # deterministically; with no relevant candidate ->
-            # _decide_merge returns None -> go to new.
+            # Topical-attribution filter: only hits whose keywords match the file topic
+            # feature (filename/H1/first section) can be merge candidates; incidental body
+            # hits are dropped before _decide_merge.
             if keywords and hits:
                 cands = [h for h in hits if _hit_topic_relevant(group, h, keywords)]
                 dropped = [h["rel_path"] for h in hits if h not in cands]
@@ -749,9 +729,8 @@ def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
                 continue
 
             if action == "merge":
-                # Only a directly merged, successfully persisted article takes the slot (QC
-                # rejections do not); fallback_merge is a fragment fallback and is not subject
-                # to the count limit (<10-line micro-fragments cannot form the ffe8857 pileup of many unrelated sections)
+                # Only a directly merged, successfully persisted article takes the slot;
+                # fallback_merge is a fragment fallback and is not subject to the count limit.
                 merge_counts[item["target"]] = merge_counts.get(item["target"], 0) + 1
 
             results.append({"topic": topic, "action": action, **item})

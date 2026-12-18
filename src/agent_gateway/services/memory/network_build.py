@@ -16,17 +16,14 @@ from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import network, retention, sparse, store
+from agent_gateway.services.retrieval import tuning
 
 logger = setup_logging("server")
 
 PAGE_SIZE = 2000
-PAIR_FLOOR = 0.56
-PER_ANCHOR = 5
-PAIR_LIMIT = 2000
 LLM_PAIRS = 200
 LLM_BATCH = 10
 LLM_MAX_CALLS = 20
-MIN_SYNAPSE_WEIGHT = 0.62
 MAX_SYNAPSE_DEGREE = 20
 RELATIONS = ("same_task", "follow_up", "cause", "reference", "none")
 _ALL_MEMBERS = 10_000_000
@@ -490,13 +487,21 @@ def candidate_pairs(
     *,
     hot,
     anchors: set[str] | None = None,
-    per_anchor: int = PER_ANCHOR,
-    floor: float = PAIR_FLOOR,
-    limit: int = PAIR_LIMIT,
+    per_anchor: int | None = None,
+    floor: float | None = None,
+    limit: int | None = None,
     pair_mode: str = "v2",
     codes: dict[str, np.ndarray] | None = None,
     sparse_floor: float = 0.0,
 ) -> dict:
+    if per_anchor is None:
+        per_anchor = tuning.int_value("network.perAnchor", 5)
+    if floor is None:
+        floor = tuning.float_value("network.pairFloor", 0.56)
+    if limit is None:
+        limit = tuning.int_value("network.pairLimit", 2000)
+    member_min = tuning.int_value("network.memberMin", 2)
+    member_max = tuning.int_value("network.memberMax", 8)
     node_to_neuron = {
         item["node_id"]: neuron_id
         for neuron_id, members in groups.items()
@@ -505,7 +510,7 @@ def candidate_pairs(
     anchor_ids = [
         neuron_id
         for neuron_id, members in groups.items()
-        if (pair_mode != "v2" or 2 <= len(members) <= 8)
+        if (pair_mode != "v2" or member_min <= len(members) <= member_max)
         and neuron_id in centroids
         and (anchors is None or neuron_id in anchors)
     ]
@@ -913,7 +918,7 @@ async def build_synapse_candidates(
     db_path: str | None = None,
     since: str = "",
     hot=None,
-    pair_limit: int = PAIR_LIMIT,
+    pair_limit: int | None = None,
     llm_limit: int = LLM_PAIRS,
     concurrency: int = 1,
     seed_neurons: list[str] | None = None,
@@ -979,6 +984,8 @@ async def build_synapse_candidates(
     if hot is not None and persist_centroids:
         await asyncio.to_thread(_persist_centroids, centroids, db_path)
     codes = await asyncio.to_thread(_load_codes, db_path) if pair_mode == "v3" else {}
+    if pair_limit is None:
+        pair_limit = tuning.int_value("network.pairLimit", 2000)
     built = await asyncio.to_thread(
         candidate_pairs,
         groups,
@@ -1029,9 +1036,11 @@ def write_synapses(
     decisions: list[dict],
     *,
     db_path: str | None = None,
-    min_weight: float = MIN_SYNAPSE_WEIGHT,
+    min_weight: float | None = None,
     run_tag: str = "",
 ) -> int:
+    if min_weight is None:
+        min_weight = tuning.float_value("network.minSynapseWeight", 0.62)
     written = 0
     for decision in decisions:
         final = float(decision.get("final_weight") or 0.0)

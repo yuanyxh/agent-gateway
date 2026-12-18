@@ -28,7 +28,8 @@
   并通过 `memory_graph` 查询。
 - **有界增长。** 定时任务归档过期条目、整合摘要并按预算折叠，避免热层无限增长。
 - **关联网络。** episode 分组成为神经元，神经元之间以带权突触相连：每日向量近邻加
-  LLM 审查建边，写入权重用原始余弦（0.62 门槛），稀疏码参与候选排序。检索可沿最强
+  LLM 审查建边，写入权重用原始余弦（门槛由 `retrieval.network.minSynapseWeight` 配置，
+  默认 0.62），稀疏码参与候选排序。检索可沿最强
   路径做吸引子扩散，同批召回会强化突触，夜间重放生成低权重推断边（14 天未采纳撤销）；
   每周任务把神经元归入 active、warm、archive、trash 并按时限物理清理。
 - **记忆锚点。** 有持续证据的实体自动晋升为锚点；隐式自我锚点规范名为 `用户`，`我`
@@ -43,6 +44,8 @@
   CJK bigram 匹配，分数封顶 0.60 且仅在语义候选不足时补位；`SemanticArm` 同时匹配
   `entity_aliases` 与规范实体名。
 - 相关性下限按嵌入模型标定，更换模型后可以重新标定。
+- 管线上限、词面打分、召回扩展、关联扩散、吸引子权重、建边门槛与搜索排序阈值都在
+  `agent-gateway.yaml` 的 `retrieval.*` 下；每个信号有独立开关，缺省值保持基线行为。
 - 返回值分层：`results` 只含已证实命中（可为空），`candidates` 是带 `reason`
   （`below_floor` / `filter_miss`）的未证实入口；被 reranker 判负的行直接丢弃。
   below-floor 近失若被 reranker 判正且有空余名额，会带 `promoted_candidate` 升格进
@@ -59,6 +62,8 @@
   JavaScript/TypeScript/TSX、Java、Kotlin、Objective-C 与 Vue。
 - `project_lookup` 返回定义以及一跳调用方上下文。
 - `project_impact` 沿调用方或被调用方遍历，展示改动会影响哪些位置。
+- 工作区路径的项目推断优先使用 `memory.projects`（或 `MEMORY_PROJECTS` JSON）配置的项目名，
+  未配置时回退到仓库目录名。
 
 ### 网页访问
 
@@ -76,6 +81,8 @@
   终止；转换后的正文命中付费墙标记记 `status: paywall`，所有 tier 失败后
   `failure_kind` 为 `paywall`。未命中标记的 HTTP 401/403/429 仍会尝试代理 tier，全部失败后
   归为 `blocked`。
+- 以 `unsupported_site` 拒绝的站点来自 `read.unsupportedHosts`（或 `READ_UNSUPPORTED_HOSTS`
+  JSON），默认为空列表。查询同义词扩展完全由用户通过 `MCP_SYNONYMS` 配置，无内置词表。
 - 内置搜索缓存、按引擎限速与可选的首页抓取。
 
 ### 内容质量评分
@@ -110,7 +117,7 @@
 - 流式响应、`gzip`/`deflate`/`br`/`zstd` 解码、SSE 用量提取与逐请求记录集中在
   一处处理。
 - 可选的请求/响应改写包括工具输出压缩、重复工具输出去重，以及逐请求说明本轮改写
-  了什么；分类器请求跳过该说明，避免纯文本判定结果被尾部内容破坏。
+  了什么；分类器请求跳过该说明与请求侧规则注入，避免严格判定格式被破坏。
 - 用量写入 SQLite，并通过 `/usage/summary`、`/usage/tools`、`/usage/layers` 查询。
 - 每个请求带 trace id：响应头 `X-Trace-Id` 与用量表、网关日志表的同名列一致，
   客户端报障可直接定位到对应行。
@@ -425,6 +432,8 @@ server:
 | `RETRIEVAL_TRACE`、`RETRIEVAL_TRACE_DAYS` | 检索追踪 |
 | `GATEWAY_SEARCH_*` | 搜索引擎列表、顺序、提供方与运行时限制 |
 | `QUALITY_*` | 内容质量评分开关、预算、缓存与 profile |
+| `MEMORY_PROJECTS` | 用于路径推断的项目名 JSON 数组 |
+| `READ_UNSUPPORTED_HOSTS` | `read_url` 拒绝的站点 JSON 数组（`unsupported_site`） |
 
 `UTILITY_DATA_DIR`、`UTILITY_LANG`、`UTILITY_LOG_*` 与 `UTILITY_USER_ID` 作为
 已弃用别名保留一个发布周期。
@@ -439,6 +448,12 @@ server:
 | `memory`、`notes` | Qdrant、嵌入模型、记忆上限、笔记路径与规则 |
 | `search` | 引擎列表、顺序、各引擎端点与限速 |
 | `quality` | 内容质量评分管线、profile、LLM、规则、缓存与统计 |
+| `retrieval` | 检索管线、词面、关联、吸引子、建边与搜索调参 |
+| `read` | 阅读器站点限制、挑战/付费墙标记与渲染提供方设置 |
+
+`memory.dedupe.*`、`memory.episode.*`、`memory.contradiction.*`、
+`memory.strength.*`、`memory.forgetting.*`、`summary.*` 与 `read.*Markers`
+可在 `agent-gateway.yaml` 中覆盖内置默认值；缺省键保持基线值。
 | `summary`、`graph` | 产品模块与项目图配置 |
 
 `memory.neuron` 配置关联网络：`enabled`、`build`、`maintenance` 开关，扩散

@@ -15,7 +15,7 @@ Aggregated memories of this period:
 4. **Architecture / principle**: architectural decisions, design principles, engineering process agreements (e.g. layered decoupling, single responsibility, configuration as constants, verify before committing)
 
 ### What does not count as a norm (never extract) — discard all of these
-- Conclusions drawn from a specific bug fix (e.g. "this field must be tested for both IS NULL and the empty string", "this tool's parameters require probing the schema first"), even when they can be stated in one sentence
+- Conclusions drawn from a specific bug fix or one-off investigation, even when they can be stated in one sentence
 - One-off remedies tied to a specific error message / version number / environment
 - A single pitfall experience that did not recur across scenarios
 - Pure step-by-step operational records

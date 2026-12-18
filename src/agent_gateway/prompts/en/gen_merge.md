@@ -17,7 +17,7 @@ Relevant passages of the target note (selected by relevance to the facts, not th
 
 1. **Write strictly from the related facts**: use only the information they contain, never invent
 2. **Write only what the existing content does not already cover**: do not repeat details already written
-3. **Timeline evolution**: when this continues the existing content over time, mark the dates (e.g. first seen 8/3, root cause confirmed 8/5) so "A first, later changed to B" is visible
+3. **Timeline evolution**: when this continues the existing content over time, mark the dates so "A first, later changed to B" is visible
 4. **On conflict**: the facts win — note the difference from the old conclusion
 5. Length 150-500 characters, fact density first
 6. The body needs no `#` title line (the script writes it)

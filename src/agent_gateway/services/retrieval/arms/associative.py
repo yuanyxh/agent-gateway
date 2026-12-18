@@ -15,6 +15,7 @@ from agent_gateway.services.mcp.server_constants import (
     EPISODE_FIELD,
 )
 from agent_gateway.services.memory import attractor, buffer, graph_index, network
+from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.arms.recall import (
     cosine,
     dense_vector,
@@ -25,14 +26,19 @@ from agent_gateway.services.retrieval.types import Query, RetrievedItem
 
 logger = setup_logging("server")
 
-HOP_DECAY = 0.75
-#: `neurons.heat` has no writer yet; keep the factor explicit instead of querying it.
-NEIGHBOR_HEAT_FACTOR = 0.75
-MAX_VISITED_NEURONS = 50
-MAX_EDGES_PER_NEURON = 8
-MAX_MEMBERS_PER_VISIT = 5
-SOFT_SEED_FLOOR = 0.40
-TIER_PENALTY = {"active": 1.0, "warm": 0.85, "archive": 0.60, "trash": 0.0}
+_DEFAULT_TIER_PENALTY = {"active": 1.0, "warm": 0.85, "archive": 0.60, "trash": 0.0}
+
+
+def hop_decay() -> float:
+    return tuning.float_value("associative.hopDecay", 0.75)
+
+
+def neighbor_heat_factor() -> float:
+    return tuning.float_value("associative.neighborHeatFactor", 0.75)
+
+
+def tier_penalty() -> dict[str, float]:
+    return tuning.map_value("associative.tierPenalty", _DEFAULT_TIER_PENALTY)
 
 
 def soft_seeds(
@@ -40,12 +46,14 @@ def soft_seeds(
     *,
     hot,
     exclude: set[str],
-    floor: float = SOFT_SEED_FLOOR,
+    floor: float | None = None,
     limit: int = 5,
     db_path: str | None = None,
 ) -> list[dict]:
     if hot is None:
         return []
+    if floor is None:
+        floor = tuning.float_value("associative.softSeedFloor", 0.40)
     try:
         raw = hot.search(
             query.text,
@@ -94,11 +102,15 @@ def spread(
     depth: int | None = None,
     beam: int | None = None,
     floor: float | None = None,
-    visited_cap: int = MAX_VISITED_NEURONS,
+    visited_cap: int | None = None,
 ) -> dict:
     depth = depth or config.memory_neuron_max_depth()
     beam = beam or config.memory_neuron_beam()
     floor = config.memory_neuron_activation_floor() if floor is None else floor
+    if visited_cap is None:
+        visited_cap = tuning.int_value("associative.maxVisitedNeurons", 50)
+    edges_per_neuron = tuning.int_value("associative.edgesPerNeuron", 8)
+    decay = hop_decay() * neighbor_heat_factor()
     activation: dict[str, float] = {}
     paths: dict[str, list[dict]] = {}
     for seed in seeds:
@@ -123,18 +135,18 @@ def spread(
         if index is None:
             links_by_neuron = network.synapses_of_many(
                 [neuron_id for neuron_id, _ in frontier],
-                limit=MAX_EDGES_PER_NEURON,
+                limit=edges_per_neuron,
                 db_path=db_path,
             )
         else:
             links_by_neuron = {
-                neuron_id: index.neighbors(neuron_id, limit=MAX_EDGES_PER_NEURON)
+                neuron_id: index.neighbors(neuron_id, limit=edges_per_neuron)
                 for neuron_id, _ in frontier
             }
         for current, value in frontier:
             for link in links_by_neuron.get(current, []):
                 other = link["other"]
-                nxt = value * float(link["weight"]) * HOP_DECAY * NEIGHBOR_HEAT_FACTOR
+                nxt = value * float(link["weight"]) * decay
                 if nxt < floor:
                     continue
                 if nxt <= max(activation.get(other, 0.0), following.get(other, 0.0)):
@@ -209,7 +221,7 @@ def score_members(
         return []
     by_neuron = network.members_of_many(
         [item["neuron_id"] for item in activated],
-        limit=MAX_MEMBERS_PER_VISIT,
+        limit=tuning.int_value("associative.membersPerVisit", 5),
         db_path=db_path,
     )
     member_ids: list[str] = []
@@ -221,6 +233,7 @@ def score_members(
     points = _points(hot, member_ids)
     activations = network.activations(member_ids, db_path=db_path)
     out: dict[str, RetrievedItem] = {}
+    penalties = tier_penalty()
     for item in activated:
         for member in by_neuron.get(item["neuron_id"], []):
             member_id = member["node_id"]
@@ -243,7 +256,10 @@ def score_members(
             similarity = cosine(query_vec, entry["vector"])
             weight = float(members[member_id].get("member_weight") or 1.0)
             factor = 0.5 + 0.5 * min(1.0, float(item["activation"]) * 2.0)
-            final = min(similarity * factor * weight * TIER_PENALTY[tier], similarity)
+            final = min(
+                similarity * factor * weight * penalties.get(tier, 0.0),
+                similarity,
+            )
             if final < min_score:
                 continue
             previous = out.get(member_id)

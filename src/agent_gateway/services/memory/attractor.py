@@ -10,18 +10,7 @@ from __future__ import annotations
 import os
 
 from agent_gateway.services.memory import graph_index, network, store
-
-STEPS = 10
-TOP_K = 32
-ALPHA = 0.35
-BETA = 0.55
-GAMMA = 0.10
-RELATIVE = 0.02
-RESTART = 0.6
-FLOOR = 0.005
-HUB_DEGREE = 8
-EDGES_PER_NEURON = 8
-MAX_ACTIVE = 200
+from agent_gateway.services.retrieval import tuning
 
 _degree_cache: dict[tuple[str, float], dict[str, int]] = {}
 
@@ -60,18 +49,44 @@ def activate(
     seeds: dict[str, float],
     *,
     db_path: str | None = None,
-    steps: int = STEPS,
-    k: int = TOP_K,
-    alpha: float = ALPHA,
-    beta: float = BETA,
-    gamma: float = GAMMA,
-    relative: float = RELATIVE,
-    restart: float = RESTART,
-    floor: float = FLOOR,
-    hub_degree: int = HUB_DEGREE,
-    edges_per_neuron: int = EDGES_PER_NEURON,
-    max_active: int = MAX_ACTIVE,
+    steps: int | None = None,
+    k: int | None = None,
+    alpha: float | None = None,
+    beta: float | None = None,
+    gamma: float | None = None,
+    relative: float | None = None,
+    restart: float | None = None,
+    floor: float | None = None,
+    hub_degree: int | None = None,
+    edges_per_neuron: int | None = None,
+    max_active: int | None = None,
 ) -> dict:
+    steps = tuning.int_value("attractor.steps", 10) if steps is None else steps
+    k = tuning.int_value("attractor.topK", 32) if k is None else k
+    alpha = tuning.float_value("attractor.alpha", 0.35) if alpha is None else alpha
+    beta = tuning.float_value("attractor.beta", 0.55) if beta is None else beta
+    gamma = tuning.float_value("attractor.gamma", 0.10) if gamma is None else gamma
+    relative = (
+        tuning.float_value("attractor.relative", 0.02) if relative is None else relative
+    )
+    restart = (
+        tuning.float_value("attractor.restart", 0.6) if restart is None else restart
+    )
+    floor = tuning.float_value("attractor.floor", 0.005) if floor is None else floor
+    hub_degree = (
+        tuning.int_value("attractor.hubDegree", 8) if hub_degree is None else hub_degree
+    )
+    edges_per_neuron = (
+        tuning.int_value("attractor.edgesPerNeuron", 8)
+        if edges_per_neuron is None
+        else edges_per_neuron
+    )
+    max_active = (
+        tuning.int_value("attractor.maxActive", 200)
+        if max_active is None
+        else max_active
+    )
+    convergence_delta = tuning.float_value("attractor.convergenceDelta", 0.01)
     activation = {
         str(key): float(value) for key, value in seeds.items() if key and value > 0
     }
@@ -142,7 +157,7 @@ def activate(
             for key in set(kept) | set(activation)
         )
         activation = kept
-        if not added and delta < 0.01:
+        if not added and delta < convergence_delta:
             converged = True
             break
     ordered = sorted(activation.items(), key=lambda item: -item[1])

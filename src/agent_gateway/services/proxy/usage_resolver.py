@@ -14,70 +14,7 @@ from agent_gateway.services.proxy.usage_constants import CLIENT_TEXT, DB_PATH, l
 
 
 class UsageFieldResolver:
-    """Intelligently locate the usage field path by provider/model.
-
-    Known provider path mappings (avoiding LLM callbacks):
-      - Anthropic/DeepSeek: usage.input_tokens / usage.output_tokens
-      - OpenAI: usage.prompt_tokens / usage.completion_tokens
-    """
-
-    # Known field paths (model name prefix match → paths dict)
-    _KNOWN_PATTERNS: list[tuple[str, dict]] = [
-        (
-            "anthropic",
-            {
-                "input_path": "usage.input_tokens",
-                "output_path": "usage.output_tokens",
-                "cache_read_path": "usage.cache_read_input_tokens",
-                "cache_write_path": "usage.cache_creation_input_tokens",
-            },
-        ),
-        (
-            "claude",
-            {
-                "input_path": "usage.input_tokens",
-                "output_path": "usage.output_tokens",
-                "cache_read_path": "usage.cache_read_input_tokens",
-                "cache_write_path": "usage.cache_creation_input_tokens",
-            },
-        ),
-        (
-            "deepseek",
-            {
-                "input_path": "usage.input_tokens",
-                "output_path": "usage.output_tokens",
-                "cache_read_path": "usage.cache_read_input_tokens",
-                "cache_write_path": "usage.cache_creation_input_tokens",
-            },
-        ),
-        (
-            "gpt",
-            {
-                "input_path": "usage.prompt_tokens",
-                "output_path": "usage.completion_tokens",
-                "cache_read_path": "usage.prompt_tokens_details.cached_tokens",
-                "cache_write_path": "",
-            },
-        ),
-        (
-            "o1",
-            {
-                "input_path": "usage.prompt_tokens",
-                "output_path": "usage.completion_tokens",
-                "cache_read_path": "",
-                "cache_write_path": "",
-            },
-        ),
-        (
-            "o3",
-            {
-                "input_path": "usage.prompt_tokens",
-                "output_path": "usage.completion_tokens",
-                "cache_read_path": "",
-                "cache_write_path": "",
-            },
-        ),
-    ]
+    """Locate the usage field path from the response structure, never the model name."""
 
     def __init__(self):
         self._cache: dict[tuple[str, str], dict] = {}
@@ -167,16 +104,6 @@ class UsageFieldResolver:
         paths = self._cache.get(key) or self._load_from_db(provider, model)
 
         if not paths:
-            # Try matching against known patterns
-            for prefix, known_paths in self._KNOWN_PATTERNS:
-                if model.lower().startswith(prefix):
-                    paths = known_paths
-                    self._cache[key] = paths
-                    self._save_to_db(provider, model, paths)
-                    break
-
-        if not paths:
-            # Auto-detect from the response body's usage field names
             usage_data = response_body.get("usage", {})
             if isinstance(usage_data, dict):
                 if "input_tokens" in usage_data:

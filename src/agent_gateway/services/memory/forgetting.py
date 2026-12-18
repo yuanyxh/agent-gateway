@@ -5,14 +5,25 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 
+from agent_gateway.core import config_loader
 from agent_gateway.services.memory import network, store
 
-DECAY_BASE = 0.9
-GAIN = 0.8
-MIN_STABILITY = 1.0
-MAX_STABILITY = 3650.0
-DEFAULT_STABILITY = 30.0
-DEFAULT_DIFFICULTY = 5.0
+
+def _cfg_float(path: str, default: float) -> float:
+    try:
+        return float(config_loader.value(path, default))
+    except (TypeError, ValueError):
+        return default
+
+
+DECAY_BASE = _cfg_float("memory.forgetting.decayBase", 0.9)
+GAIN = _cfg_float("memory.forgetting.gain", 0.8)
+MIN_STABILITY = _cfg_float("memory.forgetting.minStability", 1.0)
+MAX_STABILITY = _cfg_float("memory.forgetting.maxStability", 3650.0)
+DEFAULT_STABILITY = _cfg_float("memory.forgetting.defaultStability", 30.0)
+DEFAULT_DIFFICULTY = _cfg_float("memory.forgetting.defaultDifficulty", 5.0)
+INITIAL_STABILITY_BASE = _cfg_float("memory.forgetting.initialBase", 3.0)
+INITIAL_STABILITY_SPAN = _cfg_float("memory.forgetting.initialSpan", 12.0)
 
 
 def retrievability(stability: float, elapsed_days: float) -> float:
@@ -35,7 +46,11 @@ def next_stability(
 
 
 def initial_stability(importance: int) -> float:
-    return min(MAX_STABILITY, 3.0 + 12.0 * max(0, min(10, int(importance))) / 10.0)
+    return min(
+        MAX_STABILITY,
+        INITIAL_STABILITY_BASE
+        + INITIAL_STABILITY_SPAN * max(0, min(10, int(importance))) / 10.0,
+    )
 
 
 def _parse(value) -> datetime | None:

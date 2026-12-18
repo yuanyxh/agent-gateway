@@ -9,7 +9,9 @@ class FactRulesTest(unittest.TestCase):
     def test_unknown_category_and_slot_normalize_to_defaults(self):
         self.assertEqual(facts.normalize_category(" Profile "), "profile")
         self.assertEqual(facts.normalize_category("invented"), "other")
-        self.assertEqual(facts.normalize_slot("CAMERA"), "camera")
+        self.assertEqual(facts.normalize_slot(" OCCUPATION "), "occupation")
+        self.assertEqual(facts.normalize_slot("camera"), "")
+        self.assertEqual(facts.normalize_slot("lens"), "")
         self.assertEqual(facts.normalize_slot("invented"), "")
         self.assertEqual(facts.normalize_category(None), "other")
 
@@ -17,7 +19,7 @@ class FactRulesTest(unittest.TestCase):
         columns = facts.fact_columns(
             {
                 "category": "device",
-                "slot": "lens",
+                "slot": "preference",
                 "polarity": "NEGATIVE",
                 "confidence": 1.7,
             }
@@ -26,7 +28,7 @@ class FactRulesTest(unittest.TestCase):
             columns,
             {
                 "category": "device",
-                "slot": "lens",
+                "slot": "preference",
                 "polarity": "negative",
                 "confidence": 1.0,
             },
@@ -35,8 +37,8 @@ class FactRulesTest(unittest.TestCase):
 
     def test_single_value_comes_from_controlled_slots_only(self):
         self.assertTrue(facts.is_single_value("residence"))
-        self.assertTrue(facts.is_single_value("camera"))
-        self.assertFalse(facts.is_single_value("lens"))
+        self.assertTrue(facts.is_single_value("occupation"))
+        self.assertFalse(facts.is_single_value("preference"))
         self.assertFalse(facts.is_single_value(""))
         self.assertFalse(facts.is_single_value("purchased"))
 

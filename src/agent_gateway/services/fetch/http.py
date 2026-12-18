@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 import zlib
 
+from agent_gateway.core import config_loader
+
 UA_POOL = (
     (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -83,11 +85,22 @@ _WEAK_PAYWALL_MARKERS = (
 )
 
 
+def _markers(path: str, defaults: tuple[str, ...]) -> tuple[str, ...]:
+    value = config_loader.value(path, list(defaults))
+    if isinstance(value, list):
+        cleaned = tuple(str(item).lower() for item in value if str(item).strip())
+        if cleaned:
+            return cleaned
+    return defaults
+
+
 def looks_like_paywall(text: str) -> bool:
     body = (text or "").strip()
     head = body[:20000].lower()
-    strong = sum(1 for marker in _STRONG_PAYWALL_MARKERS if marker in head)
-    weak = sum(1 for marker in _WEAK_PAYWALL_MARKERS if marker in head)
+    strong_markers = _markers("read.paywallStrongMarkers", _STRONG_PAYWALL_MARKERS)
+    weak_markers = _markers("read.paywallWeakMarkers", _WEAK_PAYWALL_MARKERS)
+    strong = sum(1 for marker in strong_markers if marker in head)
+    weak = sum(1 for marker in weak_markers if marker in head)
     if len(body) < 1500:
         return strong + weak > 0
     return strong >= 2 or (strong >= 1 and weak >= 2)
@@ -192,7 +205,8 @@ def respect_rate(key: str, interval: float) -> None:
 
 def _looks_like_challenge(raw: str) -> bool:
     head = (raw or "")[:8000].lower()
-    return any(marker in head for marker in _CHALLENGE_MARKERS)
+    markers = _markers("read.challengeMarkers", _CHALLENGE_MARKERS)
+    return any(marker in head for marker in markers)
 
 
 def _request(

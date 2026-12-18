@@ -38,6 +38,7 @@ from agent_gateway.services.mcp.server_constants import (
 from agent_gateway.services.mcp import server_embed, server_state
 from agent_gateway.services.memory import graph as memory_graph
 from agent_gateway.services.memory import store as memory_store
+from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.gate.thresholds import floors_for
 from agent_gateway.services.retrieval.text.analyzer import split_terms
 from agent_gateway.services.retrieval.text.matching import (
@@ -52,10 +53,24 @@ logger = setup_logging("server")
 _HOT_RESULT_KEYS = ("id", "layer", "content", "score")
 _HOT_META_KEYS = ("tags", "confidence", STATUS_FIELD)
 
+
 #: A floor miss this close to the floor is kept as a marked weak candidate
 #: instead of disappearing; the pipeline only uses it to fill a short result.
-FLOOR_FALLBACK_ENABLED = os.environ.get("RECALL_FLOOR_FALLBACK", "1") != "0"
-FLOOR_FALLBACK_RATIO = float(os.environ.get("RECALL_FLOOR_FALLBACK_RATIO", "0.9"))
+def floor_fallback_enabled() -> bool:
+    raw = os.environ.get("RECALL_FLOOR_FALLBACK")
+    if raw is not None:
+        return raw != "0"
+    return tuning.bool_value("recall.floorFallback.enabled", True)
+
+
+def floor_fallback_ratio() -> float:
+    raw = os.environ.get("RECALL_FLOOR_FALLBACK_RATIO")
+    if raw:
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    return tuning.float_value("recall.floorFallbackRatio", 0.9)
 
 
 def memory_status(meta: dict | None) -> str:
@@ -132,8 +147,10 @@ def cosine(a, b) -> float:
 
 
 def heat_key(item: RetrievedItem, heat_max: float = HEAT_MAX) -> float:
+    base = tuning.float_value("recall.heatBase", 0.8)
+    weight = tuning.float_value("recall.heatWeight", 0.2)
     return float(item.score) * (
-        0.8 + 0.2 * min(float(item.extra.get("heat_score", 0.5)), heat_max)
+        base + weight * min(float(item.extra.get("heat_score", 0.5)), heat_max)
     )
 
 
@@ -147,14 +164,13 @@ class HotMemoryArm:
         min_score: float,
         include_archived: bool = False,
         include_superseded: bool = False,
-        literal_coverage: float = 0.5,
+        literal_coverage: float | None = None,
     ):
         self._min_score = min_score
         self._include_archived = include_archived
         self._include_superseded = include_superseded
-        #: Share of the query's terms that must appear verbatim in a low-scoring
-        #: memory for it to survive the cosine floor. Entity names score badly
-        #: against long records but are exactly what the user typed.
+        if literal_coverage is None:
+            literal_coverage = tuning.float_value("recall.hotLiteralCoverage", 0.5)
         self._literal_coverage = literal_coverage
 
     def retrieve(
@@ -187,6 +203,8 @@ class HotMemoryArm:
             )
             rows = raw if isinstance(raw, list) else raw.get("results", [])
             stats["raw"] = len(rows)
+            fallback_enabled = floor_fallback_enabled()
+            fallback_ratio = floor_fallback_ratio()
             for row in rows:
                 if isinstance(row, str):
                     continue
@@ -235,8 +253,8 @@ class HotMemoryArm:
                     ):
                         stats["floor_rejected"] += 1
                         if (
-                            FLOOR_FALLBACK_ENABLED
-                            and score >= self._min_score * FLOOR_FALLBACK_RATIO
+                            fallback_enabled
+                            and score >= self._min_score * fallback_ratio
                         ):
                             weak.append(self._project(row, meta, score, "weak"))
                         continue
@@ -337,6 +355,8 @@ class ColdMemoryArm:
                 score_threshold=None,
             )
             stats["raw"] = len(resp.points)
+            fallback_enabled = floor_fallback_enabled()
+            fallback_ratio = floor_fallback_ratio()
             for hit in resp.points:
                 if hit.score is None:
                     continue
@@ -363,8 +383,8 @@ class ColdMemoryArm:
                 if hit.score < self._min_score:
                     stats["floor_rejected"] += 1
                     if (
-                        FLOOR_FALLBACK_ENABLED
-                        and hit.score >= self._min_score * FLOOR_FALLBACK_RATIO
+                        fallback_enabled
+                        and hit.score >= self._min_score * fallback_ratio
                     ):
                         weak.append(item)
                     continue
@@ -384,11 +404,9 @@ class ColdMemoryArm:
 class NotesArm:
     """Notes keyword coverage, then a semantic re-check on the matched snippet.
 
-    Coverage alone cannot tell "about this topic" from "mentions these words":
-    measured on 368 annotated queries, 32% of lexical hits were unrelated and
-    they sat at every coverage level including 1.0. Re-embedding the snippet
-    against the query separates the two (0.40 keeps ~70% of useful hits and
-    drops ~73% of noise).
+    Coverage alone cannot distinguish topical matches from incidental mentions;
+    re-embedding the snippet against the query provides a second signal. The
+    semantic floor comes from the caller or `retrieval.recall` configuration.
     """
 
     name = "lexical_notes"
@@ -399,11 +417,12 @@ class NotesArm:
         self,
         min_coverage: float,
         min_semantic: float = 0.0,
-        semantic_candidates: int = 6,
+        semantic_candidates: int | None = None,
     ):
         self._min_coverage = min_coverage
         self._min_semantic = min_semantic
-        # Only the top coverage hits are re-embedded: 70 candidates cost 2.5s.
+        if semantic_candidates is None:
+            semantic_candidates = tuning.int_value("recall.notesSemanticCandidates", 6)
         self._semantic_candidates = semantic_candidates
 
     def _semantic_filter(
@@ -551,7 +570,15 @@ def expand_episodes(
     except Exception as e:  # noqa: BLE001 - association is optional context
         logger.warning(f"Associative expansion failed: {e}")
     combined = hot + cold + edges + associated
-    combined.sort(key=heat_key, reverse=True)
+    base = tuning.float_value("recall.heatBase", 0.8)
+    weight = tuning.float_value("recall.heatWeight", 0.2)
+    combined.sort(
+        key=lambda item: (
+            float(item.score)
+            * (base + weight * min(float(item.extra.get("heat_score", 0.5)), HEAT_MAX))
+        ),
+        reverse=True,
+    )
     return combined
 
 

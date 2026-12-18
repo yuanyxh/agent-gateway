@@ -156,9 +156,10 @@ async def _prepare_request(
     # candidate logs info; matched allowlist but not a candidate logs debug (to observe shape
     # changes); not matched logs debug (with a UA summary, to help discover new clients that
     # need registering).
+    classifier_request = _is_classifier_candidate(request_body)
     accel_client = matches_accel_client(request.headers, CLIENT_ACCEL)
     if accel_client:
-        if _is_classifier_candidate(request_body):
+        if classifier_request:
             _inject_classifier_disabled(request_body, api_format)
             body_bytes = json.dumps(request_body).encode()
             logger.debug(
@@ -197,9 +198,9 @@ async def _prepare_request(
             )
         )
 
-    # Rules: the full block on every real user input
+    # Rules: full block on every real user input; classifier verdicts are strict XML.
     rule_count = 0
-    if not raw:
+    if not raw and not classifier_request:
         injected, rule_count = _inject_system_prompt(request_body)
         if injected is not None:
             body_bytes = injected
