@@ -180,7 +180,7 @@ class QualityServiceTest(unittest.TestCase):
             )
 
         fake = FakeLLM(fn)
-        items = [{"id": "0", "text": "good text " * 30, "truncated": True}]
+        items = [{"id": "0", "text": "good text " * 60, "truncated": True}]
         with self._patch_engines(fake):
             response = service.score_batch(items, timeout=30)
         result = response["results"][0]
@@ -196,7 +196,7 @@ class QualityServiceTest(unittest.TestCase):
             return EngineResult(engine="llm", ok=True, score=70.0)
 
         fake = FakeLLM(fn)
-        items = [{"id": str(i), "text": "good text " * 30} for i in range(4)]
+        items = [{"id": str(i), "text": "good text " * 60} for i in range(4)]
         results = []
 
         def run_batch():
@@ -222,7 +222,7 @@ class QualityServiceTest(unittest.TestCase):
 
         fake = FakeLLM(fn)
         items = [
-            {"id": str(i), "text": ("FAIL " if i == 2 else "good ") + "x " * 150}
+            {"id": str(i), "text": ("FAIL " if i == 2 else "good ") + "word " * 100}
             for i in range(5)
         ]
         with self._patch_engines(fake):
@@ -242,7 +242,7 @@ class QualityServiceTest(unittest.TestCase):
             return EngineResult(engine="llm", ok=True, score=70.0)
 
         fake = FakeLLM(fn)
-        items = [{"id": str(i), "text": "good text " * 30} for i in range(4)]
+        items = [{"id": str(i), "text": "good text " * 60} for i in range(4)]
         with (
             mock.patch.object(service.quality_config, "MIN_BATCH_TIMEOUT", 0.05),
             self._patch_engines(fake),
@@ -270,9 +270,9 @@ class QualityServiceTest(unittest.TestCase):
             ),
             self._patch_engines(fake),
         ):
-            service.score_text(("a" * 300) + "1")
-            service.score_text(("a" * 300) + "2")
-            third = service.score_text(("a" * 300) + "3")
+            service.score_text(("a" * 500) + "1")
+            service.score_text(("a" * 500) + "2")
+            third = service.score_text(("a" * 500) + "3")
         self.assertFalse(third["ok"])
         self.assertEqual(third["error_code"], "circuit_open")
         self.assertEqual(fake.calls, 2)

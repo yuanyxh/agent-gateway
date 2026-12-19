@@ -67,6 +67,8 @@ class EngineResult:
     deduction: str = ""
     category: str = ""
     kind: str = ""
+    form: str = ""
+    gates: dict[str, bool] = field(default_factory=dict)
     types: list[str] = field(default_factory=list)
     error_code: str = ""
     degraded: bool = False

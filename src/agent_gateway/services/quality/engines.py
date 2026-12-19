@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.prompt_loader import missing_json_keys, prompt
 from agent_gateway.llm import client as llm_client
+from agent_gateway.services.quality.structure import analyze_structure
 from agent_gateway.services.quality.types import (
     CONTENT_CATEGORIES,
     ERROR_INTERNAL,
@@ -26,7 +27,18 @@ from agent_gateway.services.quality.types import (
 logger = setup_logging("quality_engines")
 
 _URL_RE = re.compile(r"https?://\S+")
-_MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_PLAIN_MARKUP_RE = re.compile(r"[#>*_~`|]+")
+
+CONTENT_FORMS = (
+    "article",
+    "announcement",
+    "reference",
+    "news_brief",
+    "aggregation",
+    "other",
+)
+GATE_NAMES = ("analysis", "mechanism", "evidence", "value")
 
 
 def _link_ratio(text: str) -> float:
@@ -61,12 +73,45 @@ class RuleEngine:
         signals: list[str] = []
         if _link_ratio(text) >= cfg.rules.link_heavy_ratio:
             signals.append("link_heavy")
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        prose_lines: list[str] = []
+        in_fence = False
+        for raw_line in text.splitlines():
+            stripped = raw_line.strip()
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                in_fence = not in_fence
+                continue
+            if not in_fence and stripped:
+                prose_lines.append(stripped)
         if (
-            len(lines) >= cfg.rules.low_variety_min_lines
-            and len(set(lines)) / len(lines) < cfg.rules.low_variety_ratio
+            len(prose_lines) >= cfg.rules.low_variety_min_lines
+            and len(set(prose_lines)) / len(prose_lines) < cfg.rules.low_variety_ratio
         ):
             signals.append("low_line_variety")
+        metrics = analyze_structure(text)
+        if (
+            metrics.reference_ratio >= cfg.rules.reference_ratio
+            and metrics.prose_ratio < cfg.rules.reference_prose_ceiling
+        ):
+            signals.append("reference_like")
+            return EngineResult(
+                engine=self.name,
+                ok=True,
+                score=0.0,
+                signals=signals,
+                short_circuit=True,
+            )
+        if (
+            metrics.prose_chars < cfg.rules.min_prose_chars
+            or metrics.prose_ratio < cfg.rules.min_prose_ratio
+        ):
+            signals.append("little_prose")
+            return EngineResult(
+                engine=self.name,
+                ok=True,
+                score=0.0,
+                signals=signals,
+                short_circuit=True,
+            )
         return EngineResult(engine=self.name, ok=True, score=None, signals=signals)
 
 
@@ -138,25 +183,121 @@ def _parse_deduction(parsed: dict) -> str | None:
     return raw.strip()
 
 
-def _parse_types(parsed: dict) -> list[str] | None:
-    raw = parsed.get("types")
-    if not isinstance(raw, list):
-        return None
-    types: list[str] = []
-    for item in raw:
-        if not isinstance(item, str):
-            continue
-        value = " ".join(item.split())
-        if not value or len(value) > 80:
-            continue
-        if value not in types:
-            types.append(value)
-    return types
-
-
 def _parse_kind(parsed: dict) -> str:
     raw = parsed.get("kind")
     return "digest" if str(raw or "").strip().lower() == "digest" else "article"
+
+
+def _parse_form(parsed: dict) -> str | None:
+    raw = parsed.get("form")
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip().lower()
+    return value if value in CONTENT_FORMS else "other"
+
+
+def _parse_gates(parsed: dict) -> dict[str, bool] | None:
+    raw = parsed.get("gates")
+    if not isinstance(raw, dict):
+        return None
+    gates: dict[str, bool] = {}
+    for name in GATE_NAMES:
+        value = raw.get(name)
+        if not isinstance(value, bool):
+            return None
+        gates[name] = value
+    return gates
+
+
+def _parse_evidence(parsed: dict) -> list[tuple[str, str]] | None:
+    raw = parsed.get("evidence")
+    if not isinstance(raw, list):
+        return None
+    items: list[tuple[str, str]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        gate = entry.get("gate")
+        quote = entry.get("quote")
+        if isinstance(gate, str) and isinstance(quote, str):
+            items.append((gate.strip().lower(), quote.strip()))
+    return items
+
+
+def _normalize_quote(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _grounded(quote: str, content: str) -> bool:
+    normalized = _normalize_quote(quote)
+    if len(normalized) < 8:
+        return False
+    if normalized in _normalize_quote(content):
+        return True
+    plain = _MD_LINK_RE.sub(r"\1", content)
+    plain = _URL_RE.sub("", plain)
+    plain = _PLAIN_MARKUP_RE.sub("", plain)
+    return normalized in _normalize_quote(plain)
+
+
+def _verified_gates(
+    gates: dict[str, bool], evidence: list[tuple[str, str]], content: str
+) -> dict[str, bool]:
+    verified: dict[str, bool] = {}
+    for name, passed in gates.items():
+        if passed and not any(
+            gate == name and _grounded(quote, content) for gate, quote in evidence
+        ):
+            passed = False
+        verified[name] = passed
+    return verified
+
+
+def _normalize_type(value: str) -> str:
+    return " ".join(value.split()).lower()
+
+
+def _parse_type_checks(
+    parsed: dict, configured: tuple[str, ...], content: str
+) -> list[str] | None:
+    raw_checks = parsed.get("type_checks")
+    raw_hits = parsed.get("type_hits")
+    if not isinstance(raw_checks, dict) or not isinstance(raw_hits, list):
+        return None
+    lookup: dict[str, str] = {}
+    for item in configured:
+        key = _normalize_type(item)
+        if key:
+            lookup.setdefault(key, item)
+    if not lookup:
+        return []
+    checks: dict[str, bool] = {}
+    for raw_type, value in raw_checks.items():
+        if not isinstance(raw_type, str) or not isinstance(value, bool):
+            return None
+        key = _normalize_type(raw_type)
+        canonical = lookup.get(key)
+        if canonical is None:
+            return None
+        checks[key] = value
+    if set(checks) != set(lookup):
+        return None
+    matched = {key for key, value in checks.items() if value}
+    grounded: set[str] = set()
+    for entry in raw_hits:
+        if not isinstance(entry, dict):
+            return None
+        raw_type = entry.get("type")
+        quote = entry.get("quote")
+        if not isinstance(raw_type, str) or not isinstance(quote, str):
+            return None
+        key = _normalize_type(raw_type)
+        if key not in matched or not _grounded(quote, content):
+            return None
+        grounded.add(key)
+    if grounded != matched:
+        return None
+    return [lookup[key] for key in lookup if key in matched]
 
 
 class LLMEngine:
@@ -257,20 +398,41 @@ class LLMEngine:
             deduction = _parse_deduction(parsed)
             category = _parse_category(parsed)
             kind = _parse_kind(parsed)
-            types = _parse_types(parsed)
+            form = _parse_form(parsed)
+            gates = _parse_gates(parsed)
+            evidence = _parse_evidence(parsed)
+            types = _parse_type_checks(parsed, inp.filter_types, inp.text)
             if (
                 dimensions is None
                 or reasons is None
                 or deduction is None
                 or category is None
+                or form is None
+                or gates is None
+                or evidence is None
                 or types is None
             ):
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
-            dims, score = dimensions
-            if "shallow" in types and score >= cfg.rules.shallow_contradiction_score:
+            dims, raw_score = dimensions
+            verified = _verified_gates(gates, evidence, inp.text)
+            if (
+                any(gates[name] and not verified[name] for name in GATE_NAMES)
+                and attempt < attempts - 1
+            ):
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
+            passed = sum(1 for value in verified.values() if value)
+            signals: list[str] = []
+            if form != "article":
+                signals.append("non_article_form")
+                score = round(min(raw_score, cfg.rules.non_article_cap), 1)
+            elif passed >= len(GATE_NAMES) - 1:
+                score = round(raw_score, 1)
+            else:
+                score = round(min(raw_score, cfg.rules.gate_deficient_cap), 1)
+            if passed < len(GATE_NAMES):
+                signals.append("gate_incomplete")
             return EngineResult(
                 engine=self.name,
                 ok=True,
@@ -280,7 +442,10 @@ class LLMEngine:
                 deduction=deduction,
                 category=category,
                 kind=kind,
+                form=form,
+                gates=verified,
                 types=types,
+                signals=signals,
             )
         return last
 

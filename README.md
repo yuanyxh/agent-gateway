@@ -46,9 +46,9 @@ The package runs as a standalone Python service or as a subprocess of a larger h
 
 ### Content quality scoring
 
-- `services/quality` scores raw content through a configurable pipeline: deterministic rule pre-checks (short text, link-heavy, low line variety) followed by a plugin engine chain (`rules`, `llm`; custom engines register by name).
-- Profiles define prompt, max input chars, engine chain and weighted dimensions. The default profile scores depth, originality, evidence, density and actionability as 0–100 integers and aggregates a weighted overall score.
-- Each item carries `kind` (`article` or `digest`), `category` (`text`, `media`, `document`, `other`), `types` (built-in taxonomy plus matched request `filter_types`), a required `deduction` string and `reasons`. A response marking `shallow` with a weighted score at or above `quality.rules.shallowContradictionScore` (default 60) is retried as invalid; truncation is passed as a pre-check signal and part of the cache key.
+- `services/quality` scores raw content through a configurable pipeline: deterministic rule gates followed by a plugin engine chain (`rules`, `llm`; custom engines register by name). The rules engine measures body structure on the original text: short text, link-heavy and low line-variety signals, reference/README-like pages (code, tables and links dominate while continuous prose stays below `quality.rules.referenceProseCeiling`) and pages with too little prose (`minProseChars` / `minProseRatio`). Structural rejects short-circuit with score 0 and never call the LLM.
+- Profiles define prompt, max input chars, engine chain and weighted dimensions. The default profile scores depth, originality, evidence, density and actionability as 0–100 integers and aggregates a weighted overall score. The LLM response must also declare content `form` (`article`, `announcement`, `reference`, `news_brief`, `aggregation`, `other`), four quality gates (`analysis`, `mechanism`, `evidence`, `value`) and verbatim `evidence` quotes for every true gate; quotes are verified against the body (missing or paraphrased quotes fail that gate and retry the call). Non-article forms are capped at `nonArticleCap` (default 45); article forms with fewer than three verified gates are capped at `gateDeficientCap` (default 55). `types` contains only configured `filter_types` hits backed by a verbatim body quote, never built-in labels.
+- Each item carries `kind` (`article` or `digest`), `category` (`text`, `media`, `document`, `other`), `form`, `gates`, `types`, a required `deduction` string and `reasons`. Truncation is passed as a pre-check signal and part of the cache key.
 - Results are isolated per item. Batch requests have a 180 s deadline by default, reject more than 50 items or 600000 total chars, and return partial results with per-item error codes.
 - Configuration lives under `quality.*` with `QUALITY_*` env overrides: 60 s per LLM call, concurrency 4, two attempts, circuit breaker at 5 failures for 30 s, content-hash cache TTL 30 days and 30-day event retention in `quality.sqlite`. Observability includes `quality.log`, `GET /api/quality/stats?days=7`, `quality` status in `/health` and a trace id per response.
 
@@ -226,13 +226,22 @@ quality:
   pipeline: [rules, llm]
   llm:
     timeout: 60
-    maxTokens: 512
+    maxTokens: 1024
     concurrency: 4
     maxAttempts: 2
     circuitThreshold: 5
     circuitCooldown: 30
   rules:
     minChars: 200
+    minProseChars: 400
+    minProseRatio: 0.30
+    referenceRatio: 0.45
+    referenceProseCeiling: 0.30
+    nonArticleCap: 45
+    gateDeficientCap: 55
+    linkHeavyRatio: 0.5
+    lowVarietyMinLines: 5
+    lowVarietyRatio: 0.5
   cache:
     enabled: true
     ttlDays: 30
@@ -251,7 +260,7 @@ quality:
         - {name: actionability, weight: 0.15, description: Actionable methods}
 ```
 
-Each key has a `QUALITY_*` env override. To add an engine, implement the `ScorerEngine.evaluate` protocol in `services/quality/engines.py`, register it with `register_engine(name, factory)`, and list the name in `quality.pipeline` or a profile's `engines`.
+`quality.enabled`, `pipeline`, `llm`, `cache` and `observe` have `QUALITY_*` env overrides; `quality.rules.*` keys are read from `agent-gateway.yaml` (except `minChars`, which also has `QUALITY_RULES_MIN_CHARS`). To add an engine, implement the `ScorerEngine.evaluate` protocol in `services/quality/engines.py`, register it with `register_engine(name, factory)`, and list the name in `quality.pipeline` or a profile's `engines`.
 
 ## MCP tools
 
