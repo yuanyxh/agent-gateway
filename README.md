@@ -57,7 +57,7 @@ The package runs as a standalone Python service or as a subprocess of a larger h
 - The token proxy accepts Anthropic- and OpenAI-shaped traffic on `/v1/*`, with `/open/*` and `/raw/*` aliases; `/raw` is transparent and skips every content rewrite.
 - Requests are routed by exact model name across multiple providers; the upstream model can be remapped. Provider URLs are base URLs without the protocol path, and the proxy appends `v1/messages` or `v1/chat/completions` according to the client and provider formats.
 - Streaming responses, `gzip`/`deflate`/`br`/`zstd` decoding, SSE usage extraction and per-request accounting are handled in one place.
-- Optional request/response rewrites include rule injection into every real user message, tool-output compaction, repeated skill de-duplication and a per-request annotation of what was rewritten. Classifier requests (non-streaming, no tools, at most two messages) skip annotation and rule injection so strict verdict formats stay intact; structured JSON-only replies also skip the annotation.
+- Optional request/response rewrites include rule injection into every real user message, tool-output compaction, repeated skill de-duplication and a per-request annotation of what was rewritten. Request profiles bypass every content rewrite and can override the routing model: the Claude Code safety-classifier profile (allowlisted client, non-streaming, no tools, at most two messages) skips all rewrites and reroutes to the configured classifier model (`server.proxy.classifierModel` / `MODEL_PROXY_CLASSIFIER_MODEL`; empty keeps the requested model) so strict verdict formats stay intact; structured JSON-only replies also skip the annotation.
 - Usage is stored in SQLite and exposed through `/usage/summary`, `/usage/tools` and `/usage/layers`. Every request gets a trace id: the response carries `X-Trace-Id`, and the same id lands in the usage and gateway-log tables.
 
 ### Service mesh
@@ -374,7 +374,7 @@ Main `agent-gateway.yaml` sections:
 | --- | --- |
 | `llm` | API key, base URL, model, timeout |
 | `language`, `logging` | UI/prompt language and log rotation |
-| `server.mcp`, `server.proxy` | Enable switches, ports, providers, client acceleration, output filter, tool-output dedup, response annotation |
+| `server.mcp`, `server.proxy` | Enable switches, ports, providers, client acceleration, classifier model, output filter, tool-output dedup, response annotation |
 | `server.mesh` | Gateway id, data dir, heartbeat TTL, peers, token |
 | `memory`, `notes` | Qdrant, embedder, memory limits, protect threshold, anchors, neuron/brain tuning, note paths and rules |
 | `search`, `quality` | Search engines and rate limits; quality pipeline, profiles, LLM, rules, cache and stats |

@@ -57,7 +57,7 @@
 - Token 代理在 `/v1/*` 接收 Anthropic 与 OpenAI 两种协议流量，并提供 `/open/*` 与 `/raw/*` 别名；`/raw` 透明转发，跳过全部内容改写。
 - 请求按精确模型名在多 provider 间路由，可重映射上游模型。Provider URL 只写基础地址、不带协议路径，代理根据客户端与 provider 协议拼接 `v1/messages` 或 `v1/chat/completions`。
 - 流式响应、`gzip`/`deflate`/`br`/`zstd` 解码、SSE 用量提取与逐请求记账统一在一处处理。
-- 可选改写包括向每条真实用户消息注入规则、工具输出压缩、重复 skill 去重以及逐请求注记改写内容。分类器请求（非流式、无 tools、消息数不超过 2）跳过注记与规则注入，保证严格 verdict 格式不被破坏；只返回单个 JSON 对象的结构化回复同样跳过注记。
+- 可选改写包括向每条真实用户消息注入规则、工具输出压缩、重复 skill 去重以及逐请求注记改写内容。请求 profile 可跳过全部内容改写并覆盖路由模型：Claude Code 安全分类器 profile（白名单客户端、非流式、无 tools、消息数不超过 2）跳过所有改写并改路由到配置的分类器模型（`server.proxy.classifierModel` / `MODEL_PROXY_CLASSIFIER_MODEL`；留空保持请求原模型），保证严格 verdict 格式不被破坏；只返回单个 JSON 对象的结构化回复同样跳过注记。
 - 用量写入 SQLite，通过 `/usage/summary`、`/usage/tools`、`/usage/layers` 查询。每个请求都有追踪 id：响应头带 `X-Trace-Id`，同一 id 写入用量表与网关日志表。
 
 ### 服务网格
@@ -374,7 +374,7 @@ server:
 | --- | --- |
 | `llm` | API key、base URL、模型与超时 |
 | `language`、`logging` | 界面/提示词语言与日志轮转 |
-| `server.mcp`、`server.proxy` | 开关、端口、provider、客户端加速、输出过滤、工具输出去重、响应注记 |
+| `server.mcp`、`server.proxy` | 开关、端口、provider、客户端加速、分类器模型、输出过滤、工具输出去重、响应注记 |
 | `server.mesh` | 网关 id、数据目录、心跳 TTL、节点与 token |
 | `memory`、`notes` | Qdrant、嵌入模型、记忆限额、保护阈值、锚点、神经元/大脑调优、笔记路径与规则 |
 | `search`、`quality` | 搜索引擎与限流；质量管线、画像、LLM、规则、缓存与统计 |

@@ -22,7 +22,6 @@ from agent_gateway.services.proxy.proxy_protocol import (
     _extract_output_from_sse,
     _extract_tool_names_from_sse,
     _extract_usage_from_sse,
-    _is_classifier_candidate,
 )
 from agent_gateway.services.proxy.proxy_provider import (
     api_key_of,
@@ -80,7 +79,7 @@ def _apply_rewrites(state: _ProxyState) -> None:
     # Byte-identical tool_result dedup: from the second copy onward replace with a short
     # note. Must be after record — the record layer must keep the original, otherwise the
     # measurement yardstick destroys itself.
-    if TOOL_OUTPUT_DEDUP_ENABLED and not state.raw:
+    if TOOL_OUTPUT_DEDUP_ENABLED and not state.skip_rewrites:
         deduped = dedup_tool_results(
             state.request_body, state.api_format, ui_language()
         )
@@ -102,7 +101,7 @@ def _apply_rewrites(state: _ProxyState) -> None:
     # truncating is corruption). Likewise must be after record.
     filtered = (
         {}
-        if state.raw
+        if state.skip_rewrites
         else filter_tool_outputs(
             state.request_body,
             state.api_format,
@@ -123,7 +122,7 @@ def _apply_rewrites(state: _ProxyState) -> None:
     # Strip the note lines the model echoed back from earlier turns: the note is injected into
     # the assistant's text block, so it enters the history and the model reproduces that line
     # on its own. Removing it here keeps it out of the upstream context.
-    if RESPONSE_NOTE_ENABLED and not state.raw:
+    if RESPONSE_NOTE_ENABLED and not state.skip_rewrites:
         stripped = strip_notes_from_messages(state.request_body.get("messages") or [])
         if stripped:
             state.body_bytes = json.dumps(state.request_body).encode()
@@ -422,15 +421,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             # stays a pure pass-through — no parsing means zero overhead and
                             # no new failure path.
                             note_sink = None
-                            # Classifier verdicts are plain text; a trailing note changes the verdict.
-                            classifier_request = _is_classifier_candidate(
-                                state.request_body
-                            )
-                            if (
-                                RESPONSE_NOTE_ENABLED
-                                and not state.raw
-                                and not classifier_request
-                            ):
+                            if RESPONSE_NOTE_ENABLED and not state.skip_rewrites:
                                 if is_sse:
                                     note_sink = SSENoteInjector(
                                         state.note_parts, ui_language()

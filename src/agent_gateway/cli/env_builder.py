@@ -179,6 +179,9 @@ def proxy_environment(port: int) -> dict[str, str]:
     accel = _client_accel()
     if accel is not None:
         env["MODEL_PROXY_CLIENT_ACCEL"] = _dumps(accel)
+    classifier_model = config_loader.value("server.proxy.classifierModel", "")
+    if isinstance(classifier_model, str) and classifier_model.strip():
+        env["MODEL_PROXY_CLASSIFIER_MODEL"] = classifier_model.strip()
     text = _client_text()
     if text is not None:
         env["MODEL_PROXY_CLIENT_TEXT"] = _dumps(text)
