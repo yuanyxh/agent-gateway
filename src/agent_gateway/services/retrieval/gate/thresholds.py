@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core import storage
 from agent_gateway.core.paths import gateway_home
 
 logger = setup_logging("server")
@@ -32,7 +33,7 @@ _warned: set[str] = set()
 
 def override_path() -> Path:
     """Calibrated floors live in the data dir, written by auto-calibration."""
-    return gateway_home() / "retrieval_thresholds.json"
+    return gateway_home() / storage.RETRIEVAL_THRESHOLDS_FILE
 
 
 def _override(tag: str) -> dict[str, float] | None:

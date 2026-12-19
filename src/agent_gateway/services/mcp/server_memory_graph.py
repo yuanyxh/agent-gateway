@@ -13,8 +13,8 @@ import os
 from mcp.types import TextContent
 
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.services.mcp.server_constants import COLD_COLLECTION, NOTES_DIR
-from agent_gateway.services.mcp.server_state import get_hot_memory, get_qdrant
+from agent_gateway.core.settings import COLD_COLLECTION, NOTES_DIR
+from agent_gateway.core.runtime_state import get_hot_memory, get_qdrant
 from agent_gateway.services.mcp.server_tool_schema import DEFAULT_GRAPH_LIMIT
 from agent_gateway.services.mcp.server_utils import dumps, int_arg
 from agent_gateway.services.memory import graph, graph_index, network, store

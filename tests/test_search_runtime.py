@@ -11,7 +11,7 @@ from agent_gateway.services.search import engine_config, engines
 
 class RuntimeConfigTest(unittest.TestCase):
     def test_defaults(self):
-        with mock.patch.object(engine_config.config_loader, "value", return_value={}):
+        with mock.patch.object(engine_config.config, "raw", return_value={}):
             runtime = engine_config.load_runtime()
         self.assertEqual(runtime.timeout_seconds, 25.0)
         self.assertFalse(runtime.parallel)
@@ -21,7 +21,7 @@ class RuntimeConfigTest(unittest.TestCase):
         cfg = {"runtime": {"timeoutSeconds": 8, "parallel": True, "concurrency": 6}}
         env = {"GATEWAY_SEARCH_RUNTIME": '{"concurrency": 2}'}
         with (
-            mock.patch.object(engine_config.config_loader, "value", return_value=cfg),
+            mock.patch.object(engine_config.config, "raw", return_value=cfg),
             mock.patch.dict(engine_config.os.environ, env),
         ):
             runtime = engine_config.load_runtime()
@@ -31,7 +31,7 @@ class RuntimeConfigTest(unittest.TestCase):
 
     def test_invalid_values_fall_back(self):
         cfg = {"runtime": {"timeoutSeconds": "x", "concurrency": 99}}
-        with mock.patch.object(engine_config.config_loader, "value", return_value=cfg):
+        with mock.patch.object(engine_config.config, "raw", return_value=cfg):
             runtime = engine_config.load_runtime()
         self.assertEqual(runtime.timeout_seconds, 25.0)
         self.assertEqual(runtime.concurrency, 8)

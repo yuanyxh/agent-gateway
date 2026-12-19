@@ -6,7 +6,7 @@ import itertools
 import math
 from datetime import datetime, timedelta, timezone
 
-from agent_gateway.core import config, config_loader
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.memory import forgetting, network, store
 
@@ -15,14 +15,14 @@ logger = setup_logging("server")
 
 def _cfg_float(path: str, default: float) -> float:
     try:
-        return float(config_loader.value(path, default))
+        return float(config.raw(path, default))
     except (TypeError, ValueError):
         return default
 
 
 def _cfg_int(path: str, default: int) -> int:
     try:
-        return int(config_loader.value(path, default))
+        return int(config.raw(path, default))
     except (TypeError, ValueError):
         return default
 

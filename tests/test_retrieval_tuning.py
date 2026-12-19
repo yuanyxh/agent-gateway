@@ -11,7 +11,7 @@ from agent_gateway.services.retrieval.text import analyzer
 
 class RetrievalTuningTest(unittest.TestCase):
     def test_defaults_apply_without_config(self):
-        with mock.patch.object(tuning.config_loader, "value", return_value={}):
+        with mock.patch.object(tuning.config, "raw", return_value={}):
             self.assertEqual(tuning.int_value("pipeline.perArmLimit", 99), 10)
             self.assertEqual(tuning.float_value("network.minSynapseWeight", 0.0), 0.62)
             self.assertTrue(tuning.bool_value("lexical.enabled", False))
@@ -25,7 +25,7 @@ class RetrievalTuningTest(unittest.TestCase):
             "lexical": {"enabled": False, "maxScore": "0.5"},
             "search": {"snippetMinChars": "bad"},
         }
-        with mock.patch.object(tuning.config_loader, "value", return_value=configured):
+        with mock.patch.object(tuning.config, "raw", return_value=configured):
             self.assertEqual(tuning.int_value("pipeline.perArmLimit", 99), 4)
             self.assertFalse(tuning.bool_value("lexical.enabled", True))
             self.assertEqual(tuning.float_value("lexical.maxScore", 0.0), 0.5)

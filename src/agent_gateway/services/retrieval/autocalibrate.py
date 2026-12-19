@@ -70,8 +70,8 @@ def sample_probes(
 
 def _hot_samples() -> list[tuple[str, str]]:
     """Every active hot record for the default user, read page by page."""
-    from agent_gateway.services.mcp import server_state
-    from agent_gateway.services.mcp.server_constants import DEFAULT_USER_ID
+    from agent_gateway.core import runtime_state as server_state
+    from agent_gateway.core.settings import DEFAULT_USER_ID
 
     memory = server_state.get_hot_memory()
     if memory is None:
@@ -116,8 +116,8 @@ def _hot_search(probe: str) -> list[tuple[str, float]]:
     milliseconds per probe. It also never touches the handlers' access counters
     or heat fields.
     """
-    from agent_gateway.services.mcp import server_state
-    from agent_gateway.services.mcp.server_constants import DEFAULT_USER_ID
+    from agent_gateway.core import runtime_state as server_state
+    from agent_gateway.core.settings import DEFAULT_USER_ID
 
     memory = server_state.get_hot_memory()
     if memory is None:
@@ -138,8 +138,8 @@ def _hot_search(probe: str) -> list[tuple[str, float]]:
 
 def _cold_samples() -> list[tuple[str, str]]:
     """Every cold record, read page by page."""
-    from agent_gateway.services.mcp import server_state
-    from agent_gateway.services.mcp.server_constants import COLD_COLLECTION
+    from agent_gateway.core import runtime_state as server_state
+    from agent_gateway.core.settings import COLD_COLLECTION
 
     client = server_state.get_qdrant()
     if client is None:
@@ -166,8 +166,11 @@ def _cold_samples() -> list[tuple[str, str]]:
 
 
 def _cold_search(probe: str) -> list[tuple[str, float]]:
-    from agent_gateway.services.mcp import server_embed, server_state
-    from agent_gateway.services.mcp.server_constants import COLD_COLLECTION
+    from agent_gateway.core import (
+        embedder as server_embed,
+        runtime_state as server_state,
+    )
+    from agent_gateway.core.settings import COLD_COLLECTION
 
     client = server_state.get_qdrant()
     vector = server_embed.embed_query(probe)
@@ -184,7 +187,7 @@ def _cold_search(probe: str) -> list[tuple[str, float]]:
 
 def _token_budget(samples: list[tuple[str, str]]) -> dict[str, Any]:
     """How many probes the active tokenizer truncates, against a named limit."""
-    from agent_gateway.services.mcp import server_embed
+    from agent_gateway.core import embedder as server_embed
 
     budget = int(server_embed.EMBEDDER_SPEC.max_tokens)
     counts: list[int] = []

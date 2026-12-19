@@ -9,8 +9,10 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.services.mcp import server_memory, server_state  # noqa: E402
-from agent_gateway.services.mcp.server_constants import (  # noqa: E402
+from agent_gateway.core import runtime_state as server_state  # noqa: E402
+from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
+from agent_gateway.core.settings import (  # noqa: E402
     EPISODE_EXPAND_PER_GROUP,
 )
 from agent_gateway.services.retrieval.arms import recall as recall_arms  # noqa: E402
@@ -34,26 +36,26 @@ def _seed(id_: str, score: float, episode_id: str, layer: str = "hot") -> Retrie
 
 class EpisodeIdTest(unittest.TestCase):
     def test_new_episode_id_format_and_uniqueness(self):
-        first = server_memory._new_episode_id()
-        second = server_memory._new_episode_id()
+        first = memory_hot._new_episode_id()
+        second = memory_hot._new_episode_id()
 
         self.assertRegex(first, EPISODE_RE)
         self.assertNotEqual(first, second)
 
     def test_build_metadata_keeps_explicit_episode(self):
-        meta = server_memory._build_metadata(
+        meta = memory_hot._build_metadata(
             {"content": "x", "episode_id": "ep_shared"}, "t"
         )
 
-        self.assertEqual(meta[server_memory.EPISODE_FIELD], "ep_shared")
+        self.assertEqual(meta[memory_hot.EPISODE_FIELD], "ep_shared")
 
     def test_build_metadata_defaults_to_empty(self):
-        meta = server_memory._build_metadata({"content": "x"}, "t")
+        meta = memory_hot._build_metadata({"content": "x"}, "t")
 
-        self.assertEqual(meta[server_memory.EPISODE_FIELD], "")
+        self.assertEqual(meta[memory_hot.EPISODE_FIELD], "")
 
     def test_build_metadata_keeps_grouping_dimensions(self):
-        meta = server_memory._build_metadata(
+        meta = memory_hot._build_metadata(
             {"content": "x", "project": "yjzt", "task": "修复导航"}, "t"
         )
 
@@ -61,7 +63,7 @@ class EpisodeIdTest(unittest.TestCase):
         self.assertEqual(meta["task"], "修复导航")
 
     def test_build_metadata_keeps_enum_dimensions(self):
-        meta = server_memory._build_metadata(
+        meta = memory_hot._build_metadata(
             {
                 "content": "修复登录",
                 "subsystem": "auth_service",
@@ -83,7 +85,7 @@ class EpisodeIdTest(unittest.TestCase):
         self.assertEqual(meta["language"], "zh")
 
     def test_build_metadata_blanks_unknown_dimension_values(self):
-        meta = server_memory._build_metadata(
+        meta = memory_hot._build_metadata(
             {
                 "content": "x",
                 "task_type": "hotfix",
@@ -98,7 +100,7 @@ class EpisodeIdTest(unittest.TestCase):
             self.assertEqual(meta[key], "")
 
     def test_build_metadata_keeps_free_form_dimension_text(self):
-        meta = server_memory._build_metadata(
+        meta = memory_hot._build_metadata(
             {
                 "content": "x",
                 "project": "我的项目",
@@ -113,21 +115,21 @@ class EpisodeIdTest(unittest.TestCase):
         self.assertEqual(meta["ticket"], "PROJ#123")
 
     def test_build_metadata_prefers_explicit_language(self):
-        meta = server_memory._build_metadata(
+        meta = memory_hot._build_metadata(
             {"content": "修复登录", "language": "en"}, "t"
         )
 
         self.assertEqual(meta["language"], "en")
 
     def test_build_metadata_blanks_unknown_explicit_language(self):
-        meta = server_memory._build_metadata(
+        meta = memory_hot._build_metadata(
             {"content": "修复登录", "language": "fr"}, "t"
         )
 
         self.assertEqual(meta["language"], "")
 
     def test_build_metadata_detects_english(self):
-        meta = server_memory._build_metadata({"content": "fix the parser bug"}, "t")
+        meta = memory_hot._build_metadata({"content": "fix the parser bug"}, "t")
 
         self.assertEqual(meta["language"], "en")
 
@@ -136,16 +138,16 @@ class EpisodeIdTest(unittest.TestCase):
         hot.get.return_value = {"metadata": {"episode_id": "ep_from_target"}}
         similar = [{"score": 0.99, "episode_id": "ep_from_similar"}]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=hot):
-            result = server_memory._inherit_episode_id(["target"], similar)
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=hot):
+            result = memory_hot._inherit_episode_id(["target"], similar)
 
         self.assertEqual(result, "ep_from_target")
 
     def test_inherit_from_similar_above_threshold(self):
         similar = [{"score": 0.85, "episode_id": "ep_similar"}]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=None):
-            result = server_memory._inherit_episode_id([], similar)
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=None):
+            result = memory_hot._inherit_episode_id([], similar)
 
         self.assertEqual(result, "ep_similar")
 
@@ -156,8 +158,8 @@ class EpisodeIdTest(unittest.TestCase):
             {"score": 0.66, "episode_id": "ep_two"},
         ]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=None):
-            result = server_memory._inherit_episode_id([], similar)
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=None):
+            result = memory_hot._inherit_episode_id([], similar)
 
         self.assertEqual(result, "ep_two")
 
@@ -169,32 +171,32 @@ class EpisodeIdTest(unittest.TestCase):
         ]
 
         with (
-            mock.patch.object(server_memory, "get_hot_memory", return_value=None),
+            mock.patch.object(memory_hot, "get_hot_memory", return_value=None),
             mock.patch.object(
-                server_memory,
+                memory_hot,
                 "_episode_size",
                 side_effect=lambda episode: (
-                    server_memory.EPISODE_MAX_GROUP_SIZE if episode == "ep_full" else 0
+                    memory_hot.EPISODE_MAX_GROUP_SIZE if episode == "ep_full" else 0
                 ),
             ),
         ):
-            result = server_memory._inherit_episode_id([], similar)
+            result = memory_hot._inherit_episode_id([], similar)
 
         self.assertEqual(result, "ep_open")
 
     def test_inherit_below_threshold_creates_new(self):
         similar = [{"score": 0.5, "episode_id": "ep_similar"}]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=None):
-            result = server_memory._inherit_episode_id([], similar)
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=None):
+            result = memory_hot._inherit_episode_id([], similar)
 
         self.assertRegex(result, EPISODE_RE)
 
     def test_inherit_ignores_empty_episode_on_similar(self):
         similar = [{"score": 0.99, "episode_id": ""}]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=None):
-            result = server_memory._inherit_episode_id([], similar)
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=None):
+            result = memory_hot._inherit_episode_id([], similar)
 
         self.assertRegex(result, EPISODE_RE)
 
@@ -409,12 +411,12 @@ class EpisodeExpansionTest(unittest.TestCase):
         with (
             mock.patch.object(server_state, "get_hot_memory", return_value=None),
             mock.patch.object(
-                server_memory,
+                memory_hot,
                 "_episode_size",
-                return_value=server_memory.EPISODE_MAX_GROUP_SIZE,
+                return_value=memory_hot.EPISODE_MAX_GROUP_SIZE,
             ),
         ):
-            result = server_memory._inherit_episode_id([], similar)
+            result = memory_hot._inherit_episode_id([], similar)
 
         self.assertRegex(result, EPISODE_RE)
 
@@ -424,12 +426,12 @@ class EpisodeExpansionTest(unittest.TestCase):
         with (
             mock.patch.object(server_state, "get_hot_memory", return_value=None),
             mock.patch.object(
-                server_memory,
+                memory_hot,
                 "_episode_size",
-                return_value=server_memory.EPISODE_MAX_GROUP_SIZE - 1,
+                return_value=memory_hot.EPISODE_MAX_GROUP_SIZE - 1,
             ),
         ):
-            result = server_memory._inherit_episode_id([], similar)
+            result = memory_hot._inherit_episode_id([], similar)
 
         self.assertEqual(result, "ep_open")
 
@@ -437,12 +439,12 @@ class EpisodeExpansionTest(unittest.TestCase):
 class ColdEpisodeTest(unittest.TestCase):
     def test_explicit_episode_wins(self):
         self.assertEqual(
-            server_memory._cold_episode_id(["a"], "ep_explicit"), "ep_explicit"
+            memory_hot._cold_episode_id(["a"], "ep_explicit"), "ep_explicit"
         )
 
     def test_no_sources_creates_new(self):
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=None):
-            result = server_memory._cold_episode_id([])
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=None):
+            result = memory_hot._cold_episode_id([])
 
         self.assertRegex(result, EPISODE_RE)
 
@@ -453,8 +455,8 @@ class ColdEpisodeTest(unittest.TestCase):
             _point("2", vector=[0.0, 1.0], episode_id="ep_b"),
         ]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=hot):
-            result = server_memory._cold_episode_id(["1", "2"], content_vec=[0.1, 0.9])
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=hot):
+            result = memory_hot._cold_episode_id(["1", "2"], content_vec=[0.1, 0.9])
 
         self.assertEqual(result, "ep_b")
 
@@ -464,8 +466,8 @@ class ColdEpisodeTest(unittest.TestCase):
             _point("1", vector=[1.0, 0.0], episode_id="ep_a"),
         ]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=hot):
-            result = server_memory._cold_episode_id(["1"], content_vec=[0.1, 0.99])
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=hot):
+            result = memory_hot._cold_episode_id(["1"], content_vec=[0.1, 0.99])
 
         self.assertRegex(result, EPISODE_RE)
 
@@ -477,8 +479,8 @@ class ColdEpisodeTest(unittest.TestCase):
             _point("3", episode_id="ep_b"),
         ]
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=hot):
-            result = server_memory._cold_episode_id(["1", "2", "3"])
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=hot):
+            result = memory_hot._cold_episode_id(["1", "2", "3"])
 
         self.assertEqual(result, "ep_a")
 
@@ -486,8 +488,8 @@ class ColdEpisodeTest(unittest.TestCase):
         hot = mock.Mock()
         hot.vector_store.client.retrieve.side_effect = RuntimeError("boom")
 
-        with mock.patch.object(server_memory, "get_hot_memory", return_value=hot):
-            result = server_memory._cold_episode_id(["1"])
+        with mock.patch.object(memory_hot, "get_hot_memory", return_value=hot):
+            result = memory_hot._cold_episode_id(["1"])
 
         self.assertRegex(result, EPISODE_RE)
 

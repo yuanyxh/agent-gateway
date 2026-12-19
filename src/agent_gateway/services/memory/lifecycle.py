@@ -149,13 +149,13 @@ def mark_trashed(
 
 
 def _hot():
-    from agent_gateway.services.mcp.server_state import get_hot_memory
+    from agent_gateway.core.runtime_state import get_hot_memory
 
     return get_hot_memory()
 
 
 def _qdrant():
-    from agent_gateway.services.mcp.server_state import get_qdrant
+    from agent_gateway.core.runtime_state import get_qdrant
 
     return get_qdrant()
 
@@ -238,7 +238,7 @@ def purge_expired(
             if layer == "hot":
                 hot.delete(node_id)
             elif layer == "cold":
-                from agent_gateway.services.mcp.server_constants import COLD_COLLECTION
+                from agent_gateway.core.settings import COLD_COLLECTION
 
                 qdrant.delete(
                     collection_name=COLD_COLLECTION, points_selector=[point_id]

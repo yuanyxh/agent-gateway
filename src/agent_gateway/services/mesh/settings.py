@@ -6,7 +6,7 @@ import socket
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_gateway.core import config_loader, paths
+from agent_gateway.core import config, paths, storage
 from agent_gateway.services.mesh.transport import Peer
 
 
@@ -47,16 +47,20 @@ def load(mcp_enabled: bool) -> MeshSettings | None:
     """Return settings when the mesh should run; `None` disables every route."""
     if not mcp_enabled:
         return None
-    if not _as_bool(config_loader.value("server.mesh.enabled", None), True):
+    if not _as_bool(config.raw("server.mesh.enabled", None), True):
         return None
-    gateway_id = str(config_loader.value("server.mesh.gatewayId", "") or "")
+    gateway_id = str(config.raw("server.mesh.gatewayId", "") or "")
     if not gateway_id:
         gateway_id = f"gw-{socket.gethostname().split('.')[0] or 'local'}"
-    raw_dir = str(config_loader.value("server.mesh.dataDir", "") or "").strip()
-    data_dir = Path(raw_dir).expanduser() if raw_dir else paths.gateway_home() / "mesh"
-    token = str(config_loader.value("server.mesh.token", "") or "")
-    ttl = int(config_loader.value("server.mesh.heartbeatTtlSeconds", 120) or 120)
-    peers = _peers(config_loader.value("server.mesh.peers", None))
+    raw_dir = str(config.raw("server.mesh.dataDir", "") or "").strip()
+    data_dir = (
+        Path(raw_dir).expanduser()
+        if raw_dir
+        else paths.gateway_home() / storage.MESH_DIR
+    )
+    token = str(config.raw("server.mesh.token", "") or "")
+    ttl = int(config.raw("server.mesh.heartbeatTtlSeconds", 120) or 120)
+    peers = _peers(config.raw("server.mesh.peers", None))
     return MeshSettings(
         enabled=True,
         gateway_id=gateway_id,

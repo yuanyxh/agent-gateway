@@ -16,12 +16,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from agent_gateway.core import paths
+from agent_gateway.core import paths, storage
 
 SERVICE_MCP = "mcp"
 SERVICE_PROXY = "proxy"
 
-_STATE_DIR = "runtime"
+_STATE_DIR = storage.RUNTIME_DIR
 
 
 def state_dir() -> Path:

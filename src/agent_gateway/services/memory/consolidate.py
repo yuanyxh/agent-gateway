@@ -32,6 +32,7 @@ from agent_gateway.core.config import (
     memory_neuron_maintenance_enabled,
     memory_protect_importance,
 )
+from agent_gateway.core import storage
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import is_public
 from agent_gateway.llm import client as llm_client
@@ -88,14 +89,14 @@ def _cosine(a, b) -> float:
 
 
 def _similarity_floor() -> float:
-    from agent_gateway.services.mcp.server_embed import EMBEDDER_SPEC
+    from agent_gateway.core.embedder import EMBEDDER_SPEC
 
     return floors_for(EMBEDDER_SPEC.tag)["expanded"]
 
 
 def _hot_rows(node_ids: list[str]) -> dict[str, dict]:
     """Vectors and payloads for hot nodes, loaded in batches."""
-    from agent_gateway.services.mcp.server_state import get_hot_memory
+    from agent_gateway.core.runtime_state import get_hot_memory
 
     hot = get_hot_memory()
     if hot is None or not node_ids:
@@ -264,8 +265,8 @@ async def compress_clusters(
     """Summarize each cluster into one memory linked back to its members."""
     if not clusters or not llm_client.is_configured():
         return 0
-    from agent_gateway.services.mcp.server_memory import _write_memory
-    from agent_gateway.services.mcp.server_constants import DEFAULT_TIMEOUT
+    from agent_gateway.services.memory.hot import _write_memory
+    from agent_gateway.core.settings import DEFAULT_TIMEOUT
 
     now = now or datetime.now()
     written = 0
@@ -422,8 +423,8 @@ async def merge_summaries(
 async def _merge_group(
     nodes: list[dict], *, db_path: str | None, now: datetime | None
 ) -> int:
-    from agent_gateway.services.mcp import server_memory
-    from agent_gateway.services.mcp.server_constants import DEFAULT_TIMEOUT
+    from agent_gateway.services.memory import hot as server_memory
+    from agent_gateway.core.settings import DEFAULT_TIMEOUT
 
     if len(nodes) < 2:
         return 0
@@ -643,8 +644,8 @@ async def detect_contradictions(
     Candidates come from per-node neighbour lookups (O(n * k)); the exact matrix
     stays as a fallback for stores that cannot answer them.
     """
-    from agent_gateway.services.mcp import server_memory
-    from agent_gateway.services.mcp.server_constants import (
+    from agent_gateway.services.memory import hot as server_memory
+    from agent_gateway.core.settings import (
         CONTRADICTION_SIMILARITY_MAX,
         CONTRADICTION_SIMILARITY_MIN,
     )
@@ -759,7 +760,7 @@ def _nearby_band_pairs(node_ids, rows, low, high, limit, top_k: int = 10):
     """Per-node top-k neighbours inside the band; O(n * k) instead of O(n^2)."""
     from qdrant_client import models
 
-    from agent_gateway.services.mcp.server_state import get_hot_memory
+    from agent_gateway.core.runtime_state import get_hot_memory
 
     hot = get_hot_memory()
     if hot is None or len(node_ids) < 2:
@@ -821,8 +822,8 @@ def _band_pairs(node_ids: list[str], rows: dict[str, dict], low, high, limit):
 
 def forget_expired(db_path: str | None = None, now: datetime | None = None) -> int:
     """Run the archive pass; it archives by quality window and never deletes."""
-    from agent_gateway.services.mcp.server_archive import run_archive_sync_impl
-    from agent_gateway.services.mcp.server_state import get_hot_memory, get_qdrant
+    from agent_gateway.services.memory.archive import run_archive_sync_impl
+    from agent_gateway.core.runtime_state import get_hot_memory, get_qdrant
 
     try:
         archived_hot, _, _ = run_archive_sync_impl(get_hot_memory(), get_qdrant(), now)
@@ -878,7 +879,7 @@ async def run_weekly(
 
 
 def _state_path():
-    return store.graph_db_path().parent / "consolidation_state.json"
+    return store.graph_db_path().parent / storage.CONSOLIDATION_STATE_FILE
 
 
 def read_state() -> dict:

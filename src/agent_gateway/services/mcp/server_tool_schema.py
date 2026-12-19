@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from mcp.types import Tool
 
-from agent_gateway.services.mcp.graph_tools import (
+from agent_gateway.services.graph.tools import (
     IMPACT_DEFAULT_DEPTH,
     IMPACT_DEFAULT_LIMIT,
     LOOKUP_DEFAULT_LIMIT,

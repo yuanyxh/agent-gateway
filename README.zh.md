@@ -384,7 +384,7 @@ server:
 
 `memory.neuron` 配置关联网络：`enabled`、`build` 与 `maintenance` 门控、扩散参数 `maxDepth` / `beam` / `activationFloor`、分层保留 `archiveDays` / `trashDays`、每日构建的 `llmPairs` 以及并行审查批次的 `reviewConcurrency`。
 
-`memory.brain` 保存网关原生开关（`pairMode` 默认 v3、`sparseFloor`、`attractor`、`forgetting`、`buffer`、`replay`、`semantic`）。宿主会把 `mcp.brain` 持久化到 `agent-gateway.yaml`；需要调整时改用户 `config.yaml` 并重启。`neurons.centroid` 必须与当前 `EMBEDDER_MODEL` 处于同一向量空间：更换模型后先运行 `scripts/memory_centroids.py`，再执行 `memory_brain_backfill.py --sparse --force`；跨模型的余弦值没有意义。
+`memory.brain` 保存网关原生开关（`pairMode` 默认 v3、`sparseFloor`、`attractor`、`forgetting`、`buffer`、`replay`、`semantic`）。宿主会把 `mcp.brain` 持久化到 `agent-gateway.yaml`；需要调整时改用户 `config.yaml` 并重启。`neurons.centroid` 必须与当前 `EMBEDDER_MODEL` 处于同一向量空间：更换模型后先运行 `scripts/memory_centroids.py`（重算质心并写入新的 `network_meta.embedder_tag`），再执行 `memory_brain_backfill.py --sparse --force`；建边时若记录的 tag 与当前模型不一致会直接拒绝。
 
 `memory.anchors` 通过 `MEMORY_ANCHORS_*` 环境变量覆盖控制记忆锚点：`enabled`、`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000）、`recall.relevance`（true）、`recall.maxFacts`（8，限制在 1–20）。图 schema 版本为 6：`anchors` 与 `entity_aliases` 保存锚点及别名，`memory_edges(type='fact')` 增加 `category`/`slot`/`polarity`/`confidence` 四列与部分索引 `idx_edges_fact_profile`，`entity_merges` 审计已归并的实体。单值 slot 会关闭同槽旧边，多值事实并存；召回只注入 personal、非 negative、有证据的事实并按 `profile_sort_key` 排序，`anchor_get` 仍返回全部事实。别名同步、默认自我锚点创建、历史 `我`/`用户` 合并、升级与嵌入可用以下脚本回填：
 
@@ -402,7 +402,7 @@ python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [
 
 真实运行前会先通过 `VACUUM INTO` 写出 `memory_graph.pre-fact-backfill-<stamp>.sqlite`。
 
-`contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口。消费方可以直接校验这些文件，无需跨仓扫描源码：
+`contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口；`contracts/data.json` 声明网关拥有的持久化数据文件及宿主是否归档。消费方可以直接校验这些文件，无需跨仓扫描源码：
 
 ```bash
 agent-gateway --export-contracts --contracts-out contracts

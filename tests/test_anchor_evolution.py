@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_gateway.services.mcp import server_embed
+from agent_gateway.core import embedder as server_embed
 from agent_gateway.services.memory import anchors, entities, entity_merge, facts, store
 from tests.test_schema_v6 import V5_EDGE_TABLE
 

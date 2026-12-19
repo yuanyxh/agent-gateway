@@ -47,7 +47,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from agent_gateway.services.mcp.server_embed import (
+from agent_gateway.core.embedder import (
     EMBEDDER_DIMS,
     EMBEDDER_MODEL,
     FASTEMBED_CACHE_DIR,
@@ -60,7 +60,7 @@ from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_WEBSEARCH_MAX_CHARS,
 )
 from agent_gateway.services.mcp.server_tools import register_tools
-from agent_gateway.services.mcp.graph_tools import (
+from agent_gateway.services.graph.tools import (
     IMPACT_DEFAULT_DEPTH,
     IMPACT_DEFAULT_LIMIT,
     LOOKUP_DEFAULT_LIMIT,
@@ -68,7 +68,7 @@ from agent_gateway.services.mcp.graph_tools import (
     tool_project_impact,
     tool_project_lookup,
 )
-from agent_gateway.services.mcp.server_archive import archive_scheduler
+from agent_gateway.services.memory.archive import archive_scheduler
 from agent_gateway.services.mcp.server_memory import (
     HANDLERS as MEMORY_HANDLERS,
     _cold_episode_id,
@@ -78,7 +78,7 @@ from agent_gateway.services.mcp.server_memory import (
     set_processed_bit,
     spawn_contradiction_check,
 )
-from agent_gateway.services.mcp.server_state import (
+from agent_gateway.core.runtime_state import (
     get_hot_memory,
     get_qdrant,
     set_qdrant,
@@ -96,7 +96,7 @@ from agent_gateway.services.memory.consolidate import (
     run_daily,
     run_weekly,
 )
-from agent_gateway.core import config_loader, trace_context
+from agent_gateway.core import config as gateway_config, trace_context
 from agent_gateway.services.mesh import state as mesh_state
 from agent_gateway.services.mesh.api import build_mesh_routes, remote_token_middleware
 from agent_gateway.services.mesh.tools import register_mesh_tools
@@ -115,7 +115,7 @@ from agent_gateway.services.mcp.server_rest import (
     read_args,
 )
 from agent_gateway.services.mcp.server_utils import dumps, int_arg
-from agent_gateway.services.mcp.server_constants import (
+from agent_gateway.core.settings import (
     COLD_COLLECTION,
     COLD_SOURCE_MEMORY_IDS_FIELD,
     DEFAULT_HEAT_SCORE,
@@ -664,7 +664,7 @@ async def serve():
 
     async def auto_calibrate_on_start():
         """Calibrate an unfamiliar embedder before callers judge its results."""
-        from agent_gateway.services.mcp.server_embed import EMBEDDER_SPEC
+        from agent_gateway.core.embedder import EMBEDDER_SPEC
         from agent_gateway.services.retrieval import autocalibrate
         from agent_gateway.services.retrieval.gate import thresholds
 
@@ -915,7 +915,7 @@ async def serve():
 
     async def api_retrieval_calibrate(request):
         """Measure this model's floors from the store; writes the override file."""
-        from agent_gateway.services.mcp.server_embed import EMBEDDER_SPEC
+        from agent_gateway.core.embedder import EMBEDDER_SPEC
         from agent_gateway.services.retrieval import autocalibrate
 
         body = {}
@@ -934,7 +934,7 @@ async def serve():
 
     async def api_retrieval_diagnose(request):
         """Probe each hot-layer search stage to locate an empty-result cause."""
-        from agent_gateway.services.mcp import server_embed
+        from agent_gateway.core import embedder as server_embed
 
         body = await request.json()
         query = str(body.get("query") or "")
@@ -1069,7 +1069,7 @@ async def serve():
         ]
     )
 
-    bind_host = str(config_loader.value("server.mcp.bind", "127.0.0.1") or "127.0.0.1")
+    bind_host = str(gateway_config.raw("server.mcp.bind", "127.0.0.1") or "127.0.0.1")
     loopback = bind_host in ("127.0.0.1", "localhost", "::1")
     mesh = load_mesh_settings(True)
     if mesh is not None:
@@ -1083,7 +1083,7 @@ async def serve():
         )
         mesh_state.set_router(mesh_router)
         advertised = str(
-            config_loader.value("server.mesh.advertiseUrl", "") or ""
+            gateway_config.raw("server.mesh.advertiseUrl", "") or ""
         ).strip()
         if not advertised:
             host = socket.gethostname() if bind_host in ("0.0.0.0", "::") else bind_host
@@ -1098,7 +1098,7 @@ async def serve():
         )
 
     app = build_asgi(rest_app, allow_remote=not loopback)
-    token = str(config_loader.value("server.mesh.token", "") or "")
+    token = str(gateway_config.raw("server.mesh.token", "") or "")
     if not loopback:
         if not token:
             raise RuntimeError(

@@ -384,7 +384,7 @@ Optional tuning keys under `memory.dedupe.*`, `memory.episode.*`, `memory.contra
 
 `memory.neuron` configures the associative network: `enabled`, `build` and `maintenance` gates, spread `maxDepth` / `beam` / `activationFloor`, tier retention `archiveDays` / `trashDays`, `llmPairs` per daily build, and `reviewConcurrency` for parallel LLM review batches.
 
-`memory.brain` holds gateway-native switches (`pairMode` defaults to v3, `sparseFloor`, `attractor`, `forgetting`, `buffer`, `replay`, `semantic`). When a host persists `mcp.brain` into `agent-gateway.yaml`, edit the user `config.yaml` and restart. `neurons.centroid` must share the active `EMBEDDER_MODEL` space: after switching models, run `scripts/memory_centroids.py` and then `memory_brain_backfill.py --sparse --force`; cosine across different models is meaningless.
+`memory.brain` holds gateway-native switches (`pairMode` defaults to v3, `sparseFloor`, `attractor`, `forgetting`, `buffer`, `replay`, `semantic`). When a host persists `mcp.brain` into `agent-gateway.yaml`, edit the user `config.yaml` and restart. `neurons.centroid` must share the active `EMBEDDER_MODEL` space: after switching models, run `scripts/memory_centroids.py` (recomputes centroids and records the new `network_meta.embedder_tag`) and then `memory_brain_backfill.py --sparse --force`; synapse builds refuse a stored tag that differs from the active model.
 
 `memory.anchors` controls memory anchors through `MEMORY_ANCHORS_*` overrides: `enabled`, `autoPromote`, `minMentions` (3), `minFactDegree` (2), `minImportance` (7), `autoMax` (200 active non-implicit anchors), `fuzzyMatch`, `fuzzyFloor` (0.55), and `recall.maxAnchors` (3), `recall.maxRelated` (3), `recall.maxChars` (2000), `recall.relevance` (true), `recall.maxFacts` (8, clamped 1–20). The graph schema version is 6: `anchors` and `entity_aliases` hold anchors and aliases, `memory_edges(type='fact')` adds `category`/`slot`/`polarity`/`confidence` with the partial index `idx_edges_fact_profile`, and `entity_merges` audits resolved merges. Single-value slots close previous edges while multi-value facts coexist; recall injects personal, non-negative facts with evidence ordered by `profile_sort_key`, and `anchor_get` still returns all facts. Alias sync, default self anchor creation, historical `我`/`用户` merge, promotion and embeddings can be backfilled with:
 
@@ -402,7 +402,7 @@ python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [
 
 A real run first writes `memory_graph.pre-fact-backfill-<stamp>.sqlite` via `VACUUM INTO`.
 
-`contracts/env.json` is generated from the implementation and lists every environment variable the package reads. `contracts/entries.json` lists the module entry points a host can start. Consumers can validate against these files instead of scanning source across repositories:
+`contracts/env.json` is generated from the implementation and lists every environment variable the package reads. `contracts/entries.json` lists the module entry points a host can start. `contracts/data.json` declares the persistent data files the gateway owns and whether the host archives them. Consumers can validate against these files instead of scanning source across repositories:
 
 ```bash
 agent-gateway --export-contracts --contracts-out contracts

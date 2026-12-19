@@ -223,11 +223,11 @@ class MeshSettingsTests(unittest.TestCase):
         self.assertIsNone(settings.load(False))
 
     def test_disabled_by_yaml_flag(self):
-        with mock.patch.object(settings.config_loader, "value", return_value=False):
+        with mock.patch.object(settings.config, "raw", return_value=False):
             self.assertIsNone(settings.load(True))
 
     def test_defaults(self):
-        with mock.patch.object(settings.config_loader, "value", return_value=None):
+        with mock.patch.object(settings.config, "raw", return_value=None):
             loaded = settings.load(True)
         self.assertIsNotNone(loaded)
         self.assertTrue(loaded.enabled)
@@ -241,7 +241,7 @@ class MeshSettingsTests(unittest.TestCase):
                 return [{"name": "gw-b", "baseUrl": "http://gw-b", "token": "t"}]
             return default
 
-        with mock.patch.object(settings.config_loader, "value", side_effect=fake):
+        with mock.patch.object(settings.config, "raw", side_effect=fake):
             loaded = settings.load(True)
         self.assertEqual(loaded.peers[0].name, "gw-b")
         self.assertEqual(loaded.peers[0].token, "t")

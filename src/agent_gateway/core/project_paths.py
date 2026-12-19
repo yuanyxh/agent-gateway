@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from agent_gateway.core import config_loader
+from agent_gateway.core import config
 
 DEFAULT_STATE_DIR = ".agent-gateway"
 GRAPH_DB = "graph.sqlite"
@@ -15,7 +15,7 @@ def _name() -> str:
     raw = (os.environ.get("GATEWAY_PROJECT_DIR") or "").strip()
     if raw:
         return raw
-    node = config_loader.value("graph.stateDir", DEFAULT_STATE_DIR)
+    node = config.raw("graph.stateDir", DEFAULT_STATE_DIR)
     return node if isinstance(node, str) and node.strip() else DEFAULT_STATE_DIR
 
 

@@ -8,7 +8,7 @@ from unittest import mock
 import numpy as np
 
 from agent_gateway.services.memory import anchors, entities, store
-from agent_gateway.services.mcp import server_embed
+from agent_gateway.core import embedder as server_embed
 
 
 def _add_anchor(db: str, name: str) -> str:

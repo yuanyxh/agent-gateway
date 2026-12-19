@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_gateway.core import config_loader
+from agent_gateway.core import config
 
 _DEFAULTS: dict[str, Any] = {
     "pipeline.perArmLimit": 10,
@@ -90,7 +90,7 @@ _DEFAULTS: dict[str, Any] = {
 
 
 def _section() -> dict[str, Any]:
-    raw = config_loader.value("retrieval", {})
+    raw = config.raw("retrieval", {})
     return raw if isinstance(raw, dict) else {}
 
 

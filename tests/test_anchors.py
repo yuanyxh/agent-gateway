@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from agent_gateway.core import config
-from agent_gateway.services.mcp import server_embed
+from agent_gateway.core import embedder as server_embed
 from agent_gateway.services.memory import anchors, entities, store
 
 

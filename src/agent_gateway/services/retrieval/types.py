@@ -5,27 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-
-@dataclass(frozen=True)
-class ModelSpec:
-    """Embedding model descriptor.
-
-    Prefixes and dims are data, not code branches: switching models must not add
-    `if model.startswith(...)` anywhere in the pipeline.
-    """
-
-    id: str
-    tag: str
-    dims: int
-    query_prefix: str = ""
-    doc_prefix: str = ""
-    max_tokens: int = 512
-
-    def encode_query(self, text: str) -> str:
-        return f"{self.query_prefix}{text}"
-
-    def encode_doc(self, text: str) -> str:
-        return f"{self.doc_prefix}{text}"
+from agent_gateway.core.models import ModelSpec  # noqa: F401
 
 
 @dataclass

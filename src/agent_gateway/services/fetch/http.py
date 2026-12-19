@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-from agent_gateway.core import config_loader
+from agent_gateway.core import config
 
 UA_POOL = (
     (
@@ -86,7 +86,7 @@ _WEAK_PAYWALL_MARKERS = (
 
 
 def _markers(path: str, defaults: tuple[str, ...]) -> tuple[str, ...]:
-    value = config_loader.value(path, list(defaults))
+    value = config.raw(path, list(defaults))
     if isinstance(value, list):
         cleaned = tuple(str(item).lower() for item in value if str(item).strip())
         if cleaned:

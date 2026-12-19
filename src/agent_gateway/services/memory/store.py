@@ -18,6 +18,7 @@ from pathlib import Path
 
 from agent_gateway.core.db import conn as sqlite_conn
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core import storage
 from agent_gateway.core.paths import gateway_home
 
 logger = setup_logging("server")
@@ -284,7 +285,7 @@ ON CONFLICT(node_id) DO UPDATE SET
 
 def graph_db_path() -> Path:
     """Graph database lives beside the gateway state, separate from the vectors."""
-    return gateway_home() / "memory_graph.sqlite"
+    return gateway_home() / storage.MEMORY_GRAPH_DB
 
 
 def content_hash(text: str) -> str:

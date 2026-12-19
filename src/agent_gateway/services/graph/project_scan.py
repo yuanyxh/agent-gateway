@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from agent_gateway.core import config_loader, project_paths
+from agent_gateway.core import config as gateway_config, project_paths
 from agent_gateway.services.graph import resolver, store
 from agent_gateway.services.graph.analysis import (
     MAX_FILE_BYTES,
@@ -62,7 +62,7 @@ def _discover(root: str) -> dict[str, DiscoveredFile]:
     excludes = _spec(config.get("excludes"))
     allowed = config.get("languages")
     if not isinstance(allowed, list) or not allowed:
-        allowed = config_loader.value("graph.languages", [])
+        allowed = gateway_config.raw("graph.languages", [])
     allowed_langs = (
         {item.lower() for item in allowed if isinstance(item, str)}
         if isinstance(allowed, list)

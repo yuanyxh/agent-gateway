@@ -150,6 +150,11 @@ def get(key: str, default: str = "") -> str:
     return _serialize(node, spec[1])
 
 
+def raw(path: str, default=None):
+    """Raw YAML value at a dotted path; the only config_loader entry for services."""
+    return config_loader.value(path, default)
+
+
 def yaml_value(path: str, default):
     """Read an un-env-mapped YAML tuning value with type-safe fallback."""
     value = config_loader.value(path)

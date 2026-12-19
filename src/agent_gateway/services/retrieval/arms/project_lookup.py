@@ -31,7 +31,7 @@ class ProjectLookupArm:
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
     ) -> ArmResult:
-        from agent_gateway.services.mcp.graph_tools import tool_project_lookup
+        from agent_gateway.services.graph.tools import tool_project_lookup
 
         try:
             result = tool_project_lookup(

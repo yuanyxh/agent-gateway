@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from agent_gateway.core import storage
 from agent_gateway.core.config import data_dir
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_client import load_client_text
@@ -13,9 +14,9 @@ from agent_gateway.services.proxy.proxy_client import load_client_text
 # ---------------------------------------------------------------------------
 
 DB_DIR = data_dir()
-DB_PATH = os.path.join(DB_DIR, "token_usage.sqlite")
+DB_PATH = os.path.join(DB_DIR, storage.TOKEN_USAGE_DB)
 # Independent DB for tool_output_log (same directory as token_usage.sqlite, managed separately)
-TOOL_OUTPUT_DB_PATH = os.path.join(DB_DIR, "tool_output.sqlite")
+TOOL_OUTPUT_DB_PATH = os.path.join(DB_DIR, storage.TOOL_OUTPUT_DB)
 # api_usage retention days (about 3 months); expired records are cleaned at startup
 API_USAGE_RETENTION_DAYS = 90
 # tool_output_log retention days (short-term, for shape analysis)

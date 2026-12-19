@@ -30,6 +30,14 @@
 14. **自动化输入完整性**：LLM、质量门、分组、矛盾、合并与评估的输入必须用原始正文，禁止用 `title`、`snippet`、摘要切片等展示字段；截断必须命名预算并标 `truncated`/`degraded`。
 <!-- core:end -->
 
+## 架构边界
+
+- 依赖方向 `core/ ← services/* ← services/mcp/`：禁止 `core` import `services`，禁止领域服务 import `services.mcp`（AST 测试 `tests/test_architecture.py` 守卫）
+- 配置读取唯一入口是 `core.config.raw`，禁止服务层直接调用 `config_loader`；模型规格在 `core.models`，运行态单例在 `core.runtime_state`，嵌入器在 `core.embedder`，设置常量在 `core.settings`
+- 记忆领域实现在 `services/memory/hot.py`，`services/mcp/server_memory.py` 只保留 MCP handlers 与重导出；归档在 `services/memory/archive.py`，图工具在 `services/graph/tools.py`
+- 持久化数据文件清单在 `core/storage.py`（`DATA_FILES`，含 `mesh/`、`summarize_last_run`、`runtime/*.json` 及 archive 标记），随契约导出为 `contracts/data.json`，宿主据此校验归档覆盖
+- 神经元质心所属向量空间记录在 `memory_graph.sqlite` 的 `network_meta.embedder_tag`（`ModelSpec.identity` = tag:维度[:前缀摘要]）：无 tag 旧库按质心实际维度校验，校验/持久化成功后才写入身份；`build_synapse_candidates` 维度不符直接抛错；换模型先跑 `scripts/memory_centroids.py` 重算并写回新 identity
+
 ## 宿主接入契约
 
 - 每个可被宿主拉起的模块必须暴露**同步** `main()`；异步内部逻辑放 `async def serve()`，`main()` 里 `asyncio.run(serve())`。

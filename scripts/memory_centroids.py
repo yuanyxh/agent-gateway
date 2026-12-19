@@ -9,7 +9,7 @@ from datetime import datetime
 import numpy as np
 
 from agent_gateway.services.memory import network, network_build, store
-from agent_gateway.services.mcp import server_embed
+from agent_gateway.core import embedder as server_embed
 
 
 def _text(item):
@@ -79,6 +79,9 @@ def recompute(db_path, *, batch=64, dry_run=False):
         connection.executemany(
             "UPDATE neurons SET centroid=?, updated_at=? WHERE neuron_id=?", rows
         )
+    network.set_meta(
+        network.EMBEDDER_TAG_KEY, server_embed.EMBEDDER_SPEC.identity, db_path
+    )
     summary["backup"] = backup
     return summary
 

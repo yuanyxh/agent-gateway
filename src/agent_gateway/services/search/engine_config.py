@@ -29,7 +29,7 @@ import os
 import shlex
 from dataclasses import dataclass
 
-from agent_gateway.core import config_loader
+from agent_gateway.core import config
 
 logger = logging.getLogger("gateway.search_config")
 
@@ -186,7 +186,7 @@ def _available(
 
 def load_runtime() -> SearchRuntime:
     """Hard cascade timeout plus the optional parallel fan-out settings."""
-    raw = _as_dict(_as_dict(config_loader.value("search", {})).get("runtime"))
+    raw = _as_dict(_as_dict(config.raw("search", {})).get("runtime"))
     raw = {**raw, **_json_env("GATEWAY_SEARCH_RUNTIME")}
 
     def _float(name: str, default: float, low: float) -> float:
@@ -214,7 +214,7 @@ def load() -> tuple[dict[str, EngineSpec], dict[str, ProviderSpec], dict[str, tu
     providers: dict[str, ProviderSpec] = {}
     order = dict(DEFAULT_ORDER)
 
-    file_config = _as_dict(config_loader.value("search", {}))
+    file_config = _as_dict(config.raw("search", {}))
     _merge_engines(engines, _as_dict(file_config.get("engines")))
     _merge_providers(providers, _as_dict(file_config.get("providers")))
     _merge_order(order, _as_dict(file_config.get("order")))

@@ -5,13 +5,13 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 
-from agent_gateway.core import config_loader
+from agent_gateway.core import config
 from agent_gateway.services.memory import network, store
 
 
 def _cfg_float(path: str, default: float) -> float:
     try:
-        return float(config_loader.value(path, default))
+        return float(config.raw(path, default))
     except (TypeError, ValueError):
         return default
 

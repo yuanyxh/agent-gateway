@@ -9,7 +9,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 
 import asyncio  # noqa: E402
 
-from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.memory import hot as server_memory  # noqa: E402
 from agent_gateway.services.memory import entities  # noqa: E402
 
 

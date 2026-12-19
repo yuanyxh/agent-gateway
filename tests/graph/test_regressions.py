@@ -20,7 +20,7 @@ from agent_gateway.services.graph.parsers import (
     typescript,
     vue,
 )
-from agent_gateway.services.mcp import graph_tools
+from agent_gateway.services.graph import tools as graph_tools
 
 
 def _index(root: str, files: dict[str, bytes]) -> tuple[ProjectIndex, dict]:

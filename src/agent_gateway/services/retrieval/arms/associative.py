@@ -8,8 +8,8 @@ from agent_gateway.core.memory_lifecycle import (
     STATUS_ACTIVE,
     visible_to,
 )
-from agent_gateway.services.mcp import server_embed, server_state
-from agent_gateway.services.mcp.server_constants import (
+from agent_gateway.core import embedder as server_embed, runtime_state as server_state
+from agent_gateway.core.settings import (
     DEFAULT_HEAT_SCORE,
     DEFAULT_USER_ID,
     EPISODE_FIELD,
