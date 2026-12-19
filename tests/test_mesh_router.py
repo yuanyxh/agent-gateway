@@ -175,6 +175,8 @@ class RouterTests(unittest.TestCase):
 
     def test_delivery_failure_is_returned(self):
         class FailingLocal:
+            inbox_root = self.inbox
+
             def deliver(self, card, message):
                 raise TransportError(MeshErrorCode.DELIVERY_FAILED, "disk full")
 
@@ -222,7 +224,7 @@ class AbsorbTests(unittest.TestCase):
         card = make_card("ws-remote", owner_gateway="gw-remote")
         self.assertTrue(self.router.absorb(card))
         stored = self.registry.get("ws-remote", include_expired=True)
-        self.assertEqual(stored.owner_gateway, "gw-remote")
+        self.assertEqual(stored.owner_gateway, "remote")
 
     def test_ignores_gateway_kind(self):
         card = make_card("gw-x", kind="gateway")

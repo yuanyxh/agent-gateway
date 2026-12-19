@@ -1,4 +1,4 @@
-"""End-to-end scenarios for fact evolution after schema v6."""
+"""End-to-end scenarios for fact evolution after schema v7."""
 
 import asyncio
 import json
@@ -58,9 +58,12 @@ class AnchorEvolutionTest(unittest.TestCase):
             connection.close()
         with store.connect(self.db) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 6)
+        self.assertEqual(version, 8)
         self.assertEqual(
             len(list(Path(self._tmp.name).glob("graph.pre-v6-*.sqlite"))), 1
+        )
+        self.assertEqual(
+            len(list(Path(self._tmp.name).glob("graph.pre-v7-*.sqlite"))), 1
         )
         self._add_fact(
             {
@@ -88,7 +91,7 @@ class AnchorEvolutionTest(unittest.TestCase):
             {
                 "subject": "用户",
                 "predicate": "购买",
-                "object": "尼康 Z6 III",
+                "object": "星野 A1 Pro",
                 "category": "device",
                 "confidence": 0.95,
             },
@@ -98,7 +101,7 @@ class AnchorEvolutionTest(unittest.TestCase):
             {
                 "subject": "用户",
                 "predicate": "购买",
-                "object": "尼康 24-120mm",
+                "object": "星野 L-24 镜头",
                 "category": "device",
                 "confidence": 0.9,
             },
@@ -119,6 +122,15 @@ class AnchorEvolutionTest(unittest.TestCase):
 
     def test_recall_filters_noise_degrades_and_anchor_get_keeps_all(self):
         anchors.ensure_default_anchors("u1", db_path=self.db)
+        entities.store_batch(
+            {
+                "m0": {
+                    "entities": [{"name": "self", "role": "self", "aliases": ["我"]}],
+                    "facts": [],
+                }
+            },
+            db_path=self.db,
+        )
         specs = [
             (
                 {
@@ -129,6 +141,9 @@ class AnchorEvolutionTest(unittest.TestCase):
                     "slot": "residence",
                     "polarity": "positive",
                     "confidence": 0.8,
+                    "anchor_worthy": True,
+                    "anchor_reason": "stable residence",
+                    "functional": True,
                 },
                 "m2",
             ),
@@ -141,6 +156,9 @@ class AnchorEvolutionTest(unittest.TestCase):
                     "slot": "",
                     "polarity": "positive",
                     "confidence": 0.95,
+                    "anchor_worthy": True,
+                    "anchor_reason": "durable device",
+                    "functional": False,
                 },
                 "m3",
             ),
@@ -151,6 +169,9 @@ class AnchorEvolutionTest(unittest.TestCase):
                     "object": "某任务",
                     "category": "task_meta",
                     "confidence": 0.9,
+                    "anchor_worthy": False,
+                    "anchor_reason": "task progress",
+                    "functional": False,
                 },
                 "m4",
             ),
@@ -158,11 +179,14 @@ class AnchorEvolutionTest(unittest.TestCase):
                 {
                     "subject": "用户",
                     "predicate": "不喜欢",
-                    "object": "折耳根",
+                    "object": "苦瓜",
                     "category": "preference",
-                    "slot": "preference",
+                    "slot": "",
                     "polarity": "negative",
                     "confidence": 0.9,
+                    "anchor_worthy": True,
+                    "anchor_reason": "stable dislike",
+                    "functional": False,
                 },
                 "m5",
             ),
@@ -172,9 +196,12 @@ class AnchorEvolutionTest(unittest.TestCase):
                     "predicate": "喜欢",
                     "object": "徒步",
                     "category": "preference",
-                    "slot": "preference",
+                    "slot": "",
                     "polarity": "positive",
                     "confidence": 0.9,
+                    "anchor_worthy": True,
+                    "anchor_reason": "stable preference",
+                    "functional": False,
                 },
                 "m6",
             ),
@@ -191,8 +218,9 @@ class AnchorEvolutionTest(unittest.TestCase):
                     connection.execute(
                         "INSERT INTO memory_edges (from_id, to_id, type, predicate, "
                         "weight, created_at, metadata, valid_from, supports, contradicts, "
-                        "category, slot, polarity, confidence) VALUES "
-                        "(?, ?, 'fact', ?, 1.0, 't', '{}', 't', 1, 0, ?, ?, ?, ?)",
+                        "category, slot, polarity, confidence, anchor_worthy, "
+                        "anchor_reason, functional) VALUES "
+                        "(?, ?, 'fact', ?, 1.0, 't', '{}', 't', 1, 0, ?, ?, ?, ?, 1, '', 0)",
                         (
                             subject_id,
                             object_id,
@@ -211,9 +239,12 @@ class AnchorEvolutionTest(unittest.TestCase):
                 "predicate": "喜欢",
                 "object": "摄影",
                 "category": "preference",
-                "slot": "preference",
+                "slot": "",
                 "polarity": "positive",
                 "confidence": 0.9,
+                "anchor_worthy": True,
+                "anchor_reason": "stable preference",
+                "functional": False,
             },
             "m7",
         )
@@ -231,17 +262,20 @@ class AnchorEvolutionTest(unittest.TestCase):
                 query_text="我准备去西藏摄影",
                 db_path=self.db,
             )
-        self_anchor = next(item for item in profiles if item["name"] == "用户")
+        self_anchor = next(item for item in profiles if item["name"] == "self")
         self.assertTrue(self_anchor["relevance_degraded"])
         objects = [fact["object"] for fact in self_anchor["facts"]]
-        self.assertEqual(objects, ["上海", "示例设备", "摄影"])
-        full = anchors.anchor_profile("用户", user_id="u1", db_path=self.db)
-        self.assertEqual(len(full["facts"]), 6)
-        self.assertIn("task_meta", {fact["category"] for fact in full["facts"]})
+        self.assertEqual(set(objects), {"上海", "示例设备", "苦瓜", "摄影"})
+        self.assertNotIn("某任务", objects)
+        full = anchors.anchor_profile("self", user_id="u1", db_path=self.db)
+        self.assertEqual(len(full["facts"]), 5)
+        self.assertEqual(full["non_anchor_count"], 1)
+        self.assertNotIn("task_meta", {fact["category"] for fact in full["facts"]})
+        self.assertIn("苦瓜", {fact["object"] for fact in full["facts"]})
 
     def test_entity_merge_writes_audit_for_auto_and_candidate(self):
         with store.connect(self.db) as connection:
-            for name in ("龙华", "龙华区", "深圳", "深圳湾"):
+            for name in ("青禾", "青禾区", "示例市", "示例湾"):
                 connection.execute(
                     "INSERT INTO entities "
                     "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
@@ -262,9 +296,9 @@ class AnchorEvolutionTest(unittest.TestCase):
         ):
             asyncio.run(
                 entity_merge.resolve_entity_async(
-                    [entities.entity_id("龙华区")],
-                    {entities.entity_id("龙华区"): "龙华区"},
-                    {entities.entity_id("龙华区"): "place"},
+                    [entities.entity_id("青禾区")],
+                    {entities.entity_id("青禾区"): "青禾区"},
+                    {entities.entity_id("青禾区"): "place"},
                     db_path=self.db,
                 )
             )
@@ -281,9 +315,9 @@ class AnchorEvolutionTest(unittest.TestCase):
         ):
             asyncio.run(
                 entity_merge.resolve_entity_async(
-                    [entities.entity_id("深圳湾")],
-                    {entities.entity_id("深圳湾"): "深圳湾"},
-                    {entities.entity_id("深圳湾"): "place"},
+                    [entities.entity_id("示例湾")],
+                    {entities.entity_id("示例湾"): "示例湾"},
+                    {entities.entity_id("示例湾"): "place"},
                     db_path=self.db,
                 )
             )

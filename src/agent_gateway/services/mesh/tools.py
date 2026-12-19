@@ -18,6 +18,7 @@ from agent_gateway.services.mesh.models import (
     ServiceCard,
 )
 from agent_gateway.services.mesh.router import Router
+from agent_gateway.services.mesh.transport import TransportError
 
 DISABLED = {"ok": False, "error_code": "mesh_disabled"}
 
@@ -96,7 +97,21 @@ def inbox(router: Router, service_id: str, limit: int = 20) -> dict:
     card = router.registry.get(service_id, include_expired=True)
     if card is None:
         return {"ok": False, "error_code": MeshErrorCode.TARGET_UNKNOWN.value}
-    box = router.local.mailbox(card)
+    if card.transport != "directory" or card.owner_gateway != router.gateway_id:
+        return {
+            "ok": False,
+            "error_code": MeshErrorCode.INVALID_CARD.value,
+            "detail": "inbox requires a local directory card",
+        }
+    try:
+        box = router.local.mailbox(card)
+        box.resolve().relative_to(router.local.inbox_root.resolve())
+    except (TransportError, ValueError) as exc:
+        return {
+            "ok": False,
+            "error_code": MeshErrorCode.INVALID_CARD.value,
+            "detail": str(exc),
+        }
     if not box.is_dir():
         return {"ok": True, "messages": []}
     files = sorted(box.glob("*.json"), reverse=True)[: max(0, int(limit))]

@@ -21,7 +21,7 @@ from collections import defaultdict
 from itertools import count
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
-PROJECTS = "~/.claude/projects"
+PROJECTS = os.environ.get("CLAUDE_PROJECTS_DIR", "~/.claude/projects")
 SUMMARY_CHARS = 120
 
 CJK_RE = re.compile(r"[一-鿿]")
@@ -222,7 +222,7 @@ def render(out_dir: str, rows: list[dict], limit: int) -> str:
         "",
         "只看内容和 query 的关系，不用管内容本身对不对。留空 = 未判定，不影响统计。",
         "",
-        "填完运行：`python scripts/import_annotations.py --dir tests/eval/datasets`",
+        "填完运行：`python scripts/import_annotations.py --md <file> --jsonl <file> --out <file>`",
         "",
         "---",
         "",
@@ -270,7 +270,7 @@ def main() -> int:
     parser.add_argument("--tool", default="recall")
     parser.add_argument("--count", type=int, default=400)
     parser.add_argument("--limit", type=int, default=5)
-    parser.add_argument("--out", default="tests/eval/datasets")
+    parser.add_argument("--out", required=True)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
     args = parser.parse_args()
 

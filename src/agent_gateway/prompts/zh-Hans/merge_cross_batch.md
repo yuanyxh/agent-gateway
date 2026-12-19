@@ -1,7 +1,7 @@
 ---
 name: merge_cross_batch
 placeholders: [entries]
-json_keys: []
+json_keys: [groups]
 ---
 以下为分批聚合得到的记忆组，跨批可能存在主题重复。请将 topic 相同或相近的组收敛为一组。
 

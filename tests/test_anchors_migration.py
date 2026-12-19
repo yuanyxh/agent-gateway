@@ -1,4 +1,4 @@
-"""Tests for memory anchor schema v5 migration and alias backfill."""
+"""Tests for memory schema migration and alias backfill."""
 
 import os
 import sqlite3
@@ -50,7 +50,7 @@ def _v4_db(path: str) -> None:
     )
     now = "2026-12-01T00:00:00"
     rows = [
-        (entities.entity_id("龙华"), "龙华", "place", '["Longhua"]', "{}", now, now),
+        (entities.entity_id("青禾"), "青禾", "place", '["Qinghe"]', "{}", now, now),
         (entities.entity_id("坏别名"), "坏别名", "concept", "not-json", "{}", now, now),
     ]
     connection.executemany("INSERT INTO entities VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
@@ -79,7 +79,7 @@ class AnchorMigrationTest(unittest.TestCase):
         }
         columns = {row[1] for row in connection.execute("PRAGMA table_info(anchors)")}
         connection.close()
-        self.assertEqual(version, 6)
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertIn("anchors", tables)
         self.assertIn("entity_aliases", tables)
         for name in ("implicit", "embedding", "embedding_model", "scope"):
@@ -98,14 +98,14 @@ class AnchorMigrationTest(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertEqual(
             {(row[0], row[1]) for row in alias_rows},
-            {("龙华", "龙华"), ("longhua", "Longhua"), ("坏别名", "坏别名")},
+            {("青禾", "青禾"), ("qinghe", "Qinghe"), ("坏别名", "坏别名")},
         )
         with store.connect(self.db) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             again = connection.execute(
                 "SELECT COUNT(*) FROM entity_aliases"
             ).fetchone()[0]
-        self.assertEqual(version, 6)
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertEqual(again, 3)
         self.assertEqual(
             len(list(Path(self._tmp.name).glob("memory_graph.pre-v5-*.sqlite"))), 1
@@ -127,12 +127,12 @@ class AnchorMigrationTest(unittest.TestCase):
         _v4_db(self.db)
         parsed = {
             "m1": {
-                "entities": [{"name": "龙华"}],
+                "entities": [{"name": "青禾"}],
                 "facts": [
                     {
-                        "subject": "龙华",
+                        "subject": "青禾",
                         "predicate": "label",
-                        "object": "Longhua",
+                        "object": "Qinghe",
                     }
                 ],
             }
@@ -144,7 +144,7 @@ class AnchorMigrationTest(unittest.TestCase):
             aliases = connection.execute(
                 "SELECT COUNT(*) FROM entity_aliases"
             ).fetchone()[0]
-        self.assertEqual(version, 6)
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertGreaterEqual(aliases, 3)
 
 

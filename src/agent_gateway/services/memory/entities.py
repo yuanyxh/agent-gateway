@@ -10,7 +10,7 @@ from datetime import datetime
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
-from agent_gateway.services.memory import store
+from agent_gateway.services.memory import anchor_validation, store
 
 logger = setup_logging("server")
 BATCH = 10
@@ -83,8 +83,12 @@ def render_memories(memories: list[dict]) -> str:
 async def extract_batch(memories: list[dict], *, lang: str = "") -> dict[str, dict]:
     if not memories or not llm_client.is_configured():
         return {}
+    from agent_gateway.services.memory import facts as fact_rules
+
     prompt = prompt_loader.prompt(
-        "entity_extract", memories_text=render_memories(memories)
+        "entity_extract",
+        memories_text=render_memories(memories),
+        schema=fact_rules.schema_text(lang or prompt_loader.current_lang()),
     )
     raw = await llm_client.achat(
         prompt,
@@ -115,21 +119,60 @@ def upsert_entities(
             continue
         from agent_gateway.services.memory import entity_merge
 
-        existing = entity_merge.find_exact_entity(connection, name)
-        key = existing or _canonical_entity_id(name)
         anchors = _anchors_module()
-        if existing is not None:
-            canonical_name = name
-        else:
-            canonical_name = (
-                anchors.IMPLICIT_SELF_NAME if key != entity_id(name) else name
-            )
+        self_entry = anchors.is_self_role(entry.get("role")) or (
+            anchors.is_reserved_self_name(name)
+        )
         raw_aliases = entry.get("aliases")
         aliases = (
-            [str(alias) for alias in raw_aliases if str(alias).strip()]
+            [str(alias).strip() for alias in raw_aliases if str(alias).strip()]
             if isinstance(raw_aliases, list)
             else []
         )
+        if self_entry:
+            key = anchors.SELF_ENTITY_ID
+            canonical_name = anchors.SELF_ENTITY_NAME
+            surfaces = [
+                alias
+                for alias in ([name] + aliases)
+                if alias and not anchors.is_reserved_self_name(alias)
+            ]
+            connection.execute(
+                "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
+                "created_at, updated_at) VALUES (?, ?, ?, ?, '{}', ?, ?) "
+                "ON CONFLICT(entity_id) DO UPDATE SET "
+                "type=COALESCE(NULLIF(excluded.type, ''), entities.type), "
+                "aliases=CASE WHEN excluded.aliases='[]' THEN entities.aliases "
+                "ELSE excluded.aliases END, updated_at=excluded.updated_at",
+                (
+                    key,
+                    canonical_name,
+                    str(entry.get("type") or "person"),
+                    json.dumps(surfaces, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            written_aliases = anchors.record_aliases(
+                connection,
+                key,
+                surfaces,
+                now=now,
+                role=anchors.ALIAS_ROLE_SELF_REF,
+                source=anchors.ALIAS_SOURCE_EXTRACT,
+            )
+            if changed is not None and written_aliases:
+                changed.add(key)
+            connection.execute(
+                "INSERT OR REPLACE INTO entity_mentions (entity_id, memory_id, role, "
+                "confidence, created_at) VALUES (?, ?, ?, ?, ?)",
+                (key, memory_id, "mention", 1.0, now),
+            )
+            written += 1
+            continue
+        existing = entity_merge.find_exact_entity(connection, name)
+        key = existing or _canonical_entity_id(name)
+        canonical_name = name
         connection.execute(
             "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
             "created_at, updated_at) VALUES (?, ?, ?, ?, '{}', ?, ?) "
@@ -147,7 +190,11 @@ def upsert_entities(
             ),
         )
         written_aliases = anchors.record_aliases(
-            connection, key, [name] + aliases, now=now
+            connection,
+            key,
+            [name] + aliases,
+            now=now,
+            source=anchors.ALIAS_SOURCE_EXTRACT,
         )
         if changed is not None and written_aliases:
             changed.add(key)
@@ -171,29 +218,193 @@ def _evidence_ids(metadata) -> list[str]:
     return [str(item) for item in items] if isinstance(items, list) else []
 
 
-def _fact_meta(fact: dict, evidence: str, existing=None, columns=None) -> str:
-    from agent_gateway.services.memory import facts as fact_rules
+def _node_statuses(connection, ids: list[str]) -> dict[str, str]:
+    unique = sorted({str(item) for item in ids if str(item)})
+    statuses: dict[str, str] = {}
+    for start in range(0, len(unique), 500):
+        chunk = unique[start : start + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        for node_id, status in connection.execute(
+            "SELECT node_id, status FROM memory_nodes "
+            f"WHERE node_id IN ({placeholders})",
+            chunk,
+        ).fetchall():
+            statuses[str(node_id)] = str(status or "")
+    return statuses
 
-    meta = {}
-    if existing:
-        try:
-            loaded = json.loads(existing)
-        except (TypeError, ValueError):
-            loaded = {}
-        if isinstance(loaded, dict):
-            meta.update(loaded)
-    seen = _evidence_ids(existing) or list(meta.get("evidence") or [])
-    if evidence and evidence not in seen:
-        seen.append(evidence)
-    meta["evidence"] = seen[-50:]
-    columns = columns or fact_rules.fact_columns(fact)
+
+def _is_active_status(status: str | None) -> bool:
+    return status is None or status == "" or status == "active"
+
+
+_PENDING_RECONCILE_KEY = "reconcile_pending"
+MAX_PENDING_RECONCILE_ATTEMPTS = 3
+
+
+def _pending_entries(connection) -> list[dict]:
+    try:
+        row = connection.execute(
+            "SELECT value FROM network_meta WHERE key=?", (_PENDING_RECONCILE_KEY,)
+        ).fetchone()
+    except Exception:
+        return []
+    if not row:
+        return []
+    try:
+        loaded = json.loads(row[0])
+    except (TypeError, ValueError):
+        return []
+    return (
+        [item for item in loaded if isinstance(item, dict)]
+        if isinstance(loaded, list)
+        else []
+    )
+
+
+def _store_pending_entries(connection, entries: list[dict]) -> None:
+    now = datetime.now().isoformat()
+    if not entries:
+        connection.execute(
+            "DELETE FROM network_meta WHERE key=?", (_PENDING_RECONCILE_KEY,)
+        )
+        return
+    connection.execute(
+        "INSERT INTO network_meta (key, value, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+        "updated_at=excluded.updated_at",
+        (_PENDING_RECONCILE_KEY, json.dumps(entries, ensure_ascii=False), now),
+    )
+
+
+def record_pending_reconcile(
+    memory_ids: list[str] | set[str], *, reason: str = "", db_path: str | None = None
+) -> bool:
+    ids = sorted({str(item) for item in memory_ids or [] if str(item)})
+    if not ids:
+        return False
+    now = datetime.now().isoformat()
+    try:
+        with store.connect(db_path) as connection:
+            entries = _pending_entries(connection)
+            existing = {str(item.get("memory_id")): item for item in entries}
+            for memory_id in ids:
+                prior = existing.get(memory_id) or {}
+                existing[memory_id] = {
+                    "memory_id": memory_id,
+                    "reason": reason or str(prior.get("reason") or ""),
+                    "attempts": int(prior.get("attempts") or 0) + 1,
+                    "recorded_at": str(prior.get("recorded_at") or now),
+                    "updated_at": now,
+                }
+            _store_pending_entries(connection, list(existing.values()))
+        return True
+    except Exception as e:  # noqa: BLE001 - pending ledger must not block writes
+        logger.warning(f"[graph] pending reconcile record failed: {e}")
+        return False
+
+
+def pending_reconciles(db_path: str | None = None) -> list[dict]:
+    try:
+        with store.connect(db_path) as connection:
+            return _pending_entries(connection)
+    except Exception:
+        return []
+
+
+def node_statuses(
+    memory_ids: list[str] | set[str], db_path: str | None = None
+) -> dict[str, str]:
+    with store.connect(db_path) as connection:
+        return _node_statuses(connection, list(memory_ids))
+
+
+def _clear_pending_reconcile(connection, memory_ids: set[str]) -> None:
+    if not memory_ids:
+        return
+    entries = _pending_entries(connection)
+    if not entries:
+        return
+    remaining = [
+        item for item in entries if str(item.get("memory_id")) not in memory_ids
+    ]
+    if len(remaining) != len(entries):
+        _store_pending_entries(connection, remaining)
+
+
+def _load_fact_meta(existing) -> dict:
+    if not existing:
+        return {}
+    try:
+        loaded = json.loads(existing)
+    except (TypeError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _apply_fact_meta(meta: dict, columns: dict) -> dict:
     if columns["polarity"]:
         meta["polarity"] = columns["polarity"]
     if columns["confidence"] is not None:
         meta["confidence"] = columns["confidence"]
+    if columns["anchor_worthy"] is not None:
+        meta["anchor_worthy"] = bool(columns["anchor_worthy"])
+    if columns["anchor_reason"]:
+        meta["anchor_reason"] = columns["anchor_reason"]
+    if columns["functional"] is not None:
+        meta["functional"] = bool(columns["functional"])
     meta["category"] = columns["category"]
     meta["slot"] = columns["slot"]
-    return json.dumps(meta, ensure_ascii=False)
+    return meta
+
+
+def _fact_meta(fact: dict, evidence: str, existing=None, columns=None) -> str:
+    from agent_gateway.services.memory import facts as fact_rules
+
+    meta = _load_fact_meta(existing)
+    seen = _evidence_ids(existing)
+    if not seen:
+        raw = meta.get("evidence")
+        seen = [str(item) for item in raw] if isinstance(raw, list) else []
+    if evidence and evidence not in seen:
+        seen.append(evidence)
+    meta["evidence"] = seen
+    columns = columns or fact_rules.fact_columns(fact)
+    return json.dumps(_apply_fact_meta(meta, columns), ensure_ascii=False)
+
+
+def _reopen_fact_meta(
+    existing,
+    evidence_items: list[str],
+    columns: dict,
+    now: str,
+    dropped: list[str] | None = None,
+) -> str:
+    meta = _load_fact_meta(existing)
+    seen = list(dict.fromkeys(str(item) for item in evidence_items if str(item)))
+    archived: dict = {}
+    for key in ("closed_reason", "closed_at"):
+        value = meta.pop(key, None)
+        if value not in (None, ""):
+            archived[key] = value
+    for key in ("superseded_memory_ids", "superseded_evidence"):
+        value = meta.pop(key, None)
+        if value not in (None, "", []):
+            archived[key] = value
+    dropped_items = list(
+        dict.fromkeys(str(item) for item in dropped or [] if str(item))
+    )
+    if dropped_items:
+        archived["inactive_evidence"] = dropped_items
+    if archived:
+        history = meta.get("reopen_history")
+        if not isinstance(history, list):
+            history = []
+        history.append(archived)
+        meta["reopen_history"] = history
+    meta["reopen_count"] = int(meta.get("reopen_count") or 0) + 1
+    meta["reopened_at"] = now
+    meta["evidence"] = seen
+    return json.dumps(_apply_fact_meta(meta, columns), ensure_ascii=False)
 
 
 def _ensure_entity(
@@ -210,7 +421,14 @@ def _ensure_entity(
             changed.add(existing)
         return existing
     key = _canonical_entity_id(name)
-    written_aliases = anchors.record_aliases(connection, key, [name], now=now)
+    written_aliases = anchors.record_aliases(
+        connection,
+        key,
+        [name],
+        now=now,
+        role=(anchors.ALIAS_ROLE_SELF_LABEL if key == anchors.SELF_ENTITY_ID else ""),
+        source=(anchors.ALIAS_SOURCE_RESERVED if key == anchors.SELF_ENTITY_ID else ""),
+    )
     if changed is not None and written_aliases:
         changed.add(key)
     row = connection.execute(
@@ -218,7 +436,7 @@ def _ensure_entity(
     ).fetchone()
     if row is not None:
         return str(row[0])
-    canonical_name = anchors.IMPLICIT_SELF_NAME if key != entity_id(name) else name
+    canonical_name = anchors.SELF_ENTITY_NAME if key == anchors.SELF_ENTITY_ID else name
     name = str(canonical_name).strip()
     connection.execute(
         "INSERT OR IGNORE INTO entities (entity_id, name, type, aliases, metadata, "
@@ -232,39 +450,120 @@ def _ensure_entity(
 
 
 def _merge_fact_columns(existing: tuple, incoming: dict) -> dict:
-    category, slot, polarity, confidence = existing
+    (
+        category,
+        slot,
+        polarity,
+        confidence,
+        anchor_worthy,
+        anchor_reason,
+        functional,
+    ) = existing
     return {
-        "category": (
-            incoming["category"]
-            if incoming["category"] != "other"
-            else (category or "other")
-        ),
+        "category": incoming["category"] or (category or ""),
         "slot": incoming["slot"] or (slot or ""),
         "polarity": incoming["polarity"] or (polarity or ""),
         "confidence": (
             incoming["confidence"] if incoming["confidence"] is not None else confidence
         ),
+        "anchor_worthy": (
+            incoming["anchor_worthy"]
+            if incoming["anchor_worthy"] is not None
+            else anchor_worthy
+        ),
+        "anchor_reason": incoming["anchor_reason"] or (anchor_reason or ""),
+        "functional": (
+            incoming["functional"] if incoming["functional"] is not None else functional
+        ),
     }
 
 
-def _close_single_value_slot(
-    connection, from_id: str, slot: str, now: str, keep_edge_id: int | None
+def _close_fact_edge(
+    connection,
+    edge_id: int,
+    now: str,
+    reason: str,
+    *,
+    increment_contradicts: bool = False,
+    extra_meta: dict | None = None,
 ) -> None:
-    if not slot:
-        return
-    rows = connection.execute(
-        "SELECT edge_id FROM memory_edges "
-        "WHERE from_id=? AND type='fact' AND slot=? AND valid_to IS NULL",
-        (from_id, slot),
-    ).fetchall()
-    for (edge_id,) in rows:
-        if keep_edge_id is not None and edge_id == keep_edge_id:
-            continue
+    row = connection.execute(
+        "SELECT metadata FROM memory_edges WHERE edge_id=?", (edge_id,)
+    ).fetchone()
+    meta = {}
+    if row and row[0]:
+        try:
+            loaded = json.loads(row[0])
+            if isinstance(loaded, dict):
+                meta = loaded
+        except (TypeError, ValueError):
+            meta = {}
+    meta["closed_reason"] = reason
+    meta["closed_at"] = now
+    if extra_meta:
+        meta.update(extra_meta)
+    if increment_contradicts:
         connection.execute(
-            "UPDATE memory_edges SET valid_to=?, contradicts=contradicts+1 "
-            "WHERE edge_id=?",
-            (now, edge_id),
+            "UPDATE memory_edges SET valid_to=?, contradicts=contradicts+1, "
+            "metadata=? WHERE edge_id=?",
+            (now, json.dumps(meta, ensure_ascii=False), edge_id),
         )
+    else:
+        connection.execute(
+            "UPDATE memory_edges SET valid_to=?, metadata=? WHERE edge_id=?",
+            (now, json.dumps(meta, ensure_ascii=False), edge_id),
+        )
+
+
+def close_conflicting_facts(
+    connection,
+    from_id: str,
+    keep_edge_id: int | None,
+    to_id: str,
+    predicate: str,
+    slot: str,
+    functional,
+    now: str,
+    *,
+    reason: str = "contradicted",
+) -> int:
+    """Close active facts that the incoming functional/slot fact replaces."""
+    from agent_gateway.services.memory import facts as fact_rules
+
+    slot = fact_rules.normalize_slot(slot)
+    incoming_functional = fact_rules.is_functional(slot, functional)
+    rows = connection.execute(
+        "SELECT edge_id, to_id, predicate, slot, functional FROM memory_edges "
+        "WHERE from_id=? AND type='fact' AND valid_to IS NULL",
+        (from_id,),
+    ).fetchall()
+    closed = 0
+    for edge_id, row_to, row_predicate, row_slot, row_functional in rows:
+        if keep_edge_id is not None and int(edge_id) == int(keep_edge_id):
+            continue
+        if str(row_to) == str(to_id):
+            continue
+        row_slot_functional = fact_rules.is_functional(row_slot, row_functional)
+        same_slot = (
+            bool(slot)
+            and fact_rules.normalize_slot(row_slot) == slot
+            and incoming_functional
+            and row_slot_functional
+        )
+        same_functional_predicate = str(row_predicate or "") == predicate and (
+            incoming_functional or row_slot_functional
+        )
+        if not (same_slot or same_functional_predicate):
+            continue
+        _close_fact_edge(
+            connection,
+            int(edge_id),
+            now,
+            reason,
+            increment_contradicts=True,
+        )
+        closed += 1
+    return closed
 
 
 def merge_fact(
@@ -289,42 +588,114 @@ def merge_fact(
     evidence = str(evidence_memory_id or "").strip()
     columns = fact_rules.fact_columns(fact)
     row = connection.execute(
-        "SELECT edge_id, valid_to, metadata, category, slot, polarity, confidence "
-        "FROM memory_edges "
+        "SELECT edge_id, valid_to, metadata, supports, category, slot, polarity, "
+        "confidence, anchor_worthy, anchor_reason, functional FROM memory_edges "
         "WHERE from_id=? AND to_id=? AND type='fact' AND predicate=?",
         (left, right, predicate),
     ).fetchone()
-    if row is not None and row[1] is None:
-        if evidence and evidence in _evidence_ids(row[2]):
-            return "duplicate"
-        merged = _merge_fact_columns(tuple(row[3:7]), columns)
+    if row is not None:
+        edge_id = int(row[0])
+        valid_to, raw_meta, old_supports = row[1], row[2], int(row[3] or 0)
+        existing_cols = tuple(row[4:11])
+        old_evidence = _evidence_ids(raw_meta)
+        if valid_to is None:
+            if evidence and evidence in old_evidence:
+                return "duplicate"
+            merged = _merge_fact_columns(existing_cols, columns)
+            connection.execute(
+                "UPDATE memory_edges SET supports=supports+1, metadata=?, "
+                "category=?, slot=?, polarity=?, confidence=?, anchor_worthy=?, "
+                "anchor_reason=?, functional=? WHERE edge_id=?",
+                (
+                    _fact_meta(fact, evidence, raw_meta, merged),
+                    merged["category"],
+                    merged["slot"],
+                    merged["polarity"],
+                    merged["confidence"],
+                    merged["anchor_worthy"],
+                    merged["anchor_reason"],
+                    merged["functional"],
+                    edge_id,
+                ),
+            )
+            close_conflicting_facts(
+                connection,
+                left,
+                edge_id,
+                right,
+                predicate,
+                merged["slot"],
+                merged["functional"],
+                now,
+            )
+            return "updated"
+        merged = _merge_fact_columns(existing_cols, columns)
+        all_old_ids = list(dict.fromkeys(old_evidence))
+        statuses = _node_statuses(
+            connection,
+            all_old_ids + ([evidence] if evidence else []),
+        )
+        active_old = [
+            item for item in all_old_ids if _is_active_status(statuses.get(item))
+        ]
+        dropped = [item for item in all_old_ids if item not in active_old]
+        active_evidence = list(active_old)
+        if (
+            evidence
+            and _is_active_status(statuses.get(evidence))
+            and evidence not in active_evidence
+        ):
+            active_evidence.append(evidence)
+        support_count = (
+            len(active_evidence) if active_evidence else max(1, old_supports)
+        )
         connection.execute(
-            "UPDATE memory_edges SET supports=supports+1, metadata=?, "
-            "category=?, slot=?, polarity=?, confidence=? WHERE edge_id=?",
+            "UPDATE memory_edges SET valid_to=NULL, valid_from=?, supports=?, "
+            "contradicts=0, metadata=?, category=?, slot=?, polarity=?, "
+            "confidence=?, anchor_worthy=?, anchor_reason=?, functional=? "
+            "WHERE edge_id=?",
             (
-                _fact_meta(fact, evidence, row[2], merged),
+                now,
+                support_count,
+                _reopen_fact_meta(
+                    raw_meta, active_evidence, merged, now, dropped=dropped
+                ),
                 merged["category"],
                 merged["slot"],
                 merged["polarity"],
                 merged["confidence"],
-                row[0],
+                merged["anchor_worthy"],
+                merged["anchor_reason"],
+                merged["functional"],
+                edge_id,
             ),
         )
-        if fact_rules.is_single_value(merged["slot"]):
-            _close_single_value_slot(connection, left, merged["slot"], now, row[0])
-        return "updated"
-    keep_edge_id = int(row[0]) if row is not None else None
-    if fact_rules.is_single_value(columns["slot"]):
-        _close_single_value_slot(connection, left, columns["slot"], now, keep_edge_id)
+        close_conflicting_facts(
+            connection,
+            left,
+            edge_id,
+            right,
+            predicate,
+            merged["slot"],
+            merged["functional"],
+            now,
+        )
+        return "inserted"
+    close_conflicting_facts(
+        connection,
+        left,
+        None,
+        right,
+        predicate,
+        columns["slot"],
+        columns["functional"],
+        now,
+    )
     connection.execute(
         "INSERT INTO memory_edges (from_id, to_id, type, predicate, weight, "
         "created_at, metadata, valid_from, supports, contradicts, category, "
-        "slot, polarity, confidence) VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, 1, 0, "
-        "?, ?, ?, ?) "
-        "ON CONFLICT(from_id, to_id, type, predicate) DO UPDATE SET "
-        "valid_to=NULL, valid_from=excluded.valid_from, metadata=excluded.metadata, "
-        "category=excluded.category, slot=excluded.slot, "
-        "polarity=excluded.polarity, confidence=excluded.confidence",
+        "slot, polarity, confidence, anchor_worthy, anchor_reason, functional) "
+        "VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)",
         (
             left,
             right,
@@ -336,9 +707,303 @@ def merge_fact(
             columns["slot"],
             columns["polarity"],
             columns["confidence"],
+            columns["anchor_worthy"],
+            columns["anchor_reason"],
+            columns["functional"],
         ),
     )
     return "inserted"
+
+
+def reconcile_superseded_memories(
+    memory_ids: list[str] | set[str],
+    *,
+    db_path: str | None = None,
+    now: str | None = None,
+    reason: str = "superseded",
+) -> dict:
+    """Close facts supported only by retired memories; recompute mixed support."""
+    retired = {str(item) for item in memory_ids or [] if str(item)}
+    result = {"examined": 0, "closed": 0, "updated_support": 0}
+    if not retired:
+        return result
+    now = now or datetime.now().isoformat()
+    changed: set[str] = set()
+    with store.connect(db_path) as connection:
+        rows = connection.execute(
+            "SELECT edge_id, from_id, to_id, metadata, supports FROM memory_edges "
+            "WHERE type='fact' AND valid_to IS NULL ORDER BY edge_id"
+        ).fetchall()
+        statuses: dict[str, str] = {}
+        evidence_ids = set()
+        for _edge_id, _from_id, _to_id, raw, _supports in rows:
+            evidence_ids.update(_evidence_ids(raw))
+        statuses = _node_statuses(connection, list(evidence_ids))
+        for edge_id, from_id, to_id, raw, supports in rows:
+            evidence = _evidence_ids(raw)
+            if not any(item in retired for item in evidence):
+                continue
+            result["examined"] += 1
+            active = []
+            removed = []
+            for item in evidence:
+                if item in retired or not _is_active_status(statuses.get(item)):
+                    removed.append(item)
+                    continue
+                if item not in active:
+                    active.append(item)
+            changed.update(str(item) for item in (from_id, to_id) if item)
+            if not active:
+                _close_fact_edge(
+                    connection,
+                    int(edge_id),
+                    now,
+                    reason,
+                    extra_meta={"superseded_memory_ids": removed},
+                )
+                result["closed"] += 1
+                continue
+            meta = {}
+            try:
+                loaded = json.loads(raw) if raw else {}
+                if isinstance(loaded, dict):
+                    meta = loaded
+            except (TypeError, ValueError):
+                meta = {}
+            meta["evidence"] = active
+            prior = meta.get("superseded_evidence")
+            prior_removed = (
+                [str(item) for item in prior] if isinstance(prior, list) else []
+            )
+            meta["superseded_evidence"] = list(dict.fromkeys(prior_removed + removed))
+            connection.execute(
+                "UPDATE memory_edges SET supports=?, metadata=? WHERE edge_id=?",
+                (
+                    len(active),
+                    json.dumps(meta, ensure_ascii=False),
+                    int(edge_id),
+                ),
+            )
+            result["updated_support"] += 1
+        _clear_pending_reconcile(connection, retired)
+    _refresh_changed_anchors(changed, db_path)
+    return result
+
+
+def _restore_edge_meta(
+    existing, evidence_items: list[str], now: str, dropped: list[str]
+) -> str:
+    meta = _load_fact_meta(existing)
+    seen = list(dict.fromkeys(str(item) for item in evidence_items if str(item)))
+    archived: dict = {}
+    for key in ("closed_reason", "closed_at"):
+        value = meta.pop(key, None)
+        if value not in (None, ""):
+            archived[key] = value
+    for key in ("superseded_memory_ids", "superseded_evidence"):
+        value = meta.pop(key, None)
+        if value not in (None, "", []):
+            archived[key] = value
+    dropped_items = list(dict.fromkeys(str(item) for item in dropped if str(item)))
+    if dropped_items:
+        archived["inactive_evidence"] = dropped_items
+    if archived:
+        history = meta.get("reopen_history")
+        if not isinstance(history, list):
+            history = []
+        history.append(archived)
+        meta["reopen_history"] = history
+    meta["reopen_count"] = int(meta.get("reopen_count") or 0) + 1
+    meta["reopened_at"] = now
+    meta["evidence"] = seen
+    return json.dumps(meta, ensure_ascii=False)
+
+
+def _meta_list(raw, key: str) -> list[str]:
+    meta = _load_fact_meta(raw)
+    value = meta.get(key)
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item)]
+
+
+def restore_fact_evidence(
+    memory_ids: list[str] | set[str],
+    *,
+    db_path: str | None = None,
+    now: str | None = None,
+) -> dict:
+    """Restore facts whose evidence was retired and now is active again."""
+    requested = {str(item) for item in memory_ids or [] if str(item)}
+    result = {"restored": 0, "updated_support": 0}
+    if not requested:
+        return result
+    now = now or datetime.now().isoformat()
+    changed: set[str] = set()
+    with store.connect(db_path) as connection:
+        statuses = _node_statuses(connection, list(requested))
+        restored = {item for item in requested if _is_active_status(statuses.get(item))}
+        if not restored:
+            return result
+        closed_rows = connection.execute(
+            "SELECT edge_id, from_id, to_id, metadata FROM memory_edges "
+            "WHERE type='fact' AND valid_to IS NOT NULL ORDER BY edge_id"
+        ).fetchall()
+        for edge_id, from_id, to_id, raw in closed_rows:
+            meta = _load_fact_meta(raw)
+            reason = str(meta.get("closed_reason") or "")
+            if reason in ("contradicted", "reconciled_conflict"):
+                continue
+            candidates = []
+            for source in (
+                _evidence_ids(raw),
+                _meta_list(raw, "superseded_memory_ids"),
+                _meta_list(raw, "superseded_evidence"),
+            ):
+                for item in source:
+                    if item not in candidates:
+                        candidates.append(item)
+            if not any(item in restored for item in candidates):
+                continue
+            statuses = _node_statuses(connection, candidates)
+            active = [
+                item for item in candidates if _is_active_status(statuses.get(item))
+            ]
+            if not any(item in restored for item in active):
+                continue
+            dropped = [item for item in candidates if item not in active]
+            connection.execute(
+                "UPDATE memory_edges SET valid_to=NULL, "
+                "valid_from=COALESCE(valid_from, ?), supports=?, contradicts=0, "
+                "metadata=? WHERE edge_id=?",
+                (
+                    now,
+                    len(active),
+                    _restore_edge_meta(raw, active, now, dropped),
+                    int(edge_id),
+                ),
+            )
+            changed.update(str(item) for item in (from_id, to_id) if item)
+            result["restored"] += 1
+        active_rows = connection.execute(
+            "SELECT edge_id, from_id, to_id, metadata FROM memory_edges "
+            "WHERE type='fact' AND valid_to IS NULL ORDER BY edge_id"
+        ).fetchall()
+        for edge_id, from_id, to_id, raw in active_rows:
+            meta = _load_fact_meta(raw)
+            superseded = meta.get("superseded_evidence")
+            if not isinstance(superseded, list):
+                continue
+            restored_here = [str(item) for item in superseded if str(item) in restored]
+            if not restored_here:
+                continue
+            evidence = _evidence_ids(raw)
+            for item in restored_here:
+                if item not in evidence:
+                    evidence.append(item)
+            remaining = [str(item) for item in superseded if str(item) not in restored]
+            meta["evidence"] = evidence
+            if remaining:
+                meta["superseded_evidence"] = remaining
+            else:
+                meta.pop("superseded_evidence", None)
+            connection.execute(
+                "UPDATE memory_edges SET supports=?, metadata=? WHERE edge_id=?",
+                (
+                    len(evidence),
+                    json.dumps(meta, ensure_ascii=False),
+                    int(edge_id),
+                ),
+            )
+            changed.update(str(item) for item in (from_id, to_id) if item)
+            result["updated_support"] += 1
+        _clear_pending_reconcile(connection, requested)
+    _refresh_changed_anchors(changed, db_path)
+    return result
+
+
+def replay_pending_reconciles(
+    db_path: str | None = None, *, now: str | None = None
+) -> dict:
+    """Replay the pending ledger; unknown ids are retried then dropped with a warning."""
+    entries = pending_reconciles(db_path)
+    result = {
+        "pending": len(entries),
+        "replayed": 0,
+        "restored": 0,
+        "reconciled": 0,
+        "failed": 0,
+        "dropped": 0,
+        "remaining": len(entries),
+    }
+    if not entries:
+        return result
+    reasons = {
+        str(item.get("memory_id")): str(item.get("reason") or "")
+        for item in entries
+        if item.get("memory_id")
+    }
+    ids = sorted(reasons)
+    statuses = node_statuses(ids, db_path=db_path)
+    active_ids = [
+        mid for mid in ids if mid in statuses and _is_active_status(statuses[mid])
+    ]
+    retired_ids = [
+        mid for mid in ids if mid in statuses and not _is_active_status(statuses[mid])
+    ]
+    unknown_ids = [mid for mid in ids if mid not in statuses]
+    if active_ids:
+        try:
+            restore_fact_evidence(active_ids, db_path=db_path, now=now)
+            result["restored"] += len(active_ids)
+            result["replayed"] += len(active_ids)
+        except Exception as e:  # noqa: BLE001 - keep failed entries for retry
+            logger.warning(f"[graph] pending reconcile restore failed: {e}")
+            result["failed"] += len(active_ids)
+    grouped: dict[str, list[str]] = {}
+    for mid in retired_ids:
+        grouped.setdefault(reasons.get(mid) or "reconciled", []).append(mid)
+    for reason, group_ids in grouped.items():
+        try:
+            reconcile_superseded_memories(
+                group_ids, db_path=db_path, now=now, reason=reason
+            )
+            result["reconciled"] += len(group_ids)
+            result["replayed"] += len(group_ids)
+        except Exception as e:  # noqa: BLE001 - keep failed entries for retry
+            logger.warning(f"[graph] pending reconcile replay failed: {e}")
+            result["failed"] += len(group_ids)
+    dropped: list[tuple[str, int]] = []
+    if unknown_ids:
+        unknown_set = set(unknown_ids)
+        stamp = now or datetime.now().isoformat()
+        try:
+            with store.connect(db_path) as connection:
+                kept: list[dict] = []
+                for item in _pending_entries(connection):
+                    mid = str(item.get("memory_id") or "")
+                    if mid in unknown_set:
+                        attempts = int(item.get("attempts") or 0) + 1
+                        if attempts >= MAX_PENDING_RECONCILE_ATTEMPTS:
+                            dropped.append((mid, attempts))
+                            continue
+                        item["attempts"] = attempts
+                        item["updated_at"] = stamp
+                    kept.append(item)
+                _store_pending_entries(connection, kept)
+        except Exception as e:  # noqa: BLE001 - keep the ledger for the next retry
+            logger.warning(f"[graph] pending reconcile unknown-id update failed: {e}")
+            dropped = []
+    for mid, attempts in dropped:
+        logger.warning(
+            "[graph] pending reconcile dropped unknown memory id after %s attempts: %s",
+            attempts,
+            mid,
+        )
+    result["dropped"] = len(dropped)
+    result["failed"] += len(unknown_ids) - len(dropped)
+    result["remaining"] = len(pending_reconciles(db_path))
+    return result
 
 
 def current_facts(connection, subject: str) -> list[dict]:
@@ -361,8 +1026,15 @@ def current_facts(connection, subject: str) -> list[dict]:
 
 
 def store_facts(
-    parsed: dict[str, dict], *, db_path: str | None = None, now: str | None = None
+    parsed: dict[str, dict],
+    *,
+    db_path: str | None = None,
+    now: str | None = None,
+    memory_texts: dict[str, str] | None = None,
 ) -> dict[str, int]:
+    parsed = anchor_validation.validate_parsed_facts(
+        parsed, db_path=db_path, memory_texts=memory_texts
+    )
     counts = {"inserted": 0, "updated": 0, "skipped": 0}
     changed: set[str] = set()
     with store.connect(db_path) as connection:

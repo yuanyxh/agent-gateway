@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from typing import Awaitable, Callable
 
 from pydantic import ValidationError
@@ -44,17 +45,55 @@ def _is_local(request: Request) -> bool:
     return client in LOCAL_HOSTS
 
 
-def _authorized(request: Request, token: str) -> bool:
-    if _is_local(request):
+def _host_matches(host: str, allowed_hosts: set[str] | list[str] | None) -> bool:
+    if allowed_hosts is None:
         return True
-    if not token:
+    return bool(host) and host.strip().lower() in {
+        item.lower() for item in allowed_hosts
+    }
+
+
+def _valid_host_header(host: str) -> bool:
+    return bool(host) and not any(ch.isspace() for ch in host)
+
+
+def _origin_matches(origin: str, allowed_origins: set[str] | list[str] | None) -> bool:
+    if allowed_origins is None:
+        return True
+    if not origin:
+        return True
+    allowed = {item.rstrip("/").lower() for item in allowed_origins}
+    return origin.rstrip("/").lower() in allowed
+
+
+def _authorized(
+    request: Request,
+    token: str,
+    allowed_hosts: set[str] | list[str] | None = None,
+    allowed_origins: set[str] | list[str] | None = None,
+) -> bool:
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin", "")
+    if not _origin_matches(origin, allowed_origins):
         return False
-    return request.headers.get("authorization", "") == f"Bearer {token}"
+    token_ok = bool(token) and hmac.compare_digest(
+        request.headers.get("authorization", ""), f"Bearer {token}"
+    )
+    if token_ok:
+        return _valid_host_header(host)
+    if not _host_matches(host, allowed_hosts):
+        return False
+    return _is_local(request)
 
 
-def _guard(handler: Callable[[Request], Awaitable[JSONResponse]], token: str):
+def _guard(
+    handler: Callable[[Request], Awaitable[JSONResponse]],
+    token: str,
+    allowed_hosts: set[str] | list[str] | None = None,
+    allowed_origins: set[str] | list[str] | None = None,
+):
     async def guarded(request: Request) -> JSONResponse:
-        if not _authorized(request, token):
+        if not _authorized(request, token, allowed_hosts, allowed_origins):
             return error_response(MeshErrorCode.UNAUTHORIZED)
         return await handler(request)
 
@@ -74,6 +113,9 @@ def build_mesh_routes(
     token: str,
     gateway_id: str,
     endpoint_base: str,
+    *,
+    trusted_hosts: set[str] | list[str] | None = None,
+    trusted_origins: set[str] | list[str] | None = None,
 ) -> list[Route]:
     async def register(request: Request) -> JSONResponse:
         if not _is_local(request):
@@ -166,36 +208,87 @@ def build_mesh_routes(
         return JSONResponse(card.model_dump(mode="json"))
 
     routes = [
-        Route("/mesh/register", _guard(register, token), methods=["POST"]),
-        Route("/mesh/deregister", _guard(deregister, token), methods=["POST"]),
-        Route("/mesh/send", _guard(send, token), methods=["POST"]),
-        Route("/mesh/heartbeat", _guard(heartbeat, token), methods=["POST"]),
-        Route("/mesh/services", _guard(services, token), methods=["GET"]),
-        Route("/mesh/services/{service_id}", _guard(service, token), methods=["GET"]),
-        Route("/mesh/health", _guard(health, token), methods=["GET"]),
         Route(
-            "/.well-known/agent-card.json", _guard(agent_card, token), methods=["GET"]
+            "/mesh/register",
+            _guard(register, token, trusted_hosts, trusted_origins),
+            methods=["POST"],
+        ),
+        Route(
+            "/mesh/deregister",
+            _guard(deregister, token, trusted_hosts, trusted_origins),
+            methods=["POST"],
+        ),
+        Route(
+            "/mesh/send",
+            _guard(send, token, trusted_hosts, trusted_origins),
+            methods=["POST"],
+        ),
+        Route(
+            "/mesh/heartbeat",
+            _guard(heartbeat, token, trusted_hosts, trusted_origins),
+            methods=["POST"],
+        ),
+        Route(
+            "/mesh/services",
+            _guard(services, token, trusted_hosts, trusted_origins),
+            methods=["GET"],
+        ),
+        Route(
+            "/mesh/services/{service_id}",
+            _guard(service, token, trusted_hosts, trusted_origins),
+            methods=["GET"],
+        ),
+        Route(
+            "/mesh/health",
+            _guard(health, token, trusted_hosts, trusted_origins),
+            methods=["GET"],
+        ),
+        Route(
+            "/.well-known/agent-card.json",
+            _guard(agent_card, token, trusted_hosts, trusted_origins),
+            methods=["GET"],
         ),
     ]
     return routes
 
 
-def remote_token_middleware(app, token: str):
-    """Reject non-loopback HTTP calls unless they carry the shared Bearer token."""
+def remote_token_middleware(
+    app,
+    token: str,
+    allowed_hosts: set[str] | list[str] | None = None,
+    allowed_origins: set[str] | list[str] | None = None,
+):
+    """Reject untrusted hosts/origins and unauthorized non-trusted clients."""
 
     async def wrapped(scope, receive, send):
         if scope["type"] != "http":
             return await app(scope, receive, send)
         client = scope.get("client") or ("", 0)
-        if client[0] in LOCAL_HOSTS:
-            return await app(scope, receive, send)
         headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        host = headers.get(b"host", b"").decode("latin-1")
+        origin = headers.get(b"origin", b"").decode("latin-1")
+
+        async def deny(code: str, status: int):
+            response = JSONResponse(
+                {"ok": False, "error_code": code}, status_code=status
+            )
+            return await response(scope, receive, send)
+
+        if allowed_origins is not None and not _origin_matches(origin, allowed_origins):
+            return await deny("invalid_origin", 403)
         expected = f"Bearer {token}".encode()
-        if token and headers.get(b"authorization", b"") == expected:
-            return await app(scope, receive, send)
-        response = JSONResponse(
-            {"ok": False, "error_code": "unauthorized"}, status_code=401
+        token_ok = bool(token) and hmac.compare_digest(
+            headers.get(b"authorization", b""), expected
         )
-        return await response(scope, receive, send)
+        if token_ok:
+            if not _valid_host_header(host):
+                return await deny("invalid_host", 421)
+            return await app(scope, receive, send)
+        if allowed_hosts is not None and not _host_matches(host, allowed_hosts):
+            return await deny("invalid_host", 421)
+        local = client[0] in LOCAL_HOSTS
+        if local:
+            return await app(scope, receive, send)
+        return await deny("unauthorized", 401)
 
     return wrapped

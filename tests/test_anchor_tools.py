@@ -13,7 +13,12 @@ import asyncio  # noqa: E402
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
-from agent_gateway.services.memory import anchors, entities, store  # noqa: E402
+from agent_gateway.services.memory import (  # noqa: E402
+    anchor_validation,
+    anchors,
+    entities,
+    store,
+)
 
 
 def _seed(db: str, user_id: str) -> None:
@@ -25,24 +30,54 @@ def _seed(db: str, user_id: str) -> None:
             "created_at, updated_at, metadata) VALUES "
             "('m1', 'hot', '', 'active', 'm1', 'm1', '', '2026-12-16T10:00:00', "
             "'2026-12-16T10:00:00', ?)",
-            (json.dumps({"fact": "我住在龙华", "importance": 5}, ensure_ascii=False),),
+            (json.dumps({"fact": "我住在青禾", "importance": 5}, ensure_ascii=False),),
         )
     parsed = {
         "m1": {
-            "entities": [{"name": "我"}, {"name": "龙华"}],
+            "entities": [
+                {"name": "self", "role": "self", "aliases": ["我"]},
+                {"name": "青禾"},
+            ],
             "facts": [
                 {
-                    "subject": "我",
+                    "subject": "self",
                     "predicate": "lives_in",
-                    "object": "龙华",
+                    "object": "青禾",
+                    "anchor_worthy": True,
+                    "anchor_reason": "stable residence",
+                    "functional": True,
                 }
             ],
         }
     }
     entities.store_batch(parsed, db_path=db)
-    entities.store_facts(parsed, db_path=db)
+    validated = json.dumps(
+        {
+            "facts": [
+                {
+                    "id": "0",
+                    "anchor_worthy": True,
+                    "subject_bound": True,
+                    "session_independent": True,
+                    "source_direct": True,
+                    "source_about_subject": True,
+                    "personal_attribute": True,
+                    "stable_general": True,
+                    "profile_value": True,
+                    "anchor_reason": "stable residence of the subject",
+                }
+            ]
+        }
+    )
+    with (
+        mock.patch.object(
+            anchor_validation.llm_client, "is_configured", return_value=True
+        ),
+        mock.patch.object(anchor_validation.llm_client, "chat", return_value=validated),
+    ):
+        entities.store_facts(parsed, db_path=db)
     anchors.promote_entity(
-        entities.entity_id("龙华"), explicit=True, kind="place", db_path=db
+        entities.entity_id("青禾"), explicit=True, kind="place", db_path=db
     )
 
 
@@ -72,29 +107,29 @@ class AnchorToolTests(unittest.TestCase):
         payload = self._call(server_memory._handle_anchor_get, {"anchor": "我"})
         self.assertTrue(payload["ok"])
         anchor = payload["anchor"]
-        self.assertEqual(anchor["name"], "用户")
+        self.assertEqual(anchor["name"], "self")
         self.assertEqual(anchor["facts"][0]["predicate"], "lives_in")
-        self.assertEqual(anchor["facts"][0]["object"], "龙华")
+        self.assertEqual(anchor["facts"][0]["object"], "青禾")
         self.assertEqual(anchor["memories"][0]["id"], "m1")
-        by_name = self._call(server_memory._handle_anchor_get, {"anchor": "龙华"})
+        by_name = self._call(server_memory._handle_anchor_get, {"anchor": "青禾"})
         self.assertTrue(by_name["ok"])
-        self.assertEqual(by_name["anchor"]["name"], "龙华")
+        self.assertEqual(by_name["anchor"]["name"], "青禾")
         missing = self._call(server_memory._handle_anchor_get, {"anchor": "不存在"})
         self.assertEqual(missing["error_code"], "anchor_not_found")
 
     def test_anchor_list_hides_implicit_by_default(self):
         default = self._call(server_memory._handle_anchor_list, {})
-        self.assertEqual([row["name"] for row in default["anchors"]], ["龙华"])
+        self.assertEqual([row["name"] for row in default["anchors"]], ["青禾"])
         with_implicit = self._call(
             server_memory._handle_anchor_list, {"include_implicit": True}
         )
         implicit = [row for row in with_implicit["anchors"] if row["implicit"]]
-        self.assertEqual([row["name"] for row in implicit], ["用户"])
-        filtered = self._call(server_memory._handle_anchor_list, {"query": "龙"})
-        self.assertEqual([row["name"] for row in filtered["anchors"]], ["龙华"])
+        self.assertEqual([row["name"] for row in implicit], ["self"])
+        filtered = self._call(server_memory._handle_anchor_list, {"query": "青"})
+        self.assertEqual([row["name"] for row in filtered["anchors"]], ["青禾"])
 
     def test_anchor_get_has_no_fact_or_memory_count_cap(self):
-        anchor_id = entities.entity_id("龙华")
+        anchor_id = entities.entity_id("青禾")
         with store.connect(self.db) as connection:
             for index in range(12):
                 obj = entities.entity_id(f"目标{index}")
@@ -106,8 +141,9 @@ class AnchorToolTests(unittest.TestCase):
                 )
                 connection.execute(
                     "INSERT INTO memory_edges (from_id, to_id, type, predicate, weight, "
-                    "created_at, metadata, valid_from, supports, contradicts) "
-                    "VALUES (?, ?, 'fact', ?, 1.0, 't', ?, 't', 1, 0) "
+                    "created_at, metadata, valid_from, supports, contradicts, "
+                    "anchor_worthy, anchor_reason, functional) "
+                    "VALUES (?, ?, 'fact', ?, 1.0, 't', ?, 't', 1, 0, 1, '', NULL) "
                     "ON CONFLICT(from_id, to_id, type, predicate) DO UPDATE SET supports=1",
                     (
                         anchor_id,
@@ -129,7 +165,7 @@ class AnchorToolTests(unittest.TestCase):
                         json.dumps({"fact": f"evidence {index}"}),
                     ),
                 )
-        payload = self._call(server_memory._handle_anchor_get, {"anchor": "龙华"})
+        payload = self._call(server_memory._handle_anchor_get, {"anchor": "青禾"})
         self.assertEqual(len(payload["anchor"]["facts"]), 12)
         self.assertEqual(len(payload["anchor"]["memories"]), 9)
 

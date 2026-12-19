@@ -8,7 +8,7 @@ You are a general content quality scorer. Evaluate quality only from the raw bod
 Dimensions and weights:
 {dimensions_text}
 
-Pre-check signals: {signals_text} (reference only; do not restate as scores). If the signals include truncated, the body was clipped or only an excerpt was provided: do not deduct for content that was not provided, and do not tag types as shallow because of that; score only the content present, and never list truncation/excerption itself as a deduction in reasons or deduction.
+Pre-check signals: {signals_text} (reference only; do not restate as scores). If the signals indicate the body was truncated or only an excerpt was provided, score only the content present, never deduct for missing content, and never list truncation or excerption itself as a deduction.
 
 User-configured filter types (each entry is custom text; include matching entries verbatim in types):
 {filter_types}
@@ -31,23 +31,10 @@ Content category (category, pick one; text means a standalone article with subst
 - document: content dominated by a standalone document such as a PDF, whitepaper, spec, manual or slide deck.
 - other: non-article pages such as code repository homepages or READMEs, PR/issue pages, tool or product homepages, index or link-list pages, changelogs, progress records or result lists.
 
-Content types (types, array, multiple allowed; return [] when none match). types label the content form and matched filter types only and are not a quality penalty; do not deduct for a form tag, and do not mark a deep article as shallow merely because it concerns a release or an incident report:
+Content types (types, array, multiple allowed; return [] when none match). types label the content form and matched filter types only and are not a quality penalty; do not deduct for a form tag:
 - Include every matching entry from "User-configured filter types" verbatim in types.
-- Built-in types: personal_narrative (personal narrative, personal experience or opinion essay)
-- statistics_only: pure statistics, survey results or data overview
-- release_announcement: official version release notice or standalone release notes/changelog
-- advertisement: advertisement, sponsorship, promotion or hiring
-- tool_showcase: pure tool or project showcase or self-promotion
-- duplicate: verbatim or near-verbatim reposted content
-- outdated: visibly outdated content
-- shallow: the body as a whole lacks technical detail, reasoning or reusable information; do not tag shallow because the body was truncated, items were excerpted or some sections are missing
-- policy_advocacy: policy advocacy, petition or open letter
-- institutional_statement: formal institutional position or statement
-- product_launch: model or product launch, availability or open-source release
-- podcast_episode: podcast episode list or episode page
-- security_roundup: routine multi-item security update or vulnerability roundup
-- dataset_release: dataset release or benchmark dataset announcement
-- opinion_roundup: opinion roundup or curated viewpoints
+- Assign short, lowercase, stable type labels based on what the page actually is; do not apply unrelated genres.
+- Use shallow only when the body as a whole lacks reusable information; never tag shallow because of truncation, excerption or missing sections.
 
 Title (context only): {title}
 Source (context only): {source}

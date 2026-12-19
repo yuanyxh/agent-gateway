@@ -1,7 +1,7 @@
 ---
 name: aggregate
 placeholders: [label, facts_text]
-json_keys: []
+json_keys: [groups]
 ---
 You are preprocessing a batch of memory facts for aggregation: group them by topic, merge and de-duplicate within each group, and drop one-off information with no long-term value.
 
@@ -12,16 +12,16 @@ Memory facts{label}:
 
 1. **Group by topic**: facts that are semantically close or about the same subject belong in one group
 2. **Merge and de-duplicate within a group**: repeated or similar records of the same thing become a single coherent text; do not list them over and over
-3. **Timeline evolution**: for a topic spanning several days, order the facts chronologically inside `facts` (earliest first) so the trajectory "A first, later changed to B" is visible; when the content changed, keep the evolution instead of only the final state
-4. **Date the key milestones**: mark dates in `facts` for root-cause identification, option selection, decisions, and fix completion
-5. **Assess retention value (`retain`)**: decide for each group whether it deserves to become a long-term knowledge note. Prefer omission over inclusion —
-   - **retain=true**: carries knowledge reusable over the long term, such as technical approaches, architectural decisions, pitfalls and their solutions, reusable conclusions
-   - **retain=false**: always false for pure temporary work records (task-number logs, single investigation traces without detail, process fragments, vague conclusions with no concrete approach, fuzzy experience with no locators (file paths / component names / parameter names / decision conditions / error messages), and intermediate states that mean nothing a few days later
-   - **Prefer missing a note to producing a temporary record**: when unsure, mark false
+3. **Timeline evolution**: for a topic spanning several days, order the facts chronologically inside `facts` (earliest first) so the trajectory of changes is visible; when the content changed, keep the evolution instead of only the final state
+4. **Date the key milestones**: mark dates in `facts` for root-cause identification, option selection, decisions, and completion
+5. **Assess retention value (`retain`)**: decide for each group whether it deserves to become a long-term knowledge note based on future reuse —
+   - **retain=true**: carries reusable knowledge, principles, decision rationale, solutions, or transferable conclusions
+   - **retain=false**: pure temporary work records, process fragments without detail, vague conclusions without locatable information, or intermediate states meaningless a few days later
+   - Do not keep temporary records just to fill the output, and do not drop reusable information merely because it is brief
 6. **Drop one-off information**: temporary states, outdated configuration, pure log fragments, and context-free sentences enter no group
 7. **Topics must be concrete**: name the specific object or problem rather than a broad category
-8. **Use only information present in the memories**: never invent or fabricate non-existent APIs / component names / method names / version numbers / configuration keys / code / data
-9. **Completeness of `facts`**: it must carry every reusable detail from all memory entries of that topic — especially file paths, component and interface names, parameter names, decision conditions, and error messages. Do not drop them because of grouping
+8. **Use only information present in the memories**: never invent or fabricate non-existent objects, names, versions, configuration, or data
+9. **Completeness of `facts`**: it must carry every reusable detail and locator from all memory entries of that topic. Do not drop them because of grouping
 
 Return JSON: {"groups": [{"topic": "a concrete topic", "facts": "facts merged, de-duplicated and ordered chronologically", "tags": ["tag"], "retain": true}]}
 Return {"groups": []} when there is no valid content.

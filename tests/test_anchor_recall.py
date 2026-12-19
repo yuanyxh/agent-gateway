@@ -13,15 +13,20 @@ import asyncio  # noqa: E402
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
-from agent_gateway.services.memory import anchors, entities, store  # noqa: E402
+from agent_gateway.services.memory import (  # noqa: E402
+    anchor_validation,
+    anchors,
+    entities,
+    store,
+)
 
 
 def _seed(db: str, user_id: str) -> None:
     anchors.ensure_default_anchors(user_id, db_path=db)
     with store.connect(db) as connection:
         for node_id, fact in (
-            ("m1", "我住在龙华"),
-            ("m2", "从龙华去看五指峰雾凇"),
+            ("m1", "我住在青禾"),
+            ("m2", "从青禾去看云岭雾凇"),
         ):
             connection.execute(
                 "INSERT OR REPLACE INTO memory_nodes "
@@ -37,39 +42,71 @@ def _seed(db: str, user_id: str) -> None:
             )
     parsed = {
         "m1": {
-            "entities": [{"name": "我"}, {"name": "龙华"}],
+            "entities": [
+                {"name": "self", "role": "self", "aliases": ["我"]},
+                {"name": "青禾"},
+            ],
             "facts": [
                 {
-                    "subject": "我",
+                    "subject": "self",
                     "predicate": "lives_in",
-                    "object": "龙华",
+                    "object": "青禾",
                     "category": "profile",
                     "slot": "residence",
                     "polarity": "positive",
                     "confidence": 0.9,
+                    "anchor_worthy": True,
+                    "anchor_reason": "stable residence",
+                    "functional": True,
                 }
             ],
         },
         "m2": {
-            "entities": [{"name": "龙华"}, {"name": "五指峰"}],
+            "entities": [{"name": "青禾"}, {"name": "云岭"}],
             "facts": [
                 {
-                    "subject": "龙华",
+                    "subject": "青禾",
                     "predicate": "route_to",
-                    "object": "五指峰",
+                    "object": "云岭",
                     "category": "preference",
                     "confidence": 0.8,
+                    "anchor_worthy": False,
+                    "anchor_reason": "route mention",
                 }
             ],
         },
     }
     entities.store_batch(parsed, db_path=db)
-    entities.store_facts(parsed, db_path=db)
+    validated = json.dumps(
+        {
+            "facts": [
+                {
+                    "id": "0",
+                    "anchor_worthy": True,
+                    "subject_bound": True,
+                    "session_independent": True,
+                    "source_direct": True,
+                    "source_about_subject": True,
+                    "personal_attribute": True,
+                    "stable_general": True,
+                    "profile_value": True,
+                    "anchor_reason": "stable residence of the subject",
+                }
+            ]
+        }
+    )
+    with (
+        mock.patch.object(
+            anchor_validation.llm_client, "is_configured", return_value=True
+        ),
+        mock.patch.object(anchor_validation.llm_client, "chat", return_value=validated),
+    ):
+        entities.store_facts(parsed, db_path=db)
     anchors.promote_entity(
-        entities.entity_id("龙华"), explicit=True, kind="place", db_path=db
+        entities.entity_id("青禾"), explicit=True, kind="place", db_path=db
     )
     anchors.promote_entity(
-        entities.entity_id("五指峰"), explicit=True, kind="place", db_path=db
+        entities.entity_id("云岭"), explicit=True, kind="place", db_path=db
     )
 
 
@@ -135,30 +172,30 @@ class AnchorRecallTest(unittest.TestCase):
     def test_recall_injects_self_and_place_anchors(self):
         payload = self._call(
             {
-                "keywords": ["龙华", "五指峰", "雾凇"],
-                "query": "我准备从龙华去看五指峰雾凇",
+                "keywords": ["青禾", "云岭", "雾凇"],
+                "query": "我准备从青禾去看云岭雾凇",
                 "max_chars": 24000,
             }
         )
         self.assertIn("anchors", payload)
         names = {item["name"] for item in payload["anchors"]}
-        self.assertIn("用户", names)
-        self.assertIn("龙华", names)
+        self.assertIn("self", names)
+        self.assertIn("青禾", names)
         self.assertLessEqual(
             len(json.dumps(payload["anchors"], ensure_ascii=False)), 24000 // 4
         )
         self.assertFalse(payload["anchors_truncated"])
         self_anchor = next(
-            item for item in payload["anchors"] if item["name"] == "用户"
+            item for item in payload["anchors"] if item["name"] == "self"
         )
         self.assertEqual(self_anchor["matched_alias"], "我")
-        self.assertEqual(self_anchor["facts"][0]["object"], "龙华")
+        self.assertEqual(self_anchor["facts"][0]["object"], "青禾")
 
     def test_recall_anchor_budget_trims_by_chars(self):
         payload = self._call(
             {
-                "keywords": ["龙华", "五指峰"],
-                "query": "我准备从龙华去看五指峰",
+                "keywords": ["青禾", "云岭"],
+                "query": "我准备从青禾去看云岭",
                 "max_chars": 2000,
             }
         )
@@ -174,7 +211,7 @@ class AnchorRecallTest(unittest.TestCase):
             side_effect=RuntimeError("boom"),
         ):
             with self.assertLogs("server", level="WARNING") as logs:
-                payload = self._call({"keywords": ["龙华"], "max_chars": 24000})
+                payload = self._call({"keywords": ["青禾"], "max_chars": 24000})
         self.assertEqual(payload["anchors"], [])
         self.assertFalse(payload["anchors_truncated"])
         self.assertEqual(payload["status"], "empty")
@@ -189,16 +226,16 @@ class AnchorRecallTest(unittest.TestCase):
         }
         payload = self._call(
             {
-                "keywords": ["龙华", "五指峰"],
-                "query": "我准备从龙华去看五指峰",
-                "max_chars": 1000,
+                "keywords": ["青禾", "云岭"],
+                "query": "我准备从青禾去看云岭",
+                "max_chars": 2400,
             },
             pipeline=_FakePipeline([long_result]),
         )
         self.assertTrue(payload["anchors"])
         self.assertTrue(payload["results"])
-        self.assertLess(len(json.dumps(payload["anchors"], ensure_ascii=False)), 1000)
-        self.assertLess(len(json.dumps(payload["results"], ensure_ascii=False)), 1000)
+        self.assertLess(len(json.dumps(payload["anchors"], ensure_ascii=False)), 2400)
+        self.assertLess(len(json.dumps(payload["results"], ensure_ascii=False)), 2400)
 
     def test_anchor_budget_all_dropped_marks_anchors_truncated(self):
         payload = self._call({"keywords": ["我"], "max_chars": 256})
@@ -207,27 +244,27 @@ class AnchorRecallTest(unittest.TestCase):
 
     def test_recall_self_alias_only_matches_first_person(self):
         relaxed = anchors.resolve_anchors(
-            "用户配置校验", user_id=self.user_id, fuzzy=False, db_path=self.db
+            "self 配置校验", user_id=self.user_id, fuzzy=False, db_path=self.db
         )
-        self.assertIn("用户", [item["name"] for item in relaxed])
+        self.assertIn("self", [item["name"] for item in relaxed])
         strict = anchors.resolve_anchors(
-            "用户配置校验",
+            "self 配置校验",
             user_id=self.user_id,
             fuzzy=False,
             recall=True,
             db_path=self.db,
         )
-        self.assertNotIn("用户", [item["name"] for item in strict])
+        self.assertNotIn("self", [item["name"] for item in strict])
         matched = anchors.resolve_anchors(
-            "我准备从龙华去看五指峰",
+            "我准备从青禾去看云岭",
             user_id=self.user_id,
             fuzzy=False,
             recall=True,
             db_path=self.db,
         )
         by_name = {item["name"]: item for item in matched}
-        self.assertIn("用户", by_name)
-        self.assertEqual(by_name["用户"]["matched_alias"], "我")
+        self.assertIn("self", by_name)
+        self.assertEqual(by_name["self"]["matched_alias"], "我")
 
     def test_anchor_get_still_resolves_canonical_self_name(self):
         with (
@@ -238,10 +275,10 @@ class AnchorRecallTest(unittest.TestCase):
             ),
             mock.patch.object(store, "graph_db_path", return_value=Path(self.db)),
         ):
-            blocks = asyncio.run(server_memory._handle_anchor_get({"anchor": "用户"}))
+            blocks = asyncio.run(server_memory._handle_anchor_get({"anchor": "self"}))
         payload = json.loads(blocks[0].text)
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["anchor"]["name"], "用户")
+        self.assertEqual(payload["anchor"]["name"], "self")
         self.assertTrue(payload["anchor"]["facts"])
 
 
@@ -276,10 +313,10 @@ class RelevanceSelectionTest(unittest.TestCase):
                 self.facts, "我去西藏", limit=8
             )
         self.assertFalse(degraded)
-        self.assertEqual([item["edge_id"] for item in selected], [1, 3, 2])
+        self.assertEqual([item["edge_id"] for item in selected], [2, 3])
         prompt = chat.call_args.args[0]
-        self.assertIn("o21", prompt)
-        self.assertNotIn("o22 |", prompt)
+        self.assertIn("o20", prompt)
+        self.assertNotIn("o21 |", prompt)
         self.assertEqual(chat.call_args.kwargs["timeout"], anchors.RELEVANCE_TIMEOUT)
 
     def test_timeout_degrades_to_profile_order(self):

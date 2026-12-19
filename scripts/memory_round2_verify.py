@@ -130,10 +130,11 @@ async def _archived_check(server_memory) -> dict:
         )
 
 
-async def _fold_check(server_memory, db: str, now: datetime) -> dict:
+async def _fold_check(
+    server_memory, db: str, now: datetime, probe_episode: str = "ep_fold_probe"
+) -> dict:
     from agent_gateway.services.memory import consolidate, store
 
-    probe_episode = "ep_fold_probe_20261128"
     probe_texts = [
         f"折叠探针 {now.isoformat()} 构建缓存按周清理，避免产物膨胀",
         f"折叠探针 {now.isoformat()} 终端会话恢复依赖 tmux 布局快照",
@@ -187,7 +188,9 @@ async def _fold_check(server_memory, db: str, now: datetime) -> dict:
 
 
 async def _run(args) -> dict:
-    production = Path(os.path.expanduser("~/.config/utility")).resolve()
+    production = Path(
+        os.path.expanduser(os.environ.get("GATEWAY_HOME", "~/.config/agent-gateway"))
+    ).resolve()
     if Path(args.home).resolve() == production and not args.allow_production:
         raise SystemExit(
             "refusing to write the production home; pass --allow-production"
@@ -223,7 +226,7 @@ async def _run(args) -> dict:
         report["checks"]["archived_filtered"] = await _archived_check(server_memory)
     if want("summary_fold"):
         report["checks"]["summary_fold"] = await _fold_check(
-            server_memory, args.db, now
+            server_memory, args.db, now, args.probe_episode
         )
     report["all_ok"] = all(bool(item.get("ok")) for item in report["checks"].values())
     return report
@@ -260,6 +263,7 @@ def main() -> int:
     parser.add_argument("--now", default="")
     parser.add_argument("--only", default="", help="comma separated check names")
     parser.add_argument("--allow-production", action="store_true")
+    parser.add_argument("--probe-episode", default="ep_fold_probe")
     parser.add_argument("--budget-ms", type=int, default=60000)
     args = parser.parse_args()
     args.cache = args.cache or str(Path(args.home).parent / "cache")

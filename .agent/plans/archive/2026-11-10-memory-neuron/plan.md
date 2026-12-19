@@ -1,7 +1,7 @@
 # 记忆神经单元（组间关联）实施计划
 
 **目标：** 以 episode 组为神经单元，计算并持久化组与组之间的关联强度，接入召回扩展、分组治理合并候选与 MCP 图查询。
-**背景：** 用户 2026-11-10 提出（`~/Documents/selfdata/notes/个人折腾.md` 第 21 行）。现状只有组内权重恒 1.0 的 episode clique，组间无边；热层 85% 的组只有 1 条记忆，组内扩展对多数记忆无效。组间软关联可在不合并组的前提下提升可达性。
+**背景：** 用户 2026-11-10 提出（`~/Documents/demo-workspace/notes/个人折腾.md` 第 21 行）。现状只有组内权重恒 1.0 的 episode clique，组间无边；热层 85% 的组只有 1 条记忆，组内扩展对多数记忆无效。组间软关联可在不合并组的前提下提升可达性。
 **架构：** 新增 `memory_group_edges` 表；组内成员向量质心余弦生成候选，LLM 复核强度；日任务增量刷新；召回按强度折扣展开关联组成员；治理把高强度组对作为 merge 候选。
 **技术栈：** Python 3.12、SQLite（WAL）、Qdrant（mem0 热层）、现有 `llm/client.achat`、`core/prompt_loader`。
 **计划状态：** 已废弃（superseded by `.agent/plans/2026-11-10-memory-neuron-v2/plan.md`）

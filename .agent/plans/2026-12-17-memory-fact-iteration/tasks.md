@@ -40,7 +40,7 @@
 - [ ] `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` 全量通过
 - [ ] `ruff check src tests scripts` 与 `ruff format --check src tests scripts` 通过
 - [ ] 回填脚本 dry-run 只读、真实模式生成 `VACUUM INTO` 备份；`--reclassify --anchor 用户 --limit 400` 摘要通过
-- [ ] 临时 HOME 隔离端到端场景通过，证据写入 `/Users/yuanyxh/Documents/selfdata/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/`
+- [ ] 临时 HOME 隔离端到端场景通过，证据写入 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/`
 
 ## T1 抽取与矛盾输入改用原始正文
 
@@ -67,7 +67,7 @@
 
 **依赖 / 规模**：无 / M
 
-- [ ] 写失败测试：`{"content": "用户计划去西藏", "context": "用户位于深圳（尼康 Z5 II）"}`，mock `_extract_semantics` 断言入参
+- [ ] 写失败测试：`{"content": "用户计划去西藏", "context": "用户位于示例市（示例相机品牌 示例型号B）"}`，mock `_extract_semantics` 断言入参
 - [ ] 运行测试确认失败
 - [ ] 修改 `_contradiction_check_hot` 签名与两个调用点
 - [ ] 运行验证命令确认通过
@@ -123,7 +123,7 @@
 
 **验收**
 
-- [ ] 提示词判断两个实体名是否指同一对象，考虑中英文别名、型号写法（如 Z6 III 与 Z63）、大小写与空格差异；不确定时返回低置信
+- [ ] 提示词判断两个实体名是否指同一对象，考虑中英文别名、型号写法（如 示例型号A 与 示例型号A）、大小写与空格差异；不确定时返回低置信
 - [ ] 模板可加载且 `json_keys` 含 `same_entity`；gateway 与 utility 副本 `cmp` 一致
 
 **验证**
@@ -162,7 +162,7 @@
 
 **验收**
 
-- [ ] 写入「尼康 Z6 III」（aliases 含「Z63」）后再写「Z63」或「尼康 z6 iii」归到同一 entity_id，不新建实体
+- [ ] 写入「示例相机品牌 示例型号A」（aliases 含「示例型号A」）后再写「示例型号A」或「示例相机品牌 z6 iii」归到同一 entity_id，不新建实体
 - [ ] 语义候选判定置信 0.9 → 自动合并并写 `decision='auto'`；置信 0.5 → 不合并并写 `decision='candidate'`；LLM 异常或超时不阻断写入
 - [ ] 合并后 source 实体行保留且 metadata 含 `merged_into`，mentions/aliases/edges 归 target，旧 `anchors.merge_anchors` 用例通过
 
@@ -270,7 +270,7 @@
 
 **验收**
 
-- [ ] 规则：只使用原文明确陈述；咨询/比较/推荐/计划/假设不得抽成 `拥有`/`使用` 类 fact；任务元语句归 `task_meta` 或 `technical`；否定句标 `polarity=negative`；实体给规范全称与常见别名（如 Z63）
+- [ ] 规则：只使用原文明确陈述；咨询/比较/推荐/计划/假设不得抽成 `拥有`/`使用` 类 fact；任务元语句归 `task_meta` 或 `technical`；否定句标 `polarity=negative`；实体给规范全称与常见别名（如 示例型号A）
 - [ ] 模板可加载；中英双份与 utility 副本 `cmp` 一致
 
 **验证**
@@ -398,7 +398,7 @@
 
 **验证**
 
-- 命令：`cd /Users/yuanyxh/Documents/selfdata/projects/agent-gateway && .venv/bin/agent-gateway --export-contracts && git diff contracts/env.json && cmp -s contracts/env.json ../utility/Sources/Gateway/env.json`
+- 命令：`cd /Users/demo-user/Documents/demo-workspace/projects/agent-gateway && .venv/bin/agent-gateway --export-contracts && git diff contracts/env.json && cmp -s contracts/env.json ../utility/Sources/Gateway/env.json`
 - 期望：`git diff` 仅新增 2 键，cmp 退出码 0；提交后再跑导出命令 `git diff --exit-code contracts/env.json` 退出码 0
 
 **依赖 / 规模**：无 / M
@@ -429,7 +429,7 @@
 
 **验收**
 
-- [ ] 「用户配置校验」不命中隐式自我锚点；「我准备从龙华去看五指峰」命中且 `matched_alias="我"`；`anchor_get("用户")` 仍可用
+- [ ] 「用户配置校验」不命中隐式自我锚点；「我准备从示例区去看示例地标」命中且 `matched_alias="我"`；`anchor_get("用户")` 仍可用
 - [ ] 候选 ≤20 送 LLM；核心槽位直带 ≤3；注入 facts ≤ `maxFacts`；LLM 异常/超时返回 `degraded=True` 并回退 `profile_score` 排序
 - [ ] 同查询连续 recall 只调用 LLM 一次（LRU 缓存）；`memory_anchors_recall_relevance()` 为 false 时不调用 LLM
 
@@ -487,11 +487,11 @@
 
 **文件**
 
-- 无代码修改；证据写入：`/Users/yuanyxh/Documents/selfdata/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/prod-fact-backfill.md`
+- 无代码修改；证据写入：`/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/prod-fact-backfill.md`
 
 **接口**
 
-- 消费：`scripts/backfill_memory_facts.py --db /Users/yuanyxh/.config/utility/memory_graph.sqlite`
+- 消费：`scripts/backfill_memory_facts.py --db /Users/demo-user/.config/utility/memory_graph.sqlite`
 - 消费：MCP `anchor_get`、`recall` 验证结果
 
 **验收**
@@ -502,7 +502,7 @@
 
 **验证**
 
-- 命令：`PYTHONPATH=src .venv/bin/python scripts/backfill_memory_facts.py --db /Users/yuanyxh/.config/utility/memory_graph.sqlite --dry-run --reclassify --anchor 用户 --limit 400`
+- 命令：`PYTHONPATH=src .venv/bin/python scripts/backfill_memory_facts.py --db /Users/demo-user/.config/utility/memory_graph.sqlite --dry-run --reclassify --anchor 用户 --limit 400`
 - 期望：输出 JSON 摘要；随后按用户批准执行写模式并记录备份路径与校验结果
 
 **依赖 / 规模**：T12 / M
@@ -532,7 +532,7 @@
 **验收**
 
 - [ ] 全量 `unittest` 通过；`ruff check` 与 `ruff format --check` 通过；`agent-gateway --export-contracts` 后无 diff；utility `env.json` 与 5 组提示词副本 `cmp` 一致
-- [ ] 临时 HOME 隔离环境跑通端到端场景并写证据 `/Users/yuanyxh/Documents/selfdata/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/l3-scenario.md`
+- [ ] 临时 HOME 隔离环境跑通端到端场景并写证据 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/l3-scenario.md`
 - [ ] utility 仓无 Swift 配置改动，`git status` 仅含计划列出的文档与契约文件
 
 **验证**

@@ -111,7 +111,7 @@ def sample_neurons(
     connection,
     *,
     size: int = 400,
-    seed: int = 20261111,
+    seed: int | None = None,
     per_stratum: int = 15,
 ) -> dict:
     neurons = sorted(
@@ -146,6 +146,8 @@ def sample_neurons(
         bucket = "1" if count <= 1 else ("2-8" if count <= 8 else "9+")
         strata[(month, state, bucket)].append(neuron_id)
     oldest_month = min((key[0] for key in strata if key[0] != "unknown"), default="")
+    if seed is None:
+        seed = random.SystemRandom().randrange(1 << 32)
     rng = random.Random(seed)
     total = max(1, len(neurons))
     chosen: list[str] = []
@@ -165,6 +167,7 @@ def sample_neurons(
             for (month, state, bucket), group in sorted(strata.items())
         },
         "requested": size,
+        "seed": seed,
     }
 
 
@@ -188,11 +191,11 @@ def load_trace(directory: str, limit: int = 0) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--db", default=str(store.graph_db_path()))
+    parser.add_argument("--db", required=True)
     parser.add_argument("--trace-dir", default=trace.trace_dir())
     parser.add_argument("--trace-limit", type=int, default=0)
     parser.add_argument("--sample", type=int, default=0)
-    parser.add_argument("--seed", type=int, default=20261111)
+    parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--out", default="")
     args = parser.parse_args()
     rows = load_trace(args.trace_dir, args.trace_limit)

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Generalized episode-grouping evaluation built from real hot-layer titles."""
+"""Generalized episode-grouping evaluation built from hot-layer titles.
+
+Every dataset-specific value (project tokens, graph path, endpoint, seed,
+thresholds, chain/group limits and task noise) comes from explicit arguments or
+the environment; nothing personal is baked into defaults.
+"""
 
 from __future__ import annotations
 
@@ -15,37 +20,30 @@ from datetime import datetime
 from itertools import count
 from pathlib import Path
 
-GRAPH_DB = os.environ.get(
-    "MEMORY_GRAPH_DB", os.path.expanduser("~/.config/utility/memory_graph.sqlite")
-)
+GRAPH_DB = os.environ.get("MEMORY_GRAPH_DB", "")
 OUT_DIR = Path(
     os.environ.get(
         "EPISODE_GENERALIZE_OUT",
-        Path.home() / ".cache/agent-gateway/episode-sandbox3",
+        Path.home() / ".cache/agent-gateway/episode-generalize",
     )
 )
 MCP_ENDPOINT = os.environ.get("EPISODE_MCP", "http://127.0.0.1:9013/mcp")
 COUNTER = count(1)
-PROJECT_TOKENS = (
-    "yjzt",
-    "utility",
-    "agent-gateway",
-    "agent-vibe",
-    "token_proxy",
-    "gen_articles",
-    "rss",
-    "memory",
-    "recall",
-    "self-service-docker",
-    "baidu",
-    "orchestrate",
-)
-TASK_NOISE = ("", "处理", "调整", "修复", "补充")
+DEFAULT_CUTS = (8, 10, 12, 16)
+DEFAULT_NOISE = ("", "处理", "调整", "补充")
 
 
-def project_of(text: str) -> str:
+def _parse_tokens(raw: str) -> tuple[str, ...]:
+    return tuple(
+        token.strip().lower()
+        for token in re.split(r"[\s,，]+", raw or "")
+        if token.strip()
+    )
+
+
+def project_of(text: str, tokens: tuple[str, ...]) -> str:
     lowered = text.lower()
-    return next((token for token in PROJECT_TOKENS if token in lowered), "")
+    return next((token for token in tokens if token in lowered), "")
 
 
 def grams(text: str) -> set[str]:
@@ -58,24 +56,37 @@ def jaccard(left: set[str], right: set[str]) -> float:
     return len(left & right) / len(union) if union else 0.0
 
 
-def load_nodes(per_project: int = 80) -> list[dict]:
+def load_nodes(
+    tokens: tuple[str, ...], per_project: int = 80, graph_db: str = ""
+) -> list[dict]:
+    db = graph_db or GRAPH_DB
+    if not db:
+        raise SystemExit(
+            "graph database is required: pass --graph-db or set MEMORY_GRAPH_DB"
+        )
+    if not tokens:
+        raise SystemExit(
+            "project tokens are required for scan: pass --project-tokens or --project-tokens-file"
+        )
     query = (
         "SELECT node_id, created_at, title FROM memory_nodes "
         "WHERE layer='hot' AND status='active' AND title != ''"
     )
+    conn = None
     for mode in ("mode=ro", "mode=ro&immutable=1"):
-        conn = sqlite3.connect(f"file:{GRAPH_DB}?{mode}", uri=True)
+        conn = sqlite3.connect(f"file:{db}?{mode}", uri=True)
         try:
             rows = conn.execute(query).fetchall()
             break
         except sqlite3.OperationalError:
             conn.close()
-    else:
-        raise RuntimeError(f"cannot open {GRAPH_DB}")
+            conn = None
+    if conn is None:
+        raise RuntimeError(f"cannot open {db}")
     conn.close()
     buckets: dict[str, list[dict]] = defaultdict(list)
     for node_id, created_at, title in rows:
-        project = project_of(title)
+        project = project_of(title, tokens)
         if not project or not created_at:
             continue
         buckets[project].append(
@@ -84,12 +95,19 @@ def load_nodes(per_project: int = 80) -> list[dict]:
     picked = []
     for project, items in sorted(buckets.items()):
         items.sort(key=lambda item: item["created"])
-        step = max(1, len(items) // per_project)
-        picked.extend(items[::step][:per_project])
+        step = max(1, len(items) // per_project) if per_project > 0 else 1
+        picked.extend(items[::step][:per_project] if per_project > 0 else items)
     return picked
 
 
-def build_chains(nodes: list[dict], rng: random.Random) -> list[dict]:
+def build_chains(
+    nodes: list[dict],
+    rng: random.Random,
+    *,
+    chain_similarity: float,
+    max_chain_len: int,
+    min_chain_len: int,
+) -> list[dict]:
     buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for node in nodes:
         try:
@@ -109,23 +127,31 @@ def build_chains(nodes: list[dict], rng: random.Random) -> list[dict]:
             rest = []
             for node in items:
                 if (
-                    len(chain) < 6
-                    and jaccard(grams(seed["title"]), grams(node["title"])) >= 0.15
+                    len(chain) < max_chain_len
+                    and jaccard(grams(seed["title"]), grams(node["title"]))
+                    >= chain_similarity
                 ):
                     chain.append(node)
                 else:
                     rest.append(node)
             items = rest
-            if len(chain) >= 3:
+            if len(chain) >= min_chain_len:
                 chains.append({"project": project, "week": week, "nodes": chain})
     return chains
 
 
-def task_of(title: str, rng: random.Random) -> str:
-    cut = rng.choice((8, 10, 12, 16))
+def task_of(
+    title: str,
+    rng: random.Random,
+    *,
+    cuts: tuple[int, ...] = DEFAULT_CUTS,
+    noise: tuple[str, ...] = DEFAULT_NOISE,
+    noise_probability: float = 0.0,
+) -> str:
+    cut = rng.choice(cuts)
     task = title[:cut].strip("，。：: ")
-    noise = rng.choice(TASK_NOISE)
-    return f"{task}{noise}" if noise and rng.random() < 0.4 else task
+    token = rng.choice(noise) if noise else ""
+    return f"{task}{token}" if token and rng.random() < noise_probability else task
 
 
 def _naive(value: str) -> datetime:
@@ -137,22 +163,40 @@ def _days(left: str, right: str) -> int:
     try:
         return abs((_naive(right) - _naive(left)).days)
     except ValueError:
-        return 999
+        return 10**9
 
 
-def simulate(chains: list[dict], threshold: float) -> dict:
+def simulate(
+    chains: list[dict],
+    threshold: float,
+    *,
+    group_max_members: int = 8,
+    group_max_days: int = 14,
+    cuts: tuple[int, ...] = DEFAULT_CUTS,
+    noise: tuple[str, ...] = DEFAULT_NOISE,
+    noise_probability: float = 0.0,
+) -> dict:
     groups: list[dict] = []
     assignments: dict[str, int] = {}
     for chain in chains:
         for node in chain["nodes"]:
-            node["task"] = task_of(node["title"], random.Random(node["id"]))
+            node["task"] = task_of(
+                node["title"],
+                random.Random(node["id"]),
+                cuts=cuts,
+                noise=noise,
+                noise_probability=noise_probability,
+            )
             chosen = None
             for index, group in enumerate(groups):
                 if group["project"] != node["project"]:
                     continue
-                if len(group["members"]) >= 8:
+                if group_max_members > 0 and len(group["members"]) >= group_max_members:
                     continue
-                if _days(node["created"], group["created"]) > 14:
+                if (
+                    group_max_days > 0
+                    and _days(node["created"], group["created"]) > group_max_days
+                ):
                     continue
                 if any(
                     jaccard(grams(node["task"]), grams(task)) >= threshold
@@ -254,10 +298,11 @@ def call(tool: str, arguments: dict, timeout: float = 120) -> dict:
     return json.loads(text)
 
 
-def seed() -> int:
+def seed(config: dict) -> int:
+    out_dir = Path(config["out_dir"])
     payload = [
         json.loads(line)
-        for line in (OUT_DIR / "chains.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (out_dir / "chains.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     ids = []
@@ -268,7 +313,13 @@ def seed() -> int:
                 "context": "泛化评估样本",
                 "type": "fact",
                 "project": chain["project"],
-                "task": task_of(node["title"], random.Random(node["id"])),
+                "task": task_of(
+                    node["title"],
+                    random.Random(node["id"]),
+                    cuts=config["cuts"],
+                    noise=config["noise"],
+                    noise_probability=config["noise_probability"],
+                ),
             }
             for node in chain["nodes"]
         ]
@@ -284,23 +335,24 @@ def seed() -> int:
             }
         )
         print(f"[seed] chain {chain['chain']}: {len(rows)} written")
-    (OUT_DIR / "ids.jsonl").write_text(
+    (out_dir / "ids.jsonl").write_text(
         "\n".join(json.dumps(row, ensure_ascii=False) for row in ids) + "\n",
         encoding="utf-8",
     )
-    print(f"[seed] wrote {OUT_DIR / 'ids.jsonl'}")
+    print(f"[seed] wrote {out_dir / 'ids.jsonl'}")
     return 0
 
 
-def evaluate() -> int:
+def evaluate(config: dict) -> int:
+    out_dir = Path(config["out_dir"])
     ids = [
         json.loads(line)
-        for line in (OUT_DIR / "ids.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (out_dir / "ids.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     payload = [
         json.loads(line)
-        for line in (OUT_DIR / "chains.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in (out_dir / "chains.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     titles = {chain["chain"]: chain["nodes"][0]["title"] for chain in payload}
@@ -361,22 +413,40 @@ def evaluate() -> int:
         f"| 同链 related 命中 | {same_related}/{siblings_total} |",
         "",
     ]
-    path = OUT_DIR / "sandbox_e2e_report.md"
+    path = out_dir / "sandbox_e2e_report.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"[eval] wrote {path}")
     return 0
 
 
-def scan() -> int:
-    rng = random.Random(20261108)
-    nodes = load_nodes()
-    chains = build_chains(nodes, rng)
+def scan(config: dict) -> int:
+    out_dir = Path(config["out_dir"])
+    rng = random.Random(config["seed"])
+    nodes = load_nodes(config["tokens"], config["per_project"], config["graph_db"])
+    chains = build_chains(
+        nodes,
+        rng,
+        chain_similarity=config["chain_similarity"],
+        max_chain_len=config["max_chain_len"],
+        min_chain_len=config["min_chain_len"],
+    )
+    if not chains:
+        print("no chains produced; check project tokens and input data")
+        return 1
     rows = [
-        simulate(chains, threshold)
-        for threshold in (0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 1.0)
+        simulate(
+            chains,
+            threshold,
+            group_max_members=config["group_max_members"],
+            group_max_days=config["group_max_days"],
+            cuts=config["cuts"],
+            noise=config["noise"],
+            noise_probability=config["noise_probability"],
+        )
+        for threshold in config["thresholds"]
     ]
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     payload = [
         {
             "chain": index,
@@ -389,14 +459,15 @@ def scan() -> int:
         }
         for index, chain in enumerate(chains)
     ]
-    (OUT_DIR / "chains.jsonl").write_text(
+    (out_dir / "chains.jsonl").write_text(
         "\n".join(json.dumps(item, ensure_ascii=False) for item in payload) + "\n",
         encoding="utf-8",
     )
     lines = [
-        "# 泛化分组评估（真实历史标题）",
+        "# 泛化分组评估",
         "",
-        f"节点 {rows[0]['nodes']}，链 {rows[0]['chains']}。链真值=同项目同周且标题 2-gram ≥0.15。",
+        f"节点 {rows[0]['nodes']}，链 {rows[0]['chains']}。"
+        f"链真值=同项目同周且标题 2-gram ≥{config['chain_similarity']}。",
         "",
         "| task 阈值 | 组数 | 链覆盖 | 同链同组 | 组纯度 | 跨链误合并 |",
         "| --- | --- | --- | --- | --- | --- |",
@@ -409,20 +480,34 @@ def scan() -> int:
             f"{row['purity']:.1%} | {row['false']}/{row['cross_total']} |"
         )
     lines.append("")
-    path = OUT_DIR / "generalize_report.md"
+    path = out_dir / "generalize_report.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
-    target = next(row for row in rows if row["threshold"] == 0.30)
-    sample_lines = ["# 阈值 0.30 混合组样例", ""]
+    target = next(
+        (
+            row
+            for row in rows
+            if abs(row["threshold"] - config["sample_threshold"]) < 1e-9
+        ),
+        rows[0],
+    )
+    sample_lines = [f"# 阈值 {target['threshold']:.2f} 混合组样例", ""]
     for index, detail in enumerate(target["details"][:8], 1):
         sample_lines.append(f"## 组 {index}（{detail['project']}）")
         for member in detail["members"]:
             sample_lines.append(f"- 链 {member['chain']}: {member['title']}")
         sample_lines.append("")
-    sample_path = OUT_DIR / "generalize_samples.md"
+    sample_path = out_dir / "generalize_samples.md"
     sample_path.write_text("\n".join(sample_lines) + "\n", encoding="utf-8")
     print(f"[generalize] wrote {sample_path}")
     return 0
+
+
+def _parse_thresholds(raw: str) -> tuple[float, ...]:
+    values = tuple(float(part.strip()) for part in raw.split(",") if part.strip())
+    if not values:
+        raise SystemExit("--thresholds cannot be empty")
+    return values
 
 
 def main() -> int:
@@ -430,12 +515,67 @@ def main() -> int:
     parser.add_argument(
         "command", nargs="?", default="scan", choices=["scan", "seed", "eval"]
     )
+    parser.add_argument("--graph-db", default=os.environ.get("MEMORY_GRAPH_DB", ""))
+    parser.add_argument("--out-dir", default=str(OUT_DIR))
+    parser.add_argument(
+        "--endpoint", default=os.environ.get("EPISODE_MCP", MCP_ENDPOINT)
+    )
+    parser.add_argument(
+        "--project-tokens", default=os.environ.get("EPISODE_PROJECT_TOKENS", "")
+    )
+    parser.add_argument("--project-tokens-file", default="")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--thresholds", default="0.1,0.2,0.3,0.4,0.5,1.0")
+    parser.add_argument("--sample-threshold", type=float, default=None)
+    parser.add_argument("--per-project", type=int, default=80)
+    parser.add_argument("--chain-similarity", type=float, default=0.15)
+    parser.add_argument("--max-chain-len", type=int, default=6)
+    parser.add_argument("--min-chain-len", type=int, default=3)
+    parser.add_argument("--group-max-members", type=int, default=8)
+    parser.add_argument("--group-max-days", type=int, default=14)
+    parser.add_argument("--task-cuts", default="8,10,12,16")
+    parser.add_argument("--noise-words", default=",处理,调整,补充")
+    parser.add_argument("--noise-probability", type=float, default=0.0)
     args = parser.parse_args()
+
+    tokens = _parse_tokens(args.project_tokens)
+    if args.project_tokens_file:
+        file_text = Path(args.project_tokens_file).read_text(encoding="utf-8")
+        tokens = tokens + _parse_tokens(file_text)
+    thresholds = _parse_thresholds(args.thresholds)
+    sample_threshold = (
+        args.sample_threshold if args.sample_threshold is not None else thresholds[0]
+    )
+    cuts = tuple(
+        int(part.strip()) for part in args.task_cuts.split(",") if part.strip()
+    )
+    noise = tuple(part.strip() for part in args.noise_words.split(","))
+    global GRAPH_DB, OUT_DIR, MCP_ENDPOINT
+    GRAPH_DB = args.graph_db
+    OUT_DIR = Path(args.out_dir)
+    MCP_ENDPOINT = args.endpoint
+    config = {
+        "out_dir": str(OUT_DIR),
+        "graph_db": GRAPH_DB,
+        "tokens": tokens,
+        "seed": args.seed,
+        "thresholds": thresholds,
+        "sample_threshold": sample_threshold,
+        "per_project": args.per_project,
+        "chain_similarity": args.chain_similarity,
+        "max_chain_len": args.max_chain_len,
+        "min_chain_len": args.min_chain_len,
+        "group_max_members": args.group_max_members,
+        "group_max_days": args.group_max_days,
+        "cuts": cuts,
+        "noise": noise,
+        "noise_probability": args.noise_probability,
+    }
     if args.command == "seed":
-        return seed()
+        return seed(config)
     if args.command == "eval":
-        return evaluate()
-    return scan()
+        return evaluate(config)
+    return scan(config)
 
 
 if __name__ == "__main__":

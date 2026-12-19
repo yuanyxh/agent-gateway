@@ -13,7 +13,10 @@ from agent_gateway.services.mesh import state, tools  # noqa: E402
 from agent_gateway.services.mesh.models import ServiceCard  # noqa: E402
 from agent_gateway.services.mesh.registry import FileRegistry  # noqa: E402
 from agent_gateway.services.mesh.router import Router  # noqa: E402
-from agent_gateway.services.mesh.transport import DirectoryTransport  # noqa: E402
+from agent_gateway.services.mesh.transport import (  # noqa: E402
+    DirectoryTransport,
+    Peer,
+)
 
 
 class FakeMCP:
@@ -30,13 +33,13 @@ class FakeMCP:
 
 class StubRemote:
     def __init__(self, cards):
-        self.peers = []
+        self.peers = [Peer(name="gw-remote", base_url="http://gw-remote")]
         self.cards = {card.id: card for card in cards}
         self.delivered = []
 
     def find(self, service_id):
         card = self.cards.get(service_id)
-        return (None, card) if card else None
+        return (self.peers[0], card) if card else None
 
     def deliver(self, card, message):
         self.delivered.append((card.id, message.id))

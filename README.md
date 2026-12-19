@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh.md)
 
-[![CI](https://github.com/yuanyxh/agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/yuanyxh/agent-gateway/actions/workflows/ci.yml)
+[![CI](https://github.com/demo-user/agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/demo-user/agent-gateway/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -22,7 +22,7 @@ The package runs as a standalone Python service or as a subprocess of a larger h
 - **Memory graph.** A SQLite graph records version chains, episode membership, derivation, contradictions, related entries, synapses and facts, and exposes them through `memory_graph` and `memory_expand`.
 - **Bounded growth.** Scheduled jobs archive stale entries, consolidate summaries and fold summary budgets so the hot layer does not grow without limit.
 - **Associative network.** Episode groups become neurons joined by weighted synapses built by a daily vector-neighbour search plus LLM review. Edges use raw cosine with a configurable gate (`retrieval.network.minSynapseWeight`, default 0.62) and sparse engram codes rank candidates. Recall spreads through attractor activation, co-recalled memories reinforce synapses, and nightly replay adds low-weight inferred edges (revoked after 14 days without review). The weekly pass tiers neurons into active, warm, archive and trash with timed physical cleanup.
-- **Memory anchors.** Entities with durable evidence are promoted to anchors; one implicit self anchor uses the canonical name `用户`, with `我` and `用户` sharing the same entity. Anchors resolve from query text by exact alias first, then same-model vector similarity (cosine ≥ 0.55), and inject bounded profiles into `recall`; `anchor_get` and `anchor_list` expose the full profile and catalogue. Fact extraction and contradiction checks use raw content only.
+- **Memory anchors.** Entities with durable evidence are promoted to anchors; one implicit self anchor uses canonical name `self` and a stable id derived by the shared uuid5 entity rule from the legacy entity name (no UUID literal). Runtime resolution reads only stored role/source values; v7 legacy alias classification is frozen inside the migration module, and `ensure_default_anchors` performs no language-based tagging. Fact extraction marks first-person self-reference in any language with `role="self"` and reserved name `self`, preserves the original surface forms verbatim as self-reference aliases, and never depends on a hardcoded pronoun word list; single Han-character self-reference aliases use word-boundary tokenization with a Unicode script-boundary fallback to reject compounds, while generic labels stay exact-resolution-only and are excluded from recall matching. `anchor_worthy` defaults to false and follows an open decision tree: the source core must directly state a general profile attribute the subject keeps across contexts, the proposition must be an attribute sentence rather than a situational sentence, and attribution must belong to the subject itself rather than external environment or non-subject states, lists or affiliations; context-independent profile value and all gates must hold. Source genre does not determine truth, and a source core that corrects or confirms a lasting attribute may qualify. Instructions, rules, style constraints, requirements on assistant behavior and memory-system metadata are not subject profile facts. Second-hand relay or citation of another memory, record, label or another party's conclusion, or citing a preference or evaluation as background, basis or reason for the current task, is not a direct statement by the current source. Long-term owned or used specific personal objects and long-term responsibilities themselves can be profile attributes; specificity, being a single item, parallel enumeration or non-aggregate phrasing is not a reason to reject. Configurations, identifiers, lists, affiliations or operation records of external environment, tools, devices, accounts, platforms or project state remain excluded. Where the source describes software, tools, terminals or devices as the current state, availability or list of a machine, system, configuration or operating environment, or infers the subject's use of a tool from a scenario, operation or problem-handling context, it is external environment context and not a subject profile, and is not true merely because the source says only, use or long-term or because the object objectively exists in the subject's environment; such an environment list excludes personal items the source directly states the subject owns or uses long-term, and personal holdings stated across multiple items, as separate parts or with specification details remain lasting attributes. The statement-focus requirement is met only when the source core directly states the subject's own long-term attribute, preference or holding, not machine or scenario state or an operation record; the source genre need not be a profile introduction, and a source that directly asserts a long-term attribute, preference or holding in a verification, correction or confirmation context meets that focus. A source describing the subject's one-off reaction, concern, plan, judgment, evaluation or choice toward a specific object, topic or matter in a particular context is a situational sentence or current state and must not be upgraded by the single-object context itself into a persistent, long-term or consistent attribute unless the source directly states it as a cross-context general attribute or tendency rather than about the object at that time. A view, theory, concept, principle or design claim the subject raises about a specific topic, object or matter is topic content or a situational sentence, even when written as the subject's view, philosophy, long-term principle, preference or standard, and is not upgraded by a single sharing or discussion context into a general tendency. A fact about a long-term responsibility or relationship itself, including its start/end time and affiliation details, is part of that lasting attribute and does not automatically become situational because it contains a date, project or relationship name; a long-term responsibility or relationship may still be a lasting attribute even when limited to a specific project, organization or relationship scope or carrying a start/end time, while pure current project assignment or task ownership refers only to temporary assignment or ownership in the current task and not the subject's long-term responsibility or relationship itself. No preset whitelist of domains, attributes, categories, keywords or source-title keywords and no binding between `anchor_worthy` and `category`. Candidates initially judged true go through independent `anchor_validate` semantic review with source memory title/context/fact on both write and rejudge paths, where `anchor_worthy=true` requires source text plus `subject_bound`, `session_independent`, `source_direct`, `source_about_subject`, `personal_attribute`, `stable_general`, `profile_value` and a non-empty traceable `anchor_reason` together, failing closed when any gate is missing, false, unknown, source is missing, or validation is unavailable or failed. Anchors resolve from query text by exact alias first, then same-model vector similarity (cosine ≥ 0.55), and inject bounded profiles into `recall`; `anchor_get` and `anchor_list` expose the full profile and catalogue. Fact extraction and contradiction checks use raw content only.
 
 ### Retrieval
 
@@ -121,7 +121,7 @@ flowchart TD
 From source:
 
 ```bash
-git clone https://github.com/yuanyxh/agent-gateway.git
+git clone https://github.com/demo-user/agent-gateway.git
 cd agent-gateway
 python -m venv .venv
 . .venv/bin/activate
@@ -265,7 +265,7 @@ The server exposes 16 core tools:
 | `memory_get` | Read one memory by id, including archived entries |
 | `memory_expand` | Walk the in-memory neuron graph from one memory id without SQL, embedding or LLM calls |
 | `memory_graph` | Follow version, episode, derivation, dispute, mention, synapse or associative edges |
-| `anchor_get` | Read one memory anchor by entity id, name or alias with all facts and evidence |
+| `anchor_get` | Read one memory anchor by entity id, name or alias with all anchor-worthy facts and evidence |
 | `anchor_list` | List active memory anchors; the implicit self anchor is hidden unless requested |
 | `catch_up` | Read recent memories since a number of days, with pagination |
 | `forget` | Delete a memory or knowledge point |
@@ -294,7 +294,7 @@ The MCP service exposes generic REST capabilities on the same port:
 | `POST` | `/api/quality/score_batch` | Score up to 50 items with per-item results |
 | `GET` | `/api/quality/stats` | Quality counters, score buckets, latency, errors |
 | `POST` | `/api/memory/add_knowledge` | Add a cold-layer knowledge entry |
-| `GET` | `/api/memories/recent` | List recent memories |
+| `GET` | `/api/memories/recent` | List recent memories with cursor/offset pagination (`truncated`/`has_more`/`next_offset`); invalid timestamps are skipped and counted |
 | `POST` | `/api/memories/processed` | Update memory processing state |
 | `POST` | `/api/memories/status` | Set lifecycle status |
 | `POST` | `/api/consolidation/run` | Run consolidation, optionally dry-run |
@@ -330,7 +330,7 @@ The same MCP port serves `/mesh/*`. Cards are JSON files under `server.mesh.data
 | `GET` | `/mesh/services/{id}` | Read one card |
 | `GET` | `/mesh/health` | Mesh liveness |
 
-`server.mesh.peers[].name` must equal the peer's own `server.mesh.gatewayId`. When `server.mcp.bind` is not loopback, `server.mesh.token` is required.
+`server.mesh.peers[].name` must equal the peer's own `server.mesh.gatewayId`. When `server.mcp.bind` is not loopback, `server.mesh.token` is required and `server.mesh.advertiseUrl` should be set to the reachable base URL remote clients use, such as `http://192.168.1.10:9001`. The URL must include an `http://` or `https://` scheme; values without a scheme are ignored with a startup warning. It seeds the Host/Origin allowlist; when omitted, it is derived from `server.mcp.bind` (or the hostname for `0.0.0.0`/`::`) and the listening port, and a non-loopback bind logs a startup warning. Host/Origin checks are centralized in the outer security middleware for MCP (`/`, `/mcp`), REST, and mesh routes: requests with a valid token are accepted with any well-formed Host while Origin validation still applies, and loopback requests with an untrusted Host or Origin are still rejected.
 
 ```yaml
 server:
@@ -339,7 +339,8 @@ server:
   mesh:
     enabled: true
     gatewayId: gw-local
-    dataDir: ~/.config/utility/mesh
+    dataDir: ~/.config/agent-gateway/mesh
+    advertiseUrl: http://192.168.1.10:9001
     heartbeatTtlSeconds: 120
     peers:
       - name: gw-b
@@ -358,7 +359,7 @@ server:
 | `GATEWAY_PROJECT_DIR` | Project state dir name; defaults to `.agent-gateway` |
 | `GATEWAY_LANG`, `GATEWAY_LOG_MAX_SIZE`, `GATEWAY_LOG_BACKUP_COUNT` | Language and log rotation |
 | `MCP_PORT`, `MODEL_PROXY_PORT` | Service ports |
-| `QDRANT_PATH`, `FASTEMBED_CACHE_PATH`, `EMBEDDER_MODEL` | Vector storage and embedder |
+| `QDRANT_PATH`, `FASTEMBED_CACHE_PATH`, `EMBEDDER_MODEL`, `EMBEDDER_DOC_PREFIX`, `EMBEDDER_QUERY_PREFIX` | Vector storage and embedder |
 | `AI_API_KEY`, `AI_LLM_TIMEOUT`, `SUMMARY_MODEL`, `SUMMARY_API_URL` | Model access |
 | `RETRIEVAL_TRACE`, `RETRIEVAL_TRACE_DAYS` | Retrieval tracing |
 | `GATEWAY_SEARCH_*` | Engine list, order, providers and runtime limits |
@@ -367,6 +368,8 @@ server:
 | `MEMORY_ANCHORS_*` | Memory anchor promotion, fuzzy matching and recall injection limits |
 | `READ_UNSUPPORTED_HOSTS` | JSON array of hosts rejected by `read_url` (`unsupported_site`) |
 | `GATEWAY_RENDER_PROVIDER` | Host-injected offscreen renderer command for `/api/read` |
+
+Setting `EMBEDDER_DOC_PREFIX` or `EMBEDDER_QUERY_PREFIX` changes the embedding input. Deployments that enable either prefix must call `POST /api/retrieval/rebuild` with `target=hot` after upgrading so vectors written without prefixes are re-embedded; deployments with both unset are unaffected.
 
 Main `agent-gateway.yaml` sections:
 
@@ -386,7 +389,7 @@ Optional tuning keys under `memory.dedupe.*`, `memory.episode.*`, `memory.contra
 
 `memory.brain` holds gateway-native switches (`pairMode` defaults to v3, `sparseFloor`, `attractor`, `forgetting`, `buffer`, `replay`, `semantic`). When a host persists `mcp.brain` into `agent-gateway.yaml`, edit the user `config.yaml` and restart. `neurons.centroid` must share the active `EMBEDDER_MODEL` space: after switching models, run `scripts/memory_centroids.py` (recomputes centroids and records the new `network_meta.embedder_tag`) and then `memory_brain_backfill.py --sparse --force`; synapse builds refuse a stored tag that differs from the active model.
 
-`memory.anchors` controls memory anchors through `MEMORY_ANCHORS_*` overrides: `enabled`, `autoPromote`, `minMentions` (3), `minFactDegree` (2), `minImportance` (7), `autoMax` (200 active non-implicit anchors), `fuzzyMatch`, `fuzzyFloor` (0.55), and `recall.maxAnchors` (3), `recall.maxRelated` (3), `recall.maxChars` (2000), `recall.relevance` (true), `recall.maxFacts` (8, clamped 1–20). The graph schema version is 6: `anchors` and `entity_aliases` hold anchors and aliases, `memory_edges(type='fact')` adds `category`/`slot`/`polarity`/`confidence` with the partial index `idx_edges_fact_profile`, and `entity_merges` audits resolved merges. Single-value slots close previous edges while multi-value facts coexist; recall injects personal, non-negative facts with evidence ordered by `profile_sort_key`, and `anchor_get` still returns all facts. Alias sync, default self anchor creation, historical `我`/`用户` merge, promotion and embeddings can be backfilled with:
+`memory.anchors` controls memory anchors through `MEMORY_ANCHORS_*` overrides: `enabled`, `autoPromote`, `minMentions` (3), `minFactDegree` (2), `minImportance` (7), `autoMax` (200 active non-implicit anchors), `fuzzyMatch`, `fuzzyFloor` (0.55), and `recall.maxAnchors` (3), `recall.maxRelated` (3), `recall.maxChars` (2000), `recall.relevance` (true), `recall.maxFacts` (8, clamped 1–20). The graph schema version is 8: `anchors` and `entity_aliases` hold anchors, aliases, anchor `role` and alias `role`/`source` provenance, `memory_edges(type='fact')` adds open `category`/`slot`/`polarity`/`confidence` plus `anchor_worthy`/`anchor_reason`/`functional` with the partial indexes `idx_edges_fact_profile` and `idx_edges_fact_anchor`, and `entity_merges` audits resolved merges. The implicit self anchor is identified by `role="self"`/`implicit=1` and stable entity id, with canonical name `self`; `entity_extract` emits `role="self"` plus original-language surface aliases and code normalizes by role, never by a built-in pronoun list. Only aliases with role `self_ref` participate in self recall matching; legacy generic labels and identity names (for example canonical labels or user ids) remain exact-resolution aliases only. Open descriptors are trimmed and lowercased without a fixed category or slot allowlist; `anchor_worthy` defaults to false and is not bound to category: source genre does not determine truth; the source core must directly state a lasting profile attribute, the proposition must be an attribute sentence rather than a situational one, attribution must belong to the subject itself, and context-independent profile value must hold; `anchor_worthy=true` requires source text non-empty plus `subject_bound`, `session_independent`, `source_direct`, `source_about_subject`, `personal_attribute`, `stable_general`, `profile_value` and a non-empty `anchor_reason` together; instructions/requirements/style constraints and memory-system metadata are false; second-hand relay or citation of another memory/record/label/another party's conclusion, or citing a preference/evaluation as background/basis/reason for the current task, is not a direct statement by the current source; long-term owned or used specific personal objects and long-term responsibilities themselves can be profile attributes, and specificity, being a single item, parallel enumeration or non-aggregate phrasing is not a reason to reject; configurations, identifiers, lists, affiliations or operation records of external environment, tools, devices, accounts, platforms or project state remain false; no dimension/keyword/source-title whitelist; candidates initially judged true go through independent `anchor_validate` review on write and rejudge paths with source memory title/context/fact included, failing closed when source text is missing or validation is unavailable or unmatched; the write path reads source from caller-provided memory text or `memory_nodes`, the rejudge path reads source from edge `metadata.evidence`, and large inputs are split into batches without silent truncation; a fact is single-value when it has a non-empty slot or the model marks it `functional`, while multi-value facts coexist. Only `anchor_worthy=true` facts enter profiles, recall and `anchor_list` (`fact_count` counts strong facts, `total_fact_count` counts all active fact edges); unjudged facts are excluded and reported through `unjudged_count`, and evidence-backed negative preferences remain anchor facts. Superseding or retiring memories closes facts supported only by retired evidence, recomputes mixed `supports`, and closes conflicting facts with `contradicts+1`. After upgrading an older graph database, run `scripts/backfill_memory_facts.py --rejudge-anchors` (start with `--dry-run`; a real run creates a `VACUUM INTO` backup) to judge existing active fact edges. Until that backfill runs, old facts keep their `anchor_worthy` as NULL, still work for normal non-anchor recall and fact conflict handling, are neither shown in anchor profiles/`anchor_list`/anchor recall nor treated as non-anchor, and are counted in `unjudged_count` (the first recall also logs an `anchor_worthy` NULL ratio warning). Alias sync, default self anchor creation, legacy compatibility roles, promotion and embeddings can be backfilled with: <!-- overfit-allow: 配置默认值说明 -->
 
 ```bash
 python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]
@@ -394,13 +397,27 @@ python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run]
 
 A real run first writes `memory_graph.pre-anchor-backfill-<stamp>.sqlite` via `VACUUM INTO`; `--dry-run` is read-only and reports the same counters. `--limit` caps vector updates only; `--embeddings-only` requires schema v5 and only recomputes embeddings.
 
+Split legacy self anchors and aliases (including generic `User` label, the configured/current user id and explicit `--alias` values) are consolidated idempotently by:
+
+```bash
+python scripts/migrate_memory_self.py --db <memory_graph.sqlite> [--dry-run] [--user-id <id>] [--alias NAME ...] [--limit N] [--cursor CURSOR] [--refresh-embedding]
+```
+
+A real run writes `memory_graph.pre-self-migration-<stamp>.sqlite` via `VACUUM INTO` before changing rows; `--dry-run` is read-only. Paging reports `remaining`/`truncated`/`next_cursor`, merges reuse existing entity ids and update alias ownership in place, and re-running converges with no further merges.
+
 Historical fact classification, extraction and entity merges can be backfilled with:
 
 ```bash
-python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--reclassify] [--extract] [--merge-entities] [--merge-scope all|core] [--min-mentions N] [--rollback-invalid-merges] [--anchor NAME] [--limit N] [--batch N] [--classify-batch N] [--concurrency 1..4] [--force]
+python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--reclassify] [--rejudge-anchors] [--active-only] [--anchor-worthy-only] [--extract] [--merge-entities] [--merge-scope all|core] [--min-mentions N] [--rollback-invalid-merges] [--anchor NAME] [--limit N] [--cursor CURSOR] [--offset N] [--batch N] [--classify-batch N] [--concurrency 1..4] [--force]
 ```
 
-A real run first writes `memory_graph.pre-fact-backfill-<stamp>.sqlite` via `VACUUM INTO`.
+A real run first writes `memory_graph.pre-fact-backfill-<stamp>.sqlite` via `VACUUM INTO`; `--rejudge-anchors` pages fact edges with `remaining`/`truncated`/`next_cursor`, and a failing or unjudged edge is counted without hiding remaining work; candidates initially judged true go through independent `anchor_validate` review, and `--active-only` / `--anchor-worthy-only` narrow rejudge scope to active edges currently marked `anchor_worthy=1`. Reconcile active facts against retired memories and disputes, including subject conflicts, with:
+
+```bash
+python scripts/reconcile_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--cursor CURSOR] [--offset N] [--backup-dir DIR]
+```
+
+The reconcile script writes a `VACUUM INTO` backup before applying, is idempotent, and reports `truncated`/`remaining`/`next_cursor`.
 
 `contracts/env.json` is generated from the implementation and lists every environment variable the package reads. `contracts/entries.json` lists the module entry points a host can start. `contracts/data.json` declares the persistent data files the gateway owns and whether the host archives them. Consumers can validate against these files instead of scanning source across repositories:
 
@@ -428,6 +445,8 @@ git config core.hooksPath .githooks
 ```
 
 `pre-commit` runs formatting and lint checks; `commit-msg` enforces `type(scope): summary`.
+
+Run tests through the module entry with `PYTHONPATH=src` so `src/sitecustomize.py` and `tests/__init__.py` apply the isolated `GATEWAY_HOME`, `QDRANT_PATH`, and cache overrides; `-t .` is required. A single file can be run as `PYTHONPATH=src .venv/bin/python -m unittest tests.test_x` or `PYTHONPATH=src .venv/bin/python tests/test_x.py`. Bare `python tests/test_x.py` without `PYTHONPATH=src` skips the bootstrap and must not be used.
 
 ## Project layout
 

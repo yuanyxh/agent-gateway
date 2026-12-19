@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-[![CI](https://github.com/yuanyxh/agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/yuanyxh/agent-gateway/actions/workflows/ci.yml)
+[![CI](https://github.com/demo-user/agent-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/demo-user/agent-gateway/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -21,8 +21,8 @@
 - **生命周期控制。** 记忆在 active、superseded、archived、deleted 之间流转。重要条目可受保护，被取代的版本保持可追溯，不做原地覆盖。
 - **记忆图。** SQLite 图记录版本链、episode 归属、派生关系、矛盾、关联条目、突触与事实，通过 `memory_graph` 和 `memory_expand` 暴露。
 - **增长有界。** 定时任务归档陈旧条目、浓缩摘要并折叠摘要预算，热层不会无限增长。
-- **关联网络。** episode 分组形成神经元，通过每日向量近邻搜索加 LLM 审查建立带权突触。边权使用原始余弦值，门槛由 `retrieval.network.minSynapseWeight` 控制（默认 0.62），稀疏 engram 编码负责候选排序。召回时经 attractor 激活扩散，共召回的记忆会强化突触；夜间重放补充低权推断边（14 天未审查则撤销）。每周任务把神经元分级为 active、warm、archive、trash，并在到期后物理清理。
-- **记忆锚点。** 有持久证据的实体升级为锚点；内置一个隐式自我锚点，规范名为 `用户`，`我` 与 `用户` 归一到同一实体。锚点按查询文本解析，精确别名优先，其次用同模型向量相似度（余弦 ≥ 0.55），并把有界画像注入 `recall`；`anchor_get` 和 `anchor_list` 返回完整画像与目录。事实抽取与矛盾判定只使用原始正文。
+- **关联网络。** episode 分组形成神经元，通过每日向量近邻搜索加 LLM 审查建立带权突触。边权使用原始余弦值，门槛由 `retrieval.network.minSynapseWeight` 控制（默认 0.62），稀疏 engram 编码负责候选排序。召回时经 attractor 激活扩散，共召回的记忆会强化突触；夜间重放补充低权推断边（14 天未审查则撤销）。每周任务把神经元分级为 active、warm、archive、trash，并在到期后物理清理。 <!-- overfit-allow: 配置默认值说明 -->
+- **记忆锚点。** 有持久证据的实体升级为锚点；内置一个隐式自我锚点，规范名为 `self`，稳定实体 ID 由旧规范名按共享 uuid5 实体规则推导（不写 UUID 字面量）。运行期解析只读取已存储的 role/source；v7 旧行分类冻结在迁移模块内，`ensure_default_anchors` 不做任何语种打标。事实抽取对任意语言的第一人称自指标记 `role="self"` 与保留名 `self`，把原语种自指表面形式原样保留为自指别名，不依赖硬编码代词词表；CJK 单字自指别名使用词边界分词（缺分词器时回退 Unicode 脚本边界）避免复合词误命中，泛化标签只用于精确解析，不参与召回匹配。`anchor_worthy` 默认 false，按开放判定树判断：来源核心须直接陈述主体自身可跨情境保持的一般性画像属性，命题须为属性句而非情境句，归属须属于主体自身而非外部环境或非主体自身的状态、清单与归属；脱离语境画像价值与全部门控均须满足。来源体裁不决定真假，来源核心对主体持久属性的纠正或确认可满足；指令、规则、风格约束、对助手行为的要求与记忆系统自身元数据不是主体画像；来源中转述、引用其他记忆、记录、标签或他人结论，或把偏好、评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 false；若来源把软件、工具、终端或设备作为机器、系统、配置或操作环境中的现状、可用性或清单来描述，或从场景、操作或问题处理上下文归纳主体使用某工具，属于外部环境上下文，不是主体画像，不得因来源出现“仅”“使用”“长期”等措辞或对象客观上存在于主体环境就判 true；这里的环境清单不包括来源直接陈述主体自身长期持有或使用的个人物品，个人持有物即使以多项并举、分件或规格细节陈述仍属于主体自身长期属性；只有来源核心直接以主体自身长期属性、偏好或持有物为陈述重点且不是机器或场景现状或操作记录时才可满足，不要求来源体裁是画像介绍，来源在核实、纠正或确认语境中直接断言主体长期属性、偏好或持有物即满足该重点；来源描述主体在特定语境下对某个具体对象、主题或事项的一次性反应、顾虑、计划、判断、评价或选择属于情境句或当前状态，不得由单次对象语境自行升级为“持久”“长期”或“一贯”属性，除非来源直接以跨情境的一般属性或倾向陈述它而非针对当时对象；主体针对某个具体议题、对象或事项提出的观点、理论、概念、原则或设计主张属于议题内容或情境句，即使写成某人认为、理念、长期原则、偏好或标准，也不得由单次分享或讨论语境升格为主体的一般性倾向；长期职责或关系本身的事实及其起止时间、归属等关系细节属于该持久属性的组成部分，不因包含日期、项目或关系名称而自动判为情境句，长期职责或关系即使限定在具体项目、组织或关系范围或带有起止时间仍可为持久属性，纯当前项目分工或任务归属仅指当次任务中的临时分工与归属而不指主体的长期职责或关系本身；不预设领域、属性、类别、关键词或来源标题关键词白名单，`anchor_worthy` 不与 `category` 绑定。初次判定为 `true` 的候选在写入与重判路径经独立 `anchor_validate` 语义复核（输入含来源记忆 title/context/fact；要求来源文本非空且 `subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空可追溯 `anchor_reason` 同时满足；任一缺失、为假、未知、来源缺失或校验不可用/失败均失败闭合）。锚点按查询文本解析，精确别名优先，其次用同模型向量相似度（余弦 ≥ 0.55），并把有界画像注入 `recall`；`anchor_get` 和 `anchor_list` 返回完整画像与目录。事实抽取与矛盾判定只使用原始正文。
 
 ### 检索
 
@@ -121,7 +121,7 @@ flowchart TD
 从源码安装：
 
 ```bash
-git clone https://github.com/yuanyxh/agent-gateway.git
+git clone https://github.com/demo-user/agent-gateway.git
 cd agent-gateway
 python -m venv .venv
 . .venv/bin/activate
@@ -265,7 +265,7 @@ quality:
 | `memory_get` | 按 id 读取一条记忆，包含已归档条目 |
 | `memory_expand` | 沿内存中的神经元图跳转，不查 SQL、不做嵌入、不调用 LLM |
 | `memory_graph` | 沿版本、episode、派生、争议、提及、突触或关联边追踪 |
-| `anchor_get` | 按实体 id、名称或别名读取一个记忆锚点及其全部事实与证据 |
+| `anchor_get` | 按实体 id、名称或别名读取一个记忆锚点及其全部强锚点事实与证据 |
 | `anchor_list` | 列出活跃记忆锚点；隐式自我锚点默认隐藏 |
 | `catch_up` | 按天数读取近期记忆，支持分页 |
 | `forget` | 删除一条记忆或一个知识点 |
@@ -294,7 +294,7 @@ MCP 服务在同一端口提供通用 REST 能力：
 | `POST` | `/api/quality/score_batch` | 最多评分 50 条，逐项返回结果 |
 | `GET` | `/api/quality/stats` | 质量计数器、分数桶、延迟与错误 |
 | `POST` | `/api/memory/add_knowledge` | 写入冷层知识点 |
-| `GET` | `/api/memories/recent` | 列出近期记忆 |
+| `GET` | `/api/memories/recent` | 列出近期记忆，支持游标/偏移分页（`truncated`/`has_more`/`next_offset`）；坏时间戳记录会跳过并计数 |
 | `POST` | `/api/memories/processed` | 更新记忆处理状态 |
 | `POST` | `/api/memories/status` | 设置生命周期状态 |
 | `POST` | `/api/consolidation/run` | 执行浓缩，可 dry-run |
@@ -330,7 +330,7 @@ Token 代理额外提供：
 | `GET` | `/mesh/services/{id}` | 读取单个服务卡 |
 | `GET` | `/mesh/health` | 网格存活检查 |
 
-`server.mesh.peers[].name` 必须等于对端自己的 `server.mesh.gatewayId`。`server.mcp.bind` 不是回环地址时必须配置 `server.mesh.token`。
+`server.mesh.peers[].name` 必须等于对端自己的 `server.mesh.gatewayId`。`server.mcp.bind` 不是回环地址时必须配置 `server.mesh.token`，并建议配置 `server.mesh.advertiseUrl` 为远程客户端实际访问的基址（如 `http://192.168.1.10:9001`）。该地址必须包含 `http://` 或 `https://` scheme，缺少 scheme 的值会被忽略并输出启动告警；它用于派生 Host/Origin 白名单，未配置时按 `server.mcp.bind`（`0.0.0.0`/`::` 时取主机名）与监听端口推导，非回环绑定会在启动时输出告警。MCP（`/`、`/mcp`）、REST 与 mesh 路由的 Host/Origin 校验统一由外层安全中间件执行：携带有效 token 的请求可用任意合法 Host 通过，但 Origin 校验仍然生效；回环请求的非法 Host/Origin 仍会被拒绝。
 
 ```yaml
 server:
@@ -339,7 +339,8 @@ server:
   mesh:
     enabled: true
     gatewayId: gw-local
-    dataDir: ~/.config/utility/mesh
+    dataDir: ~/.config/agent-gateway/mesh
+    advertiseUrl: http://192.168.1.10:9001
     heartbeatTtlSeconds: 120
     peers:
       - name: gw-b
@@ -358,7 +359,7 @@ server:
 | `GATEWAY_PROJECT_DIR` | 项目状态目录名，默认 `.agent-gateway` |
 | `GATEWAY_LANG`、`GATEWAY_LOG_MAX_SIZE`、`GATEWAY_LOG_BACKUP_COUNT` | 语言与日志轮转 |
 | `MCP_PORT`、`MODEL_PROXY_PORT` | 服务端口 |
-| `QDRANT_PATH`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL` | 向量存储与嵌入模型 |
+| `QDRANT_PATH`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL`、`EMBEDDER_DOC_PREFIX`、`EMBEDDER_QUERY_PREFIX` | 向量存储与嵌入模型 |
 | `AI_API_KEY`、`AI_LLM_TIMEOUT`、`SUMMARY_MODEL`、`SUMMARY_API_URL` | 模型访问 |
 | `RETRIEVAL_TRACE`、`RETRIEVAL_TRACE_DAYS` | 检索追踪 |
 | `GATEWAY_SEARCH_*` | 搜索引擎列表、顺序、provider 与运行时限 |
@@ -367,6 +368,8 @@ server:
 | `MEMORY_ANCHORS_*` | 记忆锚点升级、模糊匹配与召回注入上限 |
 | `READ_UNSUPPORTED_HOSTS` | `read_url` 拒绝的主机 JSON 数组（`unsupported_site`） |
 | `GATEWAY_RENDER_PROVIDER` | `/api/read` 使用的宿主离屏渲染命令 |
+
+设置 `EMBEDDER_DOC_PREFIX` 或 `EMBEDDER_QUERY_PREFIX` 会改变嵌入输入。启用任一前缀的部署在升级后必须调用 `POST /api/retrieval/rebuild` 并指定 `target=hot` 重建热索引，使此前未带前缀写入的向量重新嵌入；两者均未配置的部署不受影响。
 
 `agent-gateway.yaml` 主要配置段：
 
@@ -386,7 +389,7 @@ server:
 
 `memory.brain` 保存网关原生开关（`pairMode` 默认 v3、`sparseFloor`、`attractor`、`forgetting`、`buffer`、`replay`、`semantic`）。宿主会把 `mcp.brain` 持久化到 `agent-gateway.yaml`；需要调整时改用户 `config.yaml` 并重启。`neurons.centroid` 必须与当前 `EMBEDDER_MODEL` 处于同一向量空间：更换模型后先运行 `scripts/memory_centroids.py`（重算质心并写入新的 `network_meta.embedder_tag`），再执行 `memory_brain_backfill.py --sparse --force`；建边时若记录的 tag 与当前模型不一致会直接拒绝。
 
-`memory.anchors` 通过 `MEMORY_ANCHORS_*` 环境变量覆盖控制记忆锚点：`enabled`、`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000）、`recall.relevance`（true）、`recall.maxFacts`（8，限制在 1–20）。图 schema 版本为 6：`anchors` 与 `entity_aliases` 保存锚点及别名，`memory_edges(type='fact')` 增加 `category`/`slot`/`polarity`/`confidence` 四列与部分索引 `idx_edges_fact_profile`，`entity_merges` 审计已归并的实体。单值 slot 会关闭同槽旧边，多值事实并存；召回只注入 personal、非 negative、有证据的事实并按 `profile_sort_key` 排序，`anchor_get` 仍返回全部事实。别名同步、默认自我锚点创建、历史 `我`/`用户` 合并、升级与嵌入可用以下脚本回填：
+`memory.anchors` 通过 `MEMORY_ANCHORS_*` 环境变量覆盖控制记忆锚点：`enabled`、`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000）、`recall.relevance`（true）、`recall.maxFacts`（8，限制在 1–20）。图 schema 版本为 8：`anchors` 与 `entity_aliases` 保存锚点、别名、锚点 `role` 与别名 `role`/`source` 来源，`memory_edges(type='fact')` 增加开放的 `category`/`slot`/`polarity`/`confidence` 以及 `anchor_worthy`/`anchor_reason`/`functional`，并建部分索引 `idx_edges_fact_profile` 与 `idx_edges_fact_anchor`，`entity_merges` 审计已归并的实体。隐式自我锚点按 `role="self"`/`implicit=1` 与稳定实体 ID 识别，规范名为 `self`；`entity_extract` 输出 `role="self"` 与原语种表面形式别名，代码按角色归一，不依赖内置代词词表。只有 `role=self_ref` 的别名参与自我锚点召回匹配；历史泛化标签与身份名（如规范标签或用户 ID）只保留精确解析。开放描述只做去空白与小写，不设固定 category 或 slot 白名单；`anchor_worthy` 默认 false 且不与 category 绑定：来源体裁不决定真假；来源核心须直接陈述主体自身持续画像属性，命题须为属性句而非情境句，归属须属于主体自身且脱离语境画像价值成立；`anchor_worthy=true` 必须同时满足来源文本非空、`subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空 `anchor_reason`；指令/要求/风格约束与记忆系统元数据为 `false`；来源二手转述、引用其他记忆/记录/标签/他人结论，或把偏好/评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 `false`；不设维度/关键词/来源标题关键词白名单；初次判 `true` 的候选在写入与重判路径须经过独立 `anchor_validate` 复核，输入包含来源记忆 title/context/fact，来源缺失、任一字段缺失/为假/未知、校验不可用或未命中时失败闭合；写入路径从调用方传入的记忆原文或 `memory_nodes` 读取来源，重判路径按 edge `metadata.evidence` 读取来源，输入过大时分批调用而不静默截断；事实有非空 slot 或模型判定为 `functional` 时按单值关闭同槽旧边，多值事实并存。只有 `anchor_worthy=true` 的事实进入画像、召回与 `anchor_list`（`fact_count` 统计强锚点事实，`total_fact_count` 统计全部活跃事实边）；未判定事实不展示并通过 `unjudged_count` 返回，有证据的负面偏好仍是锚点事实。记忆被取代或退休时，仅由退休证据支撑的事实会关闭，混用证据保留并重算 `supports`，冲突事实关闭旧边并令 `contradicts+1`。旧库升级后请运行 `scripts/backfill_memory_facts.py --rejudge-anchors`（先用 `--dry-run` 检查；真实执行会用 `VACUUM INTO` 创建备份）重判已有活跃事实边；未回填前历史事实的 `anchor_worthy` 保持 NULL，普通非锚点召回与事实冲突处理不受影响，但不会出现在锚点画像、`anchor_list` 与锚点召回中，也不计为非锚点事实，只计入 `unjudged_count`，首次召回会记录 `anchor_worthy` NULL 占比告警日志。别名同步、默认自我锚点创建、历史兼容角色、升级与嵌入可用以下脚本回填： <!-- overfit-allow: 配置默认值说明 -->
 
 ```bash
 python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]
@@ -394,13 +397,27 @@ python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run]
 
 真实运行前会先通过 `VACUUM INTO` 写出 `memory_graph.pre-anchor-backfill-<stamp>.sqlite`；`--dry-run` 只读并输出相同计数器。`--limit` 只限制向量更新数量；`--embeddings-only` 要求 schema v5，且只重算嵌入。
 
+历史分裂自我锚点与别名（含泛化 `User` 标签、当前/配置的 user_id 与显式 `--alias`）用以下幂等脚本合并：
+
+```bash
+python scripts/migrate_memory_self.py --db <memory_graph.sqlite> [--dry-run] [--user-id <id>] [--alias NAME ...] [--limit N] [--cursor CURSOR] [--refresh-embedding]
+```
+
+真实运行前会先通过 `VACUUM INTO` 写出 `memory_graph.pre-self-migration-<stamp>.sqlite`；`--dry-run` 只读。分页输出 `remaining`/`truncated`/`next_cursor`，合并复用既有实体 ID 并原地更新别名归属，重复执行不再产生合并。
+
 历史事实分类、抽取与实体归并可用以下脚本回填：
 
 ```bash
-python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--reclassify] [--extract] [--merge-entities] [--merge-scope all|core] [--min-mentions N] [--rollback-invalid-merges] [--anchor NAME] [--limit N] [--batch N] [--classify-batch N] [--concurrency 1..4] [--force]
+python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--reclassify] [--rejudge-anchors] [--active-only] [--anchor-worthy-only] [--extract] [--merge-entities] [--merge-scope all|core] [--min-mentions N] [--rollback-invalid-merges] [--anchor NAME] [--limit N] [--cursor CURSOR] [--offset N] [--batch N] [--classify-batch N] [--concurrency 1..4] [--force]
 ```
 
-真实运行前会先通过 `VACUUM INTO` 写出 `memory_graph.pre-fact-backfill-<stamp>.sqlite`。
+真实运行前会先通过 `VACUUM INTO` 写出 `memory_graph.pre-fact-backfill-<stamp>.sqlite`；`--rejudge-anchors` 分页重判 fact 边并返回 `remaining`/`truncated`/`next_cursor`，失败或未判定都会计数且不隐藏后续工作；`--rejudge-anchors` 对初次判 `true` 的候选再调用独立 `anchor_validate` 复核，`--active-only` 与 `--anchor-worthy-only` 可把重判范围收窄到活跃且当前 `anchor_worthy=1` 的事实边。需要按已退休记忆与矛盾关系修复活跃事实（含同主体冲突）时可用：
+
+```bash
+python scripts/reconcile_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--cursor CURSOR] [--offset N] [--backup-dir DIR]
+```
+
+修复脚本在写入前用 `VACUUM INTO` 备份，重复执行幂等，并输出 `truncated`/`remaining`/`next_cursor`。
 
 `contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口；`contracts/data.json` 声明网关拥有的持久化数据文件及宿主是否归档。消费方可以直接校验这些文件，无需跨仓扫描源码：
 
@@ -428,6 +445,8 @@ git config core.hooksPath .githooks
 ```
 
 `pre-commit` 执行格式化与 lint 检查，`commit-msg` 校验 `type(scope): summary`。
+
+测试必须通过带 `PYTHONPATH=src` 的模块入口运行，使 `src/sitecustomize.py` 与 `tests/__init__.py` 生效并隔离 `GATEWAY_HOME`、`QDRANT_PATH` 与缓存；`-t .` 不可省略。单文件可运行 `PYTHONPATH=src .venv/bin/python -m unittest tests.test_x` 或 `PYTHONPATH=src .venv/bin/python tests/test_x.py`。不带 `PYTHONPATH=src` 直接执行 `python tests/test_x.py` 会跳过引导，禁止使用。
 
 ## 项目结构
 

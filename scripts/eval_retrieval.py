@@ -114,7 +114,7 @@ def score_entry(entry: dict, data: dict, limit: int) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--gold", default="tests/eval/datasets/queries_gold.jsonl")
+    parser.add_argument("--gold", required=True)
     parser.add_argument("--tool", default="recall")
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)

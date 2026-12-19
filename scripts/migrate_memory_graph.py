@@ -36,8 +36,6 @@ from qdrant_client import QdrantClient  # noqa: E402
 from agent_gateway.services.memory import graph, store  # noqa: E402
 from agent_gateway.services.retrieval.config import index_name, model_tag  # noqa: E402
 
-DEFAULT_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -48,6 +46,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--db", default=str(store.graph_db_path()), help="Target graph database"
+    )
+    parser.add_argument(
+        "--model",
+        default=os.environ.get("EMBEDDER_MODEL", ""),
+        help="Embedding model name (default: $EMBEDDER_MODEL)",
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--batch-size", type=int, default=1000)
@@ -69,8 +72,8 @@ def scroll_all(client: QdrantClient, collection: str, batch: int) -> list:
             return points
 
 
-def open_mem0(qdrant_root: str, batch: int) -> tuple[QdrantClient, list]:
-    tag = model_tag(os.environ.get("EMBEDDER_MODEL", DEFAULT_MODEL))
+def open_mem0(qdrant_root: str, batch: int, model: str) -> tuple[QdrantClient, list]:
+    tag = model_tag(model)
     path = os.path.join(qdrant_root, index_name("mem0", tag))
     client = QdrantClient(path=path)
     names = [c.name for c in client.get_collections().collections]
@@ -84,8 +87,10 @@ def open_mem0(qdrant_root: str, batch: int) -> tuple[QdrantClient, list]:
     return client, scroll_all(client, collection, batch)
 
 
-def open_cold(qdrant_root: str, batch: int) -> tuple[QdrantClient | None, list]:
-    tag = model_tag(os.environ.get("EMBEDDER_MODEL", DEFAULT_MODEL))
+def open_cold(
+    qdrant_root: str, batch: int, model: str
+) -> tuple[QdrantClient | None, list]:
+    tag = model_tag(model)
     collection = index_name("knowledge_base", tag)
     client = QdrantClient(path=qdrant_root)
     names = [c.name for c in client.get_collections().collections]
@@ -194,14 +199,17 @@ def main() -> int:
     if not args.qdrant:
         print("QDRANT_PATH is required (or pass --qdrant)", file=sys.stderr)
         return 2
+    if not args.model:
+        print("--model or EMBEDDER_MODEL is required", file=sys.stderr)
+        return 2
 
-    mem0_client, hot_points = open_mem0(args.qdrant, args.batch_size)
+    mem0_client, hot_points = open_mem0(args.qdrant, args.batch_size, args.model)
     try:
         hot_nodes, hot_edges = hot_entries(hot_points)
     finally:
         mem0_client.close()
 
-    cold_client, cold_points = open_cold(args.qdrant, args.batch_size)
+    cold_client, cold_points = open_cold(args.qdrant, args.batch_size, args.model)
     try:
         cold_nodes, cold_edges, _ = cold_entries(cold_points)
     finally:

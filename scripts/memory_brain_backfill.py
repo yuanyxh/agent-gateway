@@ -27,13 +27,15 @@ def backfill_sparse(
     *,
     batch: int = 2000,
     sample: int = 0,
-    seed: int = 0,
+    seed: int | None = None,
     force: bool = False,
 ) -> dict:
     chosen: list[tuple] = []
     with store.connect(db_path) as connection:
         rows = _active_without_code(connection, force=force)
         if sample and len(rows) > sample:
+            if seed is None:
+                seed = random.SystemRandom().randrange(1 << 32)
             rows = random.Random(seed).sample(rows, sample)
         for row in rows:
             neuron_id, centroid, episode_id, created_at = row
@@ -65,7 +67,7 @@ def backfill_sparse(
                 json.dumps({"batch": start // batch + 1, "written": written}),
                 flush=True,
             )
-    return {"written": written, "missing": missing, "total": len(chosen)}
+    return {"written": written, "missing": missing, "total": len(chosen), "seed": seed}
 
 
 async def backfill_entities(
@@ -73,8 +75,9 @@ async def backfill_entities(
     *,
     batch: int = 10,
     sample: int = 0,
-    seed: int = 20261111,
+    seed: int | None = None,
     concurrency: int = 1,
+    limit: int = 0,
 ) -> dict:
     from agent_gateway.services.mcp import server_memory
 
@@ -115,7 +118,15 @@ async def backfill_entities(
                 if str(row[1] or "").strip()
             ]
     if sample and len(rows) > sample:
+        if seed is None:
+            seed = random.SystemRandom().randrange(1 << 32)
         rows = random.Random(seed).sample(rows, sample)
+    remaining = 0
+    truncated = False
+    if limit and len(rows) > limit:
+        remaining = len(rows) - limit
+        truncated = True
+        rows = rows[:limit]
     import asyncio
 
     totals = {"parsed": 0, "failed": 0, "written": 0}
@@ -154,6 +165,9 @@ async def backfill_entities(
         "parsed": totals["parsed"],
         "failed": totals["failed"],
         "entities_written": totals["written"],
+        "truncated": truncated,
+        "remaining": remaining,
+        "seed": seed,
     }
 
 
@@ -161,12 +175,13 @@ def main() -> int:
     import asyncio
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--db", default=str(store.graph_db_path()))
+    parser.add_argument("--db", required=True)
     parser.add_argument("--sparse", action="store_true")
     parser.add_argument("--entities", action="store_true")
     parser.add_argument("--batch", type=int, default=0)
     parser.add_argument("--sample", type=int, default=0)
-    parser.add_argument("--seed", type=int, default=20261111)
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
@@ -189,6 +204,7 @@ def main() -> int:
                 sample=args.sample,
                 seed=args.seed,
                 concurrency=args.concurrency,
+                limit=args.limit,
             )
         )
     print(json.dumps({"summary": summaries}, ensure_ascii=False))

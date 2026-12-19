@@ -10,8 +10,8 @@ You review synapses for a memory network. Input is a list of neuron pairs, each 
 
 Rules:
 
-- Create a synapse only for the same task, the same delivery goal, an explicit causal link, or an explicit reference.
-- Same project and topic but different tasks must not be linked.
+- Create a synapse only when the two sides share an explicit goal, causal link, continuation or reference.
+- A similar topic or membership in the same domain or project alone is not enough to link.
 - Return none when unsure; do not link for the sake of linking.
 - Only use pair_id values present in the input.
 - strength is the association strength from 0 to 1; stronger links propagate further in associative recall.

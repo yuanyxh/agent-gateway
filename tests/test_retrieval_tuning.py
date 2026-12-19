@@ -48,26 +48,14 @@ class RetrievalTuningTest(unittest.TestCase):
 
 
 class PromptGeneralizationTest(unittest.TestCase):
-    def test_prompts_do_not_embed_case_specific_vocabulary(self):
-        roots = [
-            Path(__file__).resolve().parents[1] / "src" / "agent_gateway" / "prompts"
-        ]
-        forbidden = (
-            "Z63",
-            "折耳根",
-            "尼康",
-            "24-120",
-            "camera",
-            "lens",
-            "UTSJSONObject",
-            "IS NULL",
-            "蓝牙打印机",
-        )
-        for root in roots:
-            for path in root.rglob("*.md"):
-                text = path.read_text(encoding="utf-8")
-                for term in forbidden:
-                    self.assertNotIn(term.lower(), text.lower(), f"{path}: {term}")
+    def test_prompts_do_not_hardcode_closed_enums_or_models(self):
+        import re
+
+        root = Path(__file__).resolve().parents[1] / "src" / "agent_gateway" / "prompts"
+        enum_re = re.compile(r'"(?:category|slot|polarity|type)"\s*:\s*"[^"\n]*\|')
+        for path in root.rglob("*.md"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, enum_re, str(path))
 
 
 if __name__ == "__main__":

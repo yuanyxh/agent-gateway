@@ -28,7 +28,7 @@ class _FakeHot:
 
 class FactExtractionInputTest(unittest.TestCase):
     content = "用户计划去西藏旅行，需要行程攻略。"
-    context = "用户位于深圳，有摄影兴趣（尼康 Z5 II，偏好风光/旅行）。"
+    context = "用户位于示例市，有摄影兴趣（星野 A2，偏好户外/旅行）。"
 
     def _run(self, results):
         hot = _FakeHot(results)

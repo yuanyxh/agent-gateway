@@ -47,6 +47,7 @@ proxy = [
 memory = [
     "mem0ai>=2.2,<3.0",
     "fastembed>=0.9",
+    "jieba>=0.42.1",
     "numpy>=2.5",
     "qdrant-client>=1.20",
 ]
@@ -69,9 +70,9 @@ dev = [
 agent-gateway = "agent_gateway.cli.minod:main"
 
 [project.urls]
-Homepage = "https://github.com/yuanyxh/agent-gateway"
-Repository = "https://github.com/yuanyxh/agent-gateway"
-Issues = "https://github.com/yuanyxh/agent-gateway/issues"
+Homepage = "https://github.com/demo-user/agent-gateway"
+Repository = "https://github.com/demo-user/agent-gateway"
+Issues = "https://github.com/demo-user/agent-gateway/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_gateway"]

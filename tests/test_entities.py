@@ -19,14 +19,14 @@ PAYLOAD = {
         {
             "id": "m1",
             "entities": [
-                {"name": "绣仪", "type": "person", "aliases": ["Xiu Yi"]},
-                {"name": "折耳根", "type": "food", "aliases": []},
+                {"name": "林晓", "type": "person", "aliases": ["Lin Xiao"]},
+                {"name": "苦瓜", "type": "food", "aliases": []},
             ],
             "facts": [
                 {
-                    "subject": "绣仪",
+                    "subject": "林晓",
                     "predicate": "不吃",
-                    "object": "折耳根",
+                    "object": "苦瓜",
                     "polarity": "negative",
                     "confidence": 0.9,
                 }
@@ -137,7 +137,7 @@ class FactTimelineTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def fact(self, obj):
-        return {"subject": "绣仪", "predicate": "不吃", "object": obj}
+        return {"subject": "林晓", "predicate": "不吃", "object": obj}
 
     def rows(self):
         with store.connect(self.db) as connection:
@@ -151,34 +151,30 @@ class FactTimelineTests(unittest.TestCase):
 
     def test_fact_creates_missing_endpoint_entities(self):
         with store.connect(self.db) as connection:
-            entities.merge_fact(connection, self.fact("折耳根"), "m1", now=self.now)
-        self.assertEqual(set(self.entity_names()), {"绣仪", "折耳根"})
+            entities.merge_fact(connection, self.fact("苦瓜"), "m1", now=self.now)
+        self.assertEqual(set(self.entity_names()), {"林晓", "苦瓜"})
 
     def test_fact_reuses_existing_entities(self):
         with store.connect(self.db) as connection:
             entities.upsert_entities(
                 connection,
                 "m1",
-                {"entities": [{"name": "绣仪", "type": "person"}]},
+                {"entities": [{"name": "林晓", "type": "person"}]},
                 now=self.now,
             )
-            entities.merge_fact(connection, self.fact("折耳根"), "m1", now=self.now)
-        self.assertEqual(self.entity_names().count("绣仪"), 1)
-        self.assertEqual(set(self.entity_names()), {"绣仪", "折耳根"})
+            entities.merge_fact(connection, self.fact("苦瓜"), "m1", now=self.now)
+        self.assertEqual(self.entity_names().count("林晓"), 1)
+        self.assertEqual(set(self.entity_names()), {"林晓", "苦瓜"})
 
     def test_same_fact_only_adds_support(self):
         with store.connect(self.db) as connection:
             self.assertEqual(
-                entities.merge_fact(
-                    connection, self.fact("折耳根"), "m1", now=self.now
-                ),
+                entities.merge_fact(connection, self.fact("苦瓜"), "m1", now=self.now),
                 "inserted",
             )
         with store.connect(self.db) as connection:
             self.assertEqual(
-                entities.merge_fact(
-                    connection, self.fact("折耳根"), "m2", now=self.now
-                ),
+                entities.merge_fact(connection, self.fact("苦瓜"), "m2", now=self.now),
                 "updated",
             )
         rows = self.rows()
@@ -188,10 +184,10 @@ class FactTimelineTests(unittest.TestCase):
 
     def test_multi_value_predicate_keeps_both_objects(self):
         with store.connect(self.db) as connection:
-            entities.merge_fact(connection, self.fact("折耳根"), "m1", now=self.now)
+            entities.merge_fact(connection, self.fact("苦瓜"), "m1", now=self.now)
         later = "2026-07-01T00:00:00"
         with store.connect(self.db) as connection:
-            entities.merge_fact(connection, self.fact("香菜"), "m2", now=later)
+            entities.merge_fact(connection, self.fact("甜椒"), "m2", now=later)
         rows = self.rows()
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row[1] is None for row in rows))
@@ -246,11 +242,11 @@ class FactTimelineTests(unittest.TestCase):
 
     def test_consolidate_promotes_supported_only(self):
         with store.connect(self.db) as connection:
-            entities.merge_fact(connection, self.fact("折耳根"), "m1", now=self.now)
-            entities.merge_fact(connection, self.fact("折耳根"), "m2", now=self.now)
+            entities.merge_fact(connection, self.fact("苦瓜"), "m1", now=self.now)
+            entities.merge_fact(connection, self.fact("苦瓜"), "m2", now=self.now)
             entities.merge_fact(
                 connection,
-                {"subject": "绣仪", "predicate": "喜欢", "object": "香菜"},
+                {"subject": "林晓", "predicate": "喜欢", "object": "甜椒"},
                 "m3",
                 now=self.now,
             )
@@ -266,16 +262,16 @@ class FactTimelineTests(unittest.TestCase):
 
     def test_same_evidence_does_not_inflate_supports(self):
         with store.connect(self.db) as connection:
-            entities.merge_fact(connection, self.fact("折耳根"), "m1", now=self.now)
+            entities.merge_fact(connection, self.fact("苦瓜"), "m1", now=self.now)
             action = entities.merge_fact(
-                connection, self.fact("折耳根"), "m1", now=self.now
+                connection, self.fact("苦瓜"), "m1", now=self.now
             )
         self.assertEqual(action, "duplicate")
         rows = self.rows()
         self.assertEqual(rows[0][2], 1)
 
     def test_fact_metadata_keeps_polarity_and_confidence(self):
-        fact = {**self.fact("折耳根"), "polarity": "negative", "confidence": 0.9}
+        fact = {**self.fact("苦瓜"), "polarity": "negative", "confidence": 0.9}
         with store.connect(self.db) as connection:
             entities.merge_fact(connection, fact, "m1", now=self.now)
             meta = json.loads(
@@ -336,7 +332,7 @@ class FactTimelineTests(unittest.TestCase):
 
     def test_store_facts_is_idempotent_per_evidence(self):
         parsed = {
-            "m1": {"entities": [], "facts": [self.fact("折耳根")]},
+            "m1": {"entities": [], "facts": [self.fact("苦瓜")]},
         }
         entities.store_facts(parsed, db_path=self.db, now=self.now)
         counts = entities.store_facts(parsed, db_path=self.db, now=self.now)
@@ -346,7 +342,7 @@ class FactTimelineTests(unittest.TestCase):
     def test_skips_incomplete_facts(self):
         with store.connect(self.db) as connection:
             action = entities.merge_fact(
-                connection, {"subject": "绣仪", "predicate": ""}, "m1", now=self.now
+                connection, {"subject": "林晓", "predicate": ""}, "m1", now=self.now
             )
         self.assertEqual(action, "skipped")
 

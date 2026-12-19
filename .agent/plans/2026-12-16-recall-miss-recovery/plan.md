@@ -11,7 +11,7 @@
 - 2026-11-26 至 2026-12-16 共 290 次 recall，52 次无确认结果（17.9%）；其中 36 次存在调用前已活跃且覆盖 >=50% 查询词的记忆。
 - `HotMemoryArm` 的字面救援只覆盖 `top_k = max(limit*8, limit+20)` 的原始候选，且 `literal_coverage=0.5` 会被同义词稀释（`retrieval/arms/recall.py:150-158,181-242`）。
 - `SemanticArm` 只查 `entities.name`，不查 `entity_aliases`（`retrieval/arms/semantic.py:46-52`）。
-- 用户问“老婆 妻子 配偶 wife”时返回 empty，换实体名“绣仪”返回 3 条。
+- 用户问“老婆 妻子 配偶 wife”时返回 empty，换实体名“示例家人”返回 3 条。
 
 ## 方案
 
@@ -22,14 +22,14 @@
 
 ## 验收
 
-- 构造“老婆/妻子/配偶/wife”查询可召回“用户的妻子绣仪”记忆。
+- 构造“老婆/妻子/配偶/wife”查询可召回“用户的妻子示例家人”记忆。
 - `python -m unittest tests.test_lexical_arm tests.test_semantic_arm tests.test_recall_quality` 通过。
 - 全量 unittest 与 ruff check/format 通过。
 
 ## 验证结果
 
 - 全量测试：1115 tests OK；ruff check/format 通过；`agent-gateway --check` 通过。
-- 生产图副本离线回放：52/52 条无结果历史查询均获得词面候选；“老婆 妻子 配偶 wife”返回 5 条（含 3 条绣仪记忆，状态 weak_match）。
+- 生产图副本离线回放：52/52 条无结果历史查询均获得词面候选；“老婆 妻子 配偶 wife”返回 5 条（含 3 条示例家人记忆，状态 weak_match）。
 - 临时副本已移入废纸篓，未改动生产 memory_graph.sqlite。
 
 ## 风险与回滚

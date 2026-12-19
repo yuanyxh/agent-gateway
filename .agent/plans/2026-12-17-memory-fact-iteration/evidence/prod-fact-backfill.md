@@ -1,7 +1,7 @@
 # 生产回填记录（待用户批准写入）
 
 日期：2026-12-17
-数据库：`/Users/yuanyxh/.config/utility/memory_graph.sqlite`（执行 dry-run 前 sha256 `7cc718a7df60c5ec566f9946fd28e9f8d5448d7ce6a16805b29f1ac55958bdb3`）
+数据库：`/Users/demo-user/.config/utility/memory_graph.sqlite`（执行 dry-run 前 sha256 `7cc718a7df60c5ec566f9946fd28e9f8d5448d7ce6a16805b29f1ac55958bdb3`）
 
 ## 已完成（只读 dry-run，未写入）
 
@@ -18,7 +18,7 @@
   - 备份 `memory_graph.pre-fact-backfill-20261217170633.sqlite`，`PRAGMA quick_check = ok`。
   - 摘要：`examined=388, classified=388, skipped=0, failed=0, llm_calls=8, remaining=0`。
   - 分类分布：`task_meta 224`、`technical 115`、`preference 36`、`other 6`、`device 4`、`profile 2`、`relation 1`；slot：`preference 36`、`residence 2`、`lens 2`、`camera 2`、`spouse 1`；polarity：`positive 108`、`negative 81`、`neutral 199`。
-  - 抽样：`常住地 深圳 → profile/residence/0.95`、`居住于 深圳市龙华区 → profile/residence/0.95`；`打回 readonly 整体只读方案 → task_meta/negative`；`不要用 flowchart TB → preference/negative`。
+  - 抽样：`常住地 示例市 → profile/residence/0.95`、`居住于 示例市示例区 → profile/residence/0.95`；`打回 readonly 整体只读方案 → task_meta/negative`；`不要用 flowchart TB → preference/negative`。
   - 二次只读 dry-run：`examined=0, skipped=388, remaining=0`（幂等，不再重复分类）。
 
 ## 全量 fact 分类（已获用户批准：开始）
@@ -52,14 +52,14 @@
 - 首次 `--extract --limit 200 --batch 10`（backup `memory_graph.pre-fact-backfill-20261217223058.sqlite`）在 10 分钟命令超时前处理 120 条（eligible 7551→7431），无损坏。
 - 补跑 `--extract --limit 80 --batch 10`（backup `memory_graph.pre-fact-backfill-20261217224202.sqlite`）：`eligible=7431, processed=80, failed=0, remaining=7351, facts inserted=329, updated=6, duplicate=0`。
 - 合并试跑 200 条：自 22:30:58 快照新增活跃 fact 边 809 条；分类分布 `technical 604 / task_meta 163 / preference 25 / other 6 / device 6 / profile 5`。
-- 上下文污染验证：记忆 `0a50dbc1-c044-4c28-8bed-5bf41175d0f8`（fact=「用户计划 2027 年 6 月去西藏旅行，需要行程攻略。」，context 含「尼康 Z5 II」）未出现在新增 facts 中。
+- 上下文污染验证：记忆 `0a50dbc1-c044-4c28-8bed-5bf41175d0f8`（fact=「用户计划 2027 年 6 月去西藏旅行，需要行程攻略。」，context 含「示例相机品牌 示例型号B」）未出现在新增 facts 中。
 - 当前剩余 `eligible=7351`（按每 10 条约 50s 串行估算约 10 小时），未继续执行，等待批准。
 - 样本：`User uses auto mode preference/preference/positive 0.9`、`House Rules requires Chinese communication preference`。
 
 ## MCP 线上验证（部署后，L3）
 
-- `anchor_get("我")` 返回 `ok=true`、`truncated=false`、`facts=418`，全量包含 `task_meta 243 / technical 123 / preference 39 / other 6 / device 5 / profile 1 / relation 1`，`personal=true 46`；前 7 条按画像排序依次为 `旅行摄影/风光摄影 (preference)`、`尼克尔 Z 24-120mm f/4 S (device/lens)`、`尼康 Z6 III 机身 (device/camera)`、`深圳市龙华区 (profile/residence)`、`绣仪 (relation/spouse)`，之后才出现非 personal/negative 事实；每条含 `category/slot/polarity/personal/confidence/evidence_count`。
-- `recall(query="我准备去西藏拍风光", keywords=["西藏","摄影","尼康 Z6 III"], limit=5)` 返回 `status=weak_match`、5 条结果、无 errors；`anchors[0].facts` 仅注入 5 条 `personal && positive && evidence_count>0`（风光摄影、旅行摄影、尼康 Z6 III、深圳市龙华区、绣仪），243 条 task_meta 与 negative 事实被过滤；`related` 含记忆 `0a50dbc1...`（西藏旅行计划），`retrieval` 正常，`rerank_rescued=1`。
+- `anchor_get("我")` 返回 `ok=true`、`truncated=false`、`facts=418`，全量包含 `task_meta 243 / technical 123 / preference 39 / other 6 / device 5 / profile 1 / relation 1`，`personal=true 46`；前 7 条按画像排序依次为 `旅行摄影/示例摄影 (preference)`、`示例镜头品牌 Z 示例焦距mm f/4 S (device/lens)`、`示例相机品牌 示例型号A 机身 (device/camera)`、`示例市示例区 (profile/residence)`、`示例家人 (relation/spouse)`，之后才出现非 personal/negative 事实；每条含 `category/slot/polarity/personal/confidence/evidence_count`。
+- `recall(query="我准备去西藏拍风光", keywords=["西藏","摄影","示例相机品牌 示例型号A"], limit=5)` 返回 `status=weak_match`、5 条结果、无 errors；`anchors[0].facts` 仅注入 5 条 `personal && positive && evidence_count>0`（示例摄影、旅行摄影、示例相机品牌 示例型号A、示例市示例区、示例家人），243 条 task_meta 与 negative 事实被过滤；`related` 含记忆 `0a50dbc1...`（西藏旅行计划），`retrieval` 正常，`rerank_rescued=1`。
 - 结论：部署版本已包含 v6 画像输出与 recall 过滤/相关性路径（L3）；`anchor_get` 全量、`recall` 过滤行为符合契约。
 
 ## 全量历史抽取（2026-12-18 完成）

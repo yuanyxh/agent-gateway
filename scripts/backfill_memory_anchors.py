@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from agent_gateway.core import config
-from agent_gateway.services.memory import anchors, entities, store
+from agent_gateway.services.memory import anchors, entities, self_migration, store
 
 
 def _now() -> str:
@@ -69,7 +69,7 @@ def _missing_aliases(connection) -> int:
     return missing
 
 
-def _plan_promotions(connection) -> tuple[int, int, set[str]]:
+def _plan_promotions(connection, user_id: str = "") -> tuple[int, int, set[str]]:
     metrics = anchors._entity_metrics(connection)
     if not _has_table(connection, "anchors"):
         rows = []
@@ -90,11 +90,13 @@ def _plan_promotions(connection) -> tuple[int, int, set[str]]:
         for eid, item in info.items()
         if item["status"] == "active" and not item["protected"] and not item["implicit"]
     }
+    _, identity_keys = self_migration.normalize_identity_values(user_id)
+    blocked = {anchors.SELF_ENTITY_ID} | set(
+        self_migration.candidate_ids(connection, identity_keys)
+    )
     eligible: list[str] = []
-    self_id = entities.entity_id(anchors.IMPLICIT_SELF_NAME)
-    legacy_self_id = entities.entity_id("我")
     for eid, metric in metrics.items():
-        if eid in active or eid in (self_id, legacy_self_id):
+        if eid in active or eid in blocked:
             continue
         item = info.get(eid)
         if item and (item["protected"] or item["implicit"]):
@@ -204,8 +206,7 @@ def _dry_run(
 ) -> dict:
     with store.readonly_connect(db_path) as connection:
         scanned = connection.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
-        source_id = entities.entity_id("我")
-        target_id = entities.entity_id(anchors.IMPLICIT_SELF_NAME)
+        target_id = anchors.SELF_ENTITY_ID
         default_anchor = target_id
         if embeddings_only:
             aliases_added = 0
@@ -220,8 +221,9 @@ def _dry_run(
                 default_anchor = str(row[0])
         else:
             aliases_added = _missing_aliases(connection)
-            needs_merge = _source_needs_merge(connection, source_id, target_id)
-            promoted, demoted, promoted_ids = _plan_promotions(connection)
+            _, identity_keys = self_migration.normalize_identity_values(user_id)
+            needs_merge = bool(self_migration.candidate_ids(connection, identity_keys))
+            promoted, demoted, promoted_ids = _plan_promotions(connection, user_id)
         pending = _pending_embeddings(
             connection,
             promoted_ids,
@@ -296,7 +298,7 @@ def run(
         )
     backup = _backup(db_path)
     aliases_added = 0 if embeddings_only else _raw_missing_aliases(db_path)
-    default_anchor = entities.entity_id(anchors.IMPLICIT_SELF_NAME)
+    default_anchor = anchors.SELF_ENTITY_ID
     merged = 0
     promoted = 0
     demoted = 0
@@ -306,20 +308,10 @@ def run(
         )
         with store.connect(db_path) as connection:
             store.backfill_aliases_v5(connection)
-        source_id = entities.entity_id("我")
-        target_id = entities.entity_id(anchors.IMPLICIT_SELF_NAME)
-        with store.connect(db_path) as connection:
-            needs_merge = _source_needs_merge(connection, source_id, target_id)
-        if needs_merge and source_id != target_id:
-            merge_result = anchors.merge_anchors(
-                source_id, target_id, db_path=db_path, refresh_embedding=False
-            )
-            if (
-                merge_result["mentions"]
-                or merge_result["edges"]
-                or merge_result["aliases"]
-            ):
-                merged = 1
+        migration = self_migration.migrate_self_identity(
+            db_path, user_id=uid, dry_run=False
+        )
+        merged = int(migration.get("merged") or 0)
         result = anchors.auto_promote(None, db_path=db_path, refresh_embedding=False)
         promoted = result["promoted"]
         demoted = result["demoted"]

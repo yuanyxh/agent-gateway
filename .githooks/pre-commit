@@ -11,3 +11,9 @@ fi
 
 "$RUFF" format --check src tests scripts
 "$RUFF" check src tests scripts
+
+PY=".venv/bin/python"
+if [ ! -x "$PY" ]; then
+  PY="python3"
+fi
+PYTHONPATH=src "$PY" scripts/check_overfitting.py

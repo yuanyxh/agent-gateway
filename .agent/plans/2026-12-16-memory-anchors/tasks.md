@@ -17,7 +17,7 @@
 ## 检查点 B（T4-T6）
 
 - [x] 全量 unittest 通过
-- [x] 场景测试返回「我」「龙华」锚点画像，模糊匹配按 0.55 门槛生效
+- [x] 场景测试返回「我」「示例区」锚点画像，模糊匹配按 0.55 门槛生效
 - [x] 回填脚本 dry-run 无写入
 
 ## 检查点 C（T7）
@@ -211,7 +211,7 @@
 **验收**
 
 - [x] `anchor_get` 支持 entity_id/名称/别名查询，未命中返回 `anchor_not_found`，12 条事实与 9 条证据记忆全部返回；`anchor_list` 返回按 priority、use_count、name 排序的活跃锚点，默认不含隐式锚点、`include_implicit=True` 时包含唯一自我锚点（规范名 `用户`）
-- [x] recall 在场景「我住在龙华，查五指峰雾凇」返回 `anchors` 含同一自我锚点（`name='用户'`, `matched_alias='我'`）与「龙华」画像，`max_chars=24000` 时锚点段 ≤2000 字符，普通结果仍保留
+- [x] recall 在场景「我住在示例区，查示例地标雾凇」返回 `anchors` 含同一自我锚点（`name='用户'`, `matched_alias='我'`）与「示例区」画像，`max_chars=24000` 时锚点段 ≤2000 字符，普通结果仍保留
 - [x] 工具 schema 与 `register_tools` 一致，parity 与 dispatch 测试通过；pipeline 异常时 recall 仍返回正常结果且 `anchors=[]`
 
 **验证**
@@ -239,13 +239,13 @@
 - CLI：`python scripts/backfill_memory_anchors.py --db <path> [--dry-run] [--limit N] [--batch 500] [--user-id <id>] [--embeddings-only] [--force]`
 - 输出 JSON 摘要：`{"aliases_added": int, "entities_scanned": int, "promoted": int, "demoted": int, "embeddings_updated": int, "embeddings_failed": int, "default_anchor": str, "merged_self_entities": int, "dry_run": bool}`
 - 行为：dry-run 只读数据库，用与 `auto_promote` 相同 SQL 计算候选与计数但不写入、不计算向量；真实运行先 `VACUUM INTO memory_graph.pre-anchor-backfill-<stamp>.sqlite`，再 `ensure_default_anchors`、检测历史同时存在的「我」「用户」实体并用 `merge_anchors` 合并到规范实体 `用户`、补齐别名、按 metrics 排序分批晋升，不超过 `autoMax`，最后对活跃锚点调用 `backfill_anchor_embeddings`；`--embeddings-only` 只做向量回填
-- 场景测试不依赖真实 LLM：直接写入 `entities`/`entity_mentions`/`memory_edges`/`memory_nodes` 模拟「我住在龙华」「龙华到五指峰路线」记忆与事实，调用晋升、解析、`recall_anchors` 或 `_handle_recall`（mock 检索 pipeline），断言返回锚点画像包含单一自我锚点与「龙华」的事实与证据记忆；另写入一条主语为「用户」的事实断言与「我」归并到同一实体、不产生重复边；用 mock 向量覆盖一个模糊匹配用例
+- 场景测试不依赖真实 LLM：直接写入 `entities`/`entity_mentions`/`memory_edges`/`memory_nodes` 模拟「我住在示例区」「示例区到示例地标路线」记忆与事实，调用晋升、解析、`recall_anchors` 或 `_handle_recall`（mock 检索 pipeline），断言返回锚点画像包含单一自我锚点与「示例区」的事实与证据记忆；另写入一条主语为「用户」的事实断言与「我」归并到同一实体、不产生重复边；用 mock 向量覆盖一个模糊匹配用例
 
 **验收**
 
 - [x] 临时库 dry-run 前后行数不变且摘要计数与非 dry-run 一致
 - [x] 重复真实运行幂等：不重复别名、不重复晋升、不超出 `autoMax`，历史「我」「用户」实体合并后 `merged_self_entities` 只计一次，仅缺失或模型变化时重算向量
-- [x] 场景测试输出含 `anchors`，其中唯一自我锚点（`name='用户', matched_alias='我'`）有 `location=龙华` 或等价事实，「龙华」证据记忆包含出发信息，模糊用例命中 `match_kind='fuzzy'`
+- [x] 场景测试输出含 `anchors`，其中唯一自我锚点（`name='用户', matched_alias='我'`）有 `location=示例区` 或等价事实，「示例区」证据记忆包含出发信息，模糊用例命中 `match_kind='fuzzy'`
 
 **验证**
 

@@ -50,9 +50,9 @@ class LexicalMemoryArmTests(unittest.TestCase):
                 "wife",
                 "hot",
                 "active",
-                "用户的妻子绣仪（Xiuyi）：双子座，爱拍照。",
+                "用户的妻子林晓（Linxiao）：双子座，爱拍照。",
                 {
-                    "fact": "用户的妻子绣仪（Xiuyi）：双子座，爱拍照。",
+                    "fact": "用户的妻子林晓（Linxiao）：双子座，爱拍照。",
                     "episode_id": "e1",
                 },
             ),
@@ -60,9 +60,9 @@ class LexicalMemoryArmTests(unittest.TestCase):
                 "love",
                 "hot",
                 "active",
-                "用户明确表示「我爱绣仪老婆嘞」——绣仪是用户的妻子。",
+                "用户明确表示「我爱林晓老婆嘞」——林晓是用户的妻子。",
                 {
-                    "fact": "用户明确表示「我爱绣仪老婆嘞」——绣仪是用户的妻子。",
+                    "fact": "用户明确表示「我爱林晓老婆嘞」——林晓是用户的妻子。",
                     "context": "个人情感表达",
                 },
             ),
@@ -70,30 +70,30 @@ class LexicalMemoryArmTests(unittest.TestCase):
                 "cold",
                 "cold",
                 "active",
-                "冷层记录：绣仪喜欢观察。",
-                {"fact": "冷层记录：绣仪喜欢观察。"},
+                "冷层记录：林晓喜欢观察。",
+                {"fact": "冷层记录：林晓喜欢观察。"},
             ),
             (
                 "archived",
                 "hot",
                 "archived",
-                "归档记录：绣仪旧事。",
-                {"fact": "归档记录：绣仪旧事。"},
+                "归档记录：林晓旧事。",
+                {"fact": "归档记录：林晓旧事。"},
             ),
             (
                 "deleted",
                 "hot",
                 "deleted",
-                "删除记录：绣仪旧事。",
-                {"fact": "删除记录：绣仪旧事。"},
+                "删除记录：林晓旧事。",
+                {"fact": "删除记录：林晓旧事。"},
             ),
             (
                 "private",
                 "hot",
                 "active",
-                "其他 Agent 的绣仪记录。",
+                "其他 Agent 的林晓记录。",
                 {
-                    "fact": "其他 Agent 的绣仪记录。",
+                    "fact": "其他 Agent 的林晓记录。",
                     "visibility": "agent-specific",
                     "owner_agent_id": "agent-b",
                 },
@@ -119,7 +119,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
     def test_excludes_archived_deleted_hidden_and_other_layers(self):
         arm = LexicalMemoryArm(db_path=self.db, layers=("hot",))
         result = arm.retrieve(
-            Query(text="绣仪", language="cjk", root_text="绣仪", terms=("绣仪",)),
+            Query(text="林晓", language="cjk", root_text="林晓", terms=("林晓",)),
             10,
             {"reader_agent_id": "agent-a"},
         )
@@ -133,7 +133,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
     def test_include_archived_and_layer_filter(self):
         arm = LexicalMemoryArm(db_path=self.db, include_archived=True, layers=("cold",))
         result = arm.retrieve(
-            Query(text="绣仪", language="cjk", root_text="绣仪", terms=("绣仪",)),
+            Query(text="林晓", language="cjk", root_text="林晓", terms=("林晓",)),
             10,
             {"reader_agent_id": "agent-a"},
         )
@@ -151,7 +151,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
 
     def test_missing_database_returns_empty(self):
         arm = LexicalMemoryArm(db_path=os.path.join(self._tmp.name, "missing.sqlite"))
-        result = arm.retrieve(Query(text="绣仪", terms=("绣仪",)), 5)
+        result = arm.retrieve(Query(text="林晓", terms=("林晓",)), 5)
         self.assertEqual(result.items, [])
         self.assertEqual(result.stats["unavailable"], 1)
 

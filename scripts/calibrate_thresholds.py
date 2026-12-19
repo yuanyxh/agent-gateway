@@ -10,10 +10,9 @@ unfiltered candidates), then measure and write:
     python scripts/calibrate_thresholds.py --write
 
 `--write` targets `gateway_home()/retrieval_thresholds.json`, so run it with the
-same GATEWAY_HOME as the server (usually `~/.config/utility`) — otherwise it
-writes a file the server never reads. Confirm with the `floors_path` field of
-`POST /api/retrieval/diagnose`. No restart is needed: `floors_for()` re-reads the
-file on every call.
+same GATEWAY_HOME as the server — otherwise it writes a file the server never reads.
+Confirm with the `floors_path` field of `POST /api/retrieval/diagnose`. No restart
+is needed: `floors_for()` re-reads the file on every call.
 """
 
 from __future__ import annotations
@@ -27,7 +26,6 @@ from itertools import count
 from pathlib import Path
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
-DEFAULT_GOLD = "tests/eval/datasets/queries_gold.jsonl"
 COUNTER = count(660000)
 LOW, HIGH, STEP = 0.10, 0.90, 0.02
 
@@ -193,7 +191,7 @@ def write_floors(tag: str, chosen: dict[str, float]) -> Path | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--gold", default=DEFAULT_GOLD)
+    parser.add_argument("--gold", required=True)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--tag", default="")

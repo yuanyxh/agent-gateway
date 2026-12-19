@@ -1,7 +1,7 @@
 # 记忆锚点（Memory Anchors）实施计划
 
 **目标：** 在神经记忆图中引入一等公民「记忆锚点」，自动从历史记忆中沉淀稳定实体（人、地点、项目、设备等），在 recall 时自动带出锚点画像并提供显式查询工具，同时支持别名精确匹配与向量模糊匹配。
-**背景：** 现有 `entities` / `entity_mentions` / `memory_edges(fact)` 只写不读，同名实体无法消歧，没有「我」这类默认隐式锚点，也没有按锚点拉取上下文的检索入口；用户希望通过锚点让 Agent 跨会话记住「我在龙华」这类事实。
+**背景：** 现有 `entities` / `entity_mentions` / `memory_edges(fact)` 只写不读，同名实体无法消歧，没有「我」这类默认隐式锚点，也没有按锚点拉取上下文的检索入口；用户希望通过锚点让 Agent 跨会话记住「我在示例区」这类事实。
 **架构：** 在 v5 schema 新增 `anchors` 与 `entity_aliases` 表，复用现有 `entities`/`entity_mentions`/`memory_edges(type='fact', predicate)` 存身份、提及、属性与时间有效性；写入后自动晋升，recall 前按别名精确匹配 + 锚点向量余弦兜底解析锚点并注入有字符预算的画像，另提供 `anchor_get` / `anchor_list` 两个 MCP 工具。
 **技术栈：** Python ≥3.12、SQLite（WAL、`PRAGMA user_version=5`）、mcp 2.3.0、复用 `server_embed.embed_query`/`embed_texts` 与当前 `EMBEDDER_MODEL`，无新增第三方依赖。
 **计划状态：** 已实施（2026-12-16，待用户验收）
@@ -9,7 +9,7 @@
 
 ## 非目标
 
-- 不做通用实体自动消歧（上海龙华 / 深圳龙华仍共用当前 `entity_id(name)` 规则）；只通过 `scope` 隔离隐性自我锚点，并在风险表登记。
+- 不做通用实体自动消歧（上海示例区 / 示例市示例区仍共用当前 `entity_id(name)` 规则）；只通过 `scope` 隔离隐性自我锚点，并在风险表登记。
 - 不做独立的锚点属性表，不拆分 fact 边模型（用户已定「独立 anchors 表 + 复用现有 fact 边」）。
 - 不新增暴露到 utility 配置面的键，不修改 utility Swift 设置界面与 `default-config.yaml`；锚点参数只在 gateway 内部配置。
 - 不引入新的图边类型；锚点属性只写现有 `memory_edges` 的 `type='fact'`。
@@ -36,7 +36,7 @@
 
 ## 假设
 
-- 假设现有 `entity_extract` 提示词能抽出 `我 -[predicate]-> 龙华` 这类主谓宾事实；若不成立，由任务 4 的提示词增强补足，不改变数据模型。
+- 假设现有 `entity_extract` 提示词能抽出 `我 -[predicate]-> 示例区` 这类主谓宾事实；若不成立，由任务 4 的提示词增强补足，不改变数据模型。
 - 假设单用户本地场景下 `DEFAULT_USER_ID` 是稳定用户标识；多用户共享同一数据库时以 `anchors.scope` 隔离隐性自我锚点，但 `entities.entity_id` 仍全局，必要时下一期再做实体 ID 带 scope。
 - 假设 `facts` 边谓词保持自由文本但做长度与格式校验；若谓词失控重新出现，先在写入处拒收，不改表结构。
 - 假设 `max_chars=0` 表示不限制返回长度（沿用现有 `_bound_catch_up_results` 语义）；recall 锚点段仍受 `recallMaxChars=2000` 限制。
@@ -77,7 +77,7 @@
 
 | 项 | 上限 | 超限行为 | 验收基线 |
 |---|---|---|---|
-| recall 锚点数量 | 3 个/次 | 精确别名命中优先，其次模糊命中；各自按匹配长度、priority、use_count、entity_id 排序截断 | 场景测试命中「我」「龙华」不超过 3 个 |
+| recall 锚点数量 | 3 个/次 | 精确别名命中优先，其次模糊命中；各自按匹配长度、priority、use_count、entity_id 排序截断 | 场景测试命中「我」「示例区」不超过 3 个 |
 | 每锚点事实数 / 证据记忆数 | 不设硬上限 | recall 内按字符预算逐条裁剪，`anchor_get` 返回全量 | `anchor_get` 对 12 条事实/9 条证据记忆全部返回，无数量截断 |
 | 每锚点关联锚点数 | 3 个 | 按 fact 边 supports/valid_from 排序截断 | 画像 related 长度 ≤3 |
 | recall 锚点字符预算 | 2000 字符，且不超过 `max_chars` 的 25% | 预算内按事实→证据记忆→关联逐级裁剪，完整锚点名始终保留；超限标 `anchors_truncated=true` | 默认 `max_chars=24000` 时锚点段 ≤2000 字符 |
@@ -154,7 +154,7 @@ flowchart TD
 ### 检查点 B（T4-T6 后）
 
 - [x] `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` 全部通过
-- [x] 场景测试「我住在龙华 → 回顾五指峰攻略」自动返回锚点画像，模糊匹配用例按 0.55 门槛命中
+- [x] 场景测试「我住在示例区 → 回顾示例地标攻略」自动返回锚点画像，模糊匹配用例按 0.55 门槛命中
 - [x] `scripts/backfill_memory_anchors.py --dry-run` 在临时库输出晋升计划且不写库
 
 ### 检查点 C（T7 后）
@@ -187,7 +187,7 @@ flowchart TD
 |---|---|---|---|
 | v5 迁移写坏生产 `memory_graph.sqlite` | 高：图与记忆索引不可用 | 迁移前 `VACUUM INTO pre-v5-*.sqlite`；建表与别名回填幂等；先在临时 HOME 测试 | 停 MCP 进程后执行 `cp ~/.config/utility/memory_graph.pre-v5-<时间戳>.sqlite ~/.config/utility/memory_graph.sqlite` 并重启 MCP；判据为 `PRAGMA integrity_check != ok` 或锚点表查询报错 |
 | 自动晋升阈值过低导致锚点爆炸、recall 变慢 | 中：返回变长、延迟上升 | 默认上限 200、别名扫描上限 2000 行、画像预算 2000 字符；可把 `memory.anchors.enabled` 置 `false` 立即关闭注入与晋升 | 改 `agent-gateway.yaml` 的 `memory.anchors.enabled: false` 并重启 MCP；若需清数据，执行 `UPDATE anchors SET status='inactive' WHERE protected=0`（先备份库） |
-| 同名实体误合并（上海龙华 / 深圳龙华） | 中：画像属性混杂 | 锚点属性仍按 `entity_id(name)`，上线前在风险记录中标注限制；画像返回证据记忆供人工核对 | 通过 `UPDATE anchors SET status='inactive' WHERE entity_id=...` 停用误判锚点并重启；恢复时改回 `active` |
+| 同名实体误合并（上海示例区 / 示例市示例区） | 中：画像属性混杂 | 锚点属性仍按 `entity_id(name)`，上线前在风险记录中标注限制；画像返回证据记忆供人工核对 | 通过 `UPDATE anchors SET status='inactive' WHERE entity_id=...` 停用误判锚点并重启；恢复时改回 `active` |
 | 模糊匹配误命中或向量开销过大 | 中：注入无关锚点、recall 延迟上升 | 余弦门槛 0.55、最多扫描 200 个锚点、精确别名优先且命中足够时不跑模糊；embedder 不可用直接降级 | 把 `memory.anchors.fuzzyMatch: false` 后重启 MCP；若仍超时，再关闭 `memory.anchors.enabled` |
 | 换嵌入模型后锚点向量与查询向量不同源 | 中：模糊匹配错误或报错 | 锚点存 `embedding_model`，读取时与当前 `EMBEDDER_MODEL` 比对，不匹配即跳过并 warning | 重跑 `scripts/backfill_memory_anchors.py --embeddings-only --force` 重算；无法立即重算时置 `memory.anchors.fuzzyMatch: false` |
 | fact 谓词噪声或重跑证据膨胀 | 中：画像展示噪声属性 | 沿用 `merge_fact` 的 evidence 幂等与 supports 限制；画像按 supports 排序并附 evidence_count | 若谓词失控，设 `memory.anchors.enabled: false` 停用注入；备份后运行清理脚本再把旧锚点标 `inactive` |

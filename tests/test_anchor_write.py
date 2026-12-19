@@ -42,8 +42,11 @@ class AnchorWriteTest(unittest.TestCase):
 
     def test_persist_semantics_promotes_canonical_entity_ids(self):
         result = {
-            "entities": [{"name": "我"}, {"name": "龙华"}],
-            "facts": [{"subject": "我", "predicate": "lives_in", "object": "龙华"}],
+            "entities": [
+                {"name": "self", "role": "self", "aliases": ["我"]},
+                {"name": "青禾"},
+            ],
+            "facts": [{"subject": "self", "predicate": "lives_in", "object": "青禾"}],
         }
         store_batch, store_facts, ensure, promote = self._run(result)
         self.assertEqual(store_batch.call_count, 1)
@@ -55,8 +58,8 @@ class AnchorWriteTest(unittest.TestCase):
             ids,
             sorted(
                 {
-                    entities.entity_id("用户"),
-                    entities.entity_id("龙华"),
+                    server_memory.memory_anchors.SELF_ENTITY_ID,
+                    entities.entity_id("青禾"),
                 }
             ),
         )
@@ -64,7 +67,7 @@ class AnchorWriteTest(unittest.TestCase):
 
     def test_promotion_failure_does_not_break_write(self):
         result = {
-            "entities": [{"name": "龙华"}],
+            "entities": [{"name": "青禾"}],
             "facts": [],
         }
         with self.assertLogs("server", level="WARNING") as logs:

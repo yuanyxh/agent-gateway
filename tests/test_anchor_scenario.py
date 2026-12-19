@@ -47,9 +47,9 @@ def _seed_legacy(db_path: str) -> None:
     connection = sqlite3.connect(db_path)
     try:
         for node_id, fact in (
-            ("m1", "我住在龙华"),
-            ("m2", "用户住在龙华"),
-            ("m3", "从龙华到五指峰看雾凇"),
+            ("m1", "我住在青禾"),
+            ("m2", "用户住在青禾"),
+            ("m3", "从青禾到云岭看雾凇"),
         ):
             connection.execute(
                 "INSERT INTO memory_nodes "
@@ -65,15 +65,15 @@ def _seed_legacy(db_path: str) -> None:
             )
         self_legacy = _insert_entity(connection, "我")
         user_canonical = _insert_entity(connection, "用户", ["我", "自己"])
-        longhua = _insert_entity(connection, "龙华")
-        wuzhifeng = _insert_entity(connection, "五指峰")
+        qinghe = _insert_entity(connection, "青禾")
+        wuzhifeng = _insert_entity(connection, "云岭")
         for memory_id, entity_id in (
             ("m1", self_legacy),
             ("m2", user_canonical),
             ("m3", wuzhifeng),
-            ("m1", longhua),
-            ("m2", longhua),
-            ("m3", longhua),
+            ("m1", qinghe),
+            ("m2", qinghe),
+            ("m3", qinghe),
         ):
             connection.execute(
                 "INSERT INTO entity_mentions "
@@ -83,9 +83,9 @@ def _seed_legacy(db_path: str) -> None:
                 (entity_id, memory_id),
             )
         facts = (
-            (self_legacy, longhua, "lives_in", {"evidence": ["m1"]}),
-            (user_canonical, longhua, "lives_in", {"evidence": ["m2"]}),
-            (longhua, wuzhifeng, "route_to", {"evidence": ["m3"]}),
+            (self_legacy, qinghe, "lives_in", {"evidence": ["m1"]}),
+            (user_canonical, qinghe, "lives_in", {"evidence": ["m2"]}),
+            (qinghe, wuzhifeng, "route_to", {"evidence": ["m3"]}),
         )
         for from_id, to_id, predicate, metadata in facts:
             connection.execute(
@@ -101,6 +101,10 @@ def _seed_legacy(db_path: str) -> None:
                     json.dumps(metadata, ensure_ascii=False),
                 ),
             )
+        connection.execute(
+            "UPDATE memory_edges SET anchor_worthy=1 "
+            "WHERE predicate IN ('lives_in', 'route_to')"
+        )
         connection.execute("DROP TABLE anchors")
         connection.execute("DROP TABLE entity_aliases")
         connection.execute("PRAGMA user_version=4")
@@ -115,7 +119,7 @@ def _vectors(texts):
     vectors = []
     for text in texts:
         vectors.append(
-            np.asarray([0.0, 1.0] if "龙华" in text else [1.0, 0.0], dtype=np.float32)
+            np.asarray([0.0, 1.0] if "青禾" in text else [1.0, 0.0], dtype=np.float32)
         )
     return vectors
 
@@ -198,7 +202,7 @@ class AnchorScenarioTest(unittest.TestCase):
             ).fetchall()
             self.assertEqual(len(anchors_rows), 2)
             self.assertIn(
-                (entities.entity_id("用户"), "active", 1, 1, "用户"),
+                (entities.entity_id("用户"), "active", 1, 1, "self"),
                 anchors_rows,
             )
             alias_row = connection.execute(
@@ -208,7 +212,7 @@ class AnchorScenarioTest(unittest.TestCase):
             merged_edges = connection.execute(
                 "SELECT metadata, supports FROM memory_edges "
                 "WHERE from_id=? AND to_id=? AND predicate='lives_in'",
-                (entities.entity_id("用户"), entities.entity_id("龙华")),
+                (entities.entity_id("用户"), entities.entity_id("青禾")),
             ).fetchall()
             self.assertEqual(len(merged_edges), 1)
             evidence = set(json.loads(merged_edges[0][0])["evidence"])
@@ -234,29 +238,29 @@ class AnchorScenarioTest(unittest.TestCase):
     def test_recall_profile_and_fuzzy_match_after_backfill(self):
         backfill.run(self.db, user_id="u-test")
         profiles, _ = anchors.recall_anchors(
-            "我准备从龙华去看五指峰雾凇",
+            "我准备从青禾去看云岭雾凇",
             user_id="u-test",
             fuzzy=False,
             db_path=self.db,
         )
         by_name = {profile["name"]: profile for profile in profiles}
-        self.assertIn("用户", by_name)
-        self.assertEqual(by_name["用户"]["matched_alias"], "我")
-        facts = by_name["用户"]["facts"]
+        self.assertIn("self", by_name)
+        self.assertEqual(by_name["self"]["matched_alias"], "我")
+        facts = by_name["self"]["facts"]
         self.assertEqual(
             [(item["predicate"], item["object"]) for item in facts],
-            [("lives_in", "龙华")],
+            [("lives_in", "青禾")],
         )
         self.assertEqual(
-            {item["id"] for item in by_name["用户"]["memories"]}, {"m1", "m2"}
+            {item["id"] for item in by_name["self"]["memories"]}, {"m1", "m2"}
         )
-        self.assertEqual([item["id"] for item in by_name["龙华"]["memories"]], ["m3"])
+        self.assertEqual([item["id"] for item in by_name["青禾"]["memories"]], ["m3"])
         query = np.asarray([0.0, 1.0], dtype=np.float32)
         with mock.patch.object(server_embed, "embed_query", return_value=query):
             fuzzy = anchors.resolve_anchors(
                 "浦东", fuzzy=True, fuzzy_floor=0.55, db_path=self.db
             )
-        self.assertEqual(fuzzy[0]["name"], "龙华")
+        self.assertEqual(fuzzy[0]["name"], "青禾")
         self.assertEqual(fuzzy[0]["match_kind"], "fuzzy")
 
     def test_embeddings_only_requires_v5_schema(self):
@@ -281,7 +285,7 @@ class AnchorScenarioTest(unittest.TestCase):
                     "valid_from, supports, contradicts, category, confidence) VALUES "
                     "(?, ?, 'fact', 'route_to', 1.0, 't', '{\"evidence\": [\"m3\"]}', "
                     "'t', 1, 0, 'profile', 0.9)",
-                    (entity_id, entities.entity_id("五指峰")),
+                    (entity_id, entities.entity_id("云岭")),
                 )
             connection.commit()
         finally:

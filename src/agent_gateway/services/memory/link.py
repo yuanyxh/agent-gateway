@@ -21,7 +21,8 @@ _TITLE_CHARS = 120
 
 def _title(content: str) -> tuple[str, bool]:
     line = " ".join(str(content or "").split())
-    return line[:_TITLE_CHARS], len(line) > _TITLE_CHARS
+    truncated = len(line) > _TITLE_CHARS
+    return line[:_TITLE_CHARS], truncated
 
 
 def fact_from_data(data: str) -> str:

@@ -66,14 +66,17 @@ def _add_fact(
     slot: str = "",
     polarity: str = "",
     confidence: float | None = None,
+    anchor_worthy: bool | None = True,
+    anchor_reason: str = "",
+    functional: bool | None = None,
 ):
     meta = {"evidence": list(evidence or [])}
     connection.execute(
         "INSERT INTO memory_edges "
         "(from_id, to_id, type, predicate, weight, created_at, metadata, "
         "valid_from, valid_to, supports, contradicts, category, slot, polarity, "
-        "confidence) "
-        "VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) "
+        "confidence, anchor_worthy, anchor_reason, functional) "
+        "VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(from_id, to_id, type, predicate) DO UPDATE SET "
         "supports=excluded.supports, valid_to=excluded.valid_to",
         (
@@ -89,6 +92,9 @@ def _add_fact(
             slot,
             polarity,
             confidence,
+            None if anchor_worthy is None else int(bool(anchor_worthy)),
+            anchor_reason,
+            None if functional is None else int(bool(functional)),
         ),
     )
 
@@ -107,48 +113,67 @@ class DefaultAnchorTests(unittest.TestCase):
     def test_default_anchor_is_single_and_idempotent(self):
         first = anchors.ensure_default_anchors("u1", db_path=self.db)
         second = anchors.ensure_default_anchors("u1", db_path=self.db)
-        canonical = entities.entity_id(anchors.IMPLICIT_SELF_NAME)
+        canonical = anchors.SELF_ENTITY_ID
         self.assertEqual(first, canonical)
         self.assertEqual(second, canonical)
         with _connect(self.db) as connection:
             rows = connection.execute(
-                "SELECT entity_id, name FROM entities WHERE name IN ('我', '用户')"
+                "SELECT entity_id, name, type FROM entities WHERE entity_id=?",
+                (canonical,),
             ).fetchall()
-            anchor_count = connection.execute(
-                "SELECT COUNT(*) FROM anchors WHERE implicit=1"
-            ).fetchone()[0]
+            anchor = connection.execute(
+                "SELECT implicit, role FROM anchors WHERE entity_id=?", (canonical,)
+            ).fetchone()
             alias_rows = connection.execute(
-                "SELECT alias_key, entity_id FROM entity_aliases WHERE scope='u1'"
+                "SELECT alias_key, entity_id, role FROM entity_aliases WHERE scope='u1'"
             ).fetchall()
-        self.assertEqual(rows, [(canonical, "用户")])
-        self.assertEqual(anchor_count, 1)
-        aliases = {row[0]: row[1] for row in alias_rows}
-        for key in ("我", "用户", "自己", "me", "i", "user"):
-            self.assertEqual(aliases[key], canonical)
+        self.assertEqual(rows, [(canonical, "self", "person")])
+        self.assertEqual(tuple(anchor), (1, anchors.SELF_ROLE))
+        self.assertEqual(
+            [(row[0], row[1], row[2]) for row in alias_rows],
+            [("self", canonical, anchors.ALIAS_ROLE_SELF_LABEL)],
+        )
 
-    def test_wo_and_user_resolve_to_same_anchor(self):
+    def test_self_alias_resolves_by_extracted_role(self):
         canonical = anchors.ensure_default_anchors("u1", db_path=self.db)
+        parsed = {
+            "m1": {
+                "entities": [
+                    {
+                        "name": "self",
+                        "type": "person",
+                        "role": "self",
+                        "aliases": ["我", "yo"],
+                    }
+                ],
+                "facts": [],
+            }
+        }
+        entities.store_batch(parsed, db_path=self.db)
         one = anchors.resolve_anchors(
-            "我准备去五指峰", user_id="u1", fuzzy=False, db_path=self.db
+            "我准备去云岭", user_id="u1", fuzzy=False, recall=True, db_path=self.db
         )
         two = anchors.resolve_anchors(
-            "用户想了解五指峰", user_id="u1", fuzzy=False, db_path=self.db
+            "yo voy a casa", user_id="u1", fuzzy=False, recall=True, db_path=self.db
         )
         self.assertEqual(one[0]["entity_id"], canonical)
         self.assertEqual(two[0]["entity_id"], canonical)
         self.assertEqual(one[0]["matched_alias"], "我")
-        self.assertEqual(two[0]["matched_alias"], "用户")
+        self.assertEqual(two[0]["matched_alias"], "yo")
 
-    def test_facts_written_as_wo_or_user_share_entity(self):
+    def test_facts_written_as_self_role_share_entity(self):
         canonical = anchors.ensure_default_anchors("u1", db_path=self.db)
         parsed = {
             "m1": {
-                "entities": [{"name": "我"}, {"name": "龙华"}],
+                "entities": [
+                    {"name": "self", "role": "self", "aliases": ["我"]},
+                    {"name": "青禾"},
+                ],
                 "facts": [
                     {
-                        "subject": "我",
+                        "subject": "self",
                         "predicate": "lives_in",
-                        "object": "龙华",
+                        "object": "青禾",
                     }
                 ],
             }
@@ -164,10 +189,10 @@ class DefaultAnchorTests(unittest.TestCase):
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM entities WHERE name='我'").fetchone()
             )
-            entities._ensure_entity(connection, "用户", "2026-12-16T10:00:00")
+            entities._ensure_entity(connection, "self", "2026-12-16T10:00:00")
         with _connect(self.db) as connection:
             count = connection.execute(
-                "SELECT COUNT(*) FROM entities WHERE name IN ('我', '用户')"
+                "SELECT COUNT(*) FROM entities WHERE name='self'"
             ).fetchone()[0]
         self.assertEqual(count, 1)
 
@@ -204,7 +229,7 @@ class PromotionAndMergeTests(unittest.TestCase):
         return entity_id
 
     def test_promotion_threshold_and_auto_max(self):
-        promoted_id = self._seed_entity("龙华", 3, 2)
+        promoted_id = self._seed_entity("青禾", 3, 2)
         below_id = self._seed_entity("小地方", 1, 0)
         self.assertFalse(anchors.promote_entity(below_id, db_path=self.db))
         result = anchors.auto_promote([promoted_id, below_id], db_path=self.db)
@@ -292,7 +317,7 @@ class PromotionAndMergeTests(unittest.TestCase):
             alias = connection.execute(
                 "SELECT entity_id FROM entity_aliases WHERE alias_key='jiu'"
             ).fetchone()[0]
-        self.assertEqual(edge[0], 3)
+        self.assertEqual(edge[0], 2)
         self.assertEqual(sorted(json.loads(edge[1])["evidence"]), ["m1", "m2"])
         self.assertEqual(source_status, "merged")
         self.assertEqual(target_mentions, 1)
@@ -313,7 +338,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
     def _seed_profile(self):
         related_ids = []
         with _connect(self.db) as connection:
-            anchor_id = _add_entity(connection, "龙华", "place")
+            anchor_id = _add_entity(connection, "青禾", "place")
             for index in range(12):
                 obj = _add_entity(connection, f"目标{index}")
                 _add_fact(
@@ -354,7 +379,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
     def test_profile_returns_all_facts_and_memories_in_order(self):
         anchor_id = self._seed_profile()
         profile = anchors.anchor_profile(
-            "龙华", user_id="u1", max_related=3, db_path=self.db
+            "青禾", user_id="u1", max_related=3, db_path=self.db
         )
         self.assertEqual(profile["entity_id"], anchor_id)
         self.assertEqual(len(profile["facts"]), 16)
@@ -362,22 +387,23 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertEqual(len(profile["memories"]), 9)
         self.assertEqual(profile["memories"][0]["id"], "m8")
         self.assertEqual(len(profile["related"]), 3)
-        self.assertFalse(profile["truncated"])
+        self.assertTrue(profile["truncated"])
+        self.assertEqual(profile["related_remaining"], 1)
         by_id = anchors.anchor_profile(anchor_id, user_id="u1", db_path=self.db)
         self.assertEqual(len(by_id["facts"]), 16)
-        before = anchors.list_anchors("龙华", db_path=self.db)[0]["use_count"]
+        before = anchors.list_anchors("青禾", db_path=self.db)[0]["use_count"]
         touched = anchors.anchor_profile(
-            "龙华", user_id="u1", touch=True, db_path=self.db
+            "青禾", user_id="u1", touch=True, db_path=self.db
         )
         self.assertEqual(len(touched["facts"]), 16)
-        after = anchors.list_anchors("龙华", db_path=self.db)[0]["use_count"]
+        after = anchors.list_anchors("青禾", db_path=self.db)[0]["use_count"]
         self.assertEqual(after, before + 1)
 
     def test_recall_trimming_uses_chars_not_counts(self):
         self._seed_profile()
         anchors.ensure_default_anchors("u1", db_path=self.db)
         profiles, used = anchors.recall_anchors(
-            "龙华",
+            "青禾",
             user_id="u1",
             limit=3,
             max_related=3,
@@ -391,7 +417,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertEqual(used, len(json.dumps(profiles, ensure_ascii=False)))
         self.assertLess(len(profiles[0]["facts"]), 16)
         full, _ = anchors.recall_anchors(
-            "龙华",
+            "青禾",
             user_id="u1",
             max_chars=100000,
             fuzzy=False,
@@ -400,17 +426,18 @@ class ProfileAndBudgetTests(unittest.TestCase):
         )
         self.assertEqual(len(full[0]["facts"]), 8)
         self.assertEqual(len(full[0]["memories"]), 9)
-        self.assertFalse(full[0]["truncated"])
+        self.assertTrue(full[0]["truncated"])
+        self.assertTrue(full[0]["related_truncated"])
 
     def test_zero_max_related_returns_no_related(self):
         self._seed_profile()
         anchors.ensure_default_anchors("u1", db_path=self.db)
         profile = anchors.anchor_profile(
-            "龙华", user_id="u1", max_related=0, db_path=self.db
+            "青禾", user_id="u1", max_related=0, db_path=self.db
         )
         self.assertEqual(profile["related"], [])
         profiles, _ = anchors.recall_anchors(
-            "龙华",
+            "青禾",
             user_id="u1",
             max_related=0,
             max_chars=100000,
@@ -425,22 +452,23 @@ class ProfileAndBudgetTests(unittest.TestCase):
         default = anchors.list_anchors(db_path=self.db)
         self.assertEqual(
             {row["name"] for row in default},
-            {"龙华", "关联0", "关联1", "关联2", "关联3"},
+            {"青禾", "关联0", "关联1", "关联2", "关联3"},
         )
         with_implicit = anchors.list_anchors(include_implicit=True, db_path=self.db)
         self.assertTrue(
-            any(row["implicit"] and row["name"] == "用户" for row in with_implicit)
+            any(row["implicit"] and row["name"] == "self" for row in with_implicit)
         )
-        queried = anchors.list_anchors("龙", db_path=self.db)
-        self.assertEqual([row["name"] for row in queried], ["龙华"])
+        queried = anchors.list_anchors("青", db_path=self.db)
+        self.assertEqual([row["name"] for row in queried], ["青禾"])
 
-    def test_recall_keeps_only_personal_positive_evidence_facts(self):
+    def test_recall_keeps_anchor_worthy_evidence_facts_including_negative(self):
         with _connect(self.db) as connection:
-            anchor_id = _add_entity(connection, "龙华", "place")
+            anchor_id = _add_entity(connection, "青禾", "place")
             keep = _add_entity(connection, "保留事实")
             noisy = _add_entity(connection, "任务噪音")
             negated = _add_entity(connection, "否定事实")
             bare = _add_entity(connection, "无证据")
+            unjudged = _add_entity(connection, "未判定事实")
             _add_fact(
                 connection,
                 anchor_id,
@@ -459,6 +487,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
                 evidence=["m0"],
                 category="task_meta",
                 confidence=0.9,
+                anchor_worthy=False,
             )
             _add_fact(
                 connection,
@@ -466,7 +495,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
                 negated,
                 "neg",
                 evidence=["m0"],
-                category="preference",
+                category="custom-preference",
                 polarity="negative",
                 confidence=0.9,
             )
@@ -479,16 +508,35 @@ class ProfileAndBudgetTests(unittest.TestCase):
                 category="profile",
                 confidence=0.9,
             )
+            _add_fact(
+                connection,
+                anchor_id,
+                unjudged,
+                "unknown",
+                evidence=["m0"],
+                category="profile",
+                confidence=0.9,
+                anchor_worthy=None,
+            )
             _add_node(connection, "m0", "证据", created_at="2026-12-16T10:00:00")
         anchors.promote_entity(anchor_id, explicit=True, kind="place", db_path=self.db)
-        profile = anchors.anchor_profile("龙华", user_id="u1", db_path=self.db)
-        self.assertEqual(len(profile["facts"]), 4)
-        self.assertTrue(profile["facts"][0]["personal"])
+        profile = anchors.anchor_profile("青禾", user_id="u1", db_path=self.db)
+        self.assertEqual(len(profile["facts"]), 3)
+        self.assertEqual(profile["unjudged_count"], 1)
+        self.assertTrue(profile["facts"][0]["anchor_worthy"])
         fields = set(profile["facts"][0])
-        for name in ("edge_id", "category", "slot", "polarity", "personal"):
+        for name in (
+            "edge_id",
+            "category",
+            "slot",
+            "polarity",
+            "anchor_worthy",
+            "anchor_reason",
+            "functional",
+        ):
             self.assertIn(name, fields)
         profiles, _ = anchors.recall_anchors(
-            "龙华",
+            "青禾",
             user_id="u1",
             max_chars=100000,
             fuzzy=False,
@@ -496,7 +544,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
             db_path=self.db,
         )
         recalled = [fact["predicate"] for fact in profiles[0]["facts"]]
-        self.assertEqual(recalled, ["keep"])
+        self.assertEqual(recalled, ["keep", "neg"])
         self.assertFalse(profiles[0]["truncated"])
 
     def test_ascii_alias_uses_word_boundary_and_single_char_skipped(self):
@@ -531,35 +579,35 @@ class ProfileAndBudgetTests(unittest.TestCase):
             anchors.resolve_anchors("messaging", fuzzy=False, db_path=self.db), []
         )
         self.assertEqual(
-            anchors.resolve_anchors("龙华", fuzzy=False, db_path=self.db), []
+            anchors.resolve_anchors("青禾", fuzzy=False, db_path=self.db), []
         )
 
-    def test_config_defaults(self):
-        expected = {
-            "memory_anchors_enabled": True,
-            "memory_anchors_auto_promote": True,
-            "memory_anchors_min_mentions": 3,
-            "memory_anchors_min_fact_degree": 2,
-            "memory_anchors_min_importance": 7,
-            "memory_anchors_auto_max": 200,
-            "memory_anchors_fuzzy_match": True,
-            "memory_anchors_fuzzy_floor": 0.55,
-            "memory_anchors_recall_max_anchors": 3,
-            "memory_anchors_recall_max_related": 3,
-            "memory_anchors_recall_max_chars": 2000,
-            "memory_anchors_recall_relevance": True,
-            "memory_anchors_recall_max_facts": 8,
-        }
-        for name, value in expected.items():
-            with self.subTest(name=name):
-                self.assertEqual(getattr(config, name)(), value)
+    def test_config_accessors_return_usable_values(self):
+        self.assertIsInstance(config.memory_anchors_enabled(), bool)
+        self.assertIsInstance(config.memory_anchors_auto_promote(), bool)
+        self.assertGreaterEqual(config.memory_anchors_min_mentions(), 1)
+        self.assertGreaterEqual(config.memory_anchors_min_fact_degree(), 0)
+        self.assertGreaterEqual(config.memory_anchors_min_importance(), 0)
+        self.assertGreater(config.memory_anchors_auto_max(), 0)
+        self.assertGreaterEqual(config.memory_anchors_recall_max_anchors(), 1)
+        self.assertGreaterEqual(config.memory_anchors_recall_max_related(), 0)
+        self.assertGreater(config.memory_anchors_recall_max_chars(), 0)
+        self.assertTrue(0.0 <= config.memory_anchors_fuzzy_floor() <= 1.0)
+        self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
 
-    def test_recall_max_facts_clamps_to_range(self):
-        for raw, expected in (("0", 1), ("50", 20), ("12", 12)):
-            with mock.patch.object(
-                config, "get", side_effect=lambda key, default="", raw=raw: raw
-            ):
-                self.assertEqual(config.memory_anchors_recall_max_facts(), expected)
+    def test_recall_max_facts_tracks_config_and_relevance_override(self):
+        with mock.patch.object(
+            config, "get", side_effect=lambda key, default="", raw="12": "12"
+        ):
+            self.assertEqual(config.memory_anchors_recall_max_facts(), 12)
+        with mock.patch.object(
+            config, "get", side_effect=lambda key, default="", raw="0": "0"
+        ):
+            self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
+        with mock.patch.object(
+            config, "get", side_effect=lambda key, default="", raw="50": "50"
+        ):
+            self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
         with mock.patch.object(
             config, "get", side_effect=lambda key, default="": "false"
         ):

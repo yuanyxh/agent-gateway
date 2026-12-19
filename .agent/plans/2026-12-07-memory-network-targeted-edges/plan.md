@@ -20,7 +20,7 @@
 - 运行时 Python ≥ 3.12；测试命令 `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .`。
 - 格式化与静态检查：`ruff format --check src tests scripts`、`ruff check src tests scripts`。
 - 回填前用 `sqlite3 .backup` 备份生产库；删除操作只移到废纸篓。
-- 生产参数：`memory.neuron.llmPairs=100`、`memory.neuron.orphanSweep=200`、`memory.neuron.reviewConcurrency=1`、`memory.brain.pairMode=v3`、`memory.qdrantPath=~/Documents/selfdata/database/qdrant_data`。
+- 生产参数：`memory.neuron.llmPairs=100`、`memory.neuron.orphanSweep=200`、`memory.neuron.reviewConcurrency=1`、`memory.brain.pairMode=v3`、`memory.qdrantPath=~/Documents/demo-workspace/database/qdrant_data`。
 - 用户决策：定向回填先试跑 150 个；A/B 用 30–40 条 gold；日补扫预算 40 对/天。
 - A/B 必须在 sandbox 克隆环境执行，禁止两臂直接读写生产库。
 - 自动化判断输入使用原始全文，禁止标题、摘要切片或展示字段（CLAUDE.md 14）。
@@ -59,7 +59,7 @@
 |---|---|
 | 首次运行（无库） | 报错退出，不创建空库 |
 | 有旧格式数据 | 不改 schema；新突触只在 `metadata.run` 加标签 |
-| 备份与恢复 | 回填前备份到 `~/Documents/selfdata/backups/utility-neuron-targeted-20261207/` |
+| 备份与恢复 | 回填前备份到 `~/Documents/demo-workspace/backups/utility-neuron-targeted-20261207/` |
 | 旧版本程序写回 | 新 env 缺省 40、单成员排序默认关闭，不改变旧行为 |
 | 旧版本读到新数据 | 忽略 `metadata.run`；表结构与边类型不变 |
 

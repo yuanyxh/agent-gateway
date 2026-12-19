@@ -237,11 +237,32 @@ class PooledEmbedder:
     def __init__(self, embedding_size: int):
         self.embedding_size = embedding_size
 
-    def embed(self, documents, **kwargs):
+    def embed(self, documents, action=None, **kwargs):
+        if isinstance(documents, str):
+            docs = [documents]
+        else:
+            docs = list(documents)
+        encode = (
+            EMBEDDER_SPEC.encode_query
+            if action in ("search", "query")
+            else EMBEDDER_SPEC.encode_doc
+        )
+        encoded = [encode(str(doc)) for doc in docs]
         with embedder_session() as emb:
             if emb is None:
                 raise RuntimeError("embedder unavailable")
-            yield from emb.embed(documents, **kwargs)
+            yield from emb.embed(encoded, **kwargs)
+
+
+def embed_doc(text: str) -> np.ndarray | None:
+    """Embed one document-side string via the configured doc prefix."""
+    with embedder_session() as emb:
+        if emb is None:
+            return None
+        vectors = list(emb.embed([EMBEDDER_SPEC.encode_doc(str(text))]))
+    if not vectors:
+        return None
+    return np.asarray(vectors[0], dtype=np.float32)
 
 
 def embedder_loaded() -> bool:

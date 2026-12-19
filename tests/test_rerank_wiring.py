@@ -19,8 +19,8 @@ from agent_gateway.services.mcp import server_memory
 from agent_gateway.services.retrieval.rerank import CrossEncoderReranker
 from agent_gateway.services.retrieval.types import Query, RetrievedItem
 
-#: The app injects GATEWAY_CACHE=~/.cache/utility, so this is the live path.
-_MODEL_DIR = os.path.expanduser("~/.cache/utility/models/bge-reranker-base-int8")
+#: Opt-in live model directory; set GATEWAY_RERANK_MODEL_DIR to run the encoder test.
+_MODEL_DIR = os.environ.get("GATEWAY_RERANK_MODEL_DIR", "")
 
 
 class RecallRerankerWiringTest(unittest.TestCase):
@@ -40,7 +40,10 @@ class RecallRerankerWiringTest(unittest.TestCase):
         self.assertIsNone(pipeline.reranker)
 
 
-@unittest.skipUnless(os.path.isdir(_MODEL_DIR), "reranker model not installed")
+@unittest.skipUnless(
+    bool(_MODEL_DIR) and os.path.isdir(_MODEL_DIR),
+    "reranker model dir not configured via GATEWAY_RERANK_MODEL_DIR",
+)
 class CrossEncoderOrderTest(unittest.TestCase):
     def test_orders_by_cross_encoder_score(self):
         reranker = CrossEncoderReranker(_MODEL_DIR)

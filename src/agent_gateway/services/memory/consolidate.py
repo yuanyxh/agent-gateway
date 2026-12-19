@@ -497,7 +497,9 @@ async def _merge_group(
     except Exception as e:  # noqa: BLE001 - the summary is already written
         logger.warning(f"[consolidate] derived_from edges failed: {e}")
     try:
-        archived = server_memory.set_memory_status(victims, "archived", db_path=db_path)
+        archived = server_memory.set_memory_status(
+            victims, "archived", db_path=db_path, cold_stale_all_sources=True
+        )
     except Exception as e:  # noqa: BLE001 - keep the next run recoverable
         logger.warning(f"[consolidate] merge archive failed for {len(victims)}: {e}")
         return 0
@@ -717,7 +719,7 @@ async def detect_contradictions(
             metadata={"reason": str(result.get("reason") or "")},
             db_path=db_path,
         )
-        server_memory._supersede_older(left, right)
+        server_memory._supersede_older(left, right, db_path=db_path)
         await asyncio.to_thread(strength.apply_ltd, left, db_path=db_path)
         await asyncio.to_thread(strength.apply_ltd, right, db_path=db_path)
         confirmed += 1

@@ -334,7 +334,7 @@ def associative_expand(
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
     known = {item.id for item in items}
     seeds: list[dict] = []
-    for item in items[:3]:
+    for item in items[:3]:  # overfit-allow: 联想种子固定取前 3 个召回项，非内容截断
         neuron_id = network.neuron_of(item.id, db_path=db_path)
         if neuron_id:
             seeds.append(

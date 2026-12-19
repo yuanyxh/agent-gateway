@@ -41,6 +41,9 @@ class ArchiveStatusTest(unittest.TestCase):
             mock.patch.object(server_memory, "_update_metadata", side_effect=capture),
             mock.patch.object(server_memory, "_mark_cold_stale", return_value=0),
             mock.patch.object(server_memory.memory_link, "record_hot_status"),
+            mock.patch.object(
+                server_memory.memory_entities, "reconcile_superseded_memories"
+            ),
         ):
             result = server_memory.set_memory_status(["m1"], status)
         self.assertEqual(result["updated"], 1)
@@ -124,6 +127,9 @@ class HotArchiveWriteTest(unittest.TestCase):
                 server_archive.retention, "is_expired", return_value=True
             ),
             mock.patch.object(server_archive.memory_link, "record_hot_status"),
+            mock.patch.object(
+                server_archive.memory_entities, "reconcile_superseded_memories"
+            ),
         ):
             archived, _, _ = server_archive.run_archive_sync_impl(hot, None, NOW)
 
@@ -148,6 +154,9 @@ class HotArchiveWriteTest(unittest.TestCase):
                 server_archive.retention, "is_expired", return_value=True
             ),
             mock.patch.object(server_archive.memory_link, "record_hot_status"),
+            mock.patch.object(
+                server_archive.memory_entities, "reconcile_superseded_memories"
+            ),
         ):
             archived, _, _ = server_archive.run_archive_sync_impl(hot, None, NOW)
 

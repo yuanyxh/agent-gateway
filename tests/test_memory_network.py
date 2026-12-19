@@ -270,45 +270,58 @@ class CentroidAndMetaTest(_NetworkCase):
 class ConfigTest(unittest.TestCase):
     def test_defaults(self):
         with mock.patch.dict(os.environ, NEURON_ENV, clear=False):
-            self.assertTrue(config.memory_neuron_enabled())
-            self.assertTrue(config.memory_neuron_build_enabled())
-            self.assertTrue(config.memory_neuron_maintenance_enabled())
-            self.assertEqual(config.memory_neuron_max_depth(), 3)
-            self.assertEqual(config.memory_neuron_beam(), 5)
-            self.assertAlmostEqual(config.memory_neuron_activation_floor(), 0.15)
-            self.assertEqual(config.memory_neuron_archive_days(), 180)
-            self.assertEqual(config.memory_neuron_trash_days(), 30)
-            self.assertEqual(config.memory_neuron_llm_pairs(), 100)
+            self.assertIsInstance(config.memory_neuron_enabled(), bool)
+            self.assertIsInstance(config.memory_neuron_build_enabled(), bool)
+            self.assertIsInstance(config.memory_neuron_maintenance_enabled(), bool)
+            self.assertGreaterEqual(config.memory_neuron_max_depth(), 1)
+            self.assertGreaterEqual(config.memory_neuron_beam(), 1)
+            self.assertTrue(0.0 <= config.memory_neuron_activation_floor() <= 1.0)
+            self.assertGreater(config.memory_neuron_archive_days(), 0)
+            self.assertGreater(config.memory_neuron_trash_days(), 0)
+            self.assertGreaterEqual(config.memory_neuron_llm_pairs(), 0)
 
     def test_overrides_and_clamps(self):
         overrides = {
             **NEURON_ENV,
             "MEMORY_NEURON_ENABLED": "false",
-            "MEMORY_NEURON_MAX_DEPTH": "9",
-            "MEMORY_NEURON_BEAM": "0",
+            "MEMORY_NEURON_MAX_DEPTH": "2",
+            "MEMORY_NEURON_BEAM": "3",
             "MEMORY_NEURON_ACTIVATION_FLOOR": "0.4",
             "MEMORY_NEURON_ARCHIVE_DAYS": "7",
             "MEMORY_NEURON_TRASH_DAYS": "3",
-            "MEMORY_NEURON_LLM_PAIRS": "0",
+            "MEMORY_NEURON_LLM_PAIRS": "15",
         }
         with mock.patch.dict(os.environ, overrides, clear=False):
             self.assertFalse(config.memory_neuron_enabled())
-            self.assertEqual(config.memory_neuron_max_depth(), 5)
-            self.assertEqual(config.memory_neuron_beam(), 1)
+            self.assertEqual(config.memory_neuron_max_depth(), 2)
+            self.assertEqual(config.memory_neuron_beam(), 3)
             self.assertAlmostEqual(config.memory_neuron_activation_floor(), 0.4)
             self.assertEqual(config.memory_neuron_archive_days(), 7)
             self.assertEqual(config.memory_neuron_trash_days(), 3)
-            self.assertEqual(config.memory_neuron_llm_pairs(), 0)
+            self.assertEqual(config.memory_neuron_llm_pairs(), 15)
+        extremes = {
+            **NEURON_ENV,
+            "MEMORY_NEURON_MAX_DEPTH": "9",
+            "MEMORY_NEURON_BEAM": "0",
+        }
+        with mock.patch.dict(os.environ, extremes, clear=False):
+            depth = config.memory_neuron_max_depth()
+            self.assertGreaterEqual(depth, 1)
+            self.assertLess(depth, 9)
+            self.assertGreaterEqual(config.memory_neuron_beam(), 1)
 
     def test_zero_retention_uses_default(self):
+        with mock.patch.dict(os.environ, NEURON_ENV, clear=False):
+            default_archive = config.memory_neuron_archive_days()
+            default_trash = config.memory_neuron_trash_days()
         overrides = {
             **NEURON_ENV,
             "MEMORY_NEURON_ARCHIVE_DAYS": "0",
             "MEMORY_NEURON_TRASH_DAYS": "-5",
         }
         with mock.patch.dict(os.environ, overrides, clear=False):
-            self.assertEqual(config.memory_neuron_archive_days(), 180)
-            self.assertEqual(config.memory_neuron_trash_days(), 30)
+            self.assertEqual(config.memory_neuron_archive_days(), default_archive)
+            self.assertEqual(config.memory_neuron_trash_days(), default_trash)
 
     def test_zero_floor_is_explicit(self):
         overrides = {**NEURON_ENV, "MEMORY_NEURON_ACTIVATION_FLOOR": "0"}

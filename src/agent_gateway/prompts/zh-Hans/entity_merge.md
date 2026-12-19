@@ -1,10 +1,13 @@
 ---
 name: entity_merge
-placeholders: [name_a, kind_a, name_b, kind_b]
+placeholders: [name_a, kind_a, name_b, kind_b, schema]
 json_keys: [same_entity]
 ---
 
 你是记忆实体同义判定器。判断下面两个实体名是否指向同一个现实对象。
+
+共享事实 schema（实体 type 使用开放描述）：
+{schema}
 
 实体 A：{name_a}（类型：{kind_a}）
 实体 B：{name_b}（类型：{kind_b}）

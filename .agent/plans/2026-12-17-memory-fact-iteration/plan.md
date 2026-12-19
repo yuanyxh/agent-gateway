@@ -1,7 +1,7 @@
 # 记忆事实迭代与锚点画像治理实施计划
 
 **目标：** 修复记忆事实抽取、合并、实体归并与锚点画像链路，使「我」锚点只沉淀与用户本人强相关的稳定事实，能被查询相关性筛选后注入 recall，并且新事实可正确取代或并存旧事实。
-**背景：** 2026-12-17 西藏攻略对话中「我」锚点未起作用：锚点 384 条 facts 无住址/龙华，前 7 条被开发对话噪音占据，`context` 被当事实源抽出错误的「拥有尼康 Z5 II」，多值谓词互相覆盖（`purchased`、`偏好拍摄`），同实体不同写法分裂。用户要求一次做完 6 项修复，并追加实体同义消歧与别名合并、否定谓词硬编码映射、升级 schema。
+**背景：** 2026-12-17 西藏攻略对话中「我」锚点未起作用：锚点 384 条 facts 无住址/示例区，前 7 条被开发对话噪音占据，`context` 被当事实源抽出错误的「拥有示例相机品牌 示例型号B」，多值谓词互相覆盖（`purchased`、`偏好拍摄`），同实体不同写法分裂。用户要求一次做完 6 项修复，并追加实体同义消歧与别名合并、否定谓词硬编码映射、升级 schema。
 **架构：** 升 schema v6：`memory_edges` 增加 `category`/`slot`/`polarity`/`confidence` 列与部分索引，新增 `entity_merges` 审计表；写入侧只用原始正文抽取，按受控 slot 做「单值取代、多值并存」，实体名先查别名精确归并、语义候选高置信自动合并且低置信记候选；读侧画像按新列过滤与评分排序，再由判定模型对候选事实做相关性筛选（失败降级到评分排序）；历史数据用幂等回填脚本分批补齐。
 **技术栈：** Python ≥3.12、SQLite（WAL，`PRAGMA user_version=6`）、mcp 2.3.0、现有 `llm_client` 与 `server_embed`，无新增第三方依赖。
 **计划状态：** 待批准
@@ -189,7 +189,7 @@ flowchart TD
 - [ ] `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` 全量通过
 - [ ] `ruff check src tests scripts` 与 `ruff format --check src tests scripts` 通过
 - [ ] 回填脚本 dry-run 只读；真实模式生成 `VACUUM INTO` 备份；`--anchor 用户 --limit 400` 分类试跑摘要通过
-- [ ] 临时 HOME 隔离环境端到端场景通过，证据写入 `/Users/yuanyxh/Documents/selfdata/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/`
+- [ ] 临时 HOME 隔离环境端到端场景通过，证据写入 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/`
 
 ## 未覆盖输入类
 

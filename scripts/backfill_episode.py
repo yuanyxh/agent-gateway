@@ -25,20 +25,33 @@ from datetime import datetime
 import numpy as np
 from qdrant_client import QdrantClient
 
+from agent_gateway.core.settings import (
+    DEDUPE_EXACT_SIMILARITY,
+    EPISODE_INHERIT_SIMILARITY,
+    EPISODE_MAX_GROUP_SIZE,
+)
+
 COLLECTION = "mem0"
-DEDUPE_SIMILARITY = 0.97
+DEDUPE_SIMILARITY = DEDUPE_EXACT_SIMILARITY
 BATCH_SIZE = 200
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--path", required=True, help="Qdrant mem0 directory")
-    parser.add_argument("--threshold", type=float, default=0.80)
-    parser.add_argument("--cap", type=int, default=8)
-    parser.add_argument("--manifest", default="backfill_manifest.json")
+    parser.add_argument("--threshold", type=float, default=None)
+    parser.add_argument("--cap", type=int, default=None)
+    parser.add_argument("--manifest", default="")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--revert", metavar="MANIFEST")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.threshold is None:
+        args.threshold = EPISODE_INHERIT_SIMILARITY
+    if args.cap is None:
+        args.cap = EPISODE_MAX_GROUP_SIZE
+    if not args.revert and not args.manifest:
+        parser.error("--manifest is required unless --revert is used")
+    return args
 
 
 def dense(raw):

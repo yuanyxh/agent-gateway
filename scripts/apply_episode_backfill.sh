@@ -4,7 +4,11 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-QDRANT_ROOT="${QDRANT_ROOT:-$HOME/Documents/selfdata/database/qdrant_data}"
+if [ -z "${QDRANT_ROOT:-}" ]; then
+  echo "错误：必须显式设置 QDRANT_ROOT 指向目标 qdrant 数据目录" >&2
+  exit 2
+fi
+QDRANT_ROOT="$QDRANT_ROOT"
 MEM0_DIR="$QDRANT_ROOT/mem0"
 BACKUP_ROOT="${BACKUP_ROOT:-$(dirname "$QDRANT_ROOT")/qdrant_data_backup}"
 STAMP="$(date +%Y%m%d_%H%M%S)"

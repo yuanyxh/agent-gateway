@@ -93,14 +93,14 @@ def render_block(block: dict, result: dict) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--md", default="tests/eval/datasets/annotation_round1.md")
+    parser.add_argument("--md", required=True)
     parser.add_argument("--count", type=int, default=100)
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--endpoint", default="http://127.0.0.1:9001/mcp")
-    parser.add_argument(
-        "--prefix", default="tests/eval/datasets/annotation_round1_jina"
-    )
+    parser.add_argument("--prefix", default="")
     args = parser.parse_args()
+    if not args.prefix:
+        args.prefix = str(Path(args.md).with_suffix("")) + "_rerun"
 
     blocks = parse_blocks(args.md)
     picked = evenly(blocks, args.count)

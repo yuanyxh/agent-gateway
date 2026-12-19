@@ -1182,12 +1182,13 @@ class TraceStatsTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def test_model_tag_is_stable_and_short(self):
+        from agent_gateway.core import models
+
         self.assertEqual(
-            config.model_tag("sentence-transformers/all-MiniLM-L6-v2"), "minilm384"
+            config.model_tag(models.DEFAULT_MODEL_ID),
+            models.model_tag(models.DEFAULT_MODEL_ID),
         )
-        self.assertEqual(
-            config.model_tag("jinaai/jina-embeddings-v2-base-zh"), "jinazh768"
-        )
+        self.assertEqual(config.model_tag("vendor/sample-embed"), "sampleembed")
 
     def test_arm_exposes_the_retriever_surface(self):
         self.assertTrue(callable(FakeArm("a", []).retrieve))

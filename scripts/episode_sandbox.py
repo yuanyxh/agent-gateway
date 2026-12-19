@@ -7,6 +7,8 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
+import tempfile
 import urllib.request
 from datetime import datetime, timedelta
 from itertools import count
@@ -14,229 +16,22 @@ from pathlib import Path
 
 SANDBOX = Path(
     os.environ.get(
-        "EPISODE_SANDBOX", Path.home() / ".cache/agent-gateway/episode-sandbox"
+        "EPISODE_SANDBOX",
+        str(Path(tempfile.gettempdir()) / "agent-gateway-episode-sandbox"),
     )
 )
 GRAPH_DB = SANDBOX / "home/memory_graph.sqlite"
 IDS_FILE = SANDBOX / "ids.jsonl"
 COUNTER = count(1)
 
-CHAINS = [
-    {
-        "project": "agent-gateway",
-        "task": "episode 维度埋点",
-        "offset": 0,
-        "items": [
-            (
-                "同项目不同任务在向量空间里不可分，需要 project 与 task 两个写入侧维度。",
-                "实验结论：0.45-0.75 区间同事件对与不同事件对严重重叠。",
-            ),
-            (
-                "决定维度先只记录不合并，避免污染现有 episode 分组。",
-                "分组逻辑未接入维度前，合并会放大误判。",
-            ),
-            (
-                "remember 与 remember_batch 增加 project、task 可选参数并透传到 metadata。",
-                "调用方需要能把任务维度带进写入链路。",
-            ),
-            (
-                "图节点 metadata 是白名单，link.py 未列出的字段会被 upsert 丢弃。",
-                "context 此前只进 Qdrant payload，图里查不到。",
-            ),
-            (
-                "重启后新写入节点 metadata 已验证含 context、project、task。",
-                "端到端确认埋点生效，历史节点不回填。",
-            ),
-        ],
-    },
-    {
-        "project": "yjzt-wms-app",
-        "task": "底部导航改造",
-        "offset": 1,
-        "items": [
-            (
-                "底部导航改用 wot-ui 的 wd-tabbar 与 wd-tabbar-item，不再自研。",
-                "自研导航与 wot-ui 主题变量不同步。",
-            ),
-            (
-                "删除 YJTabbar 组件并迁移页面引用到 wd-tabbar。",
-                "保留两套实现会导致样式与交互分叉。",
-            ),
-            (
-                "修复底部安全区高度，改用 constant(safe-area-inset-bottom) 兼容旧 iOS。",
-                "鸿蒙与旧 iOS 上 fixed 高度会遮挡内容。",
-            ),
-            (
-                "导航改造回归通过，首页、消息、我的三个 tab 切换正常。",
-                "改造完成后的验收记录。",
-            ),
-        ],
-    },
-    {
-        "project": "utility",
-        "task": "记忆图工具",
-        "offset": 2,
-        "items": [
-            (
-                "memory_graph 增加 episode 边查询，支持按组查看同事件记忆。",
-                "recall 之外的图查询需要同组遍历能力。",
-            ),
-            (
-                "修复 direction 参数，up 与 down 的边方向此前反了。",
-                "反向遍历会漏掉版本链上游。",
-            ),
-            (
-                "memory_graph 默认 limit 从 50 调整为 20，避免返回过大。",
-                "图查询结果过大会挤占模型上下文。",
-            ),
-            (
-                "补 episode 边与方向参数的单元测试，覆盖 up、down、both。",
-                "图查询方向错误不会报错，只能靠测试发现。",
-            ),
-        ],
-    },
-    {
-        "project": "self-service-docker",
-        "task": "memory-server 部署",
-        "offset": 3,
-        "items": [
-            (
-                "升级 memory-server 镜像到最新构建，修复 memory_get_recent 返回空列表。",
-                "旧镜像的分页参数默认值错误。",
-            ),
-            (
-                "处理 SSL UNEXPECTED_EOF_WHILE_READING，连接池增加重试。",
-                "上游网关偶发断连导致写入失败。",
-            ),
-            (
-                "部署后健康检查通过，memory_get 与 remember 各调用一次成功。",
-                "部署验收记录。",
-            ),
-        ],
-    },
-    {
-        "project": "gen_articles",
-        "task": "文章生成管线",
-        "offset": 5,
-        "items": [
-            (
-                "文章模板从 Jinja2 迁移到内嵌 f-string，减少运行时依赖。",
-                "部署环境缺少模板目录导致渲染失败。",
-            ),
-            (
-                "修复 markdown 表格渲染，补充管道符转义。",
-                "表格内容含竖线时渲染错列。",
-            ),
-            (
-                "生成结果增加摘要字段，长度为正文前 120 字。",
-                "列表页需要摘要而不加载全文。",
-            ),
-            (
-                "管线发布，连续生成 10 篇文章无渲染错误。",
-                "发布验收记录。",
-            ),
-        ],
-    },
-    {
-        "project": "agent-gateway",
-        "task": "recall 检索层",
-        "offset": 7,
-        "items": [
-            (
-                "recall 采用关键词与语义双路检索，用 RRF 融合排序。",
-                "单路检索在专有名词与口语查询上各有盲区。",
-            ),
-            (
-                "增加 threshold gate，低分结果在返回前过滤。",
-                "无关结果会挤占上下文并误导模型。",
-            ),
-            (
-                "冷层命中按 episode 组扩展，每组最多 3 条并乘 0.98 系数。",
-                "同组记忆能提供事件上下文。",
-            ),
-            (
-                "线上观测 143 条查询零错误，默认关闭多信号排序。",
-                "默认开启后排序收益不稳定。",
-            ),
-        ],
-    },
-    {
-        "project": "utility",
-        "task": "notes 层降噪",
-        "offset": 9,
-        "items": [
-            (
-                "notes 结果增加语义复核，相似度低于 0.40 的直接丢弃。",
-                "笔记切片与查询意图偏差较大。",
-            ),
-            (
-                "notes 改为仅兜底，hot 或 cold 有命中时不进入主结果。",
-                "笔记会稀释主记忆的排序。",
-            ),
-            (
-                "抽样 100 条查询，notes 占比从 26.2% 降到 8.5%。",
-                "降噪效果验证记录。",
-            ),
-        ],
-    },
-    {
-        "project": "orchestrate",
-        "task": "任务编排重试",
-        "offset": 12,
-        "items": [
-            (
-                "编排任务增加指数退避重试，最多三次。",
-                "下游偶发超时导致整批任务失败。",
-            ),
-            (
-                "单任务超时从 60 秒调整为 180 秒。",
-                "长任务被误判为超时。",
-            ),
-            (
-                "重试与超时参数写入编排配置，不再硬编码在代码里。",
-                "不同任务需要不同预算。",
-            ),
-        ],
-    },
-    {
-        "project": "yjzt-wms-app",
-        "task": "useToast 封装",
-        "offset": 14,
-        "items": [
-            (
-                "封装 hooks/application/useToast.ts，统一 toast 调用方式。",
-                "页面直接调用 wot-ui 的 useToast 导致 selector 冲突。",
-            ),
-            (
-                "修复 YJPage 嵌套页面中 toast 不显示，改为挂载到根节点。",
-                "嵌套页面选择器命中了错误的容器。",
-            ),
-            (
-                "useToast 封装回归通过，登录页与列表页提示正常。",
-                "验收记录。",
-            ),
-        ],
-    },
-    {
-        "project": "agent-gateway",
-        "task": "配置解耦",
-        "offset": 18,
-        "items": [
-            (
-                "配置唯一来源改为 agent-gateway.yaml，env 只做覆盖。",
-                "多份配置导致启动行为不一致。",
-            ),
-            (
-                "旧宿主配置形状的兼容层已移除，只读取 agent-gateway.yaml。",
-                "直接删除旧字段会让宿主启动失败。",
-            ),
-            (
-                "跨仓契约改为 contracts/*.json，消费方不再扫描源码。",
-                "源码扫描在打包后失效。",
-            ),
-        ],
-    },
-]
+DEFAULT_CHAINS = Path(__file__).with_name("episode_sandbox_chains.json")
+
+
+def load_chains(path: str) -> list[dict]:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise SystemExit("chains fixture must be a JSON array")
+    return data
 
 
 def call(tool: str, arguments: dict, timeout: float = 60) -> dict:
@@ -264,9 +59,9 @@ def call(tool: str, arguments: dict, timeout: float = 60) -> dict:
     return json.loads(text)
 
 
-def seed() -> int:
+def seed(chains: list[dict]) -> int:
     ids = []
-    for index, chain in enumerate(CHAINS, 1):
+    for index, chain in enumerate(chains, 1):
         memories = [
             {
                 "content": content,
@@ -440,10 +235,11 @@ def _cosine(left, right) -> float:
     return dot / scale if scale else 0.0
 
 
-def noise() -> int:
+def noise(model_name: str, floors: tuple[float, ...], chains: list[dict]) -> int:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault(
-        "FASTEMBED_CACHE_PATH", os.path.expanduser("~/.cache/fastembed_cache")
+        "FASTEMBED_CACHE_PATH",
+        str(Path(tempfile.gettempdir()) / "fastembed_cache"),
     )
     from fastembed import TextEmbedding
 
@@ -454,7 +250,7 @@ def noise() -> int:
     ]
     contents: dict[str, str] = {}
     chain_of: dict[str, int] = {}
-    for row, chain in zip(rows, CHAINS):
+    for row, chain in zip(rows, chains):
         for memory_id, item in zip(row["memories"], chain["items"]):
             contents[memory_id] = item[0]
             chain_of[memory_id] = row["chain"]
@@ -476,11 +272,10 @@ def noise() -> int:
     for memory_id, episode in episodes.items():
         if episode:
             groups.setdefault(episode, []).append(memory_id)
-    model = TextEmbedding("jinaai/jina-embeddings-v2-base-zh")
+    model = TextEmbedding(model_name)
     vectors = dict(zip(contents, model.embed(list(contents.values()))))
-    floors = (0.56, 0.40, 0.30, 0.0)
     totals = {floor: [0, 0] for floor in floors}
-    for row, chain in zip(rows, CHAINS):
+    for row, chain in zip(rows, chains):
         query = chain["items"][0][0]
         query_vec = next(model.embed([query]))
         result = call("recall", {"query": query, "keywords": [], "limit": 10})
@@ -523,14 +318,33 @@ def noise() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["seed", "retime", "report", "noise"])
+    parser.add_argument(
+        "--chains-file",
+        default=os.environ.get("EPISODE_SANDBOX_CHAINS", str(DEFAULT_CHAINS)),
+    )
+    parser.add_argument("--model", default=os.environ.get("EPISODE_EMBED_MODEL", ""))
+    parser.add_argument("--floors", default=os.environ.get("EPISODE_NOISE_FLOORS", ""))
     args = parser.parse_args()
+    chains = load_chains(args.chains_file) if args.command in ("seed", "noise") else []
     if args.command == "seed":
-        return seed()
+        return seed(chains)
     if args.command == "retime":
         return retime()
     if args.command == "report":
         return report()
-    return noise()
+    if not args.model:
+        print("noise requires --model or EPISODE_EMBED_MODEL", file=sys.stderr)
+        return 2
+    if not args.floors.strip():
+        print("noise requires --floors or EPISODE_NOISE_FLOORS", file=sys.stderr)
+        return 2
+    floors = tuple(
+        float(part.strip()) for part in args.floors.split(",") if part.strip()
+    )
+    if not floors:
+        print("--floors cannot be empty", file=sys.stderr)
+        return 2
+    return noise(args.model, floors, chains)
 
 
 if __name__ == "__main__":

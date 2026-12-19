@@ -1,6 +1,6 @@
 ---
 name: entity_extract
-placeholders: [memories_text]
+placeholders: [memories_text, schema]
 json_keys: [memories]
 ---
 
@@ -10,16 +10,23 @@ json_keys: [memories]
 
 为每条记忆抽取实体与事实。只使用原文明确陈述的信息，不要推断，不要翻译人名。
 
+共享事实 schema：
+{schema}
+
 返回 JSON:
-{"memories": [{"id": "<原 id>", "entities": [{"name": "<规范全称>", "type": "person|place|food|organization|concept|other", "aliases": ["<简称或别名>"]}], "facts": [{"subject": "<实体名>", "predicate": "<简短动词或关系>", "object": "<实体名或值>", "category": "profile|relation|preference|device|task_meta|technical|other", "slot": "residence|spouse|birthday|employer|occupation|preference|", "polarity": "positive|negative|neutral", "confidence": 0.0}]}]}
+{"memories": [{"id": "<原 id>", "entities": [{"name": "<规范全称或保留名 self>", "type": "<entity_type>", "role": "<self 或省略>", "aliases": ["<简称、别名或原文自指表面形式>"]}], "facts": [{"subject": "<实体名>", "predicate": "<简短动词或关系>", "object": "<实体名或值>", "category": "<category>", "slot": "<slot>", "polarity": "<polarity>", "confidence": 0.0, "source_about_subject": true, "personal_attribute": true, "stable_general": true, "profile_value": true, "anchor_worthy": true, "anchor_reason": "...", "functional": false}]}]}
 
 要求：
 - 每条记忆都要出现在返回里，没有实体时给空数组
-- 实体名用规范全称；aliases 列出简称、英文名、常见缩写等写法
-- 只抽取原文明确陈述的事实；咨询、比较、推荐、计划、假设类语句不得抽成"拥有/使用/购买"类事实
-- 任务、咨询、规划类语句如确需记录，category 归 task_meta；技术、配置类归 technical；二者都不得归为 profile
+- 任意语言的第一人称自指（说话者本人）必须归一为实体 name="self"、role="self"，并把原文出现的自指表面形式原样放入 aliases；fact 的 subject/object 指向本人时必须写 "self"；不得翻译或枚举语种代词；没有自我指代时省略 role
+- 其他实体名用规范全称；aliases 列出简称、英文名、常见缩写等写法
+- 只抽取原文明确陈述的事实；咨询、比较、推荐、计划、假设类语句不得抽成持久事实
+- 事实字段语义与 anchor_worthy 判定以共享 schema 为准；来源体裁不决定真假；anchor_worthy 默认 false，无法判断时省略；不枚举样本，不设维度或关键词白名单
+- 二手转述、引用其他记忆、记录、标签或他人结论，或把偏好、评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；来源描述主体在特定语境下对某个具体对象、主题或事项的一次性反应、顾虑、计划、判断、评价或选择属于情境句或当前状态，不得由单次对象语境自行升级为“持久”“长期”或“一贯”属性，除非来源直接以跨情境的一般属性或倾向陈述它而非针对当时对象；长期职责或关系本身的事实及其起止时间、归属等关系细节属于该持久属性的组成部分，不因包含日期、项目或关系名称而自动判为情境句，长期职责或关系即使限定在具体项目、组织或关系范围或带有起止时间仍可为持久属性，纯当前项目分工或任务归属仅指当次任务中的临时分工与归属而不指主体的长期职责或关系本身；主体针对某个具体议题、对象或事项提出的观点、理论、概念、原则或设计主张属于议题内容或情境句，即使写成某人认为、理念、长期原则、偏好或标准，也不得由单次分享或讨论语境升格为主体的一般性倾向，为 false
+- 外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录一律为 false，即使写成主体拥有、使用、身份或由来源直接陈述；个人持有或使用物、长期职责须是来源核心直接以主体自身长期属性陈述的内容；若来源把软件、工具、终端或设备作为机器、系统、配置或操作环境中的现状、可用性或清单来描述，或从场景、操作或问题处理上下文归纳主体使用某工具，属于外部环境上下文，不是主体画像，不得因出现“仅”“使用”“长期”等措辞或对象客观上存在于主体环境就判 true；这里的环境清单指机器、系统、配置或操作环境的可用性、安装状态或资源清单，不包括来源直接陈述主体自身长期持有或使用的个人物品，个人持有物即使以多项并举、分件或规格细节陈述仍属于主体自身长期属性，不因列举、分件或细节而视为环境清单或失去陈述重点；只有来源核心直接以主体自身长期属性、偏好或持有物为陈述重点且不是机器或场景现状或操作记录时才可满足；不要求来源体裁是画像介绍，来源在核实、纠正或确认语境中直接断言主体长期属性、偏好或持有物即满足该重点
+- category、slot 使用贴切的开放描述，不被固定枚举限制；不把 category 与 anchor_worthy 绑定；多值属性 slot 留空；无法确定时留空字符串
 - 否定句必须标 polarity=negative
-- slot 只填受控枚举中的值；住宿/配偶/生日/雇主/职业 为单值槽位，不确定时留空字符串
-- category 无法确定时归 other；confidence 取 0.0 到 1.0
+- functional 仅在主体与 predicate 通常只能同时成立一个客体时为 true；可多值并存时为 false；不确定时省略该字段
+- confidence 按 schema 的范围填写
 - predicate 用简短英文 snake_case 或原文稳定谓词；subject 与 object 优先使用本记忆列出的实体名
 只返回严格标准的 JSON 对象, 不要代码块。

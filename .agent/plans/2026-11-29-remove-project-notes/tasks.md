@@ -122,11 +122,11 @@
 
 **文件**
 
-- 修改：`/Users/yuanyxh/Documents/selfdata/projects/utility/README.md:490`
-- 修改：`/Users/yuanyxh/Documents/selfdata/projects/utility/README.zh.md:449`
-- 修改：`/Users/yuanyxh/Documents/selfdata/projects/utility/.claude/docs/architecture/mcp-server.md:37,51,53`
-- 修改：`/Users/yuanyxh/Documents/selfdata/projects/utility/.claude/docs/architecture/project-graph.md:4`
-- 修改：`/Users/yuanyxh/Documents/selfdata/projects/utility/.agent/decisions.md`（追加一条）
+- 修改：`/Users/demo-user/Documents/demo-workspace/projects/utility/README.md:490`
+- 修改：`/Users/demo-user/Documents/demo-workspace/projects/utility/README.zh.md:449`
+- 修改：`/Users/demo-user/Documents/demo-workspace/projects/utility/.claude/docs/architecture/mcp-server.md:37,51,53`
+- 修改：`/Users/demo-user/Documents/demo-workspace/projects/utility/.claude/docs/architecture/project-graph.md:4`
+- 修改：`/Users/demo-user/Documents/demo-workspace/projects/utility/.agent/decisions.md`（追加一条）
 
 **验收**
 
@@ -186,7 +186,7 @@
 
 **验证**
 
-- 命令：`find /Users/yuanyxh/Documents/selfdata/projects -name 'note_vectors.sqlite*' -not -path '*/.venv/*'`
+- 命令：`find /Users/demo-user/Documents/demo-workspace/projects -name 'note_vectors.sqlite*' -not -path '*/.venv/*'`
 - 期望：执行前出清单；执行后为空
 
 - [ ] 步骤 1：运行 find 列出路径，发给用户确认

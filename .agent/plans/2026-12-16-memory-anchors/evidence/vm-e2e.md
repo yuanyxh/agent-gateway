@@ -15,12 +15,12 @@
    `{"aliases_added": 39966, "entities_scanned": 35794, "promoted": 200, "demoted": 0, "embeddings_updated": 201, "embeddings_failed": 0, "default_anchor": "a47d4814-6a4e-5be6-a989-9da9705bf2d3", "merged_self_entities": 1, "dry_run": true}`
 2. 真实回填（21.0s）摘要与 dry-run 各计数完全一致，生成 `memory_graph.pre-anchor-backfill-20261216220627.sqlite`（v4 备份）与 `memory_graph.pre-v5-20261216220627.sqlite`。
 3. 第二次真实运行幂等：`aliases_added=0, promoted=0, demoted=0, merged_self_entities=0, embeddings_updated=0`。
-4. 回填后检查：`user_version=5`，活跃锚点 201（200 自动晋升 + 1 隐式自我），隐式锚点 1，别名 39972，201 个锚点均写入 `jinaai/jina-embeddings-v2-base-zh` 向量，`anchor_profile("我")` 规范名为 `用户`，查询 `"我在龙华"` 精确解析到 `用户 / 我 / alias`。
+4. 回填后检查：`user_version=5`，活跃锚点 201（200 自动晋升 + 1 隐式自我），隐式锚点 1，别名 39972，201 个锚点均写入 `jinaai/jina-embeddings-v2-base-zh` 向量，`anchor_profile("我")` 规范名为 `用户`，查询 `"我在示例区"` 精确解析到 `用户 / 我 / alias`。
 5. VM 内启动真实 MCP 服务（`127.0.0.1:19021`，SSE）并通过 HTTP JSON-RPC 调用：
    - `tools/list` 含 `anchor_get` 与 `anchor_list`。
    - `anchor_list(limit=3)` 返回 3 条活跃锚点（`.env.production`、`.gitignore`、`/Applications/Utility.app`）。
    - `anchor_get("我")` 返回 `ok=true`，规范名 `用户`，全量事实 356、证据记忆 129、related 3（无数量上限）。
-   - `recall(keywords=["龙华"], query="我在龙华", max_chars=24000)` 返回 `status=ok`、3 条普通结果，并在 `anchors` 中注入自我锚点（`name=用户, matched_alias=我, match_kind=alias`），预算裁剪后 facts=8。
+   - `recall(keywords=["示例区"], query="我在示例区", max_chars=24000)` 返回 `status=ok`、3 条普通结果，并在 `anchors` 中注入自我锚点（`name=用户, matched_alias=我, match_kind=alias`），预算裁剪后 facts=8。
    - 服务日志无 ERROR/Traceback（见 `vm-mcp-server.log`）。
 
 ## 清理

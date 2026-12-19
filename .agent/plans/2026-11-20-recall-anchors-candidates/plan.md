@@ -58,9 +58,9 @@ related: 同 episode / 图邻居
 
 | 源 | 大小 | VM 目标 |
 |---|---|---|
-| `~/Documents/selfdata/database/qdrant_data` | 143M | `~/recall-ab/data/qdrant_data` |
+| `~/Documents/demo-workspace/database/qdrant_data` | 143M | `~/recall-ab/data/qdrant_data` |
 | `~/.config/utility/memory_graph.sqlite` | 128M | `~/recall-ab/data/memory_graph.sqlite` |
-| `~/Documents/selfdata/notes` | 274M | `~/recall-ab/data/notes` |
+| `~/Documents/demo-workspace/notes` | 274M | `~/recall-ab/data/notes` |
 | `~/.cache/fastembed_cache` | 700M | `~/recall-ab/cache/fastembed` |
 | `~/.cache/utility/models` | 282M | `~/recall-ab/cache/models` |
 | `~/.config/utility/retrieval_thresholds.json` | 134B | `~/recall-ab/config/retrieval_thresholds.json` |

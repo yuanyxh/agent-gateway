@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory.project_infer import infer_project  # noqa: E402
 
-_PROJECTS = ("utility", "agent-gateway", "yjzt-wms-app")
+_PROJECTS = ("sample-alpha", "sample-beta", "sample-wms-app")
 
 
 class InferProjectTest(unittest.TestCase):
@@ -22,26 +22,17 @@ class InferProjectTest(unittest.TestCase):
         configured = json.dumps(list(_PROJECTS))
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": configured}):
             self.assertEqual(
-                infer_project(
-                    ["/Users/x/Documents/selfdata/projects/utility/README.md"]
-                ),
-                "utility",
+                infer_project(["/repos/sample-alpha/README.md"]), "sample-alpha"
             )
             self.assertEqual(
-                infer_project(
-                    ["agent-gateway/src/agent_gateway/services/memory/store.py"]
-                ),
-                "agent-gateway",
+                infer_project(["sample-beta/src/service.py"]), "sample-beta"
             )
             self.assertEqual(
-                infer_project(
-                    ["/notes/Extracts/Utility工具集/utility_token_proxy_开发.md"]
-                ),
-                "utility",
+                infer_project(["/notes/example/sample-alpha_notes.md"]), "sample-alpha"
             )
             self.assertEqual(
-                infer_project(["/notes/实践经验/移动端/yjzt-wms-app_功能移植.md"]),
-                "yjzt-wms-app",
+                infer_project(["/notes/mobile/sample-wms-app_feature.md"]),
+                "sample-wms-app",
             )
 
     def test_unknown_or_empty_paths_return_empty(self):
@@ -49,15 +40,17 @@ class InferProjectTest(unittest.TestCase):
             self.assertEqual(infer_project([]), "")
             self.assertEqual(infer_project(["/tmp/random/file.md"]), "")
             self.assertEqual(infer_project([""]), "")
-            self.assertEqual(infer_project(["my-utility-scripts/x.py"]), "")
+            self.assertEqual(infer_project(["my-sample-alpha-scripts/x.py"]), "")
 
     def test_generic_roots_and_git_roots_infer_without_config(self):
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": "[]"}):
-            self.assertEqual(infer_project(["/repos/utility/file.py"]), "utility")
+            self.assertEqual(infer_project(["/repos/demo-app/file.py"]), "demo-app")
             self.assertEqual(infer_project(["/home/me/projects/notes.md"]), "")
             self.assertEqual(
-                infer_project(["/home/me/Work/Utility/app.py"], projects=["Utility"]),
-                "Utility",
+                infer_project(
+                    ["/home/me/Work/SampleApp/app.py"], projects=["SampleApp"]
+                ),
+                "SampleApp",
             )
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / "demo"
@@ -73,34 +66,34 @@ class InferProjectTest(unittest.TestCase):
             self.assertEqual(
                 infer_project(
                     [
-                        "/Users/x/Documents/selfdata/projects/agent-gateway/a.py",
-                        "/Users/x/Documents/selfdata/projects/utility/b.swift",
+                        "/repos/sample-beta/a.py",
+                        "/repos/sample-alpha/b.swift",
                     ]
                 ),
-                "agent-gateway",
+                "sample-beta",
             )
             self.assertEqual(
                 infer_project(
                     [
-                        "/Users/x/Documents/selfdata/projects/utility/agent-gateway/a.py",
+                        "/repos/sample-alpha/sample-beta/a.py",
                     ]
                 ),
-                "utility",
+                "sample-alpha",
             )
 
 
 class WritePathTest(unittest.TestCase):
     def test_explicit_project_wins_over_inference(self):
         dimensions = server_memory._dimensions_of(
-            {"project": "custom", "source_files": ["/repos/utility/a.swift"]}
+            {"project": "custom", "source_files": ["/repos/sample-alpha/a.swift"]}
         )
         self.assertEqual(dimensions["project"], "custom")
 
     def test_empty_project_is_inferred_from_source_files(self):
         dimensions = server_memory._dimensions_of(
-            {"source_files": ["/repos/agent-gateway/a.py"]}
+            {"source_files": ["/repos/sample-beta/a.py"]}
         )
-        self.assertEqual(dimensions["project"], "agent-gateway")
+        self.assertEqual(dimensions["project"], "sample-beta")
 
     def test_empty_project_stays_empty_when_paths_are_unknown(self):
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": "[]"}):

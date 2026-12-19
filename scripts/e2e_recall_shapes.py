@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Probe a running MCP endpoint with the recall shape matrix.
+"""Probe a running MCP endpoint with a recall shape matrix.
 
 Each sample runs in several caller shapes (query only, keywords only, both, and
 with a project scope) so a regression in one shape is visible in the report.
-Output is one JSON line per call plus a summary; run it against a sandbox
-endpoint, never the live one.
+Samples and their expectations come from a JSON/JSONL fixture, not from code.
 """
 
 from __future__ import annotations
@@ -17,101 +16,43 @@ import time
 import urllib.request
 from collections import defaultdict
 from itertools import count
+from pathlib import Path
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9011/mcp"
+DEFAULT_SAMPLES = Path(__file__).with_name("e2e_recall_shapes_samples.json")
 COUNTER = count(910000)
 
-#: (name, query, keywords, project, expect_hit). expect_hit marks samples whose
-#: topic is known to exist in the store; the no-content samples guard against
-#: false positives from floor fallback.
-SAMPLES: list[tuple[str, str, list[str], str | None, bool]] = [
-    (
-        "release-clear",
-        "放货页面点击异常登记后返回，页面内容被清空",
-        ["放货", "异常登记"],
-        None,
-        True,
-    ),
-    (
-        "devanning-print",
-        "拆柜打托的重新打印与托号扫描逻辑",
-        ["拆柜打托", "isPrint", "重新打印"],
-        None,
-        True,
-    ),
-    (
-        "safe-area",
-        "我的页安全区域如何避让状态栏",
-        ["安全区域", "safe-area", "底部间距"],
-        None,
-        True,
-    ),
-    (
-        "review",
-        "项目审查上次的结论与未关闭项",
-        ["projects_review", "审查", "遗留"],
-        None,
-        True,
-    ),
-    (
-        "npm-publish",
-        "npm publish version bump flow",
-        ["npm publish", "Verdaccio", "版本号"],
-        None,
-        True,
-    ),
-    (
-        "floor-design",
-        "recall floor and filter_fallback design",
-        ["recall", "floor", "filter_fallback"],
-        None,
-        True,
-    ),
-    ("symbol", "getSafeAreaInset implementation", ["getSafeAreaInset"], None, True),
-    (
-        "ticket",
-        "HZQWBQ-6016 提货签到拦截",
-        ["HZQWBQ-6016", "提货签到", "放货"],
-        None,
-        True,
-    ),
-    (
-        "memory-caller",
-        "记忆体调用方的设计讨论",
-        ["记忆体", "调用方", "记忆使用时机"],
-        None,
-        True,
-    ),
-    (
-        "local-model",
-        "本地推理 ollama 的成本与隐私",
-        ["本地推理", "ollama", "API 成本"],
-        None,
-        True,
-    ),
-    (
-        "episode",
-        "episode 分组治理与组间关联",
-        ["episode_id", "分组治理", "记忆组"],
-        None,
-        True,
-    ),
-    (
-        "symlink",
-        "软链接 postinstall 同步框架",
-        ["软链接", "postinstall", "同步"],
-        None,
-        True,
-    ),
-    ("absent-physics", "量子纠缠实验的采购流程", ["量子纠缠", "采购流程"], None, False),
-    ("absent-mars", "火星基地的水循环系统", ["火星基地", "水循环"], None, False),
-    ("absent-token", "qzx-void-9471", ["qzx-void-9471"], None, False),
-    # A 2026-09 porting-lessons memory exists, so this sample guards recall of
-    # a real topic rather than a false positive.
-    ("porting-history", "TMS 销售端页面移植进度", ["页面移植", "DT50"], None, True),
-    ("scoped-wms", "拆柜打托重新打印", ["拆柜打托", "isPrint"], "yjzt-wms-app", True),
-    ("scoped-tms", "我的页安全区域", ["安全区域", "safe-area"], "yjzt-tms-app", True),
-]
+
+def load_samples(path: Path) -> list[dict]:
+    if not path.is_file():
+        raise SystemExit(f"samples fixture not found: {path}")
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".json":
+        data = json.loads(text)
+        rows = data if isinstance(data, list) else data.get("samples", [])
+    else:
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    samples = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise SystemExit(f"sample #{index} must be an object")
+        name = str(row.get("name") or f"sample-{index + 1}")
+        query = str(row.get("query") or "")
+        keywords = [str(item) for item in row.get("keywords") or []]
+        project = row.get("project")
+        expect = row.get("expect_hit")
+        if expect is not None and not isinstance(expect, bool):
+            raise SystemExit(f"sample {name}: expect_hit must be true, false or null")
+        samples.append(
+            {
+                "name": name,
+                "query": query,
+                "keywords": keywords,
+                "project": project,
+                "expect_hit": expect,
+            }
+        )
+    return samples
 
 
 def _jsonrpc_payload(raw: str) -> dict:
@@ -167,8 +108,10 @@ def call(endpoint: str, arguments: dict, retries: int = 1) -> dict:
     return {}
 
 
-def shapes(sample: tuple) -> list[tuple[str, dict]]:
-    _, query, keywords, project, _ = sample
+def shapes(sample: dict) -> list[tuple[str, dict]]:
+    query = sample["query"]
+    keywords = sample["keywords"]
+    project = sample["project"]
     # keywords is required by the schema; an empty list is the query-only form.
     out = [
         ("query", {"keywords": [], "query": query, "limit": 5}),
@@ -187,15 +130,20 @@ def shapes(sample: tuple) -> list[tuple[str, dict]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
+    parser.add_argument("--samples", type=Path, default=DEFAULT_SAMPLES)
     parser.add_argument("--out", default="")
     parser.add_argument("--label", default="run")
     args = parser.parse_args()
 
+    samples = load_samples(args.samples)
+    if not samples:
+        raise SystemExit("samples fixture is empty")
     rows = []
-    for sample in SAMPLES:
-        name, _, _, _, expect = sample
+    for sample in samples:
+        name = sample["name"]
+        expect = sample["expect_hit"]
         for shape, arguments in shapes(sample):
             started = time.perf_counter()
             data = call(args.endpoint, arguments)
@@ -212,6 +160,7 @@ def main() -> int:
                     "rerank_fallback_count": data.get("rerank_fallback_count"),
                     "fallback_count": data.get("fallback_count"),
                     "filtered": data.get("filtered"),
+                    "truncated": data.get("truncated"),
                     "ids": [r.get("id") for r in data.get("results") or []],
                     "elapsed_ms": elapsed,
                 }
@@ -226,10 +175,11 @@ def main() -> int:
             bucket["hits"] += 1
         else:
             bucket["empty"] += 1
-    expected = [r for r in rows if r["expect_hit"]]
-    absent = [r for r in rows if not r["expect_hit"]]
+    expected = [r for r in rows if r["expect_hit"] is True]
+    absent = [r for r in rows if r["expect_hit"] is False]
     summary = {
         "label": args.label,
+        "samples": str(args.samples),
         "calls": len(rows),
         "by_shape": {k: dict(v) for k, v in by_shape.items()},
         "expected_hit_rate": round(
@@ -238,6 +188,8 @@ def main() -> int:
         "absent_hit_rate": round(
             sum(1 for r in absent if r["count"]) / max(1, len(absent)) * 100, 1
         ),
+        "expected_samples": len(expected),
+        "absent_samples": len(absent),
         "floor_fallback_rows": sum(1 for r in rows if r["floor_fallback_count"]),
         "latency_p50": round(
             statistics.median([r["elapsed_ms"] for r in rows]) if rows else 0, 1

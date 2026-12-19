@@ -241,19 +241,28 @@ def _judge_text(batch: list[dict]) -> str:
     return JUDGE_PROMPT + "\n\n" + json.dumps(payload, ensure_ascii=False)
 
 
-async def _judge(added: list[dict]) -> dict:
+async def _judge(
+    added: list[dict],
+    *,
+    batch_size: int = JUDGE_BATCH,
+    max_calls: int = JUDGE_MAX_CALLS,
+    concurrency: int = JUDGE_CONCURRENCY,
+    timeout: float = 60.0,
+) -> dict:
     from agent_gateway.llm import client as llm
 
     if not added:
         return {"items": 0}
     if not llm.is_configured():
         return {"items": len(added), "skipped": "llm_unavailable"}
-    selected = added[: JUDGE_BATCH * JUDGE_MAX_CALLS]
+    batch_size = max(1, int(batch_size))
+    max_calls = max(1, int(max_calls))
+    selected = added[: batch_size * max_calls]
     batches = [
-        selected[start : start + JUDGE_BATCH]
-        for start in range(0, len(selected), JUDGE_BATCH)
-    ][:JUDGE_MAX_CALLS]
-    semaphore = asyncio.Semaphore(JUDGE_CONCURRENCY)
+        selected[start : start + batch_size]
+        for start in range(0, len(selected), batch_size)
+    ][:max_calls]
+    semaphore = asyncio.Semaphore(max(1, int(concurrency)))
 
     async def run(batch: list[dict]) -> tuple[list[dict], str | None]:
         async with semaphore:
@@ -261,7 +270,7 @@ async def _judge(added: list[dict]) -> dict:
                 raw = await llm.achat(
                     _judge_text(batch),
                     temperature=0.0,
-                    timeout=60,
+                    timeout=timeout,
                     disable_thinking=True,
                     retry_503=1,
                 )
@@ -301,6 +310,8 @@ async def _judge(added: list[dict]) -> dict:
         "coverage": round(judged / total, 4) if total else 0.0,
         "failed_batches": failed_batches,
         "strong_rate": round(counts["strong"] / total, 4) if total else 0.0,
+        "truncated": len(added) > total,
+        "remaining": max(0, len(added) - total),
     }
 
 
@@ -333,7 +344,13 @@ async def _compare(args) -> int:
         "latency_p95_off": _percentile(latencies_off, 0.95),
     }
     if args.judge:
-        report["judge"] = await _judge(added)
+        report["judge"] = await _judge(
+            added,
+            batch_size=args.judge_batch,
+            max_calls=args.judge_max_calls,
+            concurrency=args.judge_concurrency,
+            timeout=args.judge_timeout,
+        )
     lines = [
         "# 关联臂 A/B 报告",
         "",
@@ -381,6 +398,10 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=30)
     parser.add_argument("--queries-file", default="")
     parser.add_argument("--result-limit", type=int, default=8)
+    parser.add_argument("--judge-batch", type=int, default=JUDGE_BATCH)
+    parser.add_argument("--judge-max-calls", type=int, default=JUDGE_MAX_CALLS)
+    parser.add_argument("--judge-concurrency", type=int, default=JUDGE_CONCURRENCY)
+    parser.add_argument("--judge-timeout", type=float, default=60.0)
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

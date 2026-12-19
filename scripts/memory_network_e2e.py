@@ -70,8 +70,8 @@ def _copy_graph(source: Path, target: Path) -> None:
         src.backup(dst)
 
 
-def _synthetic(db: str) -> None:
-    now = datetime(2026, 11, 10, 12, 0, 0)
+def _synthetic(db: str, now: datetime | None = None) -> None:
+    now = now or datetime.now().replace(microsecond=0)
     specs = (
         ("e2e_a1", "ep_e2e_a"),
         ("e2e_a2", "ep_e2e_a"),
@@ -268,9 +268,10 @@ def _wait_health(port: int, timeout: float = 120.0) -> dict:
 
 
 def run(args) -> dict:
-    home_src = Path(
-        args.source_home or os.environ.get("GATEWAY_HOME") or "~/.config/utility"
-    ).expanduser()
+    home_value = args.source_home or os.environ.get("GATEWAY_HOME") or ""
+    if not home_value:
+        raise SystemExit("--source-home or GATEWAY_HOME is required")
+    home_src = Path(home_value).expanduser()
     config_src = Path(
         os.environ.get("GATEWAY_CONFIG") or home_src / "agent-gateway.yaml"
     ).expanduser()
@@ -354,7 +355,8 @@ def run(args) -> dict:
             "first": first,
             "second": second,
         }
-        _synthetic(db)
+        now = datetime.fromisoformat(args.now) if args.now else datetime.now()
+        _synthetic(db, now)
         os.environ.setdefault("QDRANT_PATH", str(qdrant))
         from agent_gateway.services.retrieval.arms.associative import spread
 
@@ -363,7 +365,7 @@ def run(args) -> dict:
             db_path=db,
             depth=3,
             beam=5,
-            floor=0.15,
+            floor=args.spread_floor,
         )
         activated = {item["neuron_id"]: item for item in path["activated"]}
         result["checks"]["associative"] = {
@@ -381,7 +383,6 @@ def run(args) -> dict:
             == {"ep_e2e_a", "ep_e2e_b", "ep_e2e_c"},
             "activated": [item["neuron_id"] for item in tool.get("activated", [])],
         }
-        now = datetime(2026, 11, 10, 12, 0, 0)
         tiers = lifecycle.classify_tiers(now=now, db_path=db)
         dry = lifecycle.purge_expired(now=now, db_path=db, dry_run=True)
         purged = lifecycle.purge_expired(now=now, db_path=db)
@@ -492,14 +493,27 @@ def main() -> int:
     parser.add_argument("--source-qdrant", default="")
     parser.add_argument("--copy-prod", action="store_true")
     parser.add_argument("--port", type=int, default=9013)
-    parser.add_argument("--model", default="jinaai/jina-embeddings-v2-base-zh")
-    parser.add_argument("--fastembed", default="~/.cache/fastembed_cache")
+    parser.add_argument("--model", default=os.environ.get("EMBEDDER_MODEL", ""))
+    parser.add_argument(
+        "--fastembed",
+        default=os.environ.get(
+            "FASTEMBED_CACHE_PATH",
+            str(Path(tempfile.gettempdir()) / "fastembed_cache"),
+        ),
+    )
+    parser.add_argument("--now", default="")
+    parser.add_argument("--spread-floor", type=float, default=None)
     parser.add_argument("--no-recall", action="store_true")
     parser.add_argument("--keep", action="store_true")
-    parser.add_argument(
-        "--out", default=str(REPO / "tests/eval/memory_network/2026-11-10")
-    )
+    parser.add_argument("--out", required=True)
     args = parser.parse_args()
+    if not args.model:
+        print("--model or EMBEDDER_MODEL is required", file=sys.stderr)
+        return 2
+    if args.spread_floor is None:
+        from agent_gateway.core.config import memory_neuron_activation_floor
+
+        args.spread_floor = memory_neuron_activation_floor()
     result = run(args)
     _report(result, Path(args.out))
     print(

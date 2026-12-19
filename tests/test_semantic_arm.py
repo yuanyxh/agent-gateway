@@ -25,7 +25,7 @@ class SemanticArmTests(unittest.TestCase):
             connection.execute(
                 "INSERT INTO memory_nodes (node_id, layer, status, content_hash, "
                 "title, created_at, updated_at) VALUES ('m1', 'hot', 'active', 'h', "
-                "'绣仪不吃折耳根', ?, ?)",
+                "'林晓不吃苦瓜', ?, ?)",
                 (now, now),
             )
             connection.execute(
@@ -37,13 +37,13 @@ class SemanticArmTests(unittest.TestCase):
             entities.upsert_entities(
                 connection,
                 "m1",
-                {"entities": [{"name": "绣仪", "type": "person", "aliases": []}]},
+                {"entities": [{"name": "林晓", "type": "person", "aliases": []}]},
                 now=now,
             )
             entities.upsert_entities(
                 connection,
                 "m2",
-                {"entities": [{"name": "绣仪", "type": "person", "aliases": []}]},
+                {"entities": [{"name": "林晓", "type": "person", "aliases": []}]},
                 now=now,
             )
 
@@ -52,7 +52,7 @@ class SemanticArmTests(unittest.TestCase):
 
     def test_entity_mention_hits_memory(self):
         arm = SemanticArm(db_path=self.db)
-        result = arm.retrieve(Query(text="绣仪最近怎么样"), 5)
+        result = arm.retrieve(Query(text="林晓最近怎么样"), 5)
         self.assertEqual([item.id for item in result.items], ["m1"])
         self.assertEqual(result.items[0].match_kind, "semantic_fact")
 
@@ -65,21 +65,21 @@ class SemanticArmTests(unittest.TestCase):
                 {
                     "entities": [
                         {
-                            "name": "绣仪",
+                            "name": "林晓",
                             "type": "person",
-                            "aliases": ["Xiuyi"],
+                            "aliases": ["Linxiao"],
                         }
                     ]
                 },
                 now=now,
             )
         arm = SemanticArm(db_path=self.db)
-        result = arm.retrieve(Query(text="Xiuyi 最近怎么样"), 5)
+        result = arm.retrieve(Query(text="Linxiao 最近怎么样"), 5)
         self.assertEqual([item.id for item in result.items], ["m1"])
 
     def test_archived_memory_is_excluded(self):
         arm = SemanticArm(db_path=self.db)
-        result = arm.retrieve(Query(text="绣仪"), 5)
+        result = arm.retrieve(Query(text="林晓"), 5)
         self.assertNotIn("m2", [item.id for item in result.items])
 
     def test_unknown_entity_returns_nothing(self):
@@ -90,7 +90,7 @@ class SemanticArmTests(unittest.TestCase):
     def test_switch_off_disables_arm(self):
         arm = SemanticArm(db_path=self.db)
         with mock.patch.object(config, "memory_brain_semantic", return_value=False):
-            result = arm.retrieve(Query(text="绣仪"), 5)
+            result = arm.retrieve(Query(text="林晓"), 5)
         self.assertEqual(result.items, [])
         self.assertEqual(result.error, "disabled")
 

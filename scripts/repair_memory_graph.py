@@ -33,9 +33,9 @@ def ensure_tables(connection: sqlite3.Connection) -> None:
 
 def default_db() -> str:
     home = os.environ.get("GATEWAY_HOME")
-    if home:
-        return str(Path(home).expanduser() / "memory_graph.sqlite")
-    return str(Path.home() / ".config/utility/memory_graph.sqlite")
+    if not home:
+        raise SystemExit("GATEWAY_HOME is not set; pass --db explicitly")
+    return str(Path(home).expanduser() / "memory_graph.sqlite")
 
 
 def dangling_count(connection: sqlite3.Connection) -> int:

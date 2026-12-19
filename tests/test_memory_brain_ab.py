@@ -167,10 +167,10 @@ class ConfigModelTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "agent-gateway.yaml"
             path.write_text(
-                '{"memory": {"embedder": {"model": "jinaai/jina-embeddings-v2-base-zh"}}}',
+                '{"memory": {"embedder": {"model": "provider/sample-embed"}}}',
                 encoding="utf-8",
             )
-            self.assertEqual(ab._config_model(tmp), "jinaai/jina-embeddings-v2-base-zh")
+            self.assertEqual(ab._config_model(tmp), "provider/sample-embed")
 
     def test_missing_config_returns_empty(self):
         with tempfile.TemporaryDirectory() as tmp:

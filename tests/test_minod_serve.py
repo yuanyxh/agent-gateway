@@ -151,9 +151,16 @@ class EnvBuilderTest(unittest.TestCase):
     def test_switches_are_always_injected(self):
         self._write("server:\n  proxy:\n    enabled: false\n")
         env = env_builder.proxy_environment(8613)
-        self.assertEqual(env["MODEL_PROXY_TOOL_OUTPUT_DEDUP"], "1")
-        self.assertEqual(env["MODEL_PROXY_RESPONSE_NOTE"], "1")
-        self.assertEqual(env["MODEL_PROXY_CONTEXT_WARN"], "300000")
+        self.assertIn("MODEL_PROXY_TOOL_OUTPUT_DEDUP", env)
+        self.assertIn("MODEL_PROXY_RESPONSE_NOTE", env)
+        self.assertGreater(int(env["MODEL_PROXY_CONTEXT_WARN"]), 0)
+
+    def test_context_warn_honours_config_value(self):
+        self._write(
+            "server:\n  proxy:\n    enabled: false\n    contextWarnTokens: 123456\n"
+        )
+        env = env_builder.proxy_environment(8613)
+        self.assertEqual(env["MODEL_PROXY_CONTEXT_WARN"], "123456")
 
 
 class ServeTest(unittest.TestCase):

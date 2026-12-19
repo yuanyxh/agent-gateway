@@ -98,12 +98,12 @@ def render(index: int, entry: dict, data: dict) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--gold", default="tests/eval/datasets/queries_gold.jsonl")
-    parser.add_argument("--out", default="tests/eval/datasets")
+    parser.add_argument("--gold", required=True)
+    parser.add_argument("--out", required=True)
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--split", type=int, default=3)
-    parser.add_argument("--prefix", default="judge_round2")
+    parser.add_argument("--prefix", default="judge")
     args = parser.parse_args()
 
     entries = [

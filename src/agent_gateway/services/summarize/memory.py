@@ -29,19 +29,108 @@ from agent_gateway.services.summarize.constants import (
 logger = _log_setup("summarize")
 
 
-def fetch_memories(today: date) -> list | None:
+def _parse_since(today: date, since: str | None) -> datetime:
+    if since:
+        try:
+            parsed = datetime.fromisoformat(str(since).replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    return datetime.combine(
+        today - timedelta(days=SUMMARY_MEMORY_DAYS),
+        datetime.min.time(),
+        tzinfo=timezone.utc,
+    )
+
+
+def fetch_memories(
+    today: date,
+    *,
+    since: str | None = None,
+    cursor: int | str | None = None,
+) -> dict | None:
+    """Fetch recent memories across pages.
+
+    Returns {results, truncated, remaining, next_cursor, window_since, pages} or
+    None on error. Supports resuming from a time window (`since`) or offset
+    cursor; legacy servers without pagination metadata are marked truncated
+    instead of silently stopping at the first page.
+    """
+    window = _parse_since(today, since)
+    offset = max(0, int(cursor or 0))
+    results: list[dict] = []
+    truncated = False
+    remaining: int | None = None
+    next_cursor: str | None = None
+    pages = 0
     try:
-        three_days_ago = datetime.combine(
-            today - timedelta(days=SUMMARY_MEMORY_DAYS),
-            datetime.min.time(),
-            tzinfo=timezone.utc,
-        )
-        resp = _HTTP.get(
-            f"{MEMORY_SERVER_URL}/api/memories/recent",
-            params={"since": three_days_ago.isoformat(), "limit": SUMMARY_MEMORY_LIMIT},
-        )
-        resp.raise_for_status()
-        return resp.json().get("results", [])
+        while True:
+            params: dict = {
+                "since": window.isoformat(),
+                "limit": SUMMARY_MEMORY_LIMIT,
+            }
+            if offset:
+                params["offset"] = offset
+            resp = _HTTP.get(f"{MEMORY_SERVER_URL}/api/memories/recent", params=params)
+            resp.raise_for_status()
+            body = resp.json()
+            pages += 1
+            if isinstance(body, list):
+                page_items = body
+                page_meta: dict = {}
+            else:
+                page_items = body.get("results", []) or []
+                page_meta = body
+            results.extend(page_items)
+            has_page_meta = any(
+                key in page_meta
+                for key in ("has_more", "next_offset", "next_cursor", "truncated")
+            )
+            if has_page_meta:
+                more = bool(page_meta.get("has_more")) or bool(
+                    page_meta.get("truncated")
+                )
+                if not more:
+                    truncated = False
+                    remaining = page_meta.get("remaining")
+                    next_cursor = None
+                    break
+                raw_cursor = page_meta.get("next_cursor")
+                if raw_cursor in (None, ""):
+                    raw_cursor = page_meta.get("next_offset")
+                if raw_cursor in (None, ""):
+                    truncated = True
+                    remaining = page_meta.get("remaining")
+                    break
+                try:
+                    new_offset = int(raw_cursor)
+                except (TypeError, ValueError):
+                    truncated = True
+                    remaining = page_meta.get("remaining")
+                    next_cursor = str(raw_cursor)
+                    break
+                if new_offset <= offset or not page_items:
+                    truncated = True
+                    remaining = page_meta.get("remaining")
+                    next_cursor = str(new_offset)
+                    break
+                offset = new_offset
+                next_cursor = str(new_offset)
+                remaining = page_meta.get("remaining")
+                continue
+            if len(page_items) >= SUMMARY_MEMORY_LIMIT:
+                truncated = True
+                remaining = None
+                next_cursor = str(offset + len(page_items))
+            break
+        return {
+            "results": results,
+            "truncated": truncated,
+            "remaining": remaining,
+            "next_cursor": next_cursor,
+            "window_since": window.isoformat(),
+            "pages": pages,
+        }
     except Exception as e:
         write_error_log(f"Failed to fetch memories: {e}", code="FETCH_MEMORY")
         return None

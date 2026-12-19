@@ -15,8 +15,8 @@ from agent_gateway.services.summarize.constants import (
     SUMMARY_EXCLUDE_DIRS,
 )
 from agent_gateway.services.summarize.storage import (
-    _existing_extract_tops,
     _normalize_slug,
+    record_cold_sync_pending,
     resolve_target_file,
     write_to_cold_layer,
 )
@@ -40,6 +40,28 @@ def _strip_leading_h1(content: str) -> str:
     return "\n".join(lines).strip()
 
 
+def _extract_root() -> Path:
+    return EXTRACTS_DIR.resolve()
+
+
+def _inside_extracts(path: Path) -> Path:
+    resolved = path.resolve()
+    root = _extract_root()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"path outside extracts directory: {path}") from exc
+    if resolved == root:
+        raise ValueError(f"path must point inside extracts directory: {path}")
+    return resolved
+
+
+def _prepare_extract_dir(target_dir: Path) -> None:
+    _inside_extracts(target_dir / ".parent_check")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    _inside_extracts(target_dir / ".parent_check")
+
+
 def _merge_into_file(
     filepath: Path,
     title: str,
@@ -51,14 +73,15 @@ def _merge_into_file(
     """Write the file. Creates it when new; on append, merges by H1 section: a same-named
     H1 section is replaced (deduplicated), otherwise a new section is added at the end
     (history preserved). Returns whether the write succeeded."""
+    _inside_extracts(filepath)
     content = _strip_leading_h1(content)
     supplement = t("mcp.summary.supplement_header", date=today_str)
     block = f"# {title}\n\n{supplement}\n\n{content}\n"
     if not is_append:
-        filepath.write_text(
-            f"# {title}\n\n{t('mcp.summary.auto_summary_header', date=today_str)}\n\n{content}\n",
-            encoding="utf-8",
-        )
+        with filepath.open("x", encoding="utf-8") as handle:
+            handle.write(
+                f"# {title}\n\n{t('mcp.summary.auto_summary_header', date=today_str)}\n\n{content}\n"
+            )
         return True
 
     old = filepath.read_text(encoding="utf-8")
@@ -96,18 +119,24 @@ def _merge_into_file(
 
 
 def _sanitize_new_dir(dir_name: str) -> str:
-    """Remove excluded directories and reject multi-level paths with a new top level."""
-    raw = str(dir_name or "").strip().strip("/")
-    parts = [p for p in Path(raw).parts if p and p not in SUMMARY_EXCLUDE_DIRS]
-    if not parts:
+    """Return one safe directory name; reject separators, dot segments and traversal."""
+    raw = str(dir_name or "").strip()
+    if (
+        not raw
+        or "/" in raw
+        or "\\" in raw
+        or "\x00" in raw
+        or raw in (".", "..")
+        or raw in SUMMARY_EXCLUDE_DIRS
+    ):
+        if raw:
+            logger.warning(f"unsafe new directory {dir_name!r}, using extracts root")
         return ""
-    existing_tops = _existing_extract_tops()
-    if len(parts) > 1 and parts[0] not in existing_tops:
-        logger.warning(
-            f"new multi-level directory {raw}, falling back to single-level directory {parts[0]}"
-        )
-        return parts[0]
-    return "/".join(parts)
+    parts = Path(raw).parts
+    if len(parts) != 1 or parts[0] != raw:
+        logger.warning(f"unsafe new directory {dir_name!r}, using extracts root")
+        return ""
+    return raw
 
 
 def _write_articles_v2(
@@ -128,7 +157,8 @@ def _write_articles_v2(
         try:
             if item["action"] in ("merge", "fallback_merge"):
                 filepath = EXTRACTS_DIR / item["target"]
-                filepath.parent.mkdir(parents=True, exist_ok=True)
+                _inside_extracts(filepath)
+                _prepare_extract_dir(filepath.parent)
                 is_append = True
                 # Batch-write blind-spot fix (a): when the same run already wrote this file
                 # earlier, re-read the current on-disk content for a similarity re-check,
@@ -146,8 +176,9 @@ def _write_articles_v2(
             else:
                 dir_name = _sanitize_new_dir(item["dir"])
                 target_dir = EXTRACTS_DIR / dir_name if dir_name else EXTRACTS_DIR
-                target_dir.mkdir(parents=True, exist_ok=True)
+                _prepare_extract_dir(target_dir)
                 filepath, is_append = resolve_target_file(target_dir, item["title"])
+                _inside_extracts(filepath)
             ok = _merge_into_file(
                 filepath,
                 item["title"],
@@ -166,14 +197,30 @@ def _write_articles_v2(
             except OSError:
                 pass
             updated[str(filepath)] = "append" if is_append else "new"
-            write_to_cold_layer(
-                content=item["content"],
-                source_file=str(filepath),
-                category=filepath.parent.name or "Extracts",
-                tags=all_tags,
-                confidence=1.0,
-                source_memory_ids=source_memory_ids,
-            )
+            item["written"] = True
+            item["cold_synced"] = False
+            try:
+                cold_ok = write_to_cold_layer(
+                    content=item["content"],
+                    source_file=str(filepath),
+                    category=filepath.parent.name or "Extracts",
+                    tags=all_tags,
+                    confidence=1.0,
+                    source_memory_ids=source_memory_ids,
+                )
+            except Exception as e:
+                write_error_log(f"cold sync failed {filepath}: {e}", code="COLD_SYNC")
+                cold_ok = False
+            item["cold_synced"] = bool(cold_ok)
+            if not cold_ok:
+                record_cold_sync_pending(
+                    item["content"],
+                    str(filepath),
+                    filepath.parent.name or "Extracts",
+                    tags=all_tags,
+                    confidence=1.0,
+                    source_memory_ids=source_memory_ids,
+                )
         except Exception as e:
             write_error_log(
                 f"write failed {item.get('topic', '')!r}: {e}", code="WRITE"

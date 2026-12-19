@@ -24,7 +24,7 @@ from agent_gateway.core.paths import gateway_home
 logger = setup_logging("server")
 
 #: Bump whenever SCHEMA gains a table or index; `connect` only replays DDL below it.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 8
 
 #: Controlled edge vocabulary; free-text predicates live in ``predicate``.
 CONTROLLED_EDGE_TYPES = (
@@ -70,6 +70,9 @@ CREATE TABLE IF NOT EXISTS memory_edges (
   slot TEXT NOT NULL DEFAULT '',
   polarity TEXT NOT NULL DEFAULT '',
   confidence REAL,
+  anchor_worthy INTEGER,
+  anchor_reason TEXT NOT NULL DEFAULT '',
+  functional INTEGER,
   UNIQUE(from_id, to_id, type, predicate)
 );
 CREATE INDEX IF NOT EXISTS idx_edges_from ON memory_edges(from_id);
@@ -184,6 +187,7 @@ CREATE TABLE IF NOT EXISTS anchors (
   status TEXT NOT NULL DEFAULT 'active',
   protected INTEGER NOT NULL DEFAULT 0,
   implicit INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL DEFAULT '',
   use_count INTEGER NOT NULL DEFAULT 0,
   last_used_at TEXT,
   embedding BLOB,
@@ -199,6 +203,8 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
   entity_id TEXT NOT NULL,
   alias TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (alias_key, scope)
 );
 CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
@@ -246,6 +252,8 @@ CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
 CREATE INDEX IF NOT EXISTS idx_buffer_updated ON activation_buffer(updated_at);
 CREATE INDEX IF NOT EXISTS idx_edges_fact_profile
   ON memory_edges(from_id, category, slot) WHERE type='fact';
+CREATE INDEX IF NOT EXISTS idx_edges_fact_anchor
+  ON memory_edges(from_id, anchor_worthy) WHERE type='fact';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_merges_candidate
   ON entity_merges(source_id, target_id) WHERE decision='candidate';
 """
@@ -358,6 +366,24 @@ V6_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 
+#: Columns added in v7 for anchor-worthy / functional fact judgment.
+V7_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "memory_edges": (
+        ("anchor_worthy", "INTEGER"),
+        ("anchor_reason", "TEXT NOT NULL DEFAULT ''"),
+        ("functional", "INTEGER"),
+    ),
+}
+
+#: Columns added in v8 for role-tagged self anchors and alias provenance.
+V8_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "anchors": (("role", "TEXT NOT NULL DEFAULT ''"),),
+    "entity_aliases": (
+        ("role", "TEXT NOT NULL DEFAULT ''"),
+        ("source", "TEXT NOT NULL DEFAULT ''"),
+    ),
+}
+
 
 def ensure_columns(connection: sqlite3.Connection) -> list[str]:
     """Add missing v3 columns; returns the `table.column` names it created."""
@@ -367,6 +393,16 @@ def ensure_columns(connection: sqlite3.Connection) -> list[str]:
 def ensure_columns_v6(connection: sqlite3.Connection) -> list[str]:
     """Add missing v6 fact columns; returns the `table.column` names it created."""
     return _ensure_schema_columns(connection, V6_COLUMNS)
+
+
+def ensure_columns_v7(connection: sqlite3.Connection) -> list[str]:
+    """Add missing v7 fact columns; returns the `table.column` names it created."""
+    return _ensure_schema_columns(connection, V7_COLUMNS)
+
+
+def ensure_columns_v8(connection: sqlite3.Connection) -> list[str]:
+    """Add missing v8 self-anchor role and alias provenance columns."""
+    return _ensure_schema_columns(connection, V8_COLUMNS)
 
 
 def _ensure_schema_columns(
@@ -444,6 +480,38 @@ def _backup_before_upgrade_v6(
     connection.execute("VACUUM INTO ?", (str(target),))
 
 
+def _backup_before_upgrade_v7(
+    connection: sqlite3.Connection, path: str, version: int
+) -> None:
+    """Back up existing data once before the v7 fact columns are added."""
+    if version <= 0 or version >= 7:
+        return
+    source = Path(path)
+    if not source.is_file():
+        return
+    if list(source.parent.glob(f"{source.stem}.pre-v7-*.sqlite")):
+        return
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    target = source.with_name(f"{source.stem}.pre-v7-{stamp}.sqlite")
+    connection.execute("VACUUM INTO ?", (str(target),))
+
+
+def _backup_before_upgrade_v8(
+    connection: sqlite3.Connection, path: str, version: int
+) -> None:
+    """Back up existing data once before the v8 self-anchor role columns are added."""
+    if version <= 0 or version >= 8:
+        return
+    source = Path(path)
+    if not source.is_file():
+        return
+    if list(source.parent.glob(f"{source.stem}.pre-v8-*.sqlite")):
+        return
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    target = source.with_name(f"{source.stem}.pre-v8-{stamp}.sqlite")
+    connection.execute("VACUUM INTO ?", (str(target),))
+
+
 def backfill_aliases_v5(connection: sqlite3.Connection, now: str | None = None) -> int:
     """Seed entity_aliases from entities.name and entities.aliases JSON."""
     from agent_gateway.services.memory.entities import normalize
@@ -473,6 +541,55 @@ def backfill_aliases_v5(connection: sqlite3.Connection, now: str | None = None) 
             )
             written += cursor.rowcount
     return written
+
+
+def backfill_functional_v7(connection: sqlite3.Connection) -> int:
+    """Mark legacy non-single-value slots as explicit multi-value."""
+    if "memory_edges" not in table_names(connection):
+        return 0
+    columns = {
+        str(row[1]) for row in connection.execute("PRAGMA table_info(memory_edges)")
+    }
+    if not {"slot", "functional"} <= columns:
+        return 0
+    from agent_gateway.services.memory import facts as fact_rules
+
+    legacy_single = sorted(fact_rules.LEGACY_SINGLE_VALUE_SLOTS)
+    placeholders = ",".join("?" for _ in legacy_single)
+    cursor = connection.execute(
+        "UPDATE memory_edges SET functional=0, slot='' "
+        "WHERE type='fact' AND functional IS NULL "
+        "AND lower(trim(slot)) != '' "
+        f"AND lower(trim(slot)) NOT IN ({placeholders})",
+        legacy_single,
+    )
+    return cursor.rowcount
+
+
+_FUNCTIONAL_BACKFILL_KEY = "functional_backfill_v7"
+
+
+def _mark_functional_backfill(connection: sqlite3.Connection) -> None:
+    if "network_meta" not in table_names(connection):
+        return
+    connection.execute(
+        "INSERT INTO network_meta (key, value, updated_at) VALUES (?, '1', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value='1', updated_at=excluded.updated_at",
+        (_FUNCTIONAL_BACKFILL_KEY, datetime.now().isoformat()),
+    )
+
+
+def _repair_functional_v7(connection: sqlite3.Connection) -> None:
+    if "network_meta" not in table_names(connection):
+        backfill_functional_v7(connection)
+        return
+    marked = connection.execute(
+        "SELECT 1 FROM network_meta WHERE key=?", (_FUNCTIONAL_BACKFILL_KEY,)
+    ).fetchone()
+    if marked is not None:
+        return
+    backfill_functional_v7(connection)
+    _mark_functional_backfill(connection)
 
 
 def upgrade_edges_v4(connection: sqlite3.Connection) -> bool:
@@ -539,15 +656,24 @@ def connect(
             _backup_before_upgrade(connection, path, version)
             _backup_before_upgrade_v5(connection, path, version)
             _backup_before_upgrade_v6(connection, path, version)
+            _backup_before_upgrade_v7(connection, path, version)
+            _backup_before_upgrade_v8(connection, path, version)
             connection.executescript(SCHEMA)
             ensure_columns(connection)
             upgrade_edges_v4(connection)
             ensure_columns_v6(connection)
+            ensure_columns_v7(connection)
+            ensure_columns_v8(connection)
             connection.executescript(INDEXES)
             if version < 5:
                 backfill_aliases_v5(connection)
+            if version < 7:
+                backfill_functional_v7(connection)
+                _mark_functional_backfill(connection)
             connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             connection.commit()
+        else:
+            _repair_functional_v7(connection)
         yield connection
 
 
@@ -787,3 +913,40 @@ def count_nodes(db_path: str | None = None) -> int:
         return int(
             connection.execute("SELECT COUNT(*) FROM memory_nodes").fetchone()[0]
         )
+
+
+def anchor_judgment_stats(db_path: str | None = None) -> dict:
+    """Count active fact edges whose v7 anchor judgment is still missing."""
+    try:
+        with connect(db_path) as connection:
+            row = connection.execute(
+                "SELECT COUNT(*), "
+                "SUM(CASE WHEN anchor_worthy IS NULL THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN anchor_worthy=1 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN anchor_worthy=0 THEN 1 ELSE 0 END) "
+                "FROM memory_edges WHERE type='fact' AND valid_to IS NULL"
+            ).fetchone()
+    except Exception as e:  # noqa: BLE001 - diagnostics must not break recall
+        logger.warning(f"[memory-store] anchor judgment stats failed: {e}")
+        return {
+            "total": 0,
+            "unjudged": 0,
+            "judged": 0,
+            "anchor_worthy": 0,
+            "non_anchor": 0,
+            "ratio": 0.0,
+            "needs_backfill": False,
+        }
+    total = int(row[0] or 0)
+    unjudged = int(row[1] or 0)
+    worthy = int(row[2] or 0)
+    non_anchor = int(row[3] or 0)
+    return {
+        "total": total,
+        "unjudged": unjudged,
+        "judged": max(0, total - unjudged),
+        "anchor_worthy": worthy,
+        "non_anchor": non_anchor,
+        "ratio": round(unjudged / total, 4) if total else 0.0,
+        "needs_backfill": unjudged > 0,
+    }

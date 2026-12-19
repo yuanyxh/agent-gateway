@@ -330,7 +330,7 @@ flowchart TD
 | BFS 5 跳 / `expand` 5 跳 p50 | — | 1.06 ms / 1.0 ms |
 | 吸引子（单种子，10 轮） | — | 32 ms，激活 200（`MAX_ACTIVE` 上限） |
 
-- 跨月路径示例：`ep_20260629_0001`（yjzt-wms iOS 离线打包）→ 3 跳 → `ep_20260924_1972`（UIScene 迁移审查）。
+- 跨月路径示例：`ep_20260629_0001`（demo-project-wms iOS 离线打包）→ 3 跳 → `ep_20260924_1972`（UIScene 迁移审查）。
 - 稀疏回填 4211/4217（6 条无质心）；上下文编码后 v3 候选 18883 对、写入 16486 条。
 - LLM 建边复核实跑：4 次调用、0 解析失败、34 条新边。
 - 日重放实跑：4 次调用、强化 11 条、1 次失败；累计预算生效（当日已用 8 次时再请求 4 次 → `daily_budget`）。
@@ -414,7 +414,7 @@ flowchart TD
 ## 生产执行记录（2026-11-12，全量真实库）
 
 环境：`~/.config/utility/memory_graph.sqlite`，4301 neurons / 6800 memory_nodes；
-`QDRANT_PATH=~/Documents/selfdata/database/qdrant_data`，`EMBEDDER_MODEL=jinaai/jina-embeddings-v2-base-zh`（768）。
+`QDRANT_PATH=~/Documents/demo-workspace/database/qdrant_data`，`EMBEDDER_MODEL=jinaai/jina-embeddings-v2-base-zh`（768）。
 
 | 阶段 | 结果 |
 | --- | --- |

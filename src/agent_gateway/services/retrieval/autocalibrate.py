@@ -116,17 +116,20 @@ def _hot_search(probe: str) -> list[tuple[str, float]]:
     milliseconds per probe. It also never touches the handlers' access counters
     or heat fields.
     """
+    from agent_gateway.core import embedder as server_embed
     from agent_gateway.core import runtime_state as server_state
     from agent_gateway.core.settings import DEFAULT_USER_ID
 
     memory = server_state.get_hot_memory()
     if memory is None:
         return []
+    vector = server_embed.embed_query(probe)
+    if vector is None:
+        return []
     try:
-        vector = memory.embedding_model.embed(probe, "search")
         hits = memory.vector_store.search(
             query=probe,
-            vectors=vector,
+            vectors=vector.tolist(),
             top_k=SEARCH_LIMIT,
             filters={"user_id": DEFAULT_USER_ID},
         )

@@ -71,7 +71,7 @@ class FactBackfillTest(unittest.TestCase):
             ).fetchall()
 
     def test_dry_run_reads_without_writes_or_backup(self):
-        self._add_fact("用户", "居住于", "龙华")
+        self._add_fact("用户", "居住于", "青禾")
         summary = backfill.run(
             self.db,
             dry_run=True,
@@ -88,12 +88,12 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(
             len(list(Path(self._tmp.name).glob("*.pre-fact-backfill-*"))), 0
         )
-        self.assertEqual(self._edge_rows()[0][2], "other")
+        self.assertEqual(self._edge_rows()[0][2], "")
 
     def test_reclassify_anchor_filters_and_is_idempotent(self):
-        self._add_fact("用户", "居住于", "龙华")
-        self._add_fact("用户", "不喜欢", "折耳根")
-        self._add_fact("绣仪", "不喜欢", "香菜")
+        self._add_fact("用户", "居住于", "青禾")
+        self._add_fact("用户", "不喜欢", "苦瓜")
+        self._add_fact("林晓", "不喜欢", "甜椒")
         calls = []
 
         async def fake_achat(prompt, **kwargs):
@@ -158,15 +158,15 @@ class FactBackfillTest(unittest.TestCase):
                     "SELECT name FROM entities WHERE entity_id=?", (from_id,)
                 ).fetchone()[0]
                 by_subject[name] = (category, slot, polarity, confidence)
-        self.assertEqual(by_subject["用户"], ("preference", "", "negative", 0.8))
+        self.assertEqual(by_subject["self"], ("preference", "", "negative", 0.8))
         self.assertNotIn("999999", [str(row[0]) for row in rows])
         with store.connect(self.db) as connection:
             self.assertEqual(
                 connection.execute(
                     "SELECT category FROM memory_edges WHERE from_id=?",
-                    (entities.entity_id("绣仪"),),
+                    (entities.entity_id("林晓"),),
                 ).fetchone()[0],
-                "other",
+                "",
             )
         with mock.patch.object(
             backfill.llm_client, "achat", new=mock.AsyncMock()
@@ -182,11 +182,11 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(second_chat.await_count, 0)
 
     def test_extract_uses_fact_text_without_context_and_honours_limit(self):
-        self._add_node("m1", "我住在深圳龙华", context="Nikon Z5 II context")
-        self._add_node("m2", "偏好风光摄影")
-        self._add_node("m3", "我使用尼康 Z63", created="2026-12-16T10:00:02")
+        self._add_node("m1", "我住在示例市青禾", context="Star A2 context")
+        self._add_node("m2", "偏好天文观测")
+        self._add_node("m3", "我使用星野 A1", created="2026-12-16T10:00:02")
         self._add_node("m4", "额外记忆", created="2026-12-16T10:00:03")
-        self._add_fact("用户", "已记录", "龙华", evidence="m3")
+        self._add_fact("用户", "已记录", "青禾", evidence="m3")
         captured = []
 
         async def fake_extract(memories):
@@ -198,7 +198,7 @@ class FactBackfillTest(unittest.TestCase):
                         {
                             "subject": "用户",
                             "predicate": "lives_in",
-                            "object": "深圳龙华",
+                            "object": "示例市青禾",
                             "category": "profile",
                             "slot": "residence",
                             "confidence": 0.9,
@@ -226,7 +226,7 @@ class FactBackfillTest(unittest.TestCase):
 
     def test_merge_entities_dry_run_lists_candidates_without_writes(self):
         with store.connect(self.db) as connection:
-            for name in ("龙华", "龙华区"):
+            for name in ("青禾", "青禾区"):
                 connection.execute(
                     "INSERT INTO entities "
                     "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
@@ -282,7 +282,7 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(second["reclassify"]["classified"], 0)
 
     def test_extract_empty_model_response_counts_failure(self):
-        self._add_node("m1", "我住在深圳龙华")
+        self._add_node("m1", "我住在示例市青禾")
         with mock.patch.object(
             entities, "extract_batch", new=mock.AsyncMock(return_value={})
         ):
@@ -338,7 +338,7 @@ class FactBackfillTest(unittest.TestCase):
 
     def test_merge_scope_core_filters_low_mention_entities(self):
         with store.connect(self.db) as connection:
-            for name in ("龙华", "龙华区"):
+            for name in ("青禾", "青禾区"):
                 connection.execute(
                     "INSERT INTO entities "
                     "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
@@ -350,7 +350,7 @@ class FactBackfillTest(unittest.TestCase):
                     "INSERT INTO entity_mentions "
                     "(entity_id, memory_id, role, confidence, created_at) "
                     "VALUES (?, ?, 'mention', 1.0, 't')",
-                    (entities.entity_id("龙华"), memory_id),
+                    (entities.entity_id("青禾"), memory_id),
                 )
             connection.commit()
         summary = backfill.run(
