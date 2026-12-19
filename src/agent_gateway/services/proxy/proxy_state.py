@@ -4,22 +4,21 @@ from dataclasses import dataclass
 import json
 
 from aiohttp import web
-from agent_gateway.services.proxy.proxy_client import (
-    matches_accel_client,
-)
 from agent_gateway.services.proxy.proxy_protocol import (
     _detect_api_format,
-    _inject_classifier_disabled,
     _inject_system_prompt,
-    _is_classifier_candidate,
 )
 from agent_gateway.services.proxy.proxy_provider import (
     api_format_of,
 )
+from agent_gateway.services.proxy.proxy_request_profiles import (
+    RequestPolicy,
+    apply_request_policy,
+    resolve_request_policy,
+)
 
 
 from agent_gateway.services.proxy.proxy_config import (
-    CLIENT_ACCEL,
     PROVIDERS,
     UPSTREAM_URL,
     _api_format_from_path,
@@ -53,6 +52,13 @@ class _ProxyState:
     route_tier: str
     route_reason: str
     route_detail: str
+    #: 命中的请求策略；None 表示默认处理。
+    policy: RequestPolicy | None = None
+
+    @property
+    def skip_rewrites(self) -> bool:
+        """True when content rewrites are bypassed (`/raw/*` or a profile)."""
+        return self.raw or bool(self.policy and self.policy.bypass_rewrites)
 
 
 async def handle_proxy(request: web.Request) -> web.StreamResponse:
@@ -113,14 +119,18 @@ async def _prepare_request(
             )
 
     requested_model = request_body.get("model", "")
-    provider, upstream_model = _resolve_provider(requested_model)
+    policy = resolve_request_policy(request_body, request.headers)
+    if policy is not None:
+        apply_request_policy(policy, request_body, api_format)
+    routing_model = request_body.get("model", "")
+    provider, upstream_model = _resolve_provider(routing_model)
     request_body["model"] = upstream_model
     if not PROVIDERS:
         route_tier = provider.get("name") or "legacy"
         route_reason = "legacy_upstream"
     else:
         route_tier = provider.get("name") or "unknown"
-        matched = any(requested_model in p.get("models", []) for p in PROVIDERS)
+        matched = any(routing_model in p.get("models", []) for p in PROVIDERS)
         route_reason = "model_match" if matched else "default_provider"
         if not matched:
             logger.warning(
@@ -134,6 +144,8 @@ async def _prepare_request(
                 )
             )
     route_detail = f"requested={requested_model or '<empty>'}"
+    if policy is not None and policy.model and policy.model != requested_model:
+        route_detail += f" override={policy.model}"
 
     provider_format = api_format_of(provider)
     body_bytes = json.dumps(request_body).encode()
@@ -146,61 +158,10 @@ async def _prepare_request(
     if request.query_string:
         upstream += f"?{request.query_string}"
 
-    # Safety classification request (classifier) disables thinking to speed up the response.
-    # The structural criterion (_is_classifier_candidate) is client-independent; **whether it
-    # is enabled is decided by the configurable client allowlist** (config.yaml
-    # modelProxy.clientAccel) — client identity is not a protocol fact, and hard-coding a
-    # single client would leave other clients unable to get acceleration for requests of the
-    # same structure, hitting the upstream timeout.
-    # The critical-path log distinguishes three return points: matched allowlist and is a
-    # candidate logs info; matched allowlist but not a candidate logs debug (to observe shape
-    # changes); not matched logs debug (with a UA summary, to help discover new clients that
-    # need registering).
-    classifier_request = _is_classifier_candidate(request_body)
-    accel_client = matches_accel_client(request.headers, CLIENT_ACCEL)
-    if accel_client:
-        if classifier_request:
-            _inject_classifier_disabled(request_body, api_format)
-            body_bytes = json.dumps(request_body).encode()
-            logger.debug(
-                json.dumps(
-                    {
-                        "msg": "classifier_thinking_disabled",
-                        "client": accel_client,
-                        "model": request_body.get("model", ""),
-                        "messages": len(request_body.get("messages", [])),
-                        "api_format": api_format,
-                    }
-                )
-            )
-        else:
-            logger.debug(
-                json.dumps(
-                    {
-                        "msg": "classifier_check_skip",
-                        "client": accel_client,
-                        "model": request_body.get("model", ""),
-                        "stream": request_body.get("stream"),
-                        "tools": len(request_body.get("tools", [])),
-                        "messages": len(request_body.get("messages", [])),
-                    }
-                )
-            )
-    else:
-        logger.info(
-            json.dumps(
-                {
-                    "msg": "classifier_client_not_allowed",
-                    # UA truncation: only for discovering new clients that need registering, not persisting the whole string
-                    "user_agent": request.headers.get("user-agent", "")[:80],
-                    "api_format": api_format,
-                }
-            )
-        )
-
-    # Rules: full block on every real user input; classifier verdicts are strict XML.
+    # Rules: full block on every real user input when rewrites are allowed.
     rule_count = 0
-    if not raw and not classifier_request:
+    skip_rewrites = raw or bool(policy and policy.bypass_rewrites)
+    if not skip_rewrites:
         injected, rule_count = _inject_system_prompt(request_body)
         if injected is not None:
             body_bytes = injected
@@ -256,4 +217,5 @@ async def _prepare_request(
         route_tier=route_tier,
         route_reason=route_reason,
         route_detail=route_detail,
+        policy=policy,
     )

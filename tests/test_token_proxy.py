@@ -32,6 +32,7 @@ from agent_gateway.services.proxy import (  # noqa: E402
     proxy_config,
     proxy_models,
     proxy_protocol,
+    proxy_request_profiles,
     proxy_response_note,
     proxy_rewrite,
     proxy_state,
@@ -376,9 +377,10 @@ class NoteTests(ProxyTestBase):
         {"role": "user", "content": "again"},
     ]
 
-    async def _call(self, messages=None, stream=False) -> str:
+    async def _call(self, messages=None, stream=False, headers=None) -> str:
         resp = await self.proxy.post(
             "/v1/messages",
+            headers=headers,
             json={
                 "model": "test-model",
                 "max_tokens": 16,
@@ -447,7 +449,8 @@ class NoteTests(ProxyTestBase):
             [
                 {"role": "user", "content": "<transcript>verify</transcript>"},
                 {"role": "assistant", "content": "safe"},
-            ]
+            ],
+            headers={"x-anthropic-billing-header": "test"},
         )
 
         self.assertEqual(json.loads(text)["content"][0]["text"], "allow")
@@ -523,6 +526,27 @@ class ClassifierInjectionTests(ProxyTestBase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
+        upstream_url = f"http://127.0.0.1:{self.upstream_server.port}"
+        providers = [
+            {
+                "name": "mimo",
+                "url": upstream_url,
+                "apiFormat": "anthropic",
+                "apiKey": "",
+                "models": ["test-model"],
+            },
+            {
+                "name": "deepseek",
+                "url": upstream_url,
+                "apiFormat": "anthropic",
+                "apiKey": "",
+                "models": ["deepseek-flash"],
+            },
+        ]
+        for module in (proxy_config, proxy_state, proxy_models):
+            module.PROVIDERS = providers
+        self._orig_classifier_model = proxy_config.CLASSIFIER_MODEL
+        proxy_config.CLASSIFIER_MODEL = "deepseek-flash"
         fd, self.prompt_path = tempfile.mkstemp(suffix=".md")
         os.close(fd)
         with open(self.prompt_path, "w", encoding="utf-8") as fh:
@@ -542,6 +566,7 @@ class ClassifierInjectionTests(ProxyTestBase):
             proxy_protocol._sys_prompt_content,
             proxy_protocol._sys_prompt_mtime,
         ) = self._orig_prompt
+        proxy_config.CLASSIFIER_MODEL = self._orig_classifier_model
         os.unlink(self.prompt_path)
         await super().asyncTearDown()
 
@@ -557,28 +582,60 @@ class ClassifierInjectionTests(ProxyTestBase):
             "usage": {"input_tokens": 1, "output_tokens": 1},
         }
 
-    async def test_classifier_request_gets_no_rule_injection(self) -> None:
+    async def test_classifier_request_skips_all_rewrites_and_overrides_model(
+        self,
+    ) -> None:
+        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        proxy_rewrite.TOOL_OUTPUT_DEDUP_ENABLED = True
         self.upstream.enqueue_json(self._enqueue_response())
+        duplicate = "same-output"
+        long_output = "L" * 12000
+        note = (
+            "upstream-model"
+            + proxy_response_note.SEG_JOIN
+            + next(iter(proxy_response_note.NOTE_EMPTY_EXACT))
+        )
         resp = await self.proxy.post(
             "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
             json={
-                "model": "test-model",
+                "model": "claude-sonnet-5",
                 "max_tokens": 64,
                 "stream": False,
+                "thinking": {"type": "enabled"},
+                "reasoning_effort": "high",
+                "output_config": {"x": 1},
                 "messages": [
                     {
-                        "role": "user",
+                        "role": "assistant",
                         "content": [
                             {
-                                "type": "text",
-                                "text": "<user_claude_md>x</user_claude_md>",
-                            }
+                                "type": "tool_use",
+                                "id": "tu1",
+                                "name": "Bash",
+                                "input": {"command": "ls"},
+                            },
+                            {"type": "text", "text": f"answer\n\n{note}"},
                         ],
                     },
                     {
                         "role": "user",
                         "content": [
-                            {"type": "text", "text": "<transcript>{}</transcript>"},
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "tu1",
+                                "content": long_output,
+                            },
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "tu2",
+                                "content": duplicate,
+                            },
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "tu3",
+                                "content": duplicate,
+                            },
                             {
                                 "type": "text",
                                 "text": "Respond with <severity>N</severity> ONLY.",
@@ -589,9 +646,94 @@ class ClassifierInjectionTests(ProxyTestBase):
             },
         )
         self.assertEqual(resp.status, 200)
-        sent = json.dumps(self.upstream.requests[0]["body"], ensure_ascii=False)
-        self.assertNotIn("RULE-BODY", sent)
-        self.assertNotIn("--rule_start", sent)
+        sent = self.upstream.requests[0]["body"]
+        self.assertEqual(sent["model"], "deepseek-flash")
+        self.assertEqual(sent["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", sent)
+        self.assertNotIn("output_config", sent)
+        dumped = json.dumps(sent, ensure_ascii=False)
+        self.assertNotIn("RULE-BODY", dumped)
+        self.assertNotIn("--rule_start", dumped)
+        blocks = sent["messages"][1]["content"]
+        self.assertEqual(blocks[0]["content"], long_output)
+        self.assertEqual(blocks[1]["content"], duplicate)
+        self.assertEqual(blocks[2]["content"], duplicate)
+        self.assertIn(
+            proxy_response_note.SEG_JOIN, sent["messages"][0]["content"][1]["text"]
+        )
+        text = await resp.text()
+        self.assertNotIn(proxy_response_note.SEG_JOIN, text)
+
+        deadline = asyncio.get_running_loop().time() + 2
+        row = None
+        while asyncio.get_running_loop().time() < deadline:
+            with sqlite3.connect(proxy_usage.DB_PATH) as conn:
+                row = conn.execute(
+                    "SELECT route_tier, route_reason, route_detail FROM api_usage "
+                    "WHERE route_detail LIKE 'requested=claude-sonnet-5%' "
+                    "ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+            if row:
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual(
+            row,
+            (
+                "deepseek",
+                "model_match",
+                "requested=claude-sonnet-5 override=deepseek-flash",
+            ),
+        )
+
+    async def test_unlisted_client_keeps_rewrites(self) -> None:
+        proxy_rewrite.TOOL_OUTPUT_DEDUP_ENABLED = True
+        self.upstream.enqueue_json(self._enqueue_response())
+        duplicate = "same-output"
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 64,
+                "stream": False,
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": "tu1",
+                                "name": "Bash",
+                                "input": {"command": "ls"},
+                            },
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "tu2",
+                                "content": duplicate,
+                            },
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "tu3",
+                                "content": duplicate,
+                            },
+                            {"type": "text", "text": "hello"},
+                        ],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        sent = self.upstream.requests[0]["body"]
+        self.assertEqual(sent["model"], "test-model")
+        self.assertNotIn("thinking", sent)
+        self.assertIn("RULE-BODY", json.dumps(sent, ensure_ascii=False))
+        blocks = sent["messages"][1]["content"]
+        self.assertEqual(blocks[0]["content"], duplicate)
+        self.assertNotEqual(blocks[1]["content"], duplicate)
 
     async def test_normal_request_still_gets_rule_injection(self) -> None:
         self.upstream.enqueue_json(self._enqueue_response())
@@ -613,6 +755,94 @@ class ClassifierInjectionTests(ProxyTestBase):
         self.assertIn("RULE-BODY", messages[0]["content"])
         self.assertEqual(messages[1]["content"], "a1")
         self.assertIn("RULE-BODY", messages[2]["content"])
+
+    async def test_custom_profile_is_extensible(self) -> None:
+        def _matches(body, headers):
+            return bool(headers.get("x-custom-profile"))
+
+        custom = proxy_request_profiles.RequestProfile(
+            matches=_matches,
+            policy=proxy_request_profiles.RequestPolicy(
+                name="custom-bypass", bypass_rewrites=True
+            ),
+        )
+        with mock.patch.object(proxy_request_profiles, "PROFILES", (custom,)):
+            self.upstream.enqueue_json(self._enqueue_response())
+            resp = await self.proxy.post(
+                "/v1/messages",
+                headers={"x-custom-profile": "1"},
+                json={
+                    "model": "test-model",
+                    "max_tokens": 64,
+                    "stream": False,
+                    "messages": [
+                        {"role": "user", "content": "hello"},
+                        {"role": "assistant", "content": "safe"},
+                    ],
+                },
+            )
+        self.assertEqual(resp.status, 200)
+        sent = self.upstream.requests[0]["body"]
+        self.assertEqual(sent["model"], "test-model")
+        self.assertNotIn("RULE-BODY", json.dumps(sent, ensure_ascii=False))
+
+
+class RequestProfileUnitTests(unittest.TestCase):
+    def test_classifier_policy_requires_shape_and_allowlist(self) -> None:
+        body = {
+            "model": "claude-sonnet-5",
+            "stream": False,
+            "messages": [{"role": "user", "content": "x"}],
+        }
+        allowlisted = {"x-anthropic-billing-header": "1"}
+        with mock.patch.object(proxy_config, "CLASSIFIER_MODEL", "configured-model"):
+            policy = proxy_request_profiles.resolve_request_policy(body, allowlisted)
+        self.assertIsNotNone(policy)
+        self.assertEqual(policy.name, "claude-classifier")
+        self.assertTrue(policy.bypass_rewrites)
+        self.assertEqual(policy.model, "configured-model")
+        self.assertTrue(policy.disable_thinking)
+        with mock.patch.object(proxy_config, "CLASSIFIER_MODEL", ""):
+            empty_policy = proxy_request_profiles.resolve_request_policy(
+                body, allowlisted
+            )
+        self.assertIsNotNone(empty_policy)
+        self.assertIsNone(empty_policy.model)
+        self.assertIsNone(proxy_request_profiles.resolve_request_policy(body, {}))
+        stream_body = {**body, "stream": True}
+        self.assertIsNone(
+            proxy_request_profiles.resolve_request_policy(stream_body, allowlisted)
+        )
+        tools_body = {**body, "tools": [{"name": "Bash"}]}
+        self.assertIsNone(
+            proxy_request_profiles.resolve_request_policy(tools_body, allowlisted)
+        )
+
+    def test_apply_policy_disables_thinking_per_format(self) -> None:
+        policy = proxy_request_profiles.RequestPolicy(
+            name="probe",
+            bypass_rewrites=True,
+            model="deepseek-flash",
+            disable_thinking=True,
+        )
+        anthropic = {
+            "model": "old",
+            "reasoning_effort": "high",
+            "output_config": {"x": 1},
+        }
+        self.assertTrue(
+            proxy_request_profiles.apply_request_policy(policy, anthropic, "anthropic")
+        )
+        self.assertEqual(anthropic["model"], "deepseek-flash")
+        self.assertEqual(anthropic["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", anthropic)
+        self.assertNotIn("output_config", anthropic)
+
+        openai = {"model": "deepseek-flash", "reasoning_effort": "high"}
+        proxy_request_profiles.apply_request_policy(policy, openai, "openai")
+        self.assertEqual(openai["model"], "deepseek-flash")
+        self.assertNotIn("thinking", openai)
+        self.assertNotIn("reasoning_effort", openai)
 
 
 class InjectionTests(unittest.TestCase):

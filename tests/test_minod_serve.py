@@ -119,8 +119,10 @@ class EnvBuilderTest(unittest.TestCase):
             "      rules:\n"
             "        - command: npm\n"
             "          maxBytes: 100\n"
+            "    classifierModel: custom-classifier-model\n"
         )
         env = env_builder.proxy_environment(8613)
+        self.assertEqual(env["MODEL_PROXY_CLASSIFIER_MODEL"], "custom-classifier-model")
         providers = json.loads(env["MODEL_PROXY_PROVIDERS"])
         self.assertEqual(
             providers,

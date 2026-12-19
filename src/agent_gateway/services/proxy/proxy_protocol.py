@@ -1,9 +1,9 @@
 """Protocol conversion and request injection layer for token_proxy.
 
 Split out from token_proxy.py (2026-08-30, refactor stage 2): anthropic↔openai
-protocol conversion (ProtocolConverter/OpenAIToAnthropicStream), safety classifier
-detection and injection, system rule injection (_inject_system_prompt), SSE stream
-extraction. The code was moved verbatim without logic changes.
+protocol conversion (ProtocolConverter/OpenAIToAnthropicStream), system rule
+injection (_inject_system_prompt), SSE stream extraction. The code was moved
+verbatim without logic changes.
 """
 
 from __future__ import annotations
@@ -771,32 +771,6 @@ def _detect_api_format(body: dict) -> str:
         if tools[0].get("type") == "function":
             return "openai"
     return "anthropic"
-
-
-def _is_classifier_candidate(body: dict) -> bool:
-    """Structural heuristic for whether this is a classifier candidate: stream != true + empty tools + messages ≤ 2.
-
-    Does not match any hard-coded signature (the signature changes with the Claude Code
-    version; generalization avoids silent failure). The v2.1.160+ classifier request
-    carries an assistant pre-fill, with messages = 2; a real conversation has dozens to
-    hundreds.
-    """
-    if body.get("stream"):
-        return False
-    if body.get("tools"):
-        return False
-    return len(body.get("messages", [])) <= 2
-
-
-def _inject_classifier_disabled(body: dict, api_format: str) -> None:
-    """Inject thinking disabled (deepseek compatibility layer) into the request body and remove the old-version parameters."""
-    if api_format == "anthropic":
-        body["thinking"] = {"type": "disabled"}
-        for k in ("reasoning_effort", "output_config"):
-            body.pop(k, None)
-    else:
-        # openai format: no thinking parameter, removing reasoning_effort suffices
-        body.pop("reasoning_effort", None)
 
 
 _sys_prompt_content: str | None = None

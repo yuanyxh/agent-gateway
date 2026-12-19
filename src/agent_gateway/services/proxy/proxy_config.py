@@ -156,6 +156,9 @@ def _load_providers() -> list[dict]:
 
 PROVIDERS = _load_providers()
 
+#: Model override for the safety-classifier request profile (empty = keep the requested model).
+CLASSIFIER_MODEL = os.environ.get("MODEL_PROXY_CLASSIFIER_MODEL", "").strip()
+
 #: classifier acceleration allowlist (the sole source of client identity; the criterion comes from a configurable allowlist rather than a hard-coded client fingerprint)
 CLIENT_ACCEL = load_client_accel(CLIENT_ACCEL_JSON)
 
