@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from agent_gateway.services.mcp import graph_tools
+from agent_gateway.services.graph import tools as graph_tools
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

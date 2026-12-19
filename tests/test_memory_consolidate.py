@@ -170,7 +170,7 @@ class CompressTest(_Base):
             ),
             mock.patch.object(consolidate.prompt_loader, "prompt", return_value="p"),
             mock.patch(
-                "agent_gateway.services.mcp.server_memory._write_memory",
+                "agent_gateway.services.memory.hot._write_memory",
                 return_value={"memory_id": "new"},
             ) as write,
             mock.patch.object(consolidate.graph, "add_edges") as add_edges,
@@ -256,7 +256,7 @@ class CompressTest(_Base):
             ),
             mock.patch.object(consolidate.prompt_loader, "prompt", return_value="p"),
             mock.patch(
-                "agent_gateway.services.mcp.server_memory._write_memory",
+                "agent_gateway.services.memory.hot._write_memory",
                 return_value={"memory_id": "new"},
             ),
             mock.patch.object(consolidate.graph, "add_edges") as add_edges,
@@ -605,7 +605,7 @@ class MergeRunTest(unittest.TestCase):
             patches[7],
             patches[8],
             mock.patch(
-                "agent_gateway.services.mcp.server_memory.get_hot_memory",
+                "agent_gateway.services.memory.hot.get_hot_memory",
                 return_value=hot,
             ),
         ):
@@ -654,7 +654,7 @@ class NearbyPairsTest(unittest.TestCase):
             mock.Mock(points=[mock.Mock(id="a", score=0.6)]),
         ]
         with mock.patch(
-            "agent_gateway.services.mcp.server_state.get_hot_memory", return_value=hot
+            "agent_gateway.core.runtime_state.get_hot_memory", return_value=hot
         ):
             pairs = consolidate._nearby_band_pairs(["a", "b", "c"], rows, 0.4, 0.75, 10)
 
@@ -703,14 +703,14 @@ class DryRunTest(unittest.TestCase):
                     mock.AsyncMock(return_value=[(0.6, "n1", "n2")]),
                 ),
                 mock.patch(
-                    "agent_gateway.services.mcp.server_memory._check_contradiction",
+                    "agent_gateway.services.memory.hot._check_contradiction",
                     new=mock.AsyncMock(
                         return_value={"relation": "contradiction", "reason": "x"}
                     ),
                 ),
                 mock.patch.object(consolidate.graph, "add_edge") as add_edge,
                 mock.patch(
-                    "agent_gateway.services.mcp.server_memory._supersede_older"
+                    "agent_gateway.services.memory.hot._supersede_older"
                 ) as supersede,
             ):
                 result = asyncio.run(
@@ -764,7 +764,7 @@ class ProtectedCandidateTest(_Base):
                 mock.AsyncMock(return_value=[]),
             ) as candidates,
             mock.patch(
-                "agent_gateway.services.mcp.server_memory._check_contradiction",
+                "agent_gateway.services.memory.hot._check_contradiction",
                 new=mock.AsyncMock(),
             ) as judge,
         ):
@@ -792,7 +792,7 @@ class ContradictionSkipTest(_Base):
             ),
             mock.patch.object(consolidate, "_hot_rows", return_value=rows),
             mock.patch(
-                "agent_gateway.services.mcp.server_memory._check_contradiction",
+                "agent_gateway.services.memory.hot._check_contradiction",
                 new=mock.AsyncMock(),
             ) as judge,
         ):

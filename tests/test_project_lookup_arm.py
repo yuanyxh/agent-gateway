@@ -17,7 +17,7 @@ from agent_gateway.services.retrieval.arms.project_lookup import (  # noqa: E402
 )
 from agent_gateway.services.retrieval.types import Query  # noqa: E402
 
-TARGET = "agent_gateway.services.mcp.graph_tools.tool_project_lookup"
+TARGET = "agent_gateway.services.graph.tools.tool_project_lookup"
 
 ROWS = [
     {

@@ -116,8 +116,14 @@ def graph_contract() -> dict:
     }
 
 
+def data_contract() -> dict:
+    from agent_gateway.core.storage import DATA_FILES
+
+    return {"package": "agent-gateway", "files": [dict(item) for item in DATA_FILES]}
+
+
 def export(dest: Path | None = None) -> Path:
-    """Write `env.json`, `entries.json` and `graph.json` into `dest`."""
+    """Write `env.json`, `entries.json`, `graph.json` and `data.json` into `dest`."""
     problems = check_entries()
     if problems:
         raise SystemExit("entry contract broken:\n" + "\n".join(problems))
@@ -146,6 +152,11 @@ def export(dest: Path | None = None) -> Path:
     graph_path = target / "graph.json"
     graph_path.write_text(
         json.dumps(graph_contract(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    data_path = target / "data.json"
+    data_path.write_text(
+        json.dumps(data_contract(), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     return target

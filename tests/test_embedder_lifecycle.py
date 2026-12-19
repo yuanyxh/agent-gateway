@@ -8,7 +8,7 @@ from unittest import mock
 
 import numpy as np
 
-from agent_gateway.services.mcp import server_embed
+from agent_gateway.core import embedder as server_embed
 
 
 class _FakeEmbedding:

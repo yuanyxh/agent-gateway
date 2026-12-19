@@ -742,3 +742,33 @@ def set_meta(key: str, value: str, db_path: str | None = None) -> bool:
             (key, value, datetime.now().isoformat()),
         )
     return True
+
+
+EMBEDDER_TAG_KEY = "embedder_tag"
+
+
+def verify_embedder_tag(
+    identity: str, dims: int, db_path: str | None = None
+) -> tuple[str, bool]:
+    """Report whether stored centroids share the active model space.
+
+    Legacy databases without a tag are accepted only when every existing centroid
+    already has the active model's dimension; claiming the tag is the caller's job
+    after centroids are validated or persisted.
+    """
+    stored = get_meta(EMBEDDER_TAG_KEY, db_path)
+    if stored:
+        if stored == identity:
+            return stored, True
+        if ":" not in stored and stored == identity.split(":")[0]:
+            return stored, True
+        return stored, False
+    with store.connect(db_path) as connection:
+        rows = connection.execute(
+            "SELECT centroid FROM neurons WHERE centroid IS NOT NULL"
+        ).fetchall()
+    legacy_dims = sorted({len(decode_centroid(row[0])) for row in rows})
+    if legacy_dims and legacy_dims != [dims]:
+        listed = ",".join(str(value) for value in legacy_dims)
+        return f"untagged:dims={listed}", False
+    return identity, True

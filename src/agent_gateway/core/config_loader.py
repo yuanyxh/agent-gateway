@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from agent_gateway.core import paths
+from agent_gateway.core import paths, storage
 
 try:
     import yaml
@@ -16,7 +16,7 @@ except ImportError:  # pragma: no cover - PyYAML is a declared dependency
 
 logger = logging.getLogger("gateway.config_loader")
 
-_NATIVE_NAME = "agent-gateway.yaml"
+_NATIVE_NAME = storage.AGENT_GATEWAY_CONFIG_FILE
 
 #: (path, mtime_ns, size) -> parsed mapping. A config reload is picked up on the next read.
 _cache: tuple[tuple[str, int, int], dict[str, Any]] | None = None

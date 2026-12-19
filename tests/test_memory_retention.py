@@ -12,7 +12,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import memory_lifecycle as lc  # noqa: E402
-from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.memory import hot as server_memory  # noqa: E402
 from agent_gateway.services.memory import retention  # noqa: E402
 
 NOW = datetime(2026, 11, 1)
@@ -107,7 +107,7 @@ class DisputeStampTest(unittest.TestCase):
 
 class HotArchiveWriteTest(unittest.TestCase):
     def test_protected_point_is_not_archived(self):
-        from agent_gateway.services.mcp import server_archive
+        from agent_gateway.services.memory import archive as server_archive
 
         point = mock.Mock()
         point.id = "p1"
@@ -131,7 +131,7 @@ class HotArchiveWriteTest(unittest.TestCase):
         vector_store.client.set_payload.assert_not_called()
 
     def test_archive_writes_state_into_metadata(self):
-        from agent_gateway.services.mcp import server_archive
+        from agent_gateway.services.memory import archive as server_archive
 
         point = mock.Mock()
         point.id = "m1"

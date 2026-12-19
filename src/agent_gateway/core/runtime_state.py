@@ -1,9 +1,7 @@
-"""Mutable runtime state shared by the MCP server modules.
+"""Process-local runtime handles shared across service layers.
 
-`hot_memory` is initialized lazily and `qdrant` is created at import time; the
-memory handlers and the archive scheduler live in separate modules now, so they
-must read through these accessors instead of importing server.py (which would be
-circular).
+Hot memory is initialized lazily and the cold Qdrant client may be disabled on a
+dimension mismatch; both live here so domain modules never import the MCP server.
 """
 
 from __future__ import annotations

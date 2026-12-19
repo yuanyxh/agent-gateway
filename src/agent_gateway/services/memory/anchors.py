@@ -569,7 +569,7 @@ def _fuzzy_matches(
     recall: bool = False,
 ) -> list[dict]:
     try:
-        from agent_gateway.services.mcp import server_embed
+        from agent_gateway.core import embedder as server_embed
 
         model = server_embed.EMBEDDER_MODEL
         query = server_embed.embed_query(text)
@@ -1199,7 +1199,7 @@ def _refresh_anchor_embedding(
     if exists is None or not text.strip():
         return False
     try:
-        from agent_gateway.services.mcp import server_embed
+        from agent_gateway.core import embedder as server_embed
 
         vectors = server_embed.embed_texts([text])
         if not vectors:
@@ -1216,7 +1216,7 @@ def _refresh_anchor_embedding(
 
 def _maybe_refresh_embedding(entity_id: str, *, db_path: str | None = None) -> None:
     try:
-        from agent_gateway.services.mcp import server_embed
+        from agent_gateway.core import embedder as server_embed
 
         if server_embed.embedder_loaded():
             refresh_anchor_embedding(entity_id, db_path=db_path)
@@ -1240,7 +1240,7 @@ def backfill_anchor_embeddings(
             "WHERE a.status='active' ORDER BY a.priority DESC, a.entity_id ASC"
         ).fetchall()
     try:
-        from agent_gateway.services.mcp import server_embed
+        from agent_gateway.core import embedder as server_embed
 
         model = server_embed.EMBEDDER_MODEL
     except Exception as e:  # noqa: BLE001 - missing embedder degrades
@@ -1268,7 +1268,7 @@ def backfill_anchor_embeddings(
                 )
                 texts.append(combined.strip())
         try:
-            from agent_gateway.services.mcp import server_embed
+            from agent_gateway.core import embedder as server_embed
 
             vectors = server_embed.embed_texts(texts)
         except Exception as e:  # noqa: BLE001 - batch failure must not stop next batch

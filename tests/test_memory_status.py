@@ -9,7 +9,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import memory_lifecycle as lc  # noqa: E402
-from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.memory import hot as server_memory  # noqa: E402
 
 
 class SetMemoryStatusTest(unittest.TestCase):

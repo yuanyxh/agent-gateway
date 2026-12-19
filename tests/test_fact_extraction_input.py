@@ -8,8 +8,9 @@ from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
-from agent_gateway.services.mcp import server_memory  # noqa: E402
-from agent_gateway.services.mcp.server_constants import (  # noqa: E402
+from agent_gateway.services.mcp import server_memory
+from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
+from agent_gateway.core.settings import (  # noqa: E402
     CONTRADICTION_SIMILARITY_MAX,
     CONTRADICTION_SIMILARITY_MIN,
 )
@@ -34,12 +35,12 @@ class FactExtractionInputTest(unittest.TestCase):
         extract = mock.AsyncMock()
         check = mock.AsyncMock(return_value=None)
         with (
-            mock.patch.object(server_memory, "get_hot_memory", return_value=hot),
-            mock.patch.object(server_memory, "_extract_semantics", extract),
-            mock.patch.object(server_memory, "_check_contradiction", check),
+            mock.patch.object(memory_hot, "get_hot_memory", return_value=hot),
+            mock.patch.object(memory_hot, "_extract_semantics", extract),
+            mock.patch.object(memory_hot, "_check_contradiction", check),
         ):
             asyncio.run(
-                server_memory._contradiction_check_hot(
+                memory_hot._contradiction_check_hot(
                     f"{self.content}\nContext: {self.context}",
                     "m1",
                     self.content,

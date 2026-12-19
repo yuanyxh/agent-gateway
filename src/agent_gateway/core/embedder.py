@@ -1,4 +1,4 @@
-"""Shared embedder module for the server.
+"""Shared embedder module for the gateway.
 
 Split out of server.py (2026-08-30, refactor phase 4): fastembed configuration and
 the single embedder instance. Shared by the hot layer (server.py's
@@ -23,15 +23,13 @@ import numpy as np
 from fastembed import TextEmbedding
 
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.services.retrieval.config import model_spec
+from agent_gateway.core.models import configured_model_id, model_spec
 
 # ---------------------------------------------------------------------------
 # Configuration (same as pre-split server.py; injected by Swift MCPProcessManager via env)
 # ---------------------------------------------------------------------------
 
-EMBEDDER_MODEL = os.environ.get(
-    "EMBEDDER_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
-)
+EMBEDDER_MODEL = configured_model_id()
 FASTEMBED_CACHE_DIR = os.environ.get(
     "FASTEMBED_CACHE_PATH", os.path.expanduser("~/.cache/fastembed_cache")
 )

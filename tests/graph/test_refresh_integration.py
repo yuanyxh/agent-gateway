@@ -10,7 +10,7 @@ from pathlib import Path
 
 from agent_gateway.core import config_loader
 from agent_gateway.services.graph import refresh
-from agent_gateway.services.mcp.graph_tools import tool_project_lookup
+from agent_gateway.services.graph.tools import tool_project_lookup
 
 
 class RefreshIntegrationTest(unittest.TestCase):

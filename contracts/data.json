@@ -1,0 +1,77 @@
+{
+  "package": "agent-gateway",
+  "files": [
+    {
+      "name": "memory_graph.sqlite",
+      "owner": "memory",
+      "kind": "sqlite",
+      "archive": true
+    },
+    {
+      "name": "consolidation_state.json",
+      "owner": "memory",
+      "kind": "json",
+      "archive": true
+    },
+    {
+      "name": "cold_sync.sqlite",
+      "owner": "summarize",
+      "kind": "sqlite",
+      "archive": true
+    },
+    {
+      "name": "summarize_last_run",
+      "owner": "summarize",
+      "kind": "state",
+      "archive": true
+    },
+    {
+      "name": "token_usage.sqlite",
+      "owner": "proxy",
+      "kind": "sqlite",
+      "archive": true
+    },
+    {
+      "name": "tool_output.sqlite",
+      "owner": "proxy",
+      "kind": "sqlite",
+      "archive": true
+    },
+    {
+      "name": "retrieval_thresholds.json",
+      "owner": "retrieval",
+      "kind": "json",
+      "archive": true
+    },
+    {
+      "name": "agent-gateway.yaml",
+      "owner": "host+gateway",
+      "kind": "yaml",
+      "archive": true
+    },
+    {
+      "name": "mesh",
+      "owner": "mesh",
+      "kind": "dir",
+      "archive": false
+    },
+    {
+      "name": "summarize.lock",
+      "owner": "summarize",
+      "kind": "lock",
+      "archive": false
+    },
+    {
+      "name": "runtime/mcp.json",
+      "owner": "runtime",
+      "kind": "state",
+      "archive": false
+    },
+    {
+      "name": "runtime/proxy.json",
+      "owner": "runtime",
+      "kind": "state",
+      "archive": false
+    }
+  ]
+}

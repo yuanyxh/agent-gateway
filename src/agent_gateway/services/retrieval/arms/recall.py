@@ -20,7 +20,7 @@ from agent_gateway.core.memory_lifecycle import (
     visible_to,
 )
 from agent_gateway.services.memory.dimensions import GROUPING_DIMENSIONS, language_of
-from agent_gateway.services.mcp.server_constants import (
+from agent_gateway.core.settings import (
     COLD_COLLECTION,
     COLD_STALE_FIELD,
     DEFAULT_HEAT_SCORE,
@@ -35,7 +35,7 @@ from agent_gateway.services.mcp.server_constants import (
     NOTE_EXTENSIONS,
     NOTES_DIR,
 )
-from agent_gateway.services.mcp import server_embed, server_state
+from agent_gateway.core import embedder as server_embed, runtime_state as server_state
 from agent_gateway.services.memory import graph as memory_graph
 from agent_gateway.services.memory import store as memory_store
 from agent_gateway.services.retrieval import tuning

@@ -15,11 +15,12 @@ import numpy as np
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.services.mcp import (  # noqa: E402
-    server_embed,
-    server_memory,
-    server_state,
+from agent_gateway.core import (  # noqa: E402
+    embedder as server_embed,
+    runtime_state as server_state,
 )
+from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
 from agent_gateway.services.retrieval.arms import recall as recall_arms  # noqa: E402
 
 from agent_gateway.services.retrieval.types import Query, RetrievedItem  # noqa: E402
@@ -265,12 +266,12 @@ class TouchAccessTest(unittest.TestCase):
         hot = mock.Mock()
         hot.get.return_value = {"metadata": {"access_count": 2}}
         with (
-            mock.patch.object(server_memory, "get_hot_memory", return_value=hot),
+            mock.patch.object(memory_hot, "get_hot_memory", return_value=hot),
             mock.patch.object(
-                server_memory, "_update_metadata", return_value=True
+                memory_hot, "_update_metadata", return_value=True
             ) as update,
         ):
-            server_memory._touch_hot_access(
+            memory_hot._touch_hot_access(
                 [{"id": "m1", "layer": "hot"}, {"id": "c1", "layer": "cold"}]
             )
 

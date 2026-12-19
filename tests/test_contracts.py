@@ -21,6 +21,16 @@ class EntryContractTest(unittest.TestCase):
             self.assertIn('"server"', text)
             self.assertIn("agent_gateway.services.mcp.server", text)
 
+    def test_export_declares_persistent_data_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = contracts.export(Path(tmp))
+            payload = (target / "data.json").read_text(encoding="utf-8")
+        self.assertIn("memory_graph.sqlite", payload)
+        self.assertIn("token_usage.sqlite", payload)
+        self.assertIn("retrieval_thresholds.json", payload)
+        self.assertIn("summarize_last_run", payload)
+        self.assertIn("mesh", payload)
+
     def test_env_suffix_constants_are_collected(self):
         names = contracts.collect_env_names()
         self.assertIn("GATEWAY_RENDER_PROVIDER", names)

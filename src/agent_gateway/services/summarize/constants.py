@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from agent_gateway.core import config_loader
+from agent_gateway.core import config, storage
 from agent_gateway.core.config import (
     data_dir,
     notes_dir,
@@ -22,14 +22,14 @@ logger = _log_setup("summarize")
 
 def _cfg_int(path: str, default: int) -> int:
     try:
-        return int(config_loader.value(path, default))
+        return int(config.raw(path, default))
     except (TypeError, ValueError):
         return default
 
 
 def _cfg_float(path: str, default: float) -> float:
     try:
-        return float(config_loader.value(path, default))
+        return float(config.raw(path, default))
     except (TypeError, ValueError):
         return default
 
@@ -137,10 +137,10 @@ _QUALITY_QUOTE_PAIRS = [("“", "”"), ("「", "」"), ("『", "』"), ("'", "'
 
 GATEWAY_HOME_DIR = Path(data_dir())
 
-LOCK_FILE = GATEWAY_HOME_DIR / "summarize.lock"
+LOCK_FILE = GATEWAY_HOME_DIR / storage.SUMMARIZE_LOCK_FILE
 
-LAST_RUN_FILE = GATEWAY_HOME_DIR / "summarize_last_run"
+LAST_RUN_FILE = GATEWAY_HOME_DIR / storage.SUMMARIZE_LAST_RUN_FILE
 
 MIN_RUN_INTERVAL = 6 * 3600
 
-COLD_SYNC_DB = GATEWAY_HOME_DIR / "cold_sync.sqlite"
+COLD_SYNC_DB = GATEWAY_HOME_DIR / storage.COLD_SYNC_DB_FILE

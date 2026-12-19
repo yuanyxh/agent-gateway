@@ -13,6 +13,7 @@ import numpy as np
 from qdrant_client import models
 
 from agent_gateway.core import config, prompt_loader
+from agent_gateway.core.embedder import EMBEDDER_SPEC
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import network, retention, sparse, store
@@ -292,7 +293,7 @@ def _dense(raw):
 
 def _try_hot():
     try:
-        from agent_gateway.services.mcp.server_state import get_hot_memory
+        from agent_gateway.core.runtime_state import get_hot_memory
 
         return get_hot_memory()
     except Exception:  # noqa: BLE001 - offline builds run without the server
@@ -385,7 +386,7 @@ def _cold_loader(db_path: str | None):
     """Fetch cold-node vectors from the cold Qdrant collection by point id."""
 
     def load(node_ids: list[str]) -> dict[str, list[float]]:
-        from agent_gateway.services.mcp import server_memory
+        from agent_gateway.services.memory import hot as server_memory
 
         client = server_memory.get_qdrant()
         if client is None:
@@ -912,7 +913,19 @@ async def build_synapse_candidates(
     sparse_floor: float = 0.0,
     persist_centroids: bool = True,
 ) -> dict:
+    stored_tag, tag_ok = await asyncio.to_thread(
+        network.verify_embedder_tag,
+        EMBEDDER_SPEC.identity,
+        EMBEDDER_SPEC.dims,
+        db_path,
+    )
+    if not tag_ok:
+        raise RuntimeError(
+            f"centroid embedder mismatch: stored={stored_tag} current={EMBEDDER_SPEC.identity}; "
+            "run scripts/memory_centroids.py before rebuilding synapses"
+        )
     groups = await asyncio.to_thread(_group_nodes, db_path)
+    injected_hot = hot is not None
     hot = hot if hot is not None else _try_hot()
     centroids, missing = await asyncio.to_thread(group_centroids, groups, hot)
     if hot is not None and not centroids:
@@ -934,7 +947,15 @@ async def build_synapse_candidates(
         missing = len(groups) - len(centroids)
     dims = sorted({int(vector.shape[0]) for vector in centroids.values()})
     if len(dims) > 1:
-        logger.warning(f"[memory-network] mixed centroid dims {dims}")
+        raise RuntimeError(
+            f"centroid dimension mismatch: found={dims} expected={EMBEDDER_SPEC.dims}; "
+            "run scripts/memory_centroids.py before rebuilding synapses"
+        )
+    if not injected_hot and dims and dims != [EMBEDDER_SPEC.dims]:
+        raise RuntimeError(
+            f"centroid dimension mismatch: found={dims} expected={EMBEDDER_SPEC.dims}; "
+            "run scripts/memory_centroids.py before rebuilding synapses"
+        )
     if not centroids:
         return {
             "pairs": [],
@@ -968,6 +989,13 @@ async def build_synapse_candidates(
         anchors = (anchors or set()) | seeds
     if hot is not None and persist_centroids:
         await asyncio.to_thread(_persist_centroids, centroids, db_path)
+    if persist_centroids:
+        await asyncio.to_thread(
+            network.set_meta,
+            network.EMBEDDER_TAG_KEY,
+            EMBEDDER_SPEC.identity,
+            db_path,
+        )
     codes = await asyncio.to_thread(_load_codes, db_path) if pair_mode == "v3" else {}
     if pair_limit is None:
         pair_limit = tuning.int_value("network.pairLimit", 2000)

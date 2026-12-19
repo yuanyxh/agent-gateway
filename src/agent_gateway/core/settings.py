@@ -1,4 +1,4 @@
-"""Constants shared by the MCP server modules.
+"""Gateway settings shared across transport and domain modules.
 
 Split out of server.py so `server_archive` (and later the memory handlers) can
 read the same heat/processed/archive values without importing the entry module.
@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import os
 
-from agent_gateway.services.retrieval.config import index_name, model_tag
-from agent_gateway.core import config_loader
+from agent_gateway.core.models import configured_model_id, index_name, model_tag
 from agent_gateway.core.config import (
+    raw,
     ai_api_key,
     note_exclude_dirs,
     note_extensions,
@@ -41,9 +41,7 @@ from agent_gateway.core.memory_lifecycle import (
 )
 
 #: Index names carry the model tag so two models never share a collection.
-MODEL_TAG = model_tag(
-    os.environ.get("EMBEDDER_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-)
+MODEL_TAG = model_tag(configured_model_id())
 COLD_COLLECTION = index_name("knowledge_base", MODEL_TAG)
 
 # Paths and note-scan settings shared by server.py (cold client, lock cleanup)
@@ -68,14 +66,14 @@ AI_API_KEY = ai_api_key()
 
 def _raw_cfg_int(path: str, default: int) -> int:
     try:
-        return int(config_loader.value(path, default))
+        return int(raw(path, default))
     except (TypeError, ValueError):
         return default
 
 
 def _raw_cfg_float(path: str, default: float) -> float:
     try:
-        return float(config_loader.value(path, default))
+        return float(raw(path, default))
     except (TypeError, ValueError):
         return default
 
@@ -102,14 +100,14 @@ PROCESSED_MAX_BIT = 7
 
 def _cfg_int(path: str, default: int) -> int:
     try:
-        return int(config_loader.value(path, default))
+        return int(raw(path, default))
     except (TypeError, ValueError):
         return default
 
 
 def _cfg_float(path: str, default: float) -> float:
     try:
-        return float(config_loader.value(path, default))
+        return float(raw(path, default))
     except (TypeError, ValueError):
         return default
 

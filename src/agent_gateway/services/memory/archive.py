@@ -11,7 +11,7 @@ import asyncio
 from datetime import datetime, timedelta
 
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.services.mcp.server_constants import (
+from agent_gateway.core.settings import (
     ARCHIVED_AT_FIELD,
     ARCHIVE_DAYS,
     ARCHIVE_INTERVAL_HOURS,

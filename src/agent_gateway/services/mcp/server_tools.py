@@ -33,7 +33,7 @@ from agent_gateway.services.mcp.server_tool_schema import (
     TASK_TYPE_DESCRIPTION,
     TOOL_DESCRIPTIONS,
 )
-from agent_gateway.services.mcp.graph_tools import (
+from agent_gateway.services.graph.tools import (
     IMPACT_DEFAULT_DEPTH,
     IMPACT_DEFAULT_LIMIT,
     LOOKUP_DEFAULT_LIMIT,
