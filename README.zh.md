@@ -46,9 +46,9 @@
 
 ### 内容质量评分
 
-- `services/quality` 通过可配置管线评分原始内容：先做确定性规则预检（短文本、链接过多、行变化过低），再走插件引擎链（`rules`、`llm`，自定义引擎按名称注册）。
-- 画像定义提示词、最大输入字数、引擎链与加权维度。默认画像按深度、原创性、证据、信息密度与可操作性给出 0–100 整数分，再加权汇总总分。
-- 每条结果携带 `kind`（`article` 或 `digest`）、`category`（`text`、`media`、`document`、`other`）、`types`（内置分类加上请求 `filter_types` 的命中项）、必需的 `deduction` 字段与 `reasons`。标记 `shallow` 且加权分不低于 `quality.rules.shallowContradictionScore`（默认 60）的响应视为矛盾并重试；截断作为预检信号传入，也参与缓存键。
+- `services/quality` 通过可配置管线评分原始内容：先做确定性规则门槛，再走插件引擎链（`rules`、`llm`，自定义引擎按名称注册）。规则引擎在原始正文上度量结构：短文本、链接过多与行变化过低信号，参考/说明页（代码、表格、链接占比高而连续正文低于 `quality.rules.referenceProseCeiling`）以及成段正文不足（`minProseChars` / `minProseRatio`）。结构不达标的条目直接短路为 0 分，不调用 LLM。
+- 画像定义提示词、最大输入字数、引擎链与加权维度。默认画像按深度、原创性、证据、信息密度与可操作性给出 0–100 整数分，再加权汇总总分。LLM 响应还必须给出内容形态 `form`（`article`、`announcement`、`reference`、`news_brief`、`aggregation`、`other`）、四个质量门槛（`analysis`、`mechanism`、`evidence`、`value`）以及每个为真门槛的 `evidence` 逐字引文；引文会与正文核对（缺失或改写即该门槛不成立并重试）。非 `article` 形态得分封顶 `nonArticleCap`（默认 45）；`article` 形态已验证门槛少于 3 项时封顶 `gateDeficientCap`（默认 55）。`types` 只包含带正文逐字证据的已配置 `filter_types` 命中项，不再输出内置标签。
+- 每条结果携带 `kind`（`article` 或 `digest`）、`category`（`text`、`media`、`document`、`other`）、`form`、`gates`、`types`、必需的 `deduction` 字段与 `reasons`。截断作为预检信号传入，也参与缓存键。
 - 各项结果互相隔离。批量请求默认 180 秒截止，拒绝超过 50 条或总计 600000 字符的请求，并按项返回错误码与部分结果。
 - 配置位于 `quality.*`，可用 `QUALITY_*` 环境变量覆盖：单次 LLM 调用 60 秒、并发 4、最多两次尝试、5 次失败后熔断 30 秒、内容哈希缓存 TTL 30 天、`quality.sqlite` 事件保留 30 天。可观测性包括 `quality.log`、`GET /api/quality/stats?days=7`、`/health` 中的 `quality` 状态以及每条响应的追踪 id。
 
@@ -226,13 +226,22 @@ quality:
   pipeline: [rules, llm]
   llm:
     timeout: 60
-    maxTokens: 512
+    maxTokens: 1024
     concurrency: 4
     maxAttempts: 2
     circuitThreshold: 5
     circuitCooldown: 30
   rules:
     minChars: 200
+    minProseChars: 400
+    minProseRatio: 0.30
+    referenceRatio: 0.45
+    referenceProseCeiling: 0.30
+    nonArticleCap: 45
+    gateDeficientCap: 55
+    linkHeavyRatio: 0.5
+    lowVarietyMinLines: 5
+    lowVarietyRatio: 0.5
   cache:
     enabled: true
     ttlDays: 30
@@ -251,7 +260,7 @@ quality:
         - {name: actionability, weight: 0.15, description: Actionable methods}
 ```
 
-每个键都有 `QUALITY_*` 环境变量覆盖。新增引擎时在 `services/quality/engines.py` 实现 `ScorerEngine.evaluate` 协议，调用 `register_engine(name, factory)` 注册，再把名称写入 `quality.pipeline` 或画像的 `engines`。
+`quality.enabled`、`pipeline`、`llm`、`cache`、`observe` 有 `QUALITY_*` 环境变量覆盖；`quality.rules.*` 从 `agent-gateway.yaml` 读取（`minChars` 另有 `QUALITY_RULES_MIN_CHARS`）。新增引擎时在 `services/quality/engines.py` 实现 `ScorerEngine.evaluate` 协议，调用 `register_engine(name, factory)` 注册，再把名称写入 `quality.pipeline` 或画像的 `engines`。
 
 ## MCP 工具
 

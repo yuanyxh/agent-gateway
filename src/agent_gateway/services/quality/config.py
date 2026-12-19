@@ -43,7 +43,7 @@ DEFAULT_DIMENSIONS: tuple[DimensionSpec, ...] = (
 @dataclass(frozen=True)
 class LlmConfig:
     timeout: float = 60.0
-    max_tokens: int = 512
+    max_tokens: int = 1024
     concurrency: int = 4
     max_attempts: int = 2
     circuit_threshold: int = 5
@@ -53,7 +53,12 @@ class LlmConfig:
 @dataclass(frozen=True)
 class RuleConfig:
     min_chars: int = 200
-    shallow_contradiction_score: float = 60.0
+    min_prose_chars: int = 400
+    min_prose_ratio: float = 0.30
+    reference_ratio: float = 0.45
+    reference_prose_ceiling: float = 0.30
+    non_article_cap: float = 45.0
+    gate_deficient_cap: float = 55.0
     link_heavy_ratio: float = 0.5
     low_variety_min_lines: int = 5
     low_variety_ratio: float = 0.5
@@ -224,7 +229,7 @@ def load_quality_config() -> QualityConfig:
         profiles=_parse_profiles(get("QUALITY_PROFILES", "")),
         llm=LlmConfig(
             timeout=_as_float(get("QUALITY_LLM_TIMEOUT", ""), 60.0, 5.0, 180.0),
-            max_tokens=_as_int(get("QUALITY_LLM_MAX_TOKENS", ""), 512, 128, 2048),
+            max_tokens=_as_int(get("QUALITY_LLM_MAX_TOKENS", ""), 1024, 128, 2048),
             concurrency=_as_int(get("QUALITY_LLM_CONCURRENCY", ""), 4, 1, 16),
             max_attempts=_as_int(get("QUALITY_LLM_MAX_ATTEMPTS", ""), 2, 1, 5),
             circuit_threshold=_as_int(
@@ -236,11 +241,26 @@ def load_quality_config() -> QualityConfig:
         ),
         rules=RuleConfig(
             min_chars=_as_int(get("QUALITY_RULES_MIN_CHARS", ""), 200, 0, 10000),
-            shallow_contradiction_score=_as_float(
-                yaml_value("quality.rules.shallowContradictionScore", ""),
-                60.0,
+            min_prose_chars=_as_int(
+                yaml_value("quality.rules.minProseChars", ""), 400, 0, 100000
+            ),
+            min_prose_ratio=_as_float(
+                yaml_value("quality.rules.minProseRatio", ""), 0.30, 0.0, 1.0
+            ),
+            reference_ratio=_as_float(
+                yaml_value("quality.rules.referenceRatio", ""), 0.45, 0.0, 1.0
+            ),
+            reference_prose_ceiling=_as_float(
+                yaml_value("quality.rules.referenceProseCeiling", ""),
+                0.30,
                 0.0,
-                100.0,
+                1.0,
+            ),
+            non_article_cap=_as_float(
+                yaml_value("quality.rules.nonArticleCap", ""), 45.0, 0.0, 100.0
+            ),
+            gate_deficient_cap=_as_float(
+                yaml_value("quality.rules.gateDeficientCap", ""), 55.0, 0.0, 100.0
             ),
             link_heavy_ratio=_as_float(
                 yaml_value("quality.rules.linkHeavyRatio", ""), 0.5, 0.0, 1.0

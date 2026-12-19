@@ -16,12 +16,38 @@ from agent_gateway.services.quality.types import (  # noqa: E402
     QualityInput,
 )
 
+ARTICLE_BODY = (
+    "作者先记录了三种不同规模下的实验结果，并逐一比较了误差来源。\n\n"
+    "进一步分析表明，缓存失效的主要原因是索引更新顺序与查询路径不一致。\n\n"
+    "据此可以总结出一套可迁移的排查方法：先固定变量，再分段验证每一步假设。\n\n"
+    "这些证据说明，只要在发布前核对数据结构与访问模式，就能减少大部分故障。"
+)
+
+EVIDENCE = [
+    {"gate": "analysis", "quote": "作者先记录了三种不同规模下的实验结果"},
+    {"gate": "mechanism", "quote": "缓存失效的主要原因是索引更新顺序与查询路径不一致"},
+    {
+        "gate": "evidence",
+        "quote": "只要在发布前核对数据结构与访问模式，就能减少大部分故障",
+    },
+    {"gate": "value", "quote": "先固定变量，再分段验证每一步假设"},
+]
+
 
 def _cfg(**overrides):
     return quality_config.QualityConfig(
         profiles={"default": quality_config.default_profile()},
         **overrides,
     )
+
+
+def _long_article() -> str:
+    paragraph = (
+        "在梳理一次完整的迁移过程时，团队先把每个阶段的输入输出、失败条件和验证方式写成清单，"
+        "再逐项比对历史记录中的差异。这样做的好处是能够把偶然现象与稳定规律分开，"
+        "也能让后来的人顺着证据复核结论，而不是依赖口口相传的经验。"
+    )
+    return "\n\n".join([paragraph] * 4)
 
 
 class RuleEngineTest(unittest.TestCase):
@@ -38,9 +64,13 @@ class RuleEngineTest(unittest.TestCase):
         self.assertEqual(result.score, 0.0)
         self.assertEqual(result.signals, ["too_short"])
 
-    def test_min_chars_zero_disables_short_circuit(self):
+    def test_structural_gates_can_be_disabled(self):
         engine = engines.RuleEngine()
-        cfg = _cfg(rules=quality_config.RuleConfig(min_chars=0))
+        cfg = _cfg(
+            rules=quality_config.RuleConfig(
+                min_chars=0, min_prose_chars=0, min_prose_ratio=0.0
+            )
+        )
         result = engine.evaluate(
             QualityInput(item_id="1", text="short"),
             quality_config.default_profile(),
@@ -65,6 +95,61 @@ class RuleEngineTest(unittest.TestCase):
         self.assertIn("link_heavy", result.signals)
         self.assertIn("low_line_variety", result.signals)
 
+    def test_prose_article_passes_structure_gate(self):
+        engine = engines.RuleEngine()
+        result = engine.evaluate(
+            QualityInput(item_id="1", text=_long_article()),
+            quality_config.default_profile(),
+            _cfg(),
+            timeout=1.0,
+        )
+        self.assertTrue(result.ok)
+        self.assertFalse(result.short_circuit)
+        self.assertIsNone(result.score)
+
+    def test_list_only_notes_short_circuit_as_little_prose(self):
+        engine = engines.RuleEngine()
+        text = "# 清单\n\n" + "\n".join(
+            f"- 条目编号 {i}：记录一项准备工作" for i in range(40)
+        )
+        result = engine.evaluate(
+            QualityInput(item_id="1", text=text),
+            quality_config.default_profile(),
+            _cfg(),
+            timeout=1.0,
+        )
+        self.assertTrue(result.short_circuit)
+        self.assertEqual(result.score, 0.0)
+        self.assertIn("little_prose", result.signals)
+
+    def test_reference_page_short_circuits_before_little_prose(self):
+        engine = engines.RuleEngine()
+        table = "\n".join(
+            f"| 参数 {i} | 默认取值 {i} | 说明内容 {i} |" for i in range(40)
+        )
+        code = (
+            "```sh\n"
+            + "\n".join(f"run-command --option-{i}" for i in range(30))
+            + "\n```"
+        )
+        text = (
+            "# 示例项目\n\n"
+            "一个用于演示文档结构的小型项目说明。\n\n"
+            "## 参数表\n\n"
+            f"{table}\n\n"
+            "## 安装\n\n"
+            f"{code}\n"
+        )
+        result = engine.evaluate(
+            QualityInput(item_id="1", text=text),
+            quality_config.default_profile(),
+            _cfg(),
+            timeout=1.0,
+        )
+        self.assertTrue(result.short_circuit)
+        self.assertEqual(result.score, 0.0)
+        self.assertIn("reference_like", result.signals)
+
 
 class PromptContractTest(unittest.TestCase):
     def test_both_prompts_parse_and_declare_contract(self):
@@ -86,181 +171,215 @@ class PromptContractTest(unittest.TestCase):
                 },
             )
             self.assertEqual(
-                tpl.json_keys,
-                ("kind", "category", "types", "dimensions", "reasons", "deduction"),
+                set(tpl.json_keys),
+                {
+                    "kind",
+                    "category",
+                    "form",
+                    "gates",
+                    "evidence",
+                    "type_checks",
+                    "type_hits",
+                    "dimensions",
+                    "reasons",
+                    "deduction",
+                },
             )
 
 
 class LLMEngineTest(unittest.TestCase):
-    def _valid_payload(self, score=80):
+    def _payload(
+        self,
+        score=80,
+        form="article",
+        gates=None,
+        evidence=None,
+        type_checks=None,
+        type_hits=None,
+        category="text",
+        dimension_overrides=None,
+    ):
+        if gates is None:
+            gates = {name: True for name in engines.GATE_NAMES}
+        dimensions = {
+            "depth": score,
+            "originality": score,
+            "evidence": score,
+            "density": score,
+            "actionability": score,
+        }
+        if dimension_overrides:
+            dimensions.update(dimension_overrides)
         return json.dumps(
             {
                 "kind": "article",
-                "category": "text",
-                "types": [],
-                "dimensions": {
-                    "depth": score,
-                    "originality": score,
-                    "evidence": score,
-                    "density": score,
-                    "actionability": score,
-                },
+                "category": category,
+                "form": form,
+                "gates": gates,
+                "evidence": EVIDENCE if evidence is None else evidence,
+                "type_checks": {} if type_checks is None else type_checks,
+                "type_hits": [] if type_hits is None else type_hits,
+                "dimensions": dimensions,
                 "reasons": ["concrete analysis"],
                 "deduction": "lacks benchmarks",
             },
             ensure_ascii=False,
         )
 
-    def test_valid_json_scores_weighted_dimensions(self):
+    def _evaluate(self, payload, *, text=ARTICLE_BODY, filter_types=()):
         engine = engines.LLMEngine()
-        profile = quality_config.default_profile()
-        cfg = _cfg()
-        payload = json.dumps(
-            {
-                "kind": "article",
-                "category": "media",
-                "types": ["dataset_release", "unknown_type", "dataset_release"],
-                "dimensions": {
+        with mock.patch.object(
+            engines.llm_client, "chat", return_value=payload
+        ) as chat:
+            result = engine.evaluate(
+                QualityInput(
+                    item_id="1",
+                    text=text,
+                    reason_language="zh",
+                    filter_types=tuple(filter_types),
+                ),
+                quality_config.default_profile(),
+                _cfg(),
+                timeout=5.0,
+            )
+        return result, chat
+
+    def test_grounded_article_scores_weighted_dimensions(self):
+        result, chat = self._evaluate(
+            self._payload(
+                dimension_overrides={
                     "depth": 100,
                     "originality": 80,
                     "evidence": 60,
                     "density": 40,
                     "actionability": 20,
                 },
-                "reasons": ["good"],
-                "deduction": "",
-            }
-        )
-        with mock.patch.object(
-            engines.llm_client, "chat", return_value=payload
-        ) as chat:
-            result = engine.evaluate(
-                QualityInput(item_id="1", text="body", reason_language="zh"),
-                profile,
-                cfg,
-                timeout=5.0,
+                category="media",
             )
+        )
         self.assertTrue(result.ok)
         expected = round(100 * 0.25 + 80 * 0.2 + 60 * 0.2 + 40 * 0.2 + 20 * 0.15, 1)
         self.assertEqual(result.score, expected)
-        self.assertEqual(result.reasons, ["good"])
-        self.assertEqual(result.deduction, "")
-        self.assertEqual(result.category, "media")
-        self.assertEqual(result.types, ["dataset_release", "unknown_type"])
+        self.assertEqual(result.form, "article")
+        self.assertEqual(result.deduction, "lacks benchmarks")
+        self.assertEqual(result.signals, [])
         kwargs = chat.call_args.kwargs
         self.assertTrue(kwargs["disable_thinking"])
         self.assertEqual(kwargs["label"], "quality_score")
 
     def test_unknown_category_falls_back_to_other(self):
-        engine = engines.LLMEngine()
-        payload = self._valid_payload()
-        parsed = json.loads(payload)
-        parsed["category"] = "podcast"
-        with mock.patch.object(
-            engines.llm_client, "chat", return_value=json.dumps(parsed)
-        ):
-            result = engine.evaluate(
-                QualityInput(item_id="1", text="body"),
-                quality_config.default_profile(),
-                _cfg(),
-                timeout=5.0,
-            )
+        result, _ = self._evaluate(self._payload(category="podcast"))
         self.assertTrue(result.ok)
         self.assertEqual(result.category, "other")
 
-    def test_missing_or_invalid_deduction_invalidates_response(self):
-        engine = engines.LLMEngine()
-        for mutate in (
-            lambda d: d.pop("deduction"),
-            lambda d: d.__setitem__("deduction", None),
-        ):
-            parsed = json.loads(self._valid_payload())
-            mutate(parsed)
-            with mock.patch.object(
-                engines.llm_client, "chat", return_value=json.dumps(parsed)
-            ) as chat:
-                result = engine.evaluate(
-                    QualityInput(item_id="1", text="body"),
-                    quality_config.default_profile(),
-                    _cfg(),
-                    timeout=5.0,
-                )
-            self.assertFalse(result.ok)
-            self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
-            self.assertEqual(chat.call_count, 2)
-
-    def test_high_score_with_shallow_retries_then_accepts_clean_response(self):
-        engine = engines.LLMEngine()
-        bad = json.loads(self._valid_payload(score=90))
-        bad["types"] = ["shallow"]
-        good = json.loads(self._valid_payload(score=90))
-        with mock.patch.object(
-            engines.llm_client,
-            "chat",
-            side_effect=[json.dumps(bad), json.dumps(good)],
-        ) as chat:
-            result = engine.evaluate(
-                QualityInput(item_id="1", text="body"),
-                quality_config.default_profile(),
-                _cfg(),
-                timeout=5.0,
-            )
+    def test_non_article_form_caps_score_and_adds_signal(self):
+        result, _ = self._evaluate(self._payload(score=90, form="reference"))
         self.assertTrue(result.ok)
-        self.assertEqual(result.score, 90)
-        self.assertEqual(result.types, [])
-        self.assertEqual(chat.call_count, 2)
+        self.assertEqual(result.score, 45.0)
+        self.assertEqual(result.form, "reference")
+        self.assertIn("non_article_form", result.signals)
 
-    def test_low_score_with_shallow_stays_valid(self):
-        engine = engines.LLMEngine()
-        payload = json.loads(self._valid_payload(score=30))
-        payload["types"] = ["shallow"]
-        with mock.patch.object(
-            engines.llm_client, "chat", return_value=json.dumps(payload)
-        ) as chat:
-            result = engine.evaluate(
-                QualityInput(item_id="1", text="body"),
-                quality_config.default_profile(),
-                _cfg(),
-                timeout=5.0,
-            )
+    def test_ungrounded_quote_breaks_only_that_gate(self):
+        evidence = [item for item in EVIDENCE if item["gate"] != "value"]
+        result, _ = self._evaluate(self._payload(score=80, evidence=evidence))
         self.assertTrue(result.ok)
-        self.assertEqual(result.types, ["shallow"])
-        self.assertEqual(chat.call_count, 1)
+        self.assertEqual(result.score, 80.0)
+        self.assertEqual(result.gates["value"], False)
+        self.assertIn("gate_incomplete", result.signals)
 
-    def test_missing_category_invalidates_response(self):
-        engine = engines.LLMEngine()
-        parsed = json.loads(self._valid_payload())
-        parsed.pop("category")
-        with mock.patch.object(
-            engines.llm_client, "chat", return_value=json.dumps(parsed)
-        ) as chat:
-            result = engine.evaluate(
-                QualityInput(item_id="1", text="body"),
-                quality_config.default_profile(),
-                _cfg(),
-                timeout=5.0,
-            )
+    def test_paraphrased_or_short_quote_is_not_grounded(self):
+        evidence = [
+            {"gate": "analysis", "quote": "作者记录了实验结果的误差来源"},
+            {"gate": "mechanism", "quote": ""},
+        ]
+        gates = {name: name == "analysis" for name in engines.GATE_NAMES}
+        result, _ = self._evaluate(
+            self._payload(score=80, gates=gates, evidence=evidence)
+        )
+        self.assertTrue(result.ok)
+        self.assertEqual(result.score, 55.0)
+        self.assertTrue(all(not value for value in result.gates.values()))
+        self.assertIn("gate_incomplete", result.signals)
+
+    def test_type_checks_require_every_type_and_grounded_hit(self):
+        payload = self._payload(
+            type_checks={"发版公告": True, "广告": False},
+            type_hits=[
+                {
+                    "type": "发版公告",
+                    "quote": "作者先记录了三种不同规模下的实验结果",
+                }
+            ],
+        )
+        result, _ = self._evaluate(payload, filter_types=("发版公告", "广告"))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.types, ["发版公告"])
+
+    def test_type_checks_missing_entry_invalidates_response(self):
+        payload = self._payload(type_checks={"发版公告": True})
+        result, chat = self._evaluate(payload, filter_types=("发版公告", "广告"))
         self.assertFalse(result.ok)
         self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
         self.assertEqual(chat.call_count, 2)
 
-    def test_missing_or_invalid_types_invalidates_response(self):
-        engine = engines.LLMEngine()
+    def test_type_checks_unmatched_quote_invalidates_response(self):
+        payload = self._payload(
+            type_checks={"发版公告": False, "广告": True},
+            type_hits=[{"type": "广告", "quote": "这句话并不存在于正文之中"}],
+        )
+        result, chat = self._evaluate(payload, filter_types=("发版公告", "广告"))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
+        self.assertEqual(chat.call_count, 2)
+
+    def test_type_checks_missing_hit_for_true_flag_invalidates_response(self):
+        payload = self._payload(type_checks={"发版公告": True, "广告": False})
+        result, chat = self._evaluate(payload, filter_types=("发版公告", "广告"))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
+        self.assertEqual(chat.call_count, 2)
+
+    def test_type_checks_empty_without_configured_types(self):
+        payload = self._payload(
+            type_checks={"发版公告": True},
+            type_hits=[
+                {
+                    "type": "发版公告",
+                    "quote": "作者先记录了三种不同规模下的实验结果",
+                }
+            ],
+        )
+        result, _ = self._evaluate(payload)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.types, [])
+
+    def test_missing_or_invalid_deduction_invalidates_response(self):
         for mutate in (
-            lambda d: d.pop("types"),
-            lambda d: d.__setitem__("types", "release_announcement"),
+            lambda d: d.pop("deduction"),
+            lambda d: d.__setitem__("deduction", None),
         ):
-            parsed = json.loads(self._valid_payload())
+            parsed = json.loads(self._payload())
             mutate(parsed)
-            with mock.patch.object(
-                engines.llm_client, "chat", return_value=json.dumps(parsed)
-            ) as chat:
-                result = engine.evaluate(
-                    QualityInput(item_id="1", text="body"),
-                    quality_config.default_profile(),
-                    _cfg(),
-                    timeout=5.0,
-                )
+            result, chat = self._evaluate(json.dumps(parsed))
+            self.assertFalse(result.ok)
+            self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
+            self.assertEqual(chat.call_count, 2)
+
+    def test_invalid_contract_fields_invalidate_response(self):
+        cases = [
+            lambda d: d.pop("form"),
+            lambda d: d.__setitem__("form", 3),
+            lambda d: d.__setitem__("gates", {"analysis": True}),
+            lambda d: d.__setitem__("gates", "all"),
+            lambda d: d.__setitem__("evidence", "quote"),
+            lambda d: d.__setitem__("type_checks", "none"),
+            lambda d: d.__setitem__("type_hits", "none"),
+            lambda d: d.pop("category"),
+        ]
+        for mutate in cases:
+            parsed = json.loads(self._payload())
+            mutate(parsed)
+            result, chat = self._evaluate(json.dumps(parsed))
             self.assertFalse(result.ok)
             self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
             self.assertEqual(chat.call_count, 2)
@@ -272,7 +391,7 @@ class LLMEngineTest(unittest.TestCase):
             engines.llm_client, "chat", return_value="not json"
         ) as chat:
             result = engine.evaluate(
-                QualityInput(item_id="1", text="body"),
+                QualityInput(item_id="1", text=ARTICLE_BODY),
                 quality_config.default_profile(),
                 cfg,
                 timeout=5.0,
@@ -286,7 +405,7 @@ class LLMEngineTest(unittest.TestCase):
         err = llm_client.LLMClientError("not configured", kind="unconfigured")
         with mock.patch.object(engines.llm_client, "chat", side_effect=err) as chat:
             result = engine.evaluate(
-                QualityInput(item_id="1", text="body"),
+                QualityInput(item_id="1", text=ARTICLE_BODY),
                 quality_config.default_profile(),
                 _cfg(),
                 timeout=5.0,
