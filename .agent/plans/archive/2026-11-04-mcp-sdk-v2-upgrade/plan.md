@@ -188,7 +188,7 @@ flowchart TD
 **验收**
 
 - [ ] 根路径 `/` 的 MCP 初始化请求成功，响应为 JSON 而非 SSE
-- [ ] `/health` 返回 `{"status": "ok", "service": "mino-brain"}`
+- [ ] `/health` 返回 `{"status": "ok", "service": "demo-mcp"}`
 - [ ] `/api/*` 至少一条只读路由可访问；5 MiB 请求体被拒
 
 **验证**

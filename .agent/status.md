@@ -2,6 +2,116 @@
 
 ## 当前目标
 
+2026-12-19 任务 29（剩余工作区路径占位清理）已完成：将 3 个计划文档与 1 个测试中的旧工作区目录名替换为 `demo-workspace`（共 12 处，测试断言仍通过）；将 `scripts/check_overfitting.py` 第 23-24 行两条具体路径正则合并为通用模式 `(?:~|\$HOME)/Documents/(?!demo-workspace(?:/|\b))`，保留对用户主目录 `Documents` 下个人路径的检测且不误报已替换的 `demo-workspace` 文档，同时消除扫描器自身误报；按 `git ls-files -co --exclude-standard` 扫描全部文本文件（不限扩展名，492 路径中 491 个文本文件）确认映射源词与旧工作区目录名残留 0；utility 默认/扩展词表扫描 P0 均由 2/3 降至 0（P2=60 不变，退出码 1 由既有 P2 导致）；全量 unittest 1314 OK（skipped=1）、ruff format/check、仓库 check_overfitting、隔离 `--check` 与 contracts diff 退出码均 0；未提交、未改历史、未主动写生产。
+
+2026-12-19 任务 28（工作树私人信息替换为合成占位）已完成：按用户提供的映射顺序扫描当前工作树 tracked+untracked 文本文件，共替换 21 个文件（原命中 22 个，含扫描器自身 regex 1 个保留未动）；同步 `src/agent_gateway/services/mcp/server.py` 的 `SERVER_NAME="demo-mcp"` 与注释、`tests/test_memory_episode.py` 的合成项目值、README 双语、`pyproject.toml`、`LICENSE` 与计划文档/证据文档；未提交、未改 Git 历史、未写生产，已有未提交改动保留。utility 扫描默认词表 P0 由 91 降至 2，扩展词表 P0=3，均来自 `scripts/check_overfitting.py` 第 23-24 行自身检测 regex，属扫描器自身误报；`scripts/check_overfitting.py` regex 按要求未改；全量 unittest、ruff format/check、check_overfitting、隔离 `--check` 与契约 diff 全部通过。
+
+2026-12-19 任务 27（锚点命题类型补强：一次性对象反应与议题主张排除）已完成代码、提示词、合成回归与文档同步；未提交、未写生产。在 `anchor_validate` 双语提示词、`facts.py` 共享 schema 及 `fact_classify`/`entity_extract`/`contradiction` 必要处补充：来源描述主体在特定语境下对某个具体对象、主题或事项的一次性反应、顾虑、计划、判断、评价或选择属于情境句或当前状态，不得由单次对象语境自行升级为“持久”“长期”或“一贯”属性，除非来源直接以跨情境的一般属性或倾向陈述它而非针对当时对象；主体针对某个具体议题、对象或事项提出的观点、理论、概念、原则或设计主张属于议题内容或情境句，即使写成某人认为、理念、长期原则、偏好或标准，也不得由单次分享或讨论语境升格为一般性倾向；长期职责或关系即使限定在具体项目、组织或关系范围或带有起止时间仍可为持久属性，纯当前项目分工或任务归属仅指当次任务中的临时分工与归属；保持 26b 环境清单不含来源直接陈述的长期个人持有/使用物、分件列举仍可成立等通用原则；未写入生产产品名、对象名、场景短语或逐样本反例，新增合成中性回归（对具体对象的单次反应/顾虑 false；直接陈述长期一般倾向 true）。
+
+- 2 个新鲜 `VACUUM INTO` 只读副本验证：27a `examined=86/judged=81/true=48/false=33/unknown=5/failed=0`，环境工具边 false、长期职责含起始边及分件个人器材 true，但第 11 条否定证据被 1 条具体议题设计主张事实引用；27b `examined=86/judged=81/true=41/false=40/unknown=5/failed=0`，13 条否定证据在 self 锚点 active true 引用全部为 0，目标环境工具边与一次性对象反应边均为 false，常住地、家庭、雇主、职业、使用器材、各分件个人器材、主力设备、长期职责含起始边全部 true，开放新维度合成测试 true；按 2 副本上限停止调参并如实记录
+- 全量 unittest、ruff format/check、check_overfitting、隔离 `--check` 与契约 diff 全部通过（退出码 0）；提示词/schema/测试/文档已确认无生产数据或逐样本反例；`scripts/overfitting-whitelist.json` 未改动
+- utility 提示词副本同步清单：`Sources/Gateway/prompts/{zh-Hans,en}/{fact_classify,entity_extract,contradiction,anchor_validate}.md`（8 个文件，未改 utility 仓）
+
+2026-12-19 任务 26（锚点通用原则补强：环境上下文排除与长期职责/关系细节）已完成代码、提示词、合成回归与文档同步；未提交、未写生产。在 `anchor_validate` 双语提示词、`facts.py` 共享 schema 及 `fact_classify`/`entity_extract`/`contradiction` 必要处补充：机器/系统/配置/操作环境中的软件、工具、终端或设备现状、可用性或清单，以及从场景/操作/问题处理上下文归纳工具使用，属于外部环境上下文而非主体画像，不得因“仅/使用/长期”或对象存在于主体环境判 true，环境清单不含来源直接陈述的主体个人持有物，个人持有物以多项并举、分件或规格细节陈述仍属持久属性，只有来源核心直接以主体自身长期属性/偏好/持有物为陈述重点且非机器或场景现状或操作记录才可满足；长期职责或关系本身及其起止时间、归属等关系细节属持久属性组成部分，不因日期、项目或关系名称自动判为情境句，纯当前项目分工或任务归属仍排除；不写入具体工具名、生产样本或逐样本反例，新增合成中性回归（环境工具现状 false；含日期/项目名称的长期职责与关系 true）。
+
+- 2 个新鲜 `VACUUM INTO` 只读副本验证：26a `examined=86/judged=81/true=35/false=46/unknown=5/failed=0`，13 条否定证据 active true 引用为 0、环境工具边 false、长期职责含起始边 true，但分件个人器材 3 条 false；26b `examined=86/judged=81/true=44/false=37/unknown=5/failed=0`，环境工具边 false、个人器材含分件及 2 条长期职责 true，但剩余第 8 条否定证据被 1 条任务背景事实引用、另有 1 条长期职责起始边 false，分件与偏好等存在模型解释波动；按 2 副本上限停止调参并如实记录剩余
+- 全量测试、ruff format/check、check_overfitting、隔离 `--check` 与契约 diff 全部通过；提示词/schema/测试/文档已确认无生产数据或逐样本反例；`scripts/overfitting-whitelist.json` 未改动
+- 验证命令与退出码见本轮回执；utility 提示词副本同步清单：`Sources/Gateway/prompts/{zh-Hans,en}/{fact_classify,entity_extract,contradiction,anchor_validate}.md`（8 个文件，未改 utility 仓）
+
+2026-12-19 任务 25（锚点通用原则补强：二手引用与具体对象/职责）已完成：在 `anchor_validate` 双语提示词、共享 schema 及 fact/entity/contradiction 必要处补充二手引用规则（转述/引用其他记忆、记录、标签或他人结论，或把偏好/评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述，source_direct 与 source_about_subject 为 false），以及长期持有或使用的具体个人对象、长期职责本身可为画像属性且具体性、单件、并列列举或非聚合表述不构成否定理由的通用原则；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录继续排除；未加入任何生产样本或逐样本反例；新增合成中性回归（任务记录中二手引用偏好 false；来源直接陈述长期个人物品/职责 true），测试仅测字段契约/门控/行为；全量 1314 tests OK（skipped=1），ruff format/check、check_overfitting、隔离 check 与契约 diff 通过；未提交、未写生产。
+
+- 在 2 个新鲜 `VACUUM INTO` 生产只读副本验证，最终 25b `/tmp/gw-anchor-rejudge25b/memory_graph.sqlite`：`examined=86`、`judged=81`、`true=44`、`false=37`、`unknown=5`、`failed=0`、`remaining=0`；第 9 条否定证据已清零（对应事实为 false，理由为任务中二手转述），13 条否定证据中 12 条 active true 引用为 0，剩余第 13 条仍被 1 条 active true 事实引用（模型将环境工具状态视为长期个人工具使用）；常住地、家庭关系、雇主、职业、使用器材、各分件个人器材、主力设备均 true，长期职责 2 条 true、1 条职责起始边 false；按 2 副本上限停止调参并如实记录
+- 提示词/schema/测试及本次修订文档已扫描无生产样本/逐样本反例；`scripts/overfitting-whitelist.json` 未改动
+
+2026-12-19 任务 24（锚点提示词/共享 schema 泛化判定树重写）已完成：删除生产样本短语与逐样本反例，提示词与共享 schema 仅保留来源性质→命题类型→归属→脱离语境画像价值通用判定树；测试仅保留字段/占位符契约、门控解析、失败闭合、分块、写入与回填接入及合成中性行为回归；全量 1313 tests OK（skipped=1），ruff format/check、check_overfitting 0 findings、隔离 check 与契约 diff 通过；未提交、未写生产。
+
+- 在 3 个新鲜 `VACUUM INTO` 生产只读副本上限内验证，最终副本 `/tmp/gw-anchor-rejudge24c/memory_graph.sqlite`：`examined=86`、`judged=81`、`true=37`、`false=44`、`unknown=5`、`failed=0`、`remaining=0`；13 条用户否定证据中 12 条在 self 锚点 active true 事实中的引用为 0，剩余 1 条为任务语境中引述的偏好，模型仍按一般性偏好接受；常住地、家庭关系、雇主、职业、使用器材、主力设备等关键真事实为 true；部分单件个人器材与职责边被模型以外部环境/项目归属判为 false；已按上限停止调参，剩余项如实记录回执
+- `scripts/overfitting-whitelist.json` 未新增压制项；提示词/共享 schema/测试已扫描无生产样本或逐样本反例
+- utility 提示词副本同步清单：`Sources/Gateway/prompts/{zh-Hans,en}/{fact_classify,entity_extract,contradiction,anchor_validate}.md`（8 个文件，未改 utility 仓）
+
+2026-12-19 任务 21-23（记忆锚点来源校验与画像门控）已完成：`anchor_validation` 严格校验 `subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空来源文本/`anchor_reason`，任一缺失/为假/未知/异常 fail-closed；来源记忆 title/context/fact 纳入独立复核，写入与回填重判路径读取来源、分块不截断；共享 schema 与双语提示词保持开放判据、无维度或关键词白名单；任务 21-23 阶段全量测试、ruff format/check、check_overfitting、隔离 check 与契约 diff 均通过；未提交、未写生产。
+
+2026-12-19 任务 20（锚点事实来源记忆校验）已完成：`anchor_validate` 输入加入来源记忆 `title/context/fact`，新增 `source_direct` 门控（须同时 `subject_bound=1`、`session_independent=1`、`source_direct=1` 且理由非空）；`backfill_memory_facts.py` 按 edge `metadata.evidence` 读取 `memory_nodes`，写入路径 `entities.store_facts`/`validate_parsed_facts` 支持调用方传入 memory text 或按 `db_path+memory_id` 读取 `memory_nodes`，来源缺失/校验失败失败闭合；大输入按字符预算分批不截断；全量 1310 tests OK，ruff/overfitting 通过；未写生产、未提交。
+
+- 提示词同步 `facts.py` schema 与 `{zh-Hans,en}/{fact_classify,entity_extract,contradiction,anchor_validate}.md`：强调来源核心直接陈述主体持久画像属性；保持维度开放、不新增白名单、不按 category 过滤
+- 回归覆盖合成情境与通用属性判定、`source_direct` 门控与缺失来源失败闭合，大输入分批不截断
+- `tests/test_anchor_validation.py` 现 17 例；utility 提示词副本清单仍为 `{zh-Hans,en}/{fact_classify,entity_extract,contradiction,anchor_validate}.md`
+- 生产只读 dry-run（`--rejudge-anchors --anchor self --active-only --anchor-worthy-only --dry-run --limit 0`）：当前 `examined=86`、`remaining=0`、`truncated=false`、`backup=null`，未写生产
+
+2026-12-19 任务 19（提示词漏网收紧）已完成：`facts.py` 共享 schema 与 `fact_classify`/`entity_extract`/`contradiction`/`anchor_validate` 双语提示词明确只有对主体自身客观状态的陈述才可为 true，指令/要求/规则/规范/风格约束/对助手行为要求即使长期重复也为 false，记忆系统/图谱/数据库元数据（别名归一化、内部标识、存储/签名身份等）为 false；新增 2 例回归（含合成指令/风格与内部元数据漏网 + 正向新维度）；全量 1304 tests OK，ruff/overfitting 通过；未写生产、未提交。
+
+- 未新增任何维度/属性/关键词白名单，不按 category 过滤；`anchor_validate` 与 `fact_classify` 保持开放判据
+- 同步 README 双语、CLAUDE 契约、状态与决策记录；utility 提示词副本同步清单仍为 `{zh-Hans,en}/{fact_classify,entity_extract,contradiction,anchor_validate}.md`
+- `tests/test_anchor_validation.py` 现 11 例
+
+2026-12-19 任务 18（任务 17 审查修复）已完成：rejudge 失败批次也失败闭合清除旧 `anchor_worthy` 与 metadata 旧 `anchor_reason`；全量 1302 tests OK，ruff/overfitting 通过；未写生产、未提交。
+
+- `backfill_memory_facts.py`：`_run_rejudge_anchors` 对 `_classify_batch` 返回 `ok=False` 的批次同样写入 override（SQL `anchor_worthy=NULL`、`anchor_reason=''`），并清空 metadata 中旧 `anchor_worthy`/`anchor_reason`、置 `anchor_judged=false`；`_apply_classifications` 在 override 且理由为空时 pop 旧 `anchor_reason`
+- `anchor_validation.py`：校验结果缺失/异常时 `_resolve` 返回空理由并失败闭合；未配置校验器写入路径同步清空理由
+- 新增回归：初始分类批次异常/失败清空旧 true 与 metadata；validation 返回 `None`/坏 JSON 同样清空；`--anchor-worthy-only` 过滤与统计保持正确
+- `tests/test_anchor_validation.py` 现 9 例；全量 1302 tests OK（skipped=1）、ruff format/check 通过、check_overfitting 447 files 0 findings
+
+2026-12-19 任务 17（锚点强相关判定开放化与独立校验）已完成代码、提示词、回归测试与文档同步；未提交、未推送、未写生产，生产 368 条重判待确认。
+
+- `facts.py` 共享 schema 与 `fact_classify`/`entity_extract`/`contradiction` 双语提示词删除允许维度/属性类别枚举，改为开放判据并明确任务决定/指令/临时规则/代码配置细节/一次性产出为 false；`anchor_worthy` 不再与 `category` 绑定
+- 新增 `anchor_validate` 双语提示词与 `services/memory/anchor_validation.py`：对初次判 true 的候选独立复核主体绑定、会话独立与理由；写入路径 `entities.store_facts` 与 `backfill_memory_facts.py --rejudge-anchors` 接入，校验不可用/异常/缺失时失败闭合；`fact_columns` 要求 true 具备非空 `anchor_reason`
+- `backfill_memory_facts.py` 增加 `--active-only`、`--anchor-worthy-only` 以精确重判生产 self 活跃 368 条；dry-run/执行命令见回执
+- 新增 `tests/test_anchor_validation.py` 7 例，全量 1300 tests OK（skipped=1）、ruff format/check 通过、check_overfitting 447 files 0 findings
+- utility 提示词副本待同步：`Sources/Gateway/prompts/{zh-Hans,en}/{fact_classify,entity_extract,contradiction,anchor_validate}.md`
+
+2026-12-19 任务 15（迁移误合并 P0 修复）已完成代码、回归测试并通过只读生产 dry-run 复核；未提交、未写生产。
+
+- `self_migration._candidate_ids` 收紧为只认 anchors `implicit=1`/`role=self` 或实体 name 规范化命中 user_id/显式 alias/保留名 `self`/v7 旧规范自我名（用户、我、user，大小写归一覆盖 User）；不再按任意 `entity_aliases` 旧别名 `my/me/i/自己` 泛扫
+- 新增回归：name=`item_jianhuo_me.xml`、alias=`my` 不进入候选；name 为 用户/我/User/self、user_id 与显式 alias 命名的实体被识别并合并
+- 生产库只读 `--dry-run` 候选 4 个（含隐式自我锚点与若干历史别名，不含无关文件实体），dry-run 前后生产库 mtime/size 不变
+- 全量 1293 tests OK（skipped=1）、ruff format/check 通过、check_overfitting 443 files 0 findings
+
+2026-12-19 任务 13（任务 12 review 修复）已完成代码、测试与文档同步；未提交、未推送、未写生产，待用户确认。
+
+- `SELF_ENTITY_ID` 改由 `LEGACY_SELF_ENTITY_NAME` 经 `entities.entity_id` uuid5 推导，源码无 UUID 字面量；测试断言与旧规则一致
+- 运行期 `anchors.py` 已移除 legacy 代词词表与 ensure 打标，只按 role/source 判定；v7 旧行分类冻结常量集中在 `self_migration.py` 并保持迁移幂等
+- CJK 单字 self_ref 改用通用分词边界（`jieba` 懒加载，`memory` extra；缺失回退 Unicode 脚本边界），补 `私立学校` 不命中、`私は学生です` 命中回归
+- 全量 1292 tests OK（skipped=1），ruff format/check、check_overfitting 443 files 0 findings、契约无差异、隔离 `--check` 通过
+
+2026-12-19 任务 12（自我锚点跨语种泛化）已完成代码、提示词、迁移脚本、测试与文档同步；未提交、未推送、未写生产，生产需回填/迁移待用户确认。
+
+- 自我锚点改为模型驱动契约：`entity_extract` 双语提示词与共享 schema 定义 `role="self"` 与保留名 `self`，任意语言第一人称表面形式保留为 aliases，代码按角色归一，不再用中英文代词词表作为通用契约
+- schema v8 增加 `anchors.role` 与 `entity_aliases.role/source`；规范名改为 `self`，保留兼容旧数据的稳定实体 ID；仅 `role=self_ref` 别名参与召回，泛化标签/身份名只保留精确解析
+- 新增 `scripts/migrate_memory_self.py`：合并既有分裂自我锚点（含 `User`、当前 `--user-id`/`GATEWAY_USER_ID` 与显式 `--alias`），保留 `VACUUM INTO` 备份、只读 dry-run、`--limit/--cursor` 分批游标与幂等；实体归并原地更新别名归属，不先删后插
+- 新增 `tests/test_self_anchor_language.py` 4 例（多语种抽取归一与召回、旧别名角色与泛化词不误触发、迁移 dry-run/分页/备份/幂等）；全量 1291 tests OK（skipped=1）、ruff、check_overfitting 443 files 0 findings、契约无差异、隔离 `--check` 通过
+- 生产库只读查询仍为 schema v7 且存在多个历史分裂自我锚点，需执行迁移脚本；生产未写入
+
+2026-12-19 任务 9（gateway-task7-review P2-1 与 P3 修复）已完成代码、回归测试与文档口径同步；未提交、未推送、未写生产，待用户确认。
+
+- P2-1：MCP `/`、`/mcp` 的 SDK TransportSecuritySettings 校验关闭，Host/Origin 统一由 `remote_token_middleware` 执行；token+LAN Host 可 initialize，无 token 拒绝，evil Origin 403，loopback 非法 Host/Origin 仍拒绝
+- P3：advertiseUrl 缺 scheme 告警并忽略；`_hot_source_path` 探测前校验 `meta.json`；kw_fail 连续 3 次转终态死信；启动与 summarize 每轮告警冷同步/关键词死信；consolidation 自动归档按 all-source stale；unknown reconcile 3 次后清理并告警
+- 新增 `tests/test_stage8_review_fixes.py` 11 例；状态/决策与 README 双语、`.agent/upgrades.md` 已更新
+
+2026-12-19 任务 7（postfix review P0/P1/P2/P3 修复）已完成代码、回归测试、双语文档与隔离全量验证；未提交、未推送、未写生产，待用户确认。
+
+- P0-1/P1-1/P2-6 rebuild：冷启动与 mem0 `create_col` 别名感知；冷 source 优先配置模型活跃别名 backing，`__rebuild_` 仅排除非活跃候选；单索引默认参数支持临时集合就地重建，支持每轮复用同一 client
+- P2-1/P2-5/P3-4 summarize：区分 `kw_fail`（可重试）与 `kw_empty`（终态），全 kw_fail 零产出不标 processed；pending 冷同步第 5 次转死信并告警，空 `source_memory_ids` 不再全局阻断；`fallback_dropped` 保留新写入并计 completed
+- P2-2/P2-4：启动与每 1800s 重放 `pending_reconciles`，成功清账失败保留；自动 retention 归档仅全部 source 非 active 才标记冷摘要 stale
+- P2-3：有效 token 通过时放行合法 Host（Origin 仍校验）；非回环绑定未配 `server.mesh.advertiseUrl` 启动告警，README 双语与 `.agent/upgrades.md` 已补说明
+- P3-1/P3-3/P3-2/P3-5：README 双语补测试入口 `PYTHONPATH=src` 与 `-t .` 要求、前缀部署升级后 `rebuild target=hot`；recent 分页与 evidence 全量保留决策记入 `.agent/decisions.md`
+- 新增 `tests/test_stage7_review_fixes.py` 14 例回归；全量 1277 tests OK（skipped=1），ruff format/check、check_overfitting 438 files 0 findings、契约无差异、隔离 `--check` 通过
+
+2026-12-19 阶段 4/5 完成 diff review 剩余 P0/P1/P2/P3 修复与回归测试；未提交，待用户确认。
+
+- rebuild 按真实 collection/目录排除 target/临时名/别名推导 source，hot target 由请求 model_id tag 决定，首次替换以备份集合回滚并返回 source/target
+- v7 显式 `functional=0` 与历史多值槽（preference 等）保持多值，slot 关闭/合并/reconcile 统一走 `is_functional`；旧库 `anchor_worthy=NULL` 仅告警与统计，不自动回填
+- summarize 冷层失败写待重试账本并阻止 processed，终态跳过（too_short/too_low_quality/kw_fail）不阻塞；entities 重开/恢复按活跃证据重算 supports 并归档 closed/superseded 标记
+- 回环绑定同样强制信 Host/Origin；`/api/memories/recent` 改为真实 scroll 分页并容错坏时间戳；测试隔离无条件覆盖外部生产路径并支持直接测试脚本入口；overfitting P0 不可 allow 压制且源码/配置模型名走白名单契约
+
+2026-12-19 阶段 3 完成深度 review P0/P1 修复（3 P0 + 9 P1）与回归测试；未提交，待用户确认。
+
+2026-12-19 完成过拟合收尾、锚点强关联与记忆修正（schema v7）；未提交，待用户确认。
+
+- 锚点事实改为开放描述 + `anchor_worthy`/`anchor_reason`/`functional`，读取只展示 `anchor_worthy=1`，未判定计入 `unjudged_count`
+- `remember(supersedes)`/矛盾流程同步关闭仅由退休记忆支撑的 fact 边；同槽或 functional predicate 冲突关闭旧边并 `contradicts+1`
+- 新增 `scripts/reconcile_memory_facts.py`，`backfill_memory_facts.py --rejudge-anchors` 支持游标分页与断点续跑
+- 未同步项：utility 仓 `Sources/Gateway/prompts/` 副本（本阶段禁止跨仓修改）
+
 2026-12-18 进行双仓清理：死代码/死架构去除、文档整理、README 重写。
 
 - 已移除：legacy `scanner/`（AST + `ast-js`）及 `astExtractor` 入口契约、`services/mcp/search_constants.py`、`anchors._legacy_merge_anchors`、`graph.remove_episode_edges`、`network.all_synapses`、`network_build.sync_episode_updates`、`mesh.transport.Transport` 协议、`quality.types.CONTENT_TYPES`、旧兼容层 `core/config_compat.py` / `core/env_compat.py` / `.utility` 项目路径回退（含 `GATEWAY_CONFIG_FORMAT`、`UTILITY_*` 与 `MODEL_PROXY_SKILL_DEDUP` 别名）以及 `tests/test_config_compat.py`
@@ -17,6 +127,13 @@
 
 ## 最近完成
 
+- 2026-12-19 任务 13 完成：`SELF_ENTITY_ID` 由 `LEGACY_SELF_ENTITY_NAME` 经 `entities.entity_id` uuid5 推导（源码无 UUID 字面量）；运行期移除 legacy 代词词表与 ensure 打标，v7 旧行分类冻结常量集中在 `self_migration.py` 并保持迁移幂等；CJK 单字 self_ref 用通用分词边界（缺失回退 Unicode 脚本边界）并补 `私立学校`/`私は学生です` 回归；`tests/test_self_anchor_language.py` 现 4 例（任务 12 时实际 3 例，报告口径修正），全量 1292 tests OK（skipped=1）、ruff 386 files、overfitting 443 files 0 findings、契约无差异、隔离 `--check` 通过。
+- 2026-12-19 任务 12 完成：自我锚点跨语种泛化（role=self 提示词与 schema 契约、schema v8、canonical self、alias role/source、role=self_ref 召回过滤、`scripts/migrate_memory_self.py` 幂等迁移与分批游标）；新增 `tests/test_self_anchor_language.py` 4 例；全量 1291 tests OK（skipped=1）、ruff 386 files 通过、overfitting 443 files 0 findings、契约无差异、隔离 `--check` 通过。
+- 2026-12-19 任务 9 完成：P2-1 MCP `/`、`/mcp` 由 `remote_token_middleware` 统一做 Host/Origin（SDK TransportSecuritySettings 关闭二次拦截），新增 token+LAN Host/initialize、无 token、evil Origin 与 loopback 回归；P3 advertiseUrl 缺 scheme 告警忽略、`_hot_source_path` meta 预检、kw_fail 3 次死信与成功清账、死信启动/每轮告警、consolidation all-source stale、unknown reconcile 3 次清理说明；新增 `tests/test_stage8_review_fixes.py` 11 例。全量 1288 tests OK（skipped=1）、ruff 通过、overfitting 439 files 0 findings、契约无差异。
+- 2026-12-19 任务 7 完成：postfix review 全部 P0/P1/P2 与可落地 P3 修复（alias 重启、冷重建 source/就地重建、kw_fail 语义、reconcile 重放、远程 Host/token 与 advertiseUrl、冷摘要 stale 全部 source 判定、冷同步死信与空 source、fallback_dropped 终态、测试入口/前缀升级文档）；新增 `tests/test_stage7_review_fixes.py` 14 例。全量 1277 tests OK（skipped=1）、ruff 全过、overfitting 0 findings、契约无差异、隔离 `--check` 通过；生产指纹在全量验证前后一致。
+- 2026-12-19 阶段 4/5 完成：rebuild 源/目标推导与可恢复替换、v6→v7 多值槽回填与显式 functional=0、summarize 冷同步待重试账本与终态跳过、entities 重开/恢复活跃证据、实体合并证据重建与受影响 subject 全覆盖、summarize/archive/hot reconcile 待重试与告警、回环 Host/Origin 与 mesh 受信校验、recent scroll 分页与坏时间戳容错、anchors recall 截断原因/剩余量拆分、anchor_worthy NULL 告警与 README/升级文档、测试无条件隔离与直接入口守卫、check_overfitting P0 allow/源码配置模型白名单；新增 `tests/test_stage4_review_fixes.py` 29 例回归。未执行生产回填。
+- 2026-12-19 阶段 3 完成：writer 目录/路径归属与排他创建、rebuild 临时集合安全替换与 source 推导、mesh 所有 transport/注册/absorb/inbox 校验与精确 peer origin、远程 Host/Origin 校验、summarize 合法跳过与失败组区分、冷层同步失败可重试、forget 重算/真实错误、archive 分页/扁平 metadata/事实与冷 stale、fact evidence 全量与重开保留、嵌入前缀统一、Qdrant 锁安全清理；全量 1234 tests、ruff、overfitting 434 files、契约导出通过。
+- 2026-12-19 阶段 2 完成：过拟合脚本/测试收尾；锚点强关联（schema v7、开放事实描述、`anchor_worthy` 过滤、相关性选择与 truncated/remaining）；记忆修正（supersede 清理、冲突关闭、reconcile 脚本、重判回填）；全量 1197 tests、ruff、overfitting、契约导出与隔离 MCP E2E 通过。
 - 2026-12-19 架构整改完成：依赖方向（core 不 import services、领域不 import mcp）、配置入口 `core.config.raw`、数据文件契约 `core/storage.py` + `contracts/data.json`（含 mesh/summarize_last_run/runtime，archive 标记）、神经元质心 `ModelSpec.identity`（tag:维度[:前缀摘要]）与无 tag 旧库维度校验、`tests/test_architecture.py` 导入解析加固；全量 1172 tests、ruff、契约导出通过。
 - 2026-12-18 记忆事实 v6 与锚点迭代完成：schema v6、`facts.py`、`entity_merge.py`、锚点过滤/相关性、提示词与 utility 副本一致；生产全量 fact 分类 18182 条、新增活跃 fact 边 23102 条、活跃 fact 19102→42207；全量 1173 tests、ruff、契约导出通过。
 - 2026-12-16 质量评分 `kind`/`category`/`types`、`read_url` 付费墙失败分类与文档契约同步。
@@ -25,6 +142,8 @@
 
 ## 已知问题
 
+- 2026-12-19 13:15 运行旧 retention 测试时默认 `GATEWAY_HOME` 触发生产 `memory_graph.sqlite` v7 迁移（备份 `memory_graph.pre-v7-20261219131504.sqlite`）；任务 4/5 全程隔离后复核生产库 mtime/size/sha256 不变（`43ec1f5c...`），生产配置 sha256/size 不变；配置 mtime 变为 13:34:50 但内容哈希未变。
+- 旧生产库 `anchor_worthy` 为 NULL 时部署后需执行 `scripts/backfill_memory_facts.py --rejudge-anchors --dry-run` 再实跑（自动 `VACUUM INTO` 备份，支持游标续跑）；未回填前事实不计入锚点画像/列表/锚点召回，只计入 `unjudged_count`，首次 recall 与启动日志告警；本任务未写生产或执行回填。
 - 关联检索臂默认开启与 `retrieval-no-fitted-thresholds` 规则存在待评测项（见 `.agent/decisions.md`）。
 - 网络层部分阈值仍在代码常量，未全部走 `retrieval.*` 配置。
 - `pip-audit` 已入 dev extras；`stack.lockfile: none` 为既有校验 warning。
@@ -34,7 +153,55 @@
 
 | 时间 | 命令 | 结果 |
 | --- | --- | --- |
-| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1172 tests OK |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1314 tests OK（skipped=1），含任务 25 合成中性回归；隔离执行 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 390 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 447 files, 0 findings |
+| 2026-12-19 | 隔离 `GATEWAY_HOME=<tmp> agent-gateway --check` / `agent-gateway --export-contracts` + `diff -r contracts` | check passed，exit 0；contracts 无差异 |
+| 2026-12-19 | 2 个新鲜生产只读副本 `VACUUM INTO` 后 `--rejudge-anchors --anchor self --active-only --anchor-worthy-only --limit 0 --classify-batch 40 --concurrency 2` | 最终 25b：examined=86, judged=81, true=44, false=37, unknown=5, failed=0；第 9 条否定证据清零，12/13 引用 0、剩余 1 条；关键真事实多数 true；生产库前后 sha256/mtime 不变 |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1313 tests OK（skipped=1）；隔离执行 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 390 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 447 files, 0 findings |
+| 2026-12-19 | 隔离 `GATEWAY_HOME=<tmp> agent-gateway --check` / `agent-gateway --export-contracts` + `diff -r contracts` | check passed，exit 0；contracts 无差异 |
+| 2026-12-19 | 3 个新鲜生产只读副本 `VACUUM INTO` 后 `--rejudge-anchors --anchor self --active-only --anchor-worthy-only --limit 0 --classify-batch 40 --concurrency 2` | 最终 24c：examined=86, judged=81, true=37, false=44, unknown=5, failed=0；13 条否定证据 12 条引用 0、剩余 1 条；关键真事实多数 true，部分单件个人器材/职责 false；生产库前后 sha256/mtime 不变 |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1310 tests OK（skipped=1），含任务 20 新增 6 例；隔离执行 |
+| 2026-12-19 | 生产只读 `--rejudge-anchors --anchor self --active-only --anchor-worthy-only --dry-run --limit 0` | examined=86，remaining=0，truncated=false，未写生产 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 390 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 447 files, 0 findings |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1304 tests OK（skipped=1），含任务 19 新增 2 例；隔离执行 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 390 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 447 files, 0 findings |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1302 tests OK（skipped=1），含任务 18 新增 2 例；隔离执行 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 390 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 447 files, 0 findings |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1300 tests OK（skipped=1），含任务 17 新增 7 例；隔离执行 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 390 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 447 files, 0 findings |
+| 2026-12-19 | 生产只读 `--rejudge-anchors --anchor self --active-only --anchor-worthy-only --dry-run --limit 0` | examined=368，remaining=0，truncated=false，未写生产 |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1291 tests OK（skipped=1），含任务 12 新增 4 例；隔离执行 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 386 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 443 files, 0 findings |
+| 2026-12-19 | 隔离 `GATEWAY_HOME=<tmp> agent-gateway --check` / `--export-contracts` | check passed；contracts 无差异（临时目录移到废纸篓） |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1288 tests OK（skipped=1），含任务 9 新增 11 例；隔离执行 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 383 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 439 files, 0 findings |
+| 2026-12-19 | 隔离 `GATEWAY_HOME=<tmp> agent-gateway --check` / `--export-contracts` | check passed；contracts 无差异（临时目录移到废纸篓） |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1277 tests OK（skipped=1），含任务 7 新增 14 例；验证前后生产指纹一致 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 382 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 438 files, 0 findings |
+| 2026-12-19 | 隔离 `GATEWAY_HOME=<tmp> agent-gateway --check` / `--export-contracts` | check passed；contracts 无差异（临时目录移到废纸篓） |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1263 tests OK（skipped=1），含阶段 4/5 新增 29 例；隔离执行，生产库 mtime/size/sha256 不变 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 381 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 437 files, 0 findings |
+| 2026-12-19 | `GATEWAY_HOME=<tmp> QDRANT_PATH=<tmp> agent-gateway --check` / `--export-contracts` | check passed；contracts 无差异（临时目录移到废纸篓） |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1234 tests OK（skipped=1），标准命令与测试隔离后指纹复核不变 |
+| 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 379 files formatted，All checks passed |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 434 files, 0 findings |
+| 2026-12-19 | `GATEWAY_HOME=<tmp> QDRANT_PATH=<tmp> agent-gateway --check` | check passed |
+| 2026-12-19 | `--export-contracts --contracts-out <tmp>` | 与 `contracts/` 无差异 |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1197 tests OK（skipped=1） |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 433 files, 0 findings |
+| 2026-12-19 | 隔离 MCP E2E（临时 HOME/端口/合成库） | `remember`/`supersedes`/`anchor_get`/`anchor_list`/`recall` 通过，旧事实关闭、混合证据保留、生产库未变 |
+| 2026-12-19 | `PYTHONPATH=src .venv/bin/agent-gateway --export-contracts --contracts-out <tmp>` | 与 `contracts/` 无差异 |
 | 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 通过 |
 | 2026-12-19 | `--export-contracts` | contracts 重导出（含 data.json） |
 | 2026-12-19 | 隔离 server smoke（临时 HOME/端口 19877） | `/health` ok、initialize ok、tools/list 24 工具 |

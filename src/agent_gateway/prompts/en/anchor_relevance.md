@@ -9,12 +9,12 @@ You judge which memory anchor facts are relevant to the current query and should
 Current query:
 {query_text}
 
-Candidate facts (each line format: edge_id | predicate | object | category | confidence | valid_from):
+Candidate facts (each line includes edge_id, predicate, object, category, confidence, valid_from and related fields; edge_id is first):
 {facts_text}
 
 Rules:
 - Return only fact ids relevant to the current query; implicit semantic or category-level links are allowed, but unrelated entries must not be returned
-- Prefer fewer over more; do not return unrelated noise
+- Prefer clearly relevant facts; do not return unrelated noise
 - relevant may only contain edge_id values present in the candidate list, ordered from most to least relevant
 
 Return JSON: {"relevant": ["<edge_id>", "..."]}

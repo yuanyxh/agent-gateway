@@ -66,12 +66,11 @@ class RepairMemoryGraphTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GATEWAY_HOME": "/tmp/gh"}, clear=False):
             self.assertEqual(repair.default_db(), "/tmp/gh/memory_graph.sqlite")
 
-    def test_default_db_falls_back_to_utility_home(self):
+    def test_default_db_requires_gateway_home(self):
         env = {k: v for k, v in os.environ.items() if k != "GATEWAY_HOME"}
         with mock.patch.dict(os.environ, env, clear=True):
-            self.assertTrue(
-                repair.default_db().endswith("/.config/utility/memory_graph.sqlite")
-            )
+            with self.assertRaises(SystemExit):
+                repair.default_db()
 
     def test_dry_run_reports_without_changing(self):
         report = repair.run(self.db, apply=False, trash_dir=self.trash)

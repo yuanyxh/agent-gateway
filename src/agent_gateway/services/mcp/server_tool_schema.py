@@ -228,7 +228,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Optional episode_id and dimensions apply to the whole batch."
     ),
     "recall": "Trigger: anytime you are unsure, blocked, debugging, about to change unfamiliar code, or the user refers to earlier work. Search shared memory, knowledge base, and notes first, before guessing or re-deriving. results are confirmed hits and may be empty; near misses promoted by the reranker carry promoted_candidate, and promoted or rerank_rescued rows only appear with status weak_match. candidates are unconfirmed entry points, each carrying a reason (below_floor / filter_miss); rows the reranker rejected are dropped. Short queries may return term-matched rejects flagged rerank_rescued. A short or empty result does not mean the store is empty; same-episode context is returned in related. Matched memory anchors are returned in anchors with a bounded profile.",
-    "anchor_get": "Trigger: you need all active facts and supporting memories for one memory anchor. Accepts an anchor entity ID, canonical name, or alias.",
+    "anchor_get": "Trigger: you need all active anchor-worthy facts and supporting memories for one memory anchor. Accepts an anchor entity ID, canonical name, or alias.",
     "anchor_list": "Trigger: you need to inspect or search memory anchors. Lists active anchors; the implicit self anchor is hidden by default.",
     "catch_up": "Trigger: the user asks about recent work, current progress, or unresolved items. Do not substitute git log.",
     "forget": "Trigger: the user asks to delete a memory, or a memory is wrong or outdated. Deletes it permanently.",

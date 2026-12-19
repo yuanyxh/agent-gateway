@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
+from functools import lru_cache
 
 import numpy as np
 
@@ -18,9 +20,18 @@ from agent_gateway.services.memory import store
 
 logger = setup_logging("server")
 
-IMPLICIT_SELF_NAME = "用户"
-IMPLICIT_SELF_ALIASES = ("我", "用户", "自己", "me", "i", "user")
-_SINGLE_CHAR_ALIASES = frozenset({"我"})
+SELF_ROLE = "self"
+SELF_ENTITY_NAME = "self"
+LEGACY_SELF_ENTITY_NAME = "用户"
+SELF_ENTITY_ID = entity_store.entity_id(LEGACY_SELF_ENTITY_NAME)
+IMPLICIT_SELF_NAME = SELF_ENTITY_NAME
+ALIAS_ROLE_SELF_REF = "self_ref"
+ALIAS_ROLE_SELF_NAME = "self_name"
+ALIAS_ROLE_SELF_LABEL = "self_label"
+ALIAS_SOURCE_EXTRACT = "entity_extract"
+ALIAS_SOURCE_LEGACY = "legacy"
+ALIAS_SOURCE_IDENTITY = "identity"
+ALIAS_SOURCE_RESERVED = "reserved"
 ALIAS_SCAN_LIMIT = 2000
 EMBED_BATCH = 100
 
@@ -29,23 +40,48 @@ def normalize_alias(text: str) -> str:
     return entity_store.normalize(text)
 
 
-_SELF_ALIAS_KEYS = frozenset(normalize_alias(a) for a in IMPLICIT_SELF_ALIASES)
-RECALL_SELF_ALIASES = frozenset({"我", "自己", "me", "my", "i", "myself"})
-_RECALL_SELF_KEYS = frozenset(normalize_alias(a) for a in RECALL_SELF_ALIASES)
 RELEVANCE_MAX_CANDIDATES = 20
 RELEVANCE_TIMEOUT = 2.5
 RELEVANCE_CACHE_SIZE = 128
 RELEVANCE_CACHE_TTL = 600
 _RELEVANCE_CACHE: "OrderedDict[tuple, tuple[float, list[int]]]" = OrderedDict()
+_UNJUDGED_WARNED: set[str] = set()
+SQLITE_CHUNK = 500
 
 
-def is_self_alias(name: str) -> bool:
-    return normalize_alias(name) in _SELF_ALIAS_KEYS
+def _sql_chunks(items: list[str], size: int = SQLITE_CHUNK):
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+def is_reserved_self_name(name: str) -> bool:
+    return normalize_alias(name) in {SELF_ENTITY_NAME, SELF_ROLE}
+
+
+def is_self_role(value) -> bool:
+    return str(value or "").strip().lower() == SELF_ROLE
+
+
+def is_self_entity(entity_id: str, *, role: str = "", implicit: bool = False) -> bool:
+    return (
+        str(entity_id or "") == SELF_ENTITY_ID or is_self_role(role) or bool(implicit)
+    )
+
+
+def display_name(
+    entity_id: str, name: str, *, role: str = "", implicit: bool = False
+) -> str:
+    return (
+        SELF_ENTITY_NAME
+        if is_self_entity(entity_id, role=role, implicit=implicit)
+        else str(name or "")
+    )
 
 
 def canonical_entity_id(name: str) -> str:
-    canonical = IMPLICIT_SELF_NAME if is_self_alias(name) else name
-    return entity_store.entity_id(canonical)
+    if is_reserved_self_name(name):
+        return SELF_ENTITY_ID
+    return entity_store.entity_id(name)
 
 
 def _now() -> str:
@@ -80,6 +116,8 @@ def record_aliases(
     *,
     scope: str = "",
     now: str | None = None,
+    role: str = "",
+    source: str = "",
 ) -> int:
     now = now or _now()
     written = 0
@@ -90,12 +128,64 @@ def record_aliases(
             continue
         cursor = connection.execute(
             "INSERT OR IGNORE INTO entity_aliases "
-            "(alias_key, scope, entity_id, alias, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (key, scope, str(entity_id), alias, now),
+            "(alias_key, scope, entity_id, alias, created_at, role, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (key, scope, str(entity_id), alias, now, role, source),
         )
         written += cursor.rowcount
+        if role or source:
+            connection.execute(
+                "UPDATE entity_aliases SET "
+                "role=CASE WHEN ?!='' THEN ? ELSE role END, "
+                "source=CASE WHEN ?!='' THEN ? ELSE source END "
+                "WHERE alias_key=? AND scope=? AND entity_id=?",
+                (role, role, source, source, key, scope, str(entity_id)),
+            )
     return written
+
+
+def record_self_alias(
+    connection,
+    entity_id: str,
+    alias: str,
+    *,
+    role: str,
+    source: str,
+    scope: str = "",
+    now: str | None = None,
+) -> bool:
+    alias = str(alias or "").strip()
+    key = normalize_alias(alias)
+    if not alias or not key:
+        return False
+    now = now or _now()
+    row = connection.execute(
+        "SELECT entity_id, alias, role, source FROM entity_aliases "
+        "WHERE alias_key=? AND scope=?",
+        (key, scope),
+    ).fetchone()
+    if row is None:
+        connection.execute(
+            "INSERT INTO entity_aliases "
+            "(alias_key, scope, entity_id, alias, created_at, role, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (key, scope, str(entity_id), alias, now, role, source),
+        )
+        return True
+    if str(row[0]) != str(entity_id):
+        return False
+    if (str(row[1]), str(row[2] or ""), str(row[3] or "")) == (
+        alias,
+        role,
+        source,
+    ):
+        return False
+    connection.execute(
+        "UPDATE entity_aliases SET alias=?, role=?, source=? "
+        "WHERE alias_key=? AND scope=? AND entity_id=?",
+        (alias, role, source, key, scope, str(entity_id)),
+    )
+    return True
 
 
 def _sync_entity_aliases(connection, entity_id: str, now: str) -> int:
@@ -122,24 +212,22 @@ def ensure_default_anchors(
     refresh_embedding: bool = True,
 ) -> str:
     now = now or _now()
-    canonical = entity_store.entity_id(IMPLICIT_SELF_NAME)
+    canonical = SELF_ENTITY_ID
     scope = str(user_id or "")
-    alias_keys = [normalize_alias(alias) for alias in IMPLICIT_SELF_ALIASES]
+    alias_key = normalize_alias(SELF_ENTITY_NAME)
     with store.connect(db_path) as connection:
         entity = connection.execute(
             "SELECT 1 FROM entities WHERE entity_id=?", (canonical,)
         ).fetchone()
         anchor = connection.execute(
-            "SELECT status, protected, implicit, scope, kind, priority, embedding "
-            "FROM anchors WHERE entity_id=?",
+            "SELECT status, protected, implicit, scope, kind, priority, embedding, "
+            "role FROM anchors WHERE entity_id=?",
             (canonical,),
         ).fetchone()
-        placeholders = ",".join("?" for _ in alias_keys)
-        alias_count = connection.execute(
-            "SELECT COUNT(*) FROM entity_aliases "
-            f"WHERE scope=? AND entity_id=? AND alias_key IN ({placeholders})",
-            (scope, canonical, *alias_keys),
-        ).fetchone()[0]
+        canonical_alias = connection.execute(
+            "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=?",
+            (alias_key, scope),
+        ).fetchone()
         complete = (
             entity is not None
             and anchor is not None
@@ -149,39 +237,64 @@ def ensure_default_anchors(
             and str(anchor[3] or "") == scope
             and str(anchor[4] or "") == "person"
             and int(anchor[5] or 0) >= 10
-            and int(alias_count or 0) == len(alias_keys)
+            and is_self_role(anchor[7])
+            and canonical_alias is not None
+            and str(canonical_alias[0]) == canonical
         )
-        if complete:
-            embedding_missing = anchor[6] is None
-        else:
+        embedding_missing = anchor is None or anchor[6] is None
+        if not complete:
             connection.execute(
                 "INSERT OR IGNORE INTO entities "
                 "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
                 "VALUES (?, ?, 'person', '[]', '{}', ?, ?)",
-                (canonical, IMPLICIT_SELF_NAME, now, now),
+                (canonical, SELF_ENTITY_NAME, now, now),
             )
             connection.execute(
                 "INSERT INTO anchors "
                 "(entity_id, kind, scope, priority, status, protected, implicit, "
-                "use_count, created_at, updated_at, metadata) "
-                "VALUES (?, 'person', ?, 10, 'active', 1, 1, 0, ?, ?, '{}') "
+                "role, use_count, created_at, updated_at, metadata) "
+                "VALUES (?, 'person', ?, 10, 'active', 1, 1, ?, 0, ?, ?, '{}') "
                 "ON CONFLICT(entity_id) DO UPDATE SET "
-                "kind=excluded.kind, scope=excluded.scope, "
-                "priority=MAX(anchors.priority, 10), status='active', "
-                "protected=1, implicit=1, updated_at=excluded.updated_at",
-                (canonical, scope, now, now),
+                "kind=CASE WHEN anchors.kind='' THEN 'person' ELSE anchors.kind END, "
+                "scope=excluded.scope, priority=MAX(anchors.priority, 10), "
+                "status='active', protected=1, implicit=1, role=?, "
+                "updated_at=excluded.updated_at",
+                (canonical, scope, SELF_ROLE, now, now, SELF_ROLE),
             )
-            for alias in IMPLICIT_SELF_ALIASES:
-                key = normalize_alias(alias)
+            connection.execute(
+                "INSERT INTO entity_aliases "
+                "(alias_key, scope, entity_id, alias, created_at, role, source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(alias_key, scope) DO UPDATE SET "
+                "entity_id=excluded.entity_id, alias=excluded.alias, "
+                "role=excluded.role, source=excluded.source",
+                (
+                    alias_key,
+                    scope,
+                    canonical,
+                    SELF_ENTITY_NAME,
+                    now,
+                    ALIAS_ROLE_SELF_LABEL,
+                    ALIAS_SOURCE_RESERVED,
+                ),
+            )
+            if scope:
                 connection.execute(
                     "INSERT INTO entity_aliases "
-                    "(alias_key, scope, entity_id, alias, created_at) "
-                    "VALUES (?, ?, ?, ?, ?) "
+                    "(alias_key, scope, entity_id, alias, created_at, role, source) "
+                    "VALUES (?, '', ?, ?, ?, ?, ?) "
                     "ON CONFLICT(alias_key, scope) DO UPDATE SET "
-                    "entity_id=excluded.entity_id, alias=excluded.alias",
-                    (key, scope, canonical, alias, now),
+                    "entity_id=excluded.entity_id, alias=excluded.alias, "
+                    "role=excluded.role, source=excluded.source",
+                    (
+                        alias_key,
+                        canonical,
+                        SELF_ENTITY_NAME,
+                        now,
+                        ALIAS_ROLE_SELF_LABEL,
+                        ALIAS_SOURCE_RESERVED,
+                    ),
                 )
-            embedding_missing = True
     if refresh_embedding and config.memory_anchors_fuzzy_match() and embedding_missing:
         _maybe_refresh_embedding(canonical, db_path=db_path)
     return canonical
@@ -315,7 +428,7 @@ def auto_promote(
 ) -> dict:
     now = now or _now()
     promoted_ids: list[str] = []
-    self_id = canonical_entity_id(IMPLICIT_SELF_NAME)
+    self_id = SELF_ENTITY_ID
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT entity_id, status, protected, implicit FROM anchors"
@@ -454,7 +567,8 @@ def merge_anchors(
 def _fetch_alias_rows(connection, user_id: str) -> list[tuple]:
     return connection.execute(
         "SELECT ea.alias_key, ea.alias, ea.entity_id, e.name, a.kind, "
-        "a.priority, a.use_count, a.implicit FROM entity_aliases ea "
+        "a.priority, a.use_count, a.implicit, a.role, ea.role "
+        "FROM entity_aliases ea "
         "JOIN anchors a ON a.entity_id=ea.entity_id "
         "JOIN entities e ON e.entity_id=a.entity_id "
         "WHERE a.status='active' AND (a.scope='' OR a.scope=?) "
@@ -472,17 +586,66 @@ def _fetch_alias_rows(connection, user_id: str) -> list[tuple]:
     ).fetchall()
 
 
-def _alias_matches(alias_key: str, text: str) -> bool:
+def _has_cjk_char(text: str) -> bool:
+    return any(_is_han_char(ch) or "぀" <= ch <= "ヿ" for ch in text)
+
+
+def _is_han_char(ch: str) -> bool:
+    return "㐀" <= ch <= "鿿"
+
+
+def _has_hangul_char(text: str) -> bool:
+    return any("가" <= ch <= "힣" for ch in text)
+
+
+@lru_cache(maxsize=256)
+def _han_tokens(text: str) -> tuple[str, ...]:
+    try:
+        import jieba
+    except ImportError:
+        return ()
+    jieba.setLogLevel(logging.WARNING)
+    return tuple(jieba.lcut(text, HMM=False))
+
+
+def _han_boundary_match(alias_key: str, text: str) -> bool:
+    tokens = _han_tokens(text)
+    if tokens:
+        return alias_key in tokens
+    start = 0
+    while True:
+        index = text.find(alias_key, start)
+        if index < 0:
+            return False
+        before = text[index - 1] if index > 0 else ""
+        after_index = index + len(alias_key)
+        after = text[after_index] if after_index < len(text) else ""
+        if not (before and _is_han_char(before)) and not (
+            after and _is_han_char(after)
+        ):
+            return True
+        start = index + 1
+
+
+def _alias_matches(alias_key: str, text: str, *, self_ref: bool = False) -> bool:
     if not alias_key:
         return False
-    if len(alias_key) < 2 and alias_key not in _SINGLE_CHAR_ALIASES:
+    if len(alias_key) < 2 and not self_ref:
         return False
-    if alias_key.isascii():
-        import re
+    import re
 
+    if alias_key.isascii():
         pattern = rf"(?<![a-z0-9]){re.escape(alias_key)}(?![a-z0-9])"
         return re.search(pattern, text) is not None
-    return alias_key in text
+    if len(alias_key) == 1 and _is_han_char(alias_key):
+        return _han_boundary_match(alias_key, text)
+    if _has_cjk_char(alias_key):
+        return alias_key in text
+    if _has_hangul_char(alias_key):
+        pattern = rf"(?<![가-힣]){re.escape(alias_key)}"
+        return re.search(pattern, text) is not None
+    pattern = rf"(?<!\w){re.escape(alias_key)}(?!\w)"
+    return re.search(pattern, text) is not None
 
 
 def _cosine(a: np.ndarray, b: np.ndarray) -> float:
@@ -519,17 +682,31 @@ def resolve_anchors(
             priority,
             use_count,
             implicit,
+            anchor_role,
+            alias_role,
         ) in rows:
-            if recall and implicit and str(alias_key) not in _RECALL_SELF_KEYS:
+            self_anchor = is_self_entity(
+                str(entity_id), role=str(anchor_role or ""), implicit=bool(implicit)
+            )
+            if recall and self_anchor and str(alias_role or "") != ALIAS_ROLE_SELF_REF:
                 continue
-            if not _alias_matches(str(alias_key), normalized):
+            if not _alias_matches(
+                str(alias_key),
+                normalized,
+                self_ref=str(alias_role or "") == ALIAS_ROLE_SELF_REF,
+            ):
                 continue
             match_len = len(str(alias_key))
             current = best.get(str(entity_id))
             if current is None or match_len > current["_len"]:
                 best[str(entity_id)] = {
                     "entity_id": str(entity_id),
-                    "name": str(name),
+                    "name": display_name(
+                        str(entity_id),
+                        str(name),
+                        role=str(anchor_role or ""),
+                        implicit=bool(implicit),
+                    ),
                     "kind": str(kind or ""),
                     "matched_alias": str(alias),
                     "priority": int(priority or 0),
@@ -585,7 +762,7 @@ def _fuzzy_matches(
     )
     rows = connection.execute(
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.use_count, "
-        "a.embedding, a.embedding_model, a.implicit FROM anchors a "
+        "a.embedding, a.embedding_model, a.implicit, a.role FROM anchors a "
         "JOIN entities e ON e.entity_id=a.entity_id "
         "WHERE a.status='active' AND a.embedding IS NOT NULL "
         "ORDER BY a.priority DESC, a.use_count DESC, a.entity_id ASC "
@@ -603,11 +780,14 @@ def _fuzzy_matches(
         blob,
         embed_model,
         implicit,
+        anchor_role,
     ) in rows:
         entity_id = str(entity_id)
         if entity_id in seen:
             continue
-        if recall and implicit:
+        if recall and is_self_entity(
+            entity_id, role=str(anchor_role or ""), implicit=bool(implicit)
+        ):
             continue
         if str(embed_model or "") != model:
             mismatched += 1
@@ -619,12 +799,18 @@ def _fuzzy_matches(
         cosine = _cosine(query, vector)
         if cosine < fuzzy_floor:
             continue
+        shown_name = display_name(
+            entity_id,
+            str(name),
+            role=str(anchor_role or ""),
+            implicit=bool(implicit),
+        )
         scored.append(
             {
                 "entity_id": entity_id,
-                "name": str(name),
+                "name": shown_name,
                 "kind": str(kind or ""),
-                "matched_alias": str(name),
+                "matched_alias": shown_name,
                 "priority": int(priority or 0),
                 "match_kind": "fuzzy",
                 "score": round(float(cosine), 4),
@@ -652,7 +838,8 @@ def _resolve_anchor_row(connection, anchor: str, user_id: str):
         return None
     key = normalize_alias(text)
     return connection.execute(
-        "SELECT a.entity_id, e.name, a.kind, a.priority, a.status FROM anchors a "
+        "SELECT a.entity_id, e.name, a.kind, a.priority, a.status, "
+        "a.role, a.implicit FROM anchors a "
         "JOIN entities e ON e.entity_id=a.entity_id WHERE a.status='active' AND ("
         "a.entity_id=? OR e.name=? COLLATE NOCASE OR EXISTS ("
         "SELECT 1 FROM entity_aliases ea WHERE ea.entity_id=a.entity_id "
@@ -695,18 +882,26 @@ def anchor_profile(
             return None
         entity_id, name, kind, priority = (
             str(row[0]),
-            str(row[1]),
+            display_name(
+                str(row[0]),
+                str(row[1]),
+                role=str(row[5] or ""),
+                implicit=bool(row[6]),
+            ),
             str(row[2] or ""),
             int(row[3] or 0),
         )
         facts: list[dict] = []
         evidence: list[str] = []
         related: list[dict] = []
+        unjudged_count = 0
+        non_anchor_count = 0
         now_dt = datetime.now().astimezone()
         fact_rows = connection.execute(
             "SELECT me.edge_id, me.to_id, me.predicate, me.supports, "
             "me.contradicts, me.metadata, me.valid_from, e.name, me.category, "
-            "me.slot, me.polarity, me.confidence FROM memory_edges me "
+            "me.slot, me.polarity, me.confidence, me.anchor_worthy, "
+            "me.anchor_reason, me.functional FROM memory_edges me "
             "LEFT JOIN entities e ON e.entity_id=me.to_id "
             "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL",
             (entity_id,),
@@ -724,8 +919,17 @@ def anchor_profile(
             slot,
             polarity,
             confidence,
+            anchor_worthy,
+            anchor_reason,
+            functional,
         ) in fact_rows:
             if not _is_current(valid_from, None, now_dt):
+                continue
+            if anchor_worthy is None:
+                unjudged_count += 1
+                continue
+            if int(anchor_worthy) != 1:
+                non_anchor_count += 1
                 continue
             ev = _evidence_ids(metadata)
             for item in ev:
@@ -735,22 +939,29 @@ def anchor_profile(
                 {
                     "edge_id": int(edge_id),
                     "predicate": str(predicate or ""),
-                    "object": str(to_name or to_id),
+                    "object": (
+                        SELF_ENTITY_NAME
+                        if str(to_id) == SELF_ENTITY_ID
+                        else str(to_name or to_id)
+                    ),
                     "object_id": str(to_id),
                     "supports": int(supports or 0),
                     "contradicts": int(contradicts or 0),
                     "confidence": confidence,
-                    "category": str(category or "other"),
+                    "category": str(category or ""),
                     "slot": str(slot or ""),
                     "polarity": str(polarity or ""),
-                    "personal": fact_rules.is_personal(category),
+                    "anchor_worthy": True,
+                    "anchor_reason": str(anchor_reason or ""),
+                    "functional": (
+                        bool(functional) if functional is not None else None
+                    ),
                     "evidence_count": len(ev),
                     "valid_from": valid_from,
                 }
             )
         facts.sort(
             key=lambda item: fact_rules.profile_sort_key(
-                category=item["category"],
                 confidence=item["confidence"],
                 valid_from=item["valid_from"],
                 supports=item["supports"],
@@ -764,54 +975,63 @@ def anchor_profile(
             "JOIN anchors a ON a.entity_id=me.to_id AND a.status='active' "
             "JOIN entities e ON e.entity_id=me.to_id "
             "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL "
+            "AND me.anchor_worthy=1 "
             "UNION ALL "
             "SELECT me.from_id, e.name, a.kind, me.predicate, me.supports, "
             "me.valid_from FROM memory_edges me "
             "JOIN anchors a ON a.entity_id=me.from_id AND a.status='active' "
             "JOIN entities e ON e.entity_id=me.from_id "
             "WHERE me.to_id=? AND me.type='fact' AND me.valid_to IS NULL "
+            "AND me.anchor_worthy=1 "
             "ORDER BY supports DESC, valid_from DESC",
             (entity_id, entity_id),
         ).fetchall()
         seen_related: set[tuple[str, str]] = set()
         limit_related = max(0, int(max_related))
-        if limit_related:
-            for (
-                rel_id,
-                rel_name,
-                rel_kind,
-                predicate,
-                supports,
-                valid_from,
-            ) in related_rows:
-                if str(rel_id) == entity_id or not _is_current(
-                    valid_from, None, now_dt
-                ):
-                    continue
-                key = (str(rel_id), str(predicate or ""))
-                if key in seen_related:
-                    continue
-                seen_related.add(key)
-                related.append(
-                    {
-                        "entity_id": str(rel_id),
-                        "name": str(rel_name or rel_id),
-                        "kind": str(rel_kind or ""),
-                        "predicate": str(predicate or ""),
-                        "supports": int(supports or 0),
-                    }
-                )
-                if len(related) >= limit_related:
-                    break
+        valid_related: list[dict] = []
+        for (
+            rel_id,
+            rel_name,
+            rel_kind,
+            predicate,
+            supports,
+            valid_from,
+        ) in related_rows:
+            if str(rel_id) == entity_id or not _is_current(valid_from, None, now_dt):
+                continue
+            key = (str(rel_id), str(predicate or ""))
+            if key in seen_related:
+                continue
+            seen_related.add(key)
+            valid_related.append(
+                {
+                    "entity_id": str(rel_id),
+                    "name": (
+                        SELF_ENTITY_NAME
+                        if str(rel_id) == SELF_ENTITY_ID
+                        else str(rel_name or rel_id)
+                    ),
+                    "kind": str(rel_kind or ""),
+                    "predicate": str(predicate or ""),
+                    "supports": int(supports or 0),
+                }
+            )
+        related_total = len(valid_related)
+        related = valid_related[:limit_related] if limit_related else []
+        related_truncated = related_total > len(related)
         memories: list[dict] = []
         if evidence:
-            placeholders = ",".join("?" for _ in evidence)
-            nodes = connection.execute(
-                "SELECT node_id, title, metadata, created_at FROM memory_nodes "
-                f"WHERE status='active' AND node_id IN ({placeholders}) "
-                "ORDER BY created_at DESC",
-                evidence,
-            ).fetchall()
+            nodes = []
+            for chunk in _sql_chunks(evidence):
+                placeholders = ",".join("?" for _ in chunk)
+                nodes.extend(
+                    connection.execute(
+                        "SELECT node_id, title, metadata, created_at FROM memory_nodes "
+                        f"WHERE status='active' AND node_id IN ({placeholders})",
+                        chunk,
+                    ).fetchall()
+                )
+            nodes.sort(key=lambda row: str(row[3] or ""), reverse=True)
             for node_id, title, metadata, created_at in nodes:
                 meta = _json_dict(metadata)
                 content = str(meta.get("fact") or title or "")
@@ -828,7 +1048,7 @@ def anchor_profile(
                 "WHERE entity_id=?",
                 (_now(), entity_id),
             )
-    return {
+    profile = {
         "entity_id": entity_id,
         "name": name,
         "kind": kind,
@@ -836,8 +1056,14 @@ def anchor_profile(
         "facts": facts,
         "memories": memories,
         "related": related,
-        "truncated": False,
+        "unjudged_count": unjudged_count,
+        "non_anchor_count": non_anchor_count,
+        "truncated": related_truncated,
     }
+    if related_truncated:
+        profile["related_truncated"] = True
+        profile["related_remaining"] = max(0, related_total - len(related))
+    return profile
 
 
 def list_anchors(
@@ -864,9 +1090,15 @@ def list_anchors(
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.implicit, a.use_count, "
         "a.last_used_at, "
         "(SELECT COUNT(*) FROM memory_edges me WHERE me.type='fact' "
+        "AND me.valid_to IS NULL AND (me.from_id=a.entity_id OR me.to_id=a.entity_id) "
+        "AND me.anchor_worthy=1), "
+        "(SELECT COUNT(*) FROM memory_edges me WHERE me.type='fact' "
         "AND me.valid_to IS NULL AND (me.from_id=a.entity_id OR me.to_id=a.entity_id)), "
         "(SELECT COUNT(*) FROM entity_mentions em JOIN memory_nodes n "
-        "ON n.node_id=em.memory_id AND n.status='active' WHERE em.entity_id=a.entity_id) "
+        "ON n.node_id=em.memory_id AND n.status='active' WHERE em.entity_id=a.entity_id), "
+        "(SELECT COUNT(*) FROM memory_edges me WHERE me.type='fact' "
+        "AND me.valid_to IS NULL AND (me.from_id=a.entity_id OR me.to_id=a.entity_id) "
+        "AND me.anchor_worthy IS NULL), a.role "
         "FROM anchors a JOIN entities e ON e.entity_id=a.entity_id "
         f"WHERE {' AND '.join(filters)} "
         "ORDER BY a.priority DESC, a.use_count DESC, e.name ASC, a.entity_id ASC "
@@ -878,14 +1110,21 @@ def list_anchors(
     return [
         {
             "entity_id": str(row[0]),
-            "name": str(row[1]),
+            "name": display_name(
+                str(row[0]),
+                str(row[1]),
+                role=str(row[11] or ""),
+                implicit=bool(row[4]),
+            ),
             "kind": str(row[2] or ""),
             "priority": int(row[3] or 0),
             "implicit": bool(row[4]),
             "use_count": int(row[5] or 0),
             "last_used_at": row[6],
             "fact_count": int(row[7] or 0),
-            "mention_count": int(row[8] or 0),
+            "total_fact_count": int(row[8] or 0),
+            "mention_count": int(row[9] or 0),
+            "unjudged_count": int(row[10] or 0),
         }
         for row in rows
     ]
@@ -977,15 +1216,18 @@ def select_relevant_facts(
     query_text: str,
     *,
     limit: int,
-    core_slots: frozenset[str] | set[str] = fact_rules.CORE_SLOTS,
+    meta: dict | None = None,
 ) -> tuple[list[dict], bool]:
+    if meta is not None:
+        meta["relevance_filtered"] = 0
+        meta["limit_remaining"] = 0
     if not facts or int(limit) <= 0:
+        total = len(facts)
+        if meta is not None:
+            meta["facts_remaining"] = total
+            meta["limit_remaining"] = total
         return [], False
     limit = int(limit)
-    core_limit = max(0, int(config.yaml_value("memory.anchors.relevance.coreFacts", 3)))
-    core = [fact for fact in facts if fact.get("slot") in core_slots][:core_limit]
-    core_ids = {fact.get("edge_id") for fact in core}
-    rest = [fact for fact in facts if fact.get("edge_id") not in core_ids]
     max_candidates = max(
         1,
         int(
@@ -994,26 +1236,40 @@ def select_relevant_facts(
             )
         ),
     )
-    candidates = rest[:max_candidates]
-    fallback = (core + candidates)[:limit]
+    candidates = facts[:max_candidates]
+    candidates_truncated = len(facts) > len(candidates)
+    candidates_remaining = max(0, len(facts) - len(candidates))
+    if meta is not None:
+        meta["candidates_truncated"] = candidates_truncated
+        meta["candidates_remaining"] = candidates_remaining
+    fallback = candidates[:limit]
+
+    def fallback_result(degraded: bool) -> tuple[list[dict], bool]:
+        limit_remaining = max(0, len(candidates) - len(fallback))
+        if meta is not None:
+            meta["facts_remaining"] = candidates_remaining + limit_remaining
+            meta["limit_remaining"] = limit_remaining
+        return fallback, degraded
+
     if (
         not str(query_text or "").strip()
         or not config.memory_anchors_recall_relevance()
         or not candidates
     ):
-        return fallback, False
+        return fallback_result(False)
     ids = _judge_relevant_facts(query_text, candidates)
     if ids is None:
-        return fallback, True
-    by_id = {fact.get("edge_id"): fact for fact in candidates}
-    selected = list(core)
-    selected_ids = set(core_ids)
-    for edge_id in ids:
-        fact = by_id.get(edge_id)
-        if fact is not None and edge_id not in selected_ids:
-            selected.append(fact)
-            selected_ids.add(edge_id)
-    return selected[:limit], False
+        return fallback_result(True)
+    selected_ids = set(ids)
+    relevant = [fact for fact in candidates if fact.get("edge_id") in selected_ids]
+    result = relevant[:limit]
+    relevance_filtered = len(candidates) - len(relevant)
+    limit_remaining = max(0, len(relevant) - len(result))
+    if meta is not None:
+        meta["facts_remaining"] = candidates_remaining + limit_remaining
+        meta["limit_remaining"] = limit_remaining
+        meta["relevance_filtered"] = relevance_filtered
+    return result, False
 
 
 def recall_anchors(
@@ -1039,8 +1295,28 @@ def recall_anchors(
         recall=True,
         db_path=db_path,
     )
+    judgment = store.anchor_judgment_stats(db_path)
+    if judgment.get("unjudged"):
+        warn_key = str(db_path or store.graph_db_path())
+        if warn_key not in _UNJUDGED_WARNED:
+            _UNJUDGED_WARNED.add(warn_key)
+            logger.warning(
+                "[anchors] anchor_worthy is NULL for %s/%s active fact edges "
+                "(ratio=%s); run scripts/backfill_memory_facts.py --rejudge-anchors",
+                judgment["unjudged"],
+                judgment["total"],
+                judgment["ratio"],
+            )
     max_facts = config.memory_anchors_recall_max_facts()
     profiles: list[dict] = []
+    facts_remaining = 0
+    candidates_truncated = False
+    candidates_remaining = 0
+    related_truncated = False
+    related_remaining = 0
+    relevance_filtered = 0
+    limit_remaining = 0
+    unjudged_count = 0
     for item in resolved:
         profile = anchor_profile(
             item["entity_id"],
@@ -1051,25 +1327,79 @@ def recall_anchors(
         )
         if profile is None:
             continue
+        unjudged_count += int(profile.get("unjudged_count") or 0)
         profile["facts"] = [
             fact
             for fact in profile.get("facts") or []
-            if fact.get("personal")
-            and fact.get("polarity") != "negative"
-            and int(fact.get("evidence_count") or 0) > 0
+            if int(fact.get("evidence_count") or 0) > 0
         ]
+        selection_meta: dict = {}
         profile["facts"], degraded = select_relevant_facts(
-            profile["facts"], query_text, limit=max_facts
+            profile["facts"],
+            query_text,
+            limit=max_facts,
+            meta=selection_meta,
         )
+        facts_remaining += int(selection_meta.get("facts_remaining") or 0)
+        candidates_truncated = candidates_truncated or bool(
+            selection_meta.get("candidates_truncated")
+        )
+        candidates_remaining += int(selection_meta.get("candidates_remaining") or 0)
+        relevance_filtered += int(selection_meta.get("relevance_filtered") or 0)
+        limit_remaining += int(selection_meta.get("limit_remaining") or 0)
+        if profile.get("related_truncated"):
+            related_truncated = True
+        related_remaining += int(profile.get("related_remaining") or 0)
         if degraded:
             profile["relevance_degraded"] = True
         profile["matched_alias"] = item.get("matched_alias") or profile["name"]
         profile["match_kind"] = item.get("match_kind") or "alias"
         profile["score"] = item.get("score")
         profiles.append(profile)
+    pre_totals = {
+        key: sum(len(profile.get(key) or []) for profile in profiles)
+        for key in ("facts", "memories", "related")
+    }
     trimmed, used = _trim_profiles(profiles, max_chars)
     if meta is not None:
+        post_totals = {
+            key: sum(len(profile.get(key) or []) for profile in trimmed)
+            for key in ("facts", "memories", "related")
+        }
+        dropped = {
+            key: pre_totals[key] - post_totals[key]
+            for key in ("facts", "memories", "related")
+        }
+        dropped["profiles"] = max(0, len(profiles) - len(trimmed))
         meta["all_dropped"] = bool(profiles) and not trimmed
+        meta["dropped"] = dropped
+        meta["remaining"] = facts_remaining + related_remaining
+        anchor_reasons: list[str] = []
+        if bool(meta["all_dropped"]) or any(dropped.values()):
+            anchor_reasons.append("chars")
+        if (
+            facts_remaining > 0
+            or related_remaining > 0
+            or limit_remaining > 0
+            or candidates_truncated
+            or related_truncated
+        ):
+            anchor_reasons.append("limit")
+        if relevance_filtered > 0:
+            anchor_reasons.append("relevance")
+        meta["truncated"] = bool(anchor_reasons)
+        meta["truncated_by"] = ",".join(anchor_reasons) if anchor_reasons else None
+        meta["facts_remaining"] = facts_remaining
+        meta["candidates_remaining"] = candidates_remaining
+        meta["related_truncated"] = related_truncated
+        meta["related_remaining"] = related_remaining
+        meta["relevance_filtered"] = relevance_filtered
+        meta["limit_remaining"] = limit_remaining
+        meta["unjudged_count"] = unjudged_count
+        meta["anchor_judgment"] = judgment
+        meta["unjudged_fact_count"] = int(judgment.get("unjudged") or 0)
+        meta["unjudged_fact_ratio"] = float(judgment.get("ratio") or 0.0)
+        meta["anchor_backfill_required"] = bool(judgment.get("needs_backfill"))
     return trimmed, used
 
 
@@ -1088,7 +1418,7 @@ def _trim_profiles(profiles: list[dict], max_chars: int) -> tuple[list[dict], in
         copy["facts"] = []
         copy["memories"] = []
         copy["related"] = []
-        copy["truncated"] = False
+        copy["truncated"] = bool(item.get("truncated"))
         result.append(copy)
     truncated = False
     while len(result) > 1 and _json_len(result) > max_chars:
@@ -1140,7 +1470,11 @@ def _anchor_text(connection, entity_id: str) -> tuple[str, list[str]]:
     ).fetchone()
     if row is None:
         return "", []
-    name = str(row[0] or "").strip()
+    name = (
+        SELF_ENTITY_NAME
+        if str(entity_id) == SELF_ENTITY_ID
+        else str(row[0] or "").strip()
+    )
     aliases = []
     if name:
         aliases.append(name)

@@ -21,6 +21,7 @@
 | 结论 | 来源 | 采纳 |
 | --- | --- | --- |
 | PEP 621 + hatchling 是当前主流后端，可选依赖分组用 extras | PyPA 指南与仓库现状 | 维持现状（hatchling + `proxy`/`memory`/`server` extras） |
+| 单字 CJK 自指别名需要词边界避免复合词误命中，同时保留中文连续文本召回 | PyPI `jieba` 0.42.1（MIT，纯 Python）；任务 13 边界审查 | **采纳**：`jieba` 加入 `memory` extra，按需懒加载分词；缺失时回退 Unicode 脚本边界，不引入代词词表 |
 
 ## 安全（画像 security_level = high）
 
@@ -36,7 +37,7 @@
 | 用户级技能 | `~/.claude/skills`（不存在） | 无可复用或需去重的技能 |
 | 用户级规则 | `~/.claude/rules`（不存在） | 无 |
 | 项目级技能/规则 | 本仓初始化前无 `.claude` | 由 init 生成 |
-| MCP 工具 | mino-brain（记忆/搜索/读网页）、yunxiao（研发流程）、ide | 直接使用，不复制其实现 |
+| MCP 工具 | demo-mcp（记忆/搜索/读网页）、yunxiao（研发流程）、ide | 直接使用，不复制其实现 |
 
 ## 未采纳清单
 

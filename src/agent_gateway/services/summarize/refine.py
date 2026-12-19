@@ -29,7 +29,11 @@ from agent_gateway.services.summarize.constants import (
     SUMMARY_SEARCH_LIMIT,
     SUMMARY_TOPIC_JACCARD,
 )
-from agent_gateway.services.summarize.storage import _existing_extract_tops
+from agent_gateway.services.summarize.storage import (
+    _existing_extract_tops,
+    clear_kw_fail,
+    record_kw_fail_attempt,
+)
 from agent_gateway.services.summarize.textutil import (
     _max_segment_similarity,
     _relevant_segments,
@@ -100,8 +104,7 @@ def _facts_text(group: dict) -> str:
     )
 
 
-def _extract_keywords(group: dict) -> list[str]:
-    """Extract retrieval keywords for a group's topic (3-8 noun-like words). Returns [] on failure."""
+def _extract_keywords_result(group: dict) -> tuple[list[str], str]:
     facts = _facts_text(group)
     prompt = prompt_loader.prompt(
         "extract_keywords",
@@ -113,17 +116,27 @@ def _extract_keywords(group: dict) -> list[str]:
     parsed = _llm_json(
         prompt, max_tokens=SUMMARY_KEYWORD_MAX_TOKENS, feature="extract_keywords"
     )
-    if not parsed:
-        return []
-    kws = parsed.get("keywords") or []
+    if not isinstance(parsed, dict) or "keywords" not in parsed:
+        return [], "failed"
+    kws = parsed.get("keywords")
+    if kws is None:
+        return [], "failed"
     if isinstance(kws, str):
         kws = re.split(r"[、,，]", kws)
+    elif not isinstance(kws, list):
+        return [], "failed"
     out = []
     for k in kws:
         s = str(k).strip()
         if len(s) >= SEARCH_MIN_TOKEN_LEN:
             out.append(s)
-    return out[:SUMMARY_KEYWORD_COUNT]
+    if not out:
+        return [], "empty"
+    return out[:SUMMARY_KEYWORD_COUNT], "ok"
+
+
+def _extract_keywords(group: dict) -> list[str]:
+    return _extract_keywords_result(group)[0]
 
 
 def _make_snippet(text: str, keyword: str, radius: int = 60) -> str:
@@ -207,7 +220,10 @@ def _file_topic_feature(rel_path: str) -> str:
     head = re.split(r"(?m)^#", text)[
         0
     ]  # before the first # (file header note / preface)
-    return " ".join([rel_path, *h1s, head[:500]])
+    excerpt = head[
+        :500
+    ]  # overfit-allow: 主题特征窗口只取开头节选用于候选归属，不改写正文
+    return " ".join([rel_path, *h1s, excerpt])
 
 
 def _hit_topic_relevant(group: dict, hit: dict, keywords: list[str]) -> bool:
@@ -398,9 +414,15 @@ def _resolve_group_targets(groups: list[dict]) -> dict:
     resolved: dict[int, dict] = {}
     for gi, group in enumerate(groups):
         try:
-            keywords = _extract_keywords(group)
+            keywords, keyword_status = _extract_keywords_result(group)
             if not keywords:
-                resolved[gi] = {"keywords": [], "hits": [], "target": None}
+                status = "empty" if keyword_status == "empty" else "failed"
+                resolved[gi] = {
+                    "keywords": [],
+                    "keyword_status": status,
+                    "hits": [],
+                    "target": None,
+                }
                 continue
             hits = search_extracts(keywords)
             target = None
@@ -415,9 +437,19 @@ def _resolve_group_targets(groups: list[dict]) -> dict:
                 ):
                     target = rel
                     break
-            resolved[gi] = {"keywords": keywords, "hits": hits, "target": target}
+            resolved[gi] = {
+                "keywords": keywords,
+                "keyword_status": "ok",
+                "hits": hits,
+                "target": target,
+            }
         except Exception:
-            resolved[gi] = {"keywords": [], "hits": [], "target": None}
+            resolved[gi] = {
+                "keywords": [],
+                "keyword_status": "failed",
+                "hits": [],
+                "target": None,
+            }
     return resolved
 
 
@@ -504,6 +536,8 @@ def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
     stats = {
         "ok": 0,
         "kw_fail": 0,
+        "kw_empty": 0,
+        "kw_dead_letter": 0,
         "gen_fail": 0,
         "too_short": 0,
         "too_low_quality": 0,
@@ -535,15 +569,38 @@ def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
         topic = str(group.get("topic", "")) or f"group{gi}"
         logger.info(f"Refine [{gi}] {topic} ...")
         try:
-            keywords = (resolved_all.get(gi) or {}).get("keywords", [])
+            info = resolved_all.get(gi) or {}
+            keywords = info.get("keywords", [])
+            keyword_status = str(
+                info.get("keyword_status") or ("ok" if keywords else "failed")
+            )
             if not keywords:
-                stats["kw_fail"] += 1
-                write_error_log(
-                    f"topic {topic!r} keyword extraction failed, skipping",
-                    code="REFINE_KEYWORD",
-                )
+                if keyword_status == "empty":
+                    clear_kw_fail(topic)
+                    stats["kw_empty"] += 1
+                    logger.warning(
+                        f"topic {topic!r} keyword extraction returned no keywords, skipping"
+                    )
+                else:
+                    attempts, dead_lettered = record_kw_fail_attempt(topic)
+                    if dead_lettered:
+                        stats["kw_dead_letter"] += 1
+                        logger.warning(
+                            f"topic {topic!r} keyword extraction failed {attempts} times, moved to dead letter"
+                        )
+                        write_error_log(
+                            f"topic {topic!r} keyword extraction moved to dead letter after {attempts} attempts",
+                            code="REFINE_KEYWORD_DEAD_LETTER",
+                        )
+                    else:
+                        stats["kw_fail"] += 1
+                        write_error_log(
+                            f"topic {topic!r} keyword extraction failed, skipping",
+                            code="REFINE_KEYWORD",
+                        )
                 continue
-            hits = (resolved_all.get(gi) or {}).get("hits", []) or []
+            clear_kw_fail(topic)
+            hits = info.get("hits", []) or []
             if hits:
                 stats["hit_files"].add(hits[0]["rel_path"])
 
@@ -742,4 +799,16 @@ def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
             write_error_log(f"topic {topic!r} refine exception: {e}", code="REFINE_GEN")
             continue
     stats["hit_files"] = sorted(stats["hit_files"])
+    stats["groups_total"] = len(groups)
+    terminal_skips = (
+        stats["dup_skip"]
+        + stats["too_short"]
+        + stats["too_low_quality"]
+        + stats["kw_empty"]
+        + stats["kw_dead_letter"]
+    )
+    stats["skipped_groups"] = terminal_skips
+    stats["completed"] = stats["ok"] + terminal_skips
+    stats["failed_groups"] = max(0, len(groups) - stats["completed"])
+    stats["retryable_groups"] = stats["failed_groups"]
     return results, stats

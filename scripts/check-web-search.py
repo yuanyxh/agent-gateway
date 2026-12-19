@@ -25,7 +25,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
-os.environ.setdefault("READ_UNSUPPORTED_HOSTS", '["feishu.cn","larksuite.com"]')
+os.environ.setdefault("READ_UNSUPPORTED_HOSTS", '["blocked.example"]')
 
 from agent_gateway.services.fetch import http as h
 from agent_gateway.services.read import read_service as r
@@ -254,12 +254,12 @@ def selftest() -> None:
     # System proxy (macOS _scproxy + env) must reach the urllib opener.
     old_proxy = os.environ.get("HTTPS_PROXY")
     try:
-        os.environ["HTTPS_PROXY"] = "http://127.0.0.1:7897"
+        os.environ["HTTPS_PROXY"] = "http://proxy.example:3128"
         w.reset_http_state()
         status = w.proxy_status()
         check(
             "proxy: system/env read",
-            status.get("https") == "http://127.0.0.1:7897",
+            status.get("https") == "http://proxy.example:3128",
             str(status),
         )
         opener = w._opener("page")
@@ -269,11 +269,11 @@ def selftest() -> None:
         check(
             "proxy: opener uses proxy",
             bool(handlers)
-            and handlers[0].proxies.get("https") == "http://127.0.0.1:7897",
+            and handlers[0].proxies.get("https") == "http://proxy.example:3128",
             str(handlers[0].proxies if handlers else None),
         )
         original_map = h._proxy_map
-        h._proxy_map = lambda: {"https": "http://user:pass@127.0.0.1:7897"}
+        h._proxy_map = lambda: {"https": "http://user:pass@proxy.example:3128"}
         check(
             "proxy: credentials masked",
             "user:pass" not in str(w.proxy_status()),
@@ -362,8 +362,8 @@ def selftest() -> None:
         == "unsupported_format",
     )
     check(
-        "read: feishu rejected",
-        r.read_url("https://acme.feishu.cn/docx/abc").get("error_code")
+        "read: unsupported site rejected",
+        r.read_url("https://acme.blocked.example/docx/abc").get("error_code")
         == "unsupported_site",
     )
 

@@ -1,10 +1,13 @@
 ---
 name: entity_merge
-placeholders: [name_a, kind_a, name_b, kind_b]
+placeholders: [name_a, kind_a, name_b, kind_b, schema]
 json_keys: [same_entity]
 ---
 
 You decide whether two memory entity names refer to the same real-world object.
+
+Shared fact schema (entity type uses an open descriptor):
+{schema}
 
 Entity A: {name_a} (type: {kind_a})
 Entity B: {name_b} (type: {kind_b})

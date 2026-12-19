@@ -10,6 +10,8 @@ from agent_gateway.services.mesh.transport import (
     DirectoryTransport,
     HTTPTransport,
     TransportError,
+    find_peer_by_origin,
+    same_origin,
 )
 
 
@@ -26,22 +28,110 @@ class Router:
         self.remote = remote
         self.gateway_id = gateway_id or registry.gateway_id
 
-    def register(self, card: ServiceCard) -> dict:
-        if card.transport == "directory":
-            root = self.local.inbox_root.resolve()
-            raw = Path(card.endpoint)
-            resolved = (raw if raw.is_absolute() else root / raw).resolve()
-            try:
-                resolved.relative_to(root)
-            except ValueError:
-                return {
-                    "ok": False,
-                    "error_code": MeshErrorCode.INVALID_CARD.value,
-                    "detail": "endpoint outside mesh inbox",
-                }
-            card = card.model_copy(update={"endpoint": str(resolved)})
+    def _peers(self) -> list:
+        return list(getattr(self.remote, "peers", None) or [])
+
+    def _http_peer(self, endpoint: str):
+        if self.remote is not None and hasattr(self.remote, "peer_for_endpoint"):
+            peer = self.remote.peer_for_endpoint(endpoint)
+            if peer is not None:
+                return peer
+        return find_peer_by_origin(self._peers(), endpoint)
+
+    def _directory_endpoint(self, endpoint: str) -> str | None:
+        raw = str(endpoint or "")
+        if not raw or "\x00" in raw:
+            return None
+        root = self.local.inbox_root.resolve()
+        candidate = Path(raw)
+        resolved = (
+            candidate if candidate.is_absolute() else root / candidate
+        ).resolve()
         try:
-            stored = self.registry.register(card)
+            resolved.relative_to(root)
+        except ValueError:
+            return None
+        if resolved == root:
+            return None
+        return str(resolved)
+
+    def _validate_card(self, card: ServiceCard, mode: str):
+        detail = ""
+        updated = None
+        if card.transport == "directory":
+            endpoint = self._directory_endpoint(card.endpoint)
+            if endpoint is None:
+                detail = "directory endpoint outside mesh inbox"
+            elif mode == "register":
+                if card.owner_gateway and card.owner_gateway != self.gateway_id:
+                    detail = "non-local directory card"
+                else:
+                    updated = card.model_copy(
+                        update={
+                            "endpoint": endpoint,
+                            "owner_gateway": self.gateway_id,
+                        }
+                    )
+            elif mode == "absorb":
+                updated = card.model_copy(
+                    update={"endpoint": endpoint, "owner_gateway": "remote"}
+                )
+            elif card.owner_gateway != self.gateway_id:
+                detail = "non-local directory card"
+            else:
+                updated = card.model_copy(update={"endpoint": endpoint})
+        elif card.transport == "http":
+            peer = self._http_peer(card.endpoint)
+            if peer is None:
+                detail = "http endpoint origin is not a configured peer"
+            elif mode in ("register", "absorb"):
+                if card.owner_gateway and card.owner_gateway not in (
+                    "",
+                    self.gateway_id,
+                    peer.name,
+                ):
+                    detail = "card owner does not match endpoint peer"
+                else:
+                    updated = card.model_copy(update={"owner_gateway": peer.name})
+            elif card.owner_gateway and card.owner_gateway not in (
+                self.gateway_id,
+                peer.name,
+            ):
+                detail = "card owner does not match endpoint peer"
+            else:
+                updated = card
+        else:
+            detail = "unsupported transport"
+        if updated is None:
+            return False, None, detail or "invalid card"
+        return True, updated, ""
+
+    def _validate_remote_card(self, card: ServiceCard, peer=None):
+        if card.transport == "http":
+            matched = self._http_peer(card.endpoint)
+            if matched is None or (
+                peer is not None and not same_origin(card.endpoint, peer.base_url)
+            ):
+                return False, None, "remote http card origin not allowed"
+            return True, card.model_copy(update={"owner_gateway": matched.name}), ""
+        name = peer.name if peer is not None else card.owner_gateway
+        matched = next((item for item in self._peers() if item.name == name), None)
+        if matched is None:
+            return False, None, "remote directory card has no configured peer"
+        if peer is not None and card.owner_gateway and card.owner_gateway != peer.name:
+            return False, None, "remote directory card owner mismatch"
+        return True, card.model_copy(update={"owner_gateway": matched.name}), ""
+
+    def register(self, card: ServiceCard) -> dict:
+        ok, validated, detail = self._validate_card(card, "register")
+        if not ok:
+            return {
+                "ok": False,
+                "error_code": MeshErrorCode.INVALID_CARD.value,
+                "detail": detail,
+            }
+        try:
+            stored = self.registry.register(validated)
         except RegistryError as exc:
             return {"ok": False, "error_code": exc.code.value, "detail": str(exc)}
         return {"ok": True, "card": stored.model_dump(mode="json")}
@@ -52,11 +142,11 @@ class Router:
             return False
         if self.registry.get(card.id, include_expired=True) is not None:
             return False
-        stored = card.model_copy(
-            update={
-                "ttl_seconds": min(card.ttl_seconds, ttl_cap),
-                "owner_gateway": card.owner_gateway or "remote",
-            }
+        ok, validated, _detail = self._validate_card(card, "absorb")
+        if not ok:
+            return False
+        stored = validated.model_copy(
+            update={"ttl_seconds": min(validated.ttl_seconds, ttl_cap)}
         )
         try:
             self.registry.register(stored)
@@ -72,25 +162,51 @@ class Router:
 
     def send(self, message: MeshMessage) -> dict:
         card = self.registry.get(message.recipient, include_expired=True)
-        is_local = card is not None and card.owner_gateway == self.gateway_id
-        if is_local:
-            is_start = (
-                message.kind == "control" and message.payload.get("action") == "start"
-            )
-            if not card.is_alive() and not is_start:
+        if card is not None:
+            ok, validated, detail = self._validate_card(card, "stored")
+            if not ok:
                 return {
                     "ok": False,
-                    "error_code": MeshErrorCode.TARGET_OFFLINE.value,
-                    "startable": card.startable,
+                    "error_code": MeshErrorCode.INVALID_CARD.value,
+                    "detail": detail,
                 }
-            if is_start and not card.startable:
+            if validated.transport == "directory":
+                is_start = (
+                    message.kind == "control"
+                    and message.payload.get("action") == "start"
+                )
+                if not validated.is_alive() and not is_start:
+                    return {
+                        "ok": False,
+                        "error_code": MeshErrorCode.TARGET_OFFLINE.value,
+                        "startable": validated.startable,
+                    }
+                if is_start and not validated.startable:
+                    return {
+                        "ok": False,
+                        "error_code": MeshErrorCode.TARGET_OFFLINE.value,
+                        "startable": False,
+                    }
+                try:
+                    self.local.deliver(validated, message)
+                except TransportError as exc:
+                    return {
+                        "ok": False,
+                        "error_code": exc.code.value,
+                        "detail": str(exc),
+                        "startable": exc.startable,
+                    }
+                self.registry.touch(
+                    message.recipient, status="starting" if is_start else "pending"
+                )
+                return {"ok": True, "message_id": message.id, "started": is_start}
+            if self.remote is None:
                 return {
                     "ok": False,
-                    "error_code": MeshErrorCode.TARGET_OFFLINE.value,
-                    "startable": False,
+                    "error_code": MeshErrorCode.TARGET_UNKNOWN.value,
                 }
             try:
-                self.local.deliver(card, message)
+                self.remote.deliver(validated, message)
             except TransportError as exc:
                 return {
                     "ok": False,
@@ -98,17 +214,23 @@ class Router:
                     "detail": str(exc),
                     "startable": exc.startable,
                 }
-            self.registry.touch(
-                message.recipient, status="starting" if is_start else "pending"
-            )
-            return {"ok": True, "message_id": message.id, "started": is_start}
+            return {"ok": True, "message_id": message.id, "forwarded": True}
 
         if self.remote is not None:
             found = self.remote.find(message.recipient)
             if found is not None:
-                _, remote_card = found
+                peer, remote_card = found
+                ok, validated_remote, detail = self._validate_remote_card(
+                    remote_card, peer
+                )
+                if not ok:
+                    return {
+                        "ok": False,
+                        "error_code": MeshErrorCode.INVALID_CARD.value,
+                        "detail": detail,
+                    }
                 try:
-                    self.remote.deliver(remote_card, message)
+                    self.remote.deliver(validated_remote, message)
                 except TransportError as exc:
                     return {
                         "ok": False,
@@ -122,7 +244,11 @@ class Router:
 
     def probe(self, service_id: str) -> dict:
         card = self.registry.get(service_id, include_expired=True)
-        if card is not None and card.owner_gateway == self.gateway_id:
+        if (
+            card is not None
+            and card.owner_gateway == self.gateway_id
+            and card.transport == "directory"
+        ):
             status = "ready" if card.is_alive() else "offline"
             return {"ok": card.is_alive(), "status": status, "local": True}
         if self.remote is not None:

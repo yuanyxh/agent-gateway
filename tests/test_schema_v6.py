@@ -62,11 +62,14 @@ class SchemaV6Test(unittest.TestCase):
             index_sql = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE name='idx_edges_fact_profile'"
             ).fetchone()
-        self.assertEqual(version, 6)
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertEqual(columns["category"][2], "'other'")
         self.assertEqual(columns["slot"][2], "''")
         self.assertEqual(columns["polarity"][2], "''")
         self.assertIn("confidence", columns)
+        self.assertIn("anchor_worthy", columns)
+        self.assertIn("anchor_reason", columns)
+        self.assertIn("functional", columns)
         self.assertIn("entity_merges", tables)
         self.assertIsNotNone(index_sql)
         self.assertIn("WHERE type='fact'", index_sql[0])
@@ -79,7 +82,7 @@ class SchemaV6Test(unittest.TestCase):
                 "SELECT category, slot, polarity, confidence FROM memory_edges"
             ).fetchone()
             columns = _columns(connection, "memory_edges")
-        self.assertEqual(version, 6)
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertEqual(row, ("other", "", "", None))
         self.assertIn("category", columns)
         backups = list(Path(self._tmp.name).glob("graph.pre-v6-*.sqlite"))

@@ -31,16 +31,13 @@ from agent_gateway.core.settings import (
     COLD_COLLECTION,
     COLD_STALE_FIELD,
     DEFAULT_USER_ID,
-    DELETED_AT_FIELD,
     ERR_HOT_LAYER_NOT_READY,
     ERR_MEMORY_IDS_EMPTY,
     ERR_VALUE_INVALID,
     HOT_INIT_RUNTIME_COOLDOWN,
-    PROCESSED_FIELD,
     PROCESSED_MAX_BIT,
-    PROCESSED_RETIRED_MASK,
+    STATUS_ARCHIVED,
     STATUS_DELETED,
-    STATUS_FIELD,
     STATUS_SUPERSEDED,
     err_bit_out_of_range,
 )
@@ -59,7 +56,8 @@ from agent_gateway.services.mcp.server_tool_schema import (
 )
 from agent_gateway.services.mcp.server_utils import dumps, int_arg
 from agent_gateway.services.memory import anchors as memory_anchors
-from agent_gateway.services.memory import link as memory_link
+from agent_gateway.services.memory import entities as memory_entities
+from agent_gateway.services.memory import store as memory_store
 from agent_gateway.services.memory import strength as memory_strength
 from agent_gateway.services.retrieval.arms.lexical import LexicalMemoryArm
 from agent_gateway.services.retrieval.arms.recall import (
@@ -339,6 +337,8 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
     out = await asyncio.to_thread(_run)
     anchors_payload: list[dict] = []
     anchors_truncated = False
+    anchor_meta: dict = {}
+    anchors_budget_skipped = False
     if config.memory_anchors_enabled():
         try:
             await asyncio.to_thread(
@@ -350,7 +350,6 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
             )
             if anchor_budget >= 64:
                 anchor_text = " ".join(part for part in (text, semantic) if part)
-                anchor_meta: dict = {}
                 anchors_payload, _ = await asyncio.to_thread(
                     memory_anchors.recall_anchors,
                     anchor_text,
@@ -364,21 +363,36 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
                     query_text=anchor_text,
                     meta=anchor_meta,
                 )
-                anchors_truncated = bool(anchor_meta.get("all_dropped")) or any(
-                    bool(item.get("truncated")) for item in anchors_payload
+                anchors_truncated = (
+                    bool(anchor_meta.get("all_dropped"))
+                    or bool(anchor_meta.get("truncated"))
+                    or any(bool(item.get("truncated")) for item in anchors_payload)
                 )
+            else:
+                anchors_budget_skipped = True
+                anchors_truncated = True
+                anchor_meta = {
+                    "budget_skipped": True,
+                    "remaining": None,
+                    "reason": "budget_below_minimum",
+                }
         except Exception as e:  # noqa: BLE001 - anchors must not break recall
             logger.warning(f"[anchors] recall anchors failed: {e}")
             anchors_payload = []
             anchors_truncated = False
+            anchor_meta = {}
     anchor_chars = len(dumps(anchors_payload)) if anchors_payload else 0
     result_budget = max(1, max_chars - anchor_chars) if max_chars > 0 else max_chars
     top = out["results"]
     related = out["related"]
     candidates = out.get("candidates") or []
+    top_before = len(top)
+    related_before = len(related)
+    candidates_before = len(candidates)
     # The budget is spent on the primary results first, then candidates and
     # related context, so entry points never crowd out confirmed hits.
     top, top_truncated, used = _bound_catch_up_results(top, result_budget)
+    results_content_truncated = any(bool(item.get("content_truncated")) for item in top)
     if top_truncated:
         related = []
         candidates = []
@@ -411,6 +425,52 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
     fallback_count = int(out.get("fallback_count") or 0)
     floor_fallback_count = int(out.get("floor_fallback_count") or 0)
     rerank_fallback_count = int(out.get("rerank_fallback_count") or 0)
+    anchor_dropped = anchor_meta.get("dropped") or {}
+    drop_counts = {
+        "results": max(0, top_before - len(top)),
+        "candidates": max(0, candidates_before - len(candidates)),
+        "related": max(0, related_before - len(related)),
+        "anchors": int(
+            sum(int(value or 0) for value in anchor_dropped.values())
+            if isinstance(anchor_dropped, dict)
+            else anchor_dropped or 0
+        ),
+    }
+    remaining_count = sum(drop_counts.values()) + int(anchor_meta.get("remaining") or 0)
+    truncation_reasons: list[str] = []
+    anchors_dropped = anchor_meta.get("dropped")
+    anchor_drop_any = bool(anchor_meta.get("all_dropped")) or (
+        isinstance(anchors_dropped, dict)
+        and any(int(value or 0) > 0 for value in anchors_dropped.values())
+    )
+    if max_chars > 0 and (
+        top_truncated
+        or results_content_truncated
+        or any(drop_counts.values())
+        or anchor_drop_any
+    ):
+        truncation_reasons.append("chars")
+    if (
+        int(anchor_meta.get("facts_remaining") or 0) > 0
+        or int(anchor_meta.get("related_remaining") or 0) > 0
+        or bool(anchor_meta.get("candidates_truncated"))
+        or bool(anchor_meta.get("related_truncated"))
+    ):
+        truncation_reasons.append("limit")
+    relevance_filtered = int(anchor_meta.get("relevance_filtered") or 0)
+    if relevance_filtered > 0:
+        truncation_reasons.append("relevance")
+    if anchors_budget_skipped:
+        truncation_reasons.append("budget")
+    truncated = bool(
+        top_truncated
+        or results_content_truncated
+        or anchors_truncated
+        or relevance_filtered > 0
+        or any(drop_counts.values())
+    )
+    if truncated and not truncation_reasons:
+        truncation_reasons.append("anchors")
     payload = {
         "status": status,
         "results": top,
@@ -418,6 +478,10 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
         "related": related,
         "anchors": anchors_payload,
         "anchors_truncated": anchors_truncated,
+        "truncated": truncated,
+        "truncated_by": (",".join(truncation_reasons) if truncation_reasons else None),
+        "dropped": drop_counts,
+        "remaining": remaining_count,
         "count": len(top),
         # Rows a dimension filter removed, so an empty result is explainable.
         "filtered": filtered,
@@ -433,6 +497,26 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
         # adoption analysis join a result back to its arms.
         "trace_id": out.get("trace_id") or "",
     }
+    if anchors_budget_skipped:
+        payload["anchors_budget_skipped"] = True
+    if payload["truncated"]:
+        hints = []
+        if "chars" in truncation_reasons:
+            hints.append("Increase max_chars or narrow the query")
+        if "limit" in truncation_reasons:
+            hints.append("Increase anchor fact/related limits or narrow the query")
+        if "relevance" in truncation_reasons:
+            hints.append(
+                "Relevance selection filtered anchor facts; rephrase the query "
+                "or widen the anchor profile"
+            )
+        if "budget" in truncation_reasons:
+            hints.append("Increase max_chars so anchors receive a budget")
+        if "anchors" in truncation_reasons:
+            hints.append("Inspect anchors_truncated and narrow the query")
+        if not hints:
+            hints.append("Inspect dropped counts and narrow the query")
+        payload["truncation_hint"] = "; ".join(hints) + "."
     if status == "candidates_only":
         reasons = {str(row.get("reason") or "") for row in candidates}
         if reasons == {"filter_miss"}:
@@ -693,35 +777,87 @@ async def _handle_catch_up(arguments: dict) -> list[TextContent]:
 
 @_register("forget")
 async def _handle_forget(arguments: dict) -> list[TextContent]:
-    memory_id = arguments.get("memory_id", "")
-    point_id = arguments.get("point_id", "")
-    layer = arguments.get("layer", "hot")
-    if layer in ("hot", "all") and memory_id:
-        if await ensure_hot_memory():
+    memory_id = str(arguments.get("memory_id") or "")
+    point_id = str(arguments.get("point_id") or "")
+    layer = str(arguments.get("layer") or "hot")
+    result: dict = {"success": True, "layer": layer, "errors": []}
+    if layer not in ("hot", "cold", "all"):
+        result["success"] = False
+        result["errors"].append("layer must be hot, cold or all")
+        return [TextContent(type="text", text=dumps(result))]
+    if layer in ("hot", "all"):
+        if not memory_id:
+            result["errors"].append("memory_id is required for hot forget")
+            result["hot"] = {"success": False, "error": "memory_id is required"}
+            result["success"] = False
+        elif not await ensure_hot_memory():
+            result["errors"].append(ERR_HOT_LAYER_NOT_READY)
+            result["hot"] = {"success": False, "error": ERR_HOT_LAYER_NOT_READY}
+            result["success"] = False
+        else:
             try:
-                old = get_hot_memory().get(memory_id)
-                meta = dict((old or {}).get("metadata") or {})
-                meta[STATUS_FIELD] = STATUS_DELETED
-                meta[DELETED_AT_FIELD] = datetime.now().isoformat()
-                meta[PROCESSED_FIELD] = (
-                    int(meta.get(PROCESSED_FIELD, 0) or 0) | PROCESSED_RETIRED_MASK
+                status_result = await asyncio.to_thread(
+                    set_memory_status, [memory_id], STATUS_DELETED
                 )
-                if _update_metadata(memory_id, meta):
-                    memory_link.record_hot_status([memory_id], STATUS_DELETED)
-            except Exception:
-                pass
-    if layer in ("cold", "all") and point_id and get_qdrant():
-        # Soft-retire: cold points have no trash, archived keeps them out of search
-        # while preserving the ability to audit what was removed.
-        try:
-            get_qdrant().set_payload(
-                collection_name=COLD_COLLECTION,
-                payload={"archived": True, COLD_STALE_FIELD: True},
-                points=[point_id],
-            )
-        except Exception:
-            pass
-    return [TextContent(type="text", text=dumps({"success": True}))]
+                hot_ok = int(status_result.get("updated") or 0) > 0
+                result["hot"] = {"success": hot_ok, **status_result}
+                if not hot_ok:
+                    result["errors"].append(f"hot forget failed: {memory_id}")
+                    result["success"] = False
+            except Exception as e:  # noqa: BLE001 - report the real failure
+                logger.warning(f"Hot forget failed for {memory_id}: {e}")
+                result["hot"] = {"success": False, "error": str(e)}
+                result["errors"].append(f"hot forget failed: {e}")
+                result["success"] = False
+    if layer in ("cold", "all"):
+        if not point_id:
+            result["errors"].append("point_id is required for cold forget")
+            result["cold"] = {"success": False, "error": "point_id is required"}
+            result["success"] = False
+        elif get_qdrant() is None:
+            result["errors"].append("cold layer not initialized")
+            result["cold"] = {"success": False, "error": "cold layer not initialized"}
+            result["success"] = False
+        else:
+            try:
+                get_qdrant().set_payload(
+                    collection_name=COLD_COLLECTION,
+                    payload={"archived": True, COLD_STALE_FIELD: True},
+                    points=[point_id],
+                )
+                node = await asyncio.to_thread(
+                    memory_store.find_node_by_point_id, point_id
+                )
+                node_updated = False
+                if node is not None:
+                    node_updated = await asyncio.to_thread(
+                        memory_store.set_status, node["node_id"], STATUS_ARCHIVED
+                    )
+                    try:
+                        await asyncio.to_thread(
+                            memory_entities.reconcile_superseded_memories,
+                            [node["node_id"]],
+                            reason=STATUS_ARCHIVED,
+                        )
+                    except Exception as e:  # noqa: BLE001 - side index is best effort
+                        logger.warning(f"Cold forget reconcile failed: {e}")
+                        await asyncio.to_thread(
+                            memory_entities.record_pending_reconcile,
+                            [node["node_id"]],
+                            reason=STATUS_ARCHIVED,
+                        )
+                result["cold"] = {
+                    "success": True,
+                    "point_id": point_id,
+                    "node_id": node["node_id"] if node else "",
+                    "node_updated": node_updated,
+                }
+            except Exception as e:  # noqa: BLE001 - report the real failure
+                logger.warning(f"Cold forget failed for {point_id}: {e}")
+                result["cold"] = {"success": False, "error": str(e)}
+                result["errors"].append(f"cold forget failed: {e}")
+                result["success"] = False
+    return [TextContent(type="text", text=dumps(result))]
 
 
 @_register("set_memory_processed")

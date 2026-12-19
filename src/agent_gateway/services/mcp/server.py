@@ -6,7 +6,7 @@ Hot layer: Mem0 → Qdrant (raw fragment memories, auto extract/dedup/conflict r
 Cold layer: Qdrant separate collection (archived knowledge index)
 Project: SQLite call-graph query (graph.sqlite)
 
-Ported from self-service-docker, adapted for the Utility.app subprocess model.
+Ported from demo-mcp, adapted for the Utility.app subprocess model.
 
 Refactor (2026-08-30, phase 4): shared embedder → server_embed.py; this entry
 point keeps memory operations / cold layer / skills / HTTP service / main().
@@ -30,6 +30,7 @@ import resource
 import socket
 import sys
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from qdrant_client import QdrantClient
 import uvicorn
@@ -52,7 +53,7 @@ from agent_gateway.core.embedder import (
     EMBEDDER_MODEL,
     FASTEMBED_CACHE_DIR,
     describe_dim_mismatch,
-    embedder_session,
+    embed_doc,
 )
 from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_WEBSEARCH_FETCH_TOP,
@@ -88,6 +89,7 @@ from agent_gateway.services.mcp.server_memory_graph import (
     handle_memory_get,
     handle_memory_graph,
 )
+from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import link as memory_link
 from agent_gateway.services.memory import store as memory_store
 from agent_gateway.services.memory.dimensions import language_of
@@ -153,30 +155,72 @@ for _handler in logger.handlers:
 logger.propagate = False
 
 
-def _cleanup_qdrant_locks() -> None:
-    """After a Qdrant Local mode crash, a leftover lock file blocks the next startup, so clean it up before starting."""
-    for root_dir in (
-        QDRANT_PATH,
-        MEM0_QDRANT_PATH,
-        os.path.expanduser("~/.mem0/migrations_qdrant"),
-    ):
+def _cleanup_qdrant_locks(roots: list[str] | None = None) -> list[dict]:
+    """Archive a lock file only after proving no live owner holds its flock."""
+    import portalocker
+
+    targets = (
+        list(roots)
+        if roots is not None
+        else [
+            QDRANT_PATH,
+            MEM0_QDRANT_PATH,
+            os.path.expanduser("~/.mem0/migrations_qdrant"),
+        ]
+    )
+    cleaned: list[dict] = []
+    busy: list[str] = []
+    for root_dir in targets:
+        if not root_dir:
+            continue
         lock = os.path.join(root_dir, ".lock")
-        if os.path.isfile(lock):
+        if not os.path.isfile(lock):
+            continue
+        handle = None
+        try:
+            handle = open(lock, "r+", encoding="utf-8", errors="replace")
             try:
-                os.remove(lock)
-                logger.info(f"Cleaned stale lock: {lock}")
-            except OSError as e:
-                logger.warning(f"Failed to remove lock {lock}: {e}")
+                portalocker.lock(
+                    handle,
+                    portalocker.LockFlags.EXCLUSIVE
+                    | portalocker.LockFlags.NON_BLOCKING,
+                )
+            except portalocker.exceptions.LockException:
+                busy.append(lock)
+                logger.error(f"Qdrant lock is held by a live owner; keeping {lock}")
+                continue
+            handle.seek(0)
+            previous = handle.read(4096)
+            stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+            backup = f"{lock}.stale-{stamp}"
+            os.replace(lock, backup)
+            cleaned.append({"lock": lock, "backup": backup, "previous": previous})
+            logger.info(f"Archived stale Qdrant lock {lock} -> {backup}")
+        except OSError as e:
+            logger.warning(f"Failed to inspect lock {lock}: {e}")
+        finally:
+            if handle is not None:
+                try:
+                    portalocker.unlock(handle)
+                except Exception:
+                    pass
+                try:
+                    handle.close()
+                except OSError:
+                    pass
+    if busy:
+        raise RuntimeError(
+            "Qdrant lock held by a live process: " + ", ".join(sorted(busy))
+        )
+    return cleaned
 
-
-_cleanup_qdrant_locks()
 
 logger.info(
     f"ENV CHECK: FASTEMBED_CACHE_PATH={FASTEMBED_CACHE_DIR}, MCP_PORT={os.environ.get('MCP_PORT')}, "
     f"QDRANT_PATH={os.environ.get('QDRANT_PATH')}, MEM0_TELEMETRY={os.environ.get('MEM0_TELEMETRY')}"
 )
 
-SERVER_NAME = "mino-brain"
+SERVER_NAME = "demo-mcp"
 
 SERVER_VERSION = "1.0.0"
 
@@ -207,27 +251,50 @@ def _collection_vector_size(client, collection_name: str) -> int | None:
     return None
 
 
-try:
-    client = QdrantClient(path=QDRANT_PATH, force_disable_check_same_thread=True)
-    existing = [c.name for c in client.get_collections().collections]
-    if COLD_COLLECTION not in existing:
+def _collection_present(client, name: str) -> bool:
+    checker = getattr(client, "collection_exists", None)
+    if callable(checker):
+        try:
+            if bool(checker(name)):
+                return True
+        except Exception:
+            pass
+    try:
+        if name in {c.name for c in client.get_collections().collections}:
+            return True
+    except Exception:
+        pass
+    try:
+        aliases = getattr(client, "get_aliases", None)
+        if callable(aliases):
+            return name in {item.alias_name for item in aliases().aliases}
+    except Exception:
+        pass
+    return False
+
+
+def _prepare_cold_layer(client) -> bool:
+    if not _collection_present(client, COLD_COLLECTION):
         client.create_collection(
             collection_name=COLD_COLLECTION,
             vectors_config=VectorParams(size=EMBEDDER_DIMS, distance=Distance.COSINE),
         )
         logger.info(f"Cold layer collection '{COLD_COLLECTION}' created")
-    else:
-        # Collection dims are fixed at first creation: after swapping the model (dims
-        # change) the old vectors are not comparable with the new query vectors, and the
-        # search side swallows the exception into a single warning — presenting as
-        # cold-layer search silently failing. Call it out at startup.
-        advice = describe_dim_mismatch(
-            _collection_vector_size(client, COLD_COLLECTION), EMBEDDER_DIMS
-        )
-        if advice:
-            logger.error(advice)
-            # Disable the cold layer, but hot layer / project search proceed as usual (all other qdrant usages have an `if qdrant` guard)
-            client = None
+        return True
+    advice = describe_dim_mismatch(
+        _collection_vector_size(client, COLD_COLLECTION), EMBEDDER_DIMS
+    )
+    if advice:
+        logger.error(advice)
+        return False
+    return True
+
+
+try:
+    _cleanup_qdrant_locks([QDRANT_PATH, MEM0_QDRANT_PATH])
+    client = QdrantClient(path=QDRANT_PATH, force_disable_check_same_thread=True)
+    if not _prepare_cold_layer(client):
+        client = None
     set_qdrant(client)
     if client is not None:
         logger.info("Cold layer (Qdrant direct) initialized")
@@ -240,6 +307,197 @@ except Exception as e:
 # would miss some, so a whitelist is used. Removal rationale: memory and content are
 # byte-identical duplicates (measured 248/248, 38% of output); hash/role/user_id are
 # unused by the model or always the same value; inside metadata, archived is already
+
+
+_RECENT_CORE_KEYS = {
+    "data",
+    "hash",
+    "created_at",
+    "updated_at",
+    "id",
+    "text_lemmatized",
+    "attributed_to",
+    "user_id",
+    "agent_id",
+    "run_id",
+    "actor_id",
+    "role",
+}
+_RECENT_PROMOTED_KEYS = (
+    "user_id",
+    "agent_id",
+    "run_id",
+    "actor_id",
+    "role",
+    "attributed_to",
+    "expiration_date",
+)
+
+
+def _parse_created_ts(value) -> float | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _normalize_scroll_point(point) -> dict:
+    if (
+        isinstance(point, dict)
+        and "payload" not in point
+        and ("memory" in point or "created_at" in point)
+    ):
+        return dict(point)
+    payload = getattr(point, "payload", None)
+    if payload is None and isinstance(point, dict):
+        payload = point.get("payload")
+    payload = payload if isinstance(payload, dict) else {}
+    point_id = getattr(point, "id", None)
+    if point_id is None and isinstance(point, dict):
+        point_id = point.get("id")
+    row = {
+        "id": str(point_id or ""),
+        "memory": payload.get("data", ""),
+        "created_at": payload.get("created_at", ""),
+    }
+    for key in _RECENT_PROMOTED_KEYS:
+        if key in payload:
+            row[key] = payload[key]
+    metadata = {k: v for k, v in payload.items() if k not in _RECENT_CORE_KEYS}
+    if metadata:
+        row["metadata"] = metadata
+    return row
+
+
+def _scroll_hot_rows(hot) -> tuple[list[dict], dict]:
+    store = getattr(hot, "vector_store", None)
+    client = getattr(store, "client", None)
+    collection = getattr(store, "collection_name", None)
+    if (
+        client is None
+        or not collection
+        or not callable(getattr(client, "scroll", None))
+    ):
+        data = hot.get_all(filters={"user_id": DEFAULT_USER_ID}, top_k=5000)
+        if isinstance(data, dict):
+            data = data.get("results", [])
+        rows = list(data or [])
+        return rows, {
+            "mode": "get_all_fallback",
+            "truncated": len(rows) >= 5000,
+            "pages": 1,
+        }
+    scroll_filter = None
+    create_filter = getattr(store, "_create_filter", None)
+    if callable(create_filter):
+        try:
+            scroll_filter = create_filter({"user_id": DEFAULT_USER_ID})
+        except Exception:
+            scroll_filter = None
+    rows: list[dict] = []
+    offset = None
+    seen_offsets: set[str] = set()
+    pages = 0
+    truncated = False
+    while True:
+        result = client.scroll(
+            collection_name=collection,
+            scroll_filter=scroll_filter,
+            limit=1000,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        if isinstance(result, tuple) and len(result) == 2:
+            points, next_offset = result
+        else:
+            points, next_offset = result, None
+        pages += 1
+        for point in points or []:
+            rows.append(_normalize_scroll_point(point))
+        if next_offset is None:
+            break
+        marker = str(next_offset)
+        if marker in seen_offsets:
+            truncated = True
+            break
+        seen_offsets.add(marker)
+        offset = next_offset
+    return rows, {"mode": "scroll", "truncated": truncated, "pages": pages}
+
+
+def _recent_memories_payload(
+    hot, since_str: str = "", limit: int = 200, offset: int = 0
+) -> dict:
+    limit = max(1, min(int(limit), 1000))
+    offset = max(0, int(offset))
+    try:
+        data, paging = _scroll_hot_rows(hot)
+    except Exception as e:
+        logger.warning(f"Recent memory scroll failed: {e}")
+        data, paging = [], {"mode": "error", "truncated": False, "pages": 0}
+    if since_str:
+        try:
+            since_dt = datetime.fromisoformat(since_str.replace("Z", "+00:00"))
+            since_ts = since_dt.timestamp()
+        except ValueError:
+            since_ts = (datetime.now() - timedelta(days=3)).timestamp()
+    else:
+        since_ts = (datetime.now() - timedelta(days=3)).timestamp()
+    invalid_created_at = 0
+    stamped: list[tuple[float, dict]] = []
+    for item in data:
+        if not isinstance(item, dict):
+            invalid_created_at += 1
+            continue
+        created_ts = _parse_created_ts(item.get("created_at"))
+        if created_ts is None:
+            invalid_created_at += 1
+            logger.warning(
+                "Recent memory %s has invalid created_at: %r",
+                item.get("id"),
+                item.get("created_at"),
+            )
+            continue
+        if created_ts < since_ts:
+            continue
+        meta = item.get("metadata")
+        meta = meta if isinstance(meta, dict) else {}
+        status = meta.get("status") or item.get("status")
+        if status in STATUS_HIDDEN:
+            continue
+        stamped.append((created_ts, item))
+    stamped.sort(key=lambda pair: pair[0], reverse=True)
+    total = len(stamped)
+    window = [item for _, item in stamped[offset : offset + limit]]
+    next_offset = offset + len(window)
+    has_more = next_offset < total
+    scan_truncated = bool(paging.get("truncated"))
+    truncated = has_more or scan_truncated
+    payload = {
+        "results": window,
+        "count": len(window),
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "truncated": truncated,
+        "has_more": has_more,
+        "truncated_by": (
+            "scan"
+            if scan_truncated and not has_more
+            else ("has_more" if has_more else None)
+        ),
+        "invalid_created_at": invalid_created_at,
+        "paging": paging,
+    }
+    if has_more:
+        payload["next_offset"] = next_offset
+        payload["next_cursor"] = str(next_offset)
+        payload["remaining"] = total - next_offset
+    return payload
 
 
 mcp = MCPServer(SERVER_NAME, version=SERVER_VERSION)
@@ -592,14 +850,103 @@ register_skill_tools(mcp)
 register_mesh_tools(mcp)
 
 
-def build_asgi(rest_app: Starlette, allow_remote: bool = False) -> Starlette:
-    security = None
-    if allow_remote:
-        security = TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=["*"],
-            allowed_origins=["*"],
+def _valid_advertise_url(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parts = urlsplit(text)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return ""
+    return text
+
+
+def _warn_advertise_url_if_needed(bind_host: str, advertised: str) -> bool:
+    raw = str(advertised or "").strip()
+    if raw:
+        if _valid_advertise_url(raw):
+            return False
+        logger.warning(
+            "[security] server.mesh.advertiseUrl=%r is invalid (expected http(s)://host[:port]); "
+            "ignoring it and deriving the allowlist from server.mcp.bind instead.",
+            raw,
         )
+        return True
+    if str(bind_host or "") in ("127.0.0.1", "localhost", "::1", ""):
+        return False
+    logger.warning(
+        "[security] server.mesh.advertiseUrl is not configured while server.mcp.bind=%s; "
+        "Host/Origin allowlists only cover the hostname and loopback. Set advertiseUrl to a "
+        "reachable LAN URL or rely on server.mesh.token authentication for address-based clients.",
+        bind_host,
+    )
+    return True
+
+
+def _warn_dead_letters_if_needed() -> dict:
+    try:
+        from agent_gateway.services.summarize import storage as summarize_storage
+
+        return summarize_storage.warn_dead_letters("startup")
+    except Exception as e:  # noqa: BLE001 - reporting must not block startup
+        logger.warning(f"[summarize] dead letter startup check failed: {e}")
+        return {}
+
+
+def _derive_remote_security(
+    advertised: str = "", bind_host: str = "127.0.0.1", port: int | None = None
+) -> tuple[list[str], list[str]]:
+    listen_port = int(port if port is not None else MCP_PORT)
+    bind_host = bind_host or str(
+        gateway_config.raw("server.mcp.bind", "127.0.0.1") or "127.0.0.1"
+    )
+    advertised = _valid_advertise_url(
+        advertised
+        or str(gateway_config.raw("server.mesh.advertiseUrl", "") or "").strip()
+    )
+    if not advertised:
+        host = socket.gethostname() if bind_host in ("0.0.0.0", "::") else bind_host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        advertised = f"http://{host}:{listen_port}"
+    hosts: list[str] = []
+    origins: list[str] = []
+
+    def add(scheme: str, hostname: str, port_value: int) -> None:
+        scheme = scheme.lower()
+        if ":" in hostname and not hostname.startswith("["):
+            netloc = f"[{hostname}]:{port_value}"
+        else:
+            netloc = f"{hostname}:{port_value}"
+        hosts.extend([netloc, hostname])
+        origins.append(f"{scheme}://{netloc}")
+
+    parts = urlsplit(advertised)
+    scheme = parts.scheme.lower() if parts.scheme in ("http", "https") else "http"
+    if parts.hostname:
+        if parts.port:
+            add(scheme, parts.hostname, parts.port)
+        else:
+            hosts.append(parts.hostname)
+            origins.append(f"{scheme}://{parts.hostname}")
+            add(scheme, parts.hostname, listen_port)
+    for local_host in ("127.0.0.1", "localhost", "::1"):
+        add("http", local_host, listen_port)
+        if scheme == "https":
+            add("https", local_host, listen_port)
+    if bind_host not in ("0.0.0.0", "::", "::0", ""):
+        add(scheme, bind_host, listen_port)
+    return sorted(set(hosts)), sorted(set(origins))
+
+
+def build_asgi(
+    rest_app: Starlette,
+    allow_remote: bool = False,
+    allowed_hosts: list[str] | None = None,
+    allowed_origins: list[str] | None = None,
+) -> Starlette:
+    # Host/Origin validation is centralized in remote_token_middleware; the SDK
+    # check runs inside it and would reject token-authenticated LAN Hosts again.
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     app = mcp.streamable_http_app(
         streamable_http_path="/",
         # SSE stream is required for notifications/progress; JSON mode drops them.
@@ -645,12 +992,37 @@ def main() -> None:
     asyncio.run(serve())
 
 
+async def _replay_pending_reconciles_once() -> dict:
+    try:
+        result = await asyncio.to_thread(memory_entities.replay_pending_reconciles)
+    except Exception as e:  # noqa: BLE001 - replay must not break serving
+        logger.warning(f"[graph] pending reconcile replay failed: {e}")
+        return {"pending": 0, "failed": 1, "remaining": -1, "error": str(e)}
+    if result.get("pending"):
+        log = logger.warning if result.get("failed") else logger.info
+        log(
+            "[graph] pending reconcile replay: pending=%s replayed=%s failed=%s remaining=%s",
+            result.get("pending"),
+            result.get("replayed"),
+            result.get("failed"),
+            result.get("remaining"),
+        )
+    return result
+
+
+async def pending_reconcile_scheduler() -> None:
+    while True:
+        await _replay_pending_reconciles_once()
+        await asyncio.sleep(1800)
+
+
 async def serve():
     asyncio.create_task(
         archive_scheduler(lambda: (get_hot_memory(), get_qdrant()), ensure_hot_memory)
     )
     asyncio.create_task(consolidation_scheduler(ensure_hot_memory))
     asyncio.create_task(rss_sampler())
+    asyncio.create_task(pending_reconcile_scheduler())
 
     async def warm_hot_layer():
         """Load the hot layer before the first recall triggers a lazy init.
@@ -683,12 +1055,12 @@ async def serve():
                 {"error": "Cold layer not initialized"}, status_code=500
             )
         content = body["content"]
-        with embedder_session() as emb:
-            if emb is None:
-                return JSONResponse(
-                    {"error": "Cold layer not initialized"}, status_code=500
-                )
-            vec = list(emb.embed(content))[0].tolist()
+        vec_array = embed_doc(str(content))
+        if vec_array is None:
+            return JSONResponse(
+                {"error": "Cold layer not initialized"}, status_code=500
+            )
+        vec = vec_array.tolist()
         source_file = str(body.get("source_file", ""))
         importance = max(1, min(10, int_arg(body, "importance", 5)))
         now_iso = datetime.now().isoformat()
@@ -755,41 +1127,27 @@ async def serve():
         if not await ensure_hot_memory():
             return JSONResponse({"error": ERR_HOT_LAYER_NOT_READY}, status_code=503)
         since_str = request.query_params.get("since", "")
-        limit = int(request.query_params.get("limit", 200))
         try:
-            data = get_hot_memory().get_all(
-                filters={"user_id": DEFAULT_USER_ID}, top_k=5000
+            limit = int(request.query_params.get("limit", 200))
+        except (TypeError, ValueError):
+            limit = 200
+        limit = max(1, min(limit, 1000))
+        try:
+            offset = max(0, int(request.query_params.get("offset", 0)))
+        except (TypeError, ValueError):
+            offset = 0
+        try:
+            payload = await asyncio.to_thread(
+                _recent_memories_payload,
+                get_hot_memory(),
+                since_str,
+                limit,
+                offset,
             )
-            if isinstance(data, dict):
-                data = data.get("results", [])
-        except Exception:
-            data = []
-        if since_str:
-            try:
-                since_dt = datetime.fromisoformat(since_str)
-                since_ts = since_dt.timestamp()
-            except ValueError:
-                since_ts = (datetime.now() - timedelta(days=3)).timestamp()
-        else:
-            since_ts = (datetime.now() - timedelta(days=3)).timestamp()
-        data = [
-            m
-            for m in data
-            if datetime.fromisoformat(m.get("created_at", "")).timestamp() >= since_ts
-        ]
-        # Superseded/deleted memories must not reach the summarizer, or it will
-        # sediment facts that a newer revision already replaced.
-        data = [
-            m
-            for m in data
-            if (m.get("metadata") or {}).get("status") not in STATUS_HIDDEN
-        ]
-        data = sorted(
-            data,
-            key=lambda x: datetime.fromisoformat(x.get("created_at", "")).timestamp(),
-            reverse=True,
-        )[:limit]
-        return JSONResponse({"results": data, "count": len(data)})
+            return JSONResponse(payload)
+        except Exception as e:
+            logger.warning(f"Recent memories endpoint failed: {e}")
+            return JSONResponse({"error": str(e)}, status_code=500)
 
     async def api_memories_processed(request):
         """Batch set/reset memory processed bits (bit0=summarized), idempotent; used by summarize write-back and test restoration."""
@@ -962,6 +1320,7 @@ async def serve():
                 out["store_search"] = {
                     "hits": len(raw),
                     "scores": [round(float(h.score), 4) for h in raw[:5]],
+                    "scores_truncated": len(raw) > 5,
                 }
             except Exception as e:
                 out["store_search"] = f"{type(e).__name__}: {e}"
@@ -1001,6 +1360,7 @@ async def serve():
                 }
                 for r in rows[:5]
             ]
+            out["rows_truncated"] = len(rows) > 5
         except Exception as e:
             out["mem0_search"] = f"{type(e).__name__}: {e}"
         try:
@@ -1071,6 +1431,31 @@ async def serve():
 
     bind_host = str(gateway_config.raw("server.mcp.bind", "127.0.0.1") or "127.0.0.1")
     loopback = bind_host in ("127.0.0.1", "localhost", "::1")
+    raw_advertised = str(
+        gateway_config.raw("server.mesh.advertiseUrl", "") or ""
+    ).strip()
+    _warn_advertise_url_if_needed(bind_host, raw_advertised)
+    advertised = _valid_advertise_url(raw_advertised)
+    if not advertised:
+        host = socket.gethostname() if bind_host in ("0.0.0.0", "::") else bind_host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        advertised = f"http://{host}:{MCP_PORT}"
+    allowed_hosts, allowed_origins = _derive_remote_security(
+        advertised, bind_host, MCP_PORT
+    )
+    _warn_dead_letters_if_needed()
+    try:
+        judgment = memory_store.anchor_judgment_stats()
+        if judgment.get("unjudged"):
+            logger.warning(
+                "[anchors] anchor_worthy is NULL for %s/%s active fact edges; "
+                "run scripts/backfill_memory_facts.py --rejudge-anchors",
+                judgment["unjudged"],
+                judgment["total"],
+            )
+    except Exception as e:
+        logger.warning(f"[anchors] startup judgment check failed: {e}")
     mesh = load_mesh_settings(True)
     if mesh is not None:
         registry = FileRegistry(mesh.data_dir, mesh.gateway_id)
@@ -1082,29 +1467,31 @@ async def serve():
             gateway_id=mesh.gateway_id,
         )
         mesh_state.set_router(mesh_router)
-        advertised = str(
-            gateway_config.raw("server.mesh.advertiseUrl", "") or ""
-        ).strip()
-        if not advertised:
-            host = socket.gethostname() if bind_host in ("0.0.0.0", "::") else bind_host
-            advertised = f"http://{host}:{MCP_PORT}"
         rest_app.routes.extend(
             build_mesh_routes(
                 mesh_router,
                 mesh.token,
                 mesh.gateway_id,
                 advertised,
+                trusted_hosts=allowed_hosts,
+                trusted_origins=allowed_origins,
             )
         )
 
-    app = build_asgi(rest_app, allow_remote=not loopback)
+    app = build_asgi(
+        rest_app,
+        allow_remote=True,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
     token = str(gateway_config.raw("server.mesh.token", "") or "")
-    if not loopback:
-        if not token:
-            raise RuntimeError(
-                "server.mesh.token is required when server.mcp.bind is not loopback"
-            )
-        app = remote_token_middleware(app, token)
+    if not loopback and not token:
+        raise RuntimeError(
+            "server.mesh.token is required when server.mcp.bind is not loopback"
+        )
+    app = remote_token_middleware(
+        app, token, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins
+    )
     # Bounded shutdown: idle MCP clients keep a stream open and would block SIGTERM.
     config = uvicorn.Config(
         app,

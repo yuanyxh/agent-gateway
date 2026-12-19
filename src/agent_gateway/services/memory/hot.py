@@ -38,8 +38,6 @@ from agent_gateway.core.settings import (
     AI_API_KEY,
     ARCHIVED_AT_FIELD,
     COLD_COLLECTION,
-    COLD_SOURCE_MEMORY_IDS_FIELD,
-    COLD_STALE_FIELD,
     CONTRADICTION_SIMILARITY_MAX,
     CONTRADICTION_SIMILARITY_MIN,
     CONTRADICTION_TOP_K,
@@ -84,7 +82,7 @@ from agent_gateway.core.embedder import (
     EMBEDDER_DIMS,
     EMBEDDER_MODEL,
     PooledEmbedder,
-    embedder_session,
+    embed_query,
 )
 from agent_gateway.core.runtime_state import (
     get_hot_memory,
@@ -133,8 +131,61 @@ def _patch_mem0_fastembed():
             if not self.config.embedding_dims:
                 self.config.embedding_dims = self.dense_model.embedding_size
 
+        def _optimized_embed(self, text, memory_action=None):
+            normalized = str(text).replace("\n", " ")
+            vectors = list(self.dense_model.embed([normalized], action=memory_action))
+            if not vectors:
+                raise RuntimeError("embedder returned no vector")
+            vector = vectors[0]
+            return vector.tolist() if hasattr(vector, "tolist") else list(vector)
+
+        FastEmbedEmbedding.embed = _optimized_embed
+
         FastEmbedEmbedding.__init__ = _optimized_init
         logger.info("Patched mem0 FastEmbedEmbedding with memory-optimized config")
+    except ImportError:
+        pass
+    try:
+        from mem0.vector_stores.qdrant import Qdrant as Mem0Qdrant
+
+        if not getattr(Mem0Qdrant.create_col, "_agent_gateway_alias_aware", False):
+            original_create_col = Mem0Qdrant.create_col
+
+            def _alias_aware_create_col(self, *args, **kwargs):
+                client = getattr(self, "client", None)
+                name = str(getattr(self, "collection_name", "") or "")
+                exists = False
+                checker = getattr(client, "collection_exists", None)
+                if callable(checker) and name:
+                    try:
+                        exists = bool(checker(name))
+                    except Exception:
+                        exists = False
+                if not exists:
+                    return original_create_col(self, *args, **kwargs)
+                try:
+                    info = client.get_collection(name)
+                    sparse_cfg = getattr(
+                        getattr(getattr(info, "config", None), "params", None),
+                        "sparse_vectors",
+                        None,
+                    )
+                    self._has_bm25_slot = bool(sparse_cfg and "bm25" in sparse_cfg)
+                    if not self._has_bm25_slot:
+                        logger.warning(
+                            f"Collection '{name}' predates v3 hybrid search (no 'bm25' sparse slot). "
+                            "BM25 keyword scoring will be disabled for this collection; semantic search works normally."
+                        )
+                    self._create_filter_indexes()
+                    return None
+                except Exception as exc:
+                    logger.warning(
+                        f"mem0 collection '{name}' exists check failed ({exc}); retrying create"
+                    )
+                    return original_create_col(self, *args, **kwargs)
+
+            _alias_aware_create_col._agent_gateway_alias_aware = True
+            Mem0Qdrant.create_col = _alias_aware_create_col
     except ImportError:
         pass
 
@@ -525,7 +576,11 @@ def _touch_hot_access(results: list[dict]) -> None:
 
 
 def _mark_superseded(
-    old_ids: list[str], new_id: str, now_iso: str
+    old_ids: list[str],
+    new_id: str,
+    now_iso: str,
+    *,
+    db_path: str | None = None,
 ) -> tuple[list, list]:
     """Soft-retire old memories: keep content and bit0, set status plus the retired bit."""
     done, failed = [], []
@@ -549,41 +604,44 @@ def _mark_superseded(
         else:
             failed.append(sid)
     if done:
-        memory_link.record_hot_status(done, STATUS_SUPERSEDED, superseded_by=new_id)
+        memory_link.record_hot_status(
+            done,
+            STATUS_SUPERSEDED,
+            superseded_by=new_id,
+            db_path=db_path,
+        )
+        try:
+            memory_entities.reconcile_superseded_memories(
+                done,
+                db_path=db_path,
+                now=now_iso,
+                reason="superseded",
+            )
+        except Exception as e:  # noqa: BLE001 - side index must not fail the write
+            logger.warning(f"[graph] superseded reconcile failed: {e}")
+            memory_entities.record_pending_reconcile(
+                done, reason="superseded", db_path=db_path
+            )
     return done, failed
 
 
-def _mark_cold_stale(memory_ids: list[str]) -> int:
+def _mark_cold_stale(
+    memory_ids: list[str],
+    *,
+    require_all_sources: bool = False,
+    db_path: str | None = None,
+) -> int:
     """Flag cold summaries derived from these hot memories (best effort)."""
     if not memory_ids or not get_qdrant():
         return 0
-    try:
-        selector = Filter(
-            must=[
-                FieldCondition(
-                    key=COLD_SOURCE_MEMORY_IDS_FIELD,
-                    match=MatchAny(any=sorted(set(memory_ids))),
-                )
-            ]
-        )
-        points, _ = get_qdrant().scroll(
-            collection_name=COLD_COLLECTION,
-            scroll_filter=selector,
-            limit=1000,
-            with_payload=False,
-            with_vectors=False,
-        )
-        ids = [p.id for p in points]
-        if ids:
-            get_qdrant().set_payload(
-                collection_name=COLD_COLLECTION,
-                payload={COLD_STALE_FIELD: True},
-                points=ids,
-            )
-        return len(ids)
-    except Exception as e:
-        logger.warning(f"Cold stale marking failed: {e}")
-        return 0
+    from agent_gateway.services.memory import archive as memory_archive
+
+    return memory_archive._mark_cold_stale_for(
+        memory_ids,
+        get_qdrant(),
+        require_all_sources=require_all_sources,
+        db_path=db_path,
+    )
 
 
 def _embed_text(item: dict) -> str:
@@ -685,7 +743,9 @@ def _write_memory(item: dict, now_iso: str, db_path: str | None = None) -> dict:
         # Rewriting the same fact with supersedes pointing at itself must not
         # self-retire the only active copy.
         targets = [sid for sid in supersedes if sid != top["id"]]
-        superseded, failed = _mark_superseded(targets, top["id"], now_iso)
+        superseded, failed = _mark_superseded(
+            targets, top["id"], now_iso, db_path=db_path
+        )
         _mark_cold_stale(superseded)
         # Resending the merged metadata keeps level/importance/protected on the node;
         # the graph upsert replaces metadata wholesale.
@@ -743,7 +803,9 @@ def _write_memory(item: dict, now_iso: str, db_path: str | None = None) -> dict:
             "layer": "hot",
             "error": "Content could not be stored.",
         }
-    superseded, failed = _mark_superseded(supersedes, memory_id, now_iso)
+    superseded, failed = _mark_superseded(
+        supersedes, memory_id, now_iso, db_path=db_path
+    )
     if superseded:
         _mark_cold_stale(superseded)
     memory_link.record_hot_memory(
@@ -777,12 +839,16 @@ def _entity_resolution_maps(entries: list[tuple[str, str]], entity_merge_module)
             eid = entity_merge_module.find_exact_entity(connection, name)
             if eid is None:
                 eid = memory_anchors.canonical_entity_id(name)
+            if str(eid) == memory_anchors.SELF_ENTITY_ID:
+                continue
             name_map[eid] = name
             kind_map[eid] = kind
     return name_map, kind_map
 
 
-async def _persist_semantics(memory_id: str, result: dict | None) -> None:
+async def _persist_semantics(
+    memory_id: str, result: dict | None, *, memory_text: str = ""
+) -> None:
     """Store entities/facts mined by the LLM; never block the memory write."""
     if not result or not config.memory_brain_semantic():
         return
@@ -791,10 +857,15 @@ async def _persist_semantics(memory_id: str, result: dict | None) -> None:
     if not entities and not facts:
         return
     parsed = {memory_id or "__unbound__": {"entities": entities, "facts": facts}}
+    memory_texts = (
+        {memory_id: memory_text} if memory_id and str(memory_text).strip() else None
+    )
     try:
         if memory_id:
             await asyncio.to_thread(memory_entities.store_batch, parsed)
-        await asyncio.to_thread(memory_entities.store_facts, parsed)
+        await asyncio.to_thread(
+            memory_entities.store_facts, parsed, memory_texts=memory_texts
+        )
     except Exception as e:  # noqa: BLE001 - semantic layer is a side index
         logger.warning(f"[entities] write failed for {memory_id}: {e}")
     if config.memory_anchors_enabled():
@@ -858,7 +929,9 @@ async def _extract_semantics(content: str, memory_id: str) -> None:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[entities] extraction failed for {memory_id}: {e}")
         return
-    await _persist_semantics(memory_id, (parsed or {}).get(memory_id))
+    await _persist_semantics(
+        memory_id, (parsed or {}).get(memory_id), memory_text=content
+    )
 
 
 def _cold_node_id(point_id: str) -> str:
@@ -882,13 +955,18 @@ async def _check_contradiction(content: str, similar_items: list[dict]) -> dict 
     items_text = "\n\n---\n\n".join(
         [
             f"[ID: {item.get('id', 'unknown')}] {item.get('content', item.get('memory', ''))}"
-            for item in similar_items[:CONTRADICTION_TOP_K]
+            for item in similar_items[
+                :CONTRADICTION_TOP_K
+            ]  # overfit-allow: 矛盾检测候选窗口由调用方 band 与 top_k 限制
         ]
     )
+    from agent_gateway.services.memory import facts as fact_rules
+
     prompt = prompt_loader.prompt(
         "contradiction",
         items_text=items_text,
         content=content,
+        schema=fact_rules.schema_text(prompt_loader.current_lang()),
     )
     raw = await llm_client.achat(
         prompt,
@@ -999,6 +1077,7 @@ def set_memory_status(
     superseded_by: str = "",
     *,
     db_path: str | None = None,
+    cold_stale_all_sources: bool = False,
 ) -> dict:
     """Set lifecycle status in place. Retiring keeps bit0 and adds the retired bit.
 
@@ -1054,7 +1133,40 @@ def set_memory_status(
     memory_link.record_hot_status(
         updated_ids, status, superseded_by=superseded_by, db_path=db_path
     )
-    cold_stale = _mark_cold_stale(retired) if retired else 0
+    if status != STATUS_ACTIVE and updated_ids:
+        try:
+            memory_entities.reconcile_superseded_memories(
+                updated_ids,
+                db_path=db_path,
+                now=now_iso,
+                reason=status,
+            )
+        except Exception as e:  # noqa: BLE001 - side index must not fail the status write
+            logger.warning(f"[graph] status reconcile failed: {e}")
+            memory_entities.record_pending_reconcile(
+                updated_ids, reason=status, db_path=db_path
+            )
+    elif status == STATUS_ACTIVE and updated_ids:
+        try:
+            memory_entities.restore_fact_evidence(
+                updated_ids,
+                db_path=db_path,
+                now=now_iso,
+            )
+        except Exception as e:  # noqa: BLE001 - side index must not fail the status write
+            logger.warning(f"[graph] status restore failed: {e}")
+            memory_entities.record_pending_reconcile(
+                updated_ids, reason="restore", db_path=db_path
+            )
+    cold_stale = (
+        _mark_cold_stale(
+            retired,
+            require_all_sources=cold_stale_all_sources,
+            db_path=db_path,
+        )
+        if retired
+        else 0
+    )
     return {
         "status": status,
         "updated": updated,
@@ -1064,26 +1176,38 @@ def set_memory_status(
     }
 
 
-def _memory_created_at(memory_id: str) -> str:
+def _memory_created_at(memory_id: str, db_path: str | None = None) -> str:
+    created = ""
     try:
         row = get_hot_memory().get(memory_id) or {}
+        created = str(row.get("created_at") or "")
     except Exception:
-        return ""
-    return str(row.get("created_at") or "")
+        created = ""
+    if not created:
+        try:
+            node = memory_store.get_node(memory_id, db_path=db_path) or {}
+            created = str(node.get("created_at") or "")
+        except Exception:
+            created = ""
+    return created
 
 
-def _supersede_older(current_id: str, other_id: str) -> None:
+def _supersede_older(
+    current_id: str, other_id: str, *, db_path: str | None = None
+) -> None:
     """Retire the older side of a confirmed contradiction; never both."""
     if not current_id or not other_id or current_id == other_id:
         return
-    created = _memory_created_at(current_id)
-    other_created = _memory_created_at(other_id)
+    created = _memory_created_at(current_id, db_path)
+    other_created = _memory_created_at(other_id, db_path)
     if not created or not other_created:
         return
     older, newer = (
         (other_id, current_id) if created >= other_created else (current_id, other_id)
     )
-    done, _ = _mark_superseded([older], newer, datetime.now().isoformat())
+    done, _ = _mark_superseded(
+        [older], newer, datetime.now().isoformat(), db_path=db_path
+    )
     if done:
         _mark_cold_stale(done)
 
@@ -1130,7 +1254,7 @@ async def _contradiction_check_hot(
             await _extract_semantics(content_text, memory_id)
         else:
             result = await _check_contradiction(content_text, band)
-            await _persist_semantics(memory_id, result)
+            await _persist_semantics(memory_id, result, memory_text=content_text)
             if result and result.get("relation") == "contradiction":
                 cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
                 _mark_hot_disputed(memory_id, cid, reason)
@@ -1178,10 +1302,10 @@ async def contradiction_check_cold(content: str, point_id: str) -> None:
     if not get_qdrant():
         return
     try:
-        with embedder_session() as emb:
-            if emb is None:
-                return
-            vec = list(emb.embed(content))[0].tolist()
+        vector = embed_query(content)
+        if vector is None:
+            return
+        vec = vector.tolist()
         resp = get_qdrant().query_points(
             collection_name=COLD_COLLECTION, query=vec, limit=CONTRADICTION_TOP_K
         )
@@ -1202,9 +1326,8 @@ async def contradiction_check_cold(content: str, point_id: str) -> None:
                 {"id": r.id, "content": r.payload.get("content", "")} for r in band
             ]
             result = await _check_contradiction(content, similar)
-            await _persist_semantics(
-                await asyncio.to_thread(_cold_node_id, point_id), result
-            )
+            node_id = await asyncio.to_thread(_cold_node_id, point_id)
+            await _persist_semantics(node_id, result, memory_text=content)
             if result and result.get("relation") == "contradiction":
                 cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
                 for pid in [point_id, cid]:
@@ -1227,6 +1350,18 @@ async def contradiction_check_cold(content: str, point_id: str) -> None:
                 if left and right:
                     memory_link.record_dispute(
                         left["node_id"], right["node_id"], reason
+                    )
+                    left_at = str(left.get("created_at") or "")
+                    right_at = str(right.get("created_at") or "")
+                    older = (
+                        right["node_id"]
+                        if left_at and right_at and left_at >= right_at
+                        else left["node_id"]
+                    )
+                    memory_entities.reconcile_superseded_memories(
+                        [older],
+                        reason="contradiction:contested",
+                        now=datetime.now().isoformat(),
                     )
                 logger.info(
                     f"Cold contradiction detected: {point_id} <-> {cid} ({reason})"

@@ -174,8 +174,19 @@ def _load_rules_entries(level: str) -> tuple[list[dict], Path]:
     return _parse_rules_entries(text), path
 
 
-def _trim_rules_entries(level: str, entries: list[dict]) -> list[dict]:
-    """When over capacity, let the LLM prune the least reusable entries, keeping no more than the limit."""
+def _trim_rules_entries(
+    level: str, entries: list[dict], meta: dict | None = None
+) -> list[dict]:
+    """When over capacity, let the LLM prune the least reusable entries.
+
+    Fallback and hard-cap paths never drop entries silently: `meta` receives
+    `truncated`, `remaining` and the reason/overflow titles so callers can
+    surface that work remains.
+    """
+    if meta is None:
+        meta = {}
+    meta.setdefault("truncated", False)
+    meta.setdefault("remaining", 0)
     if len(entries) <= RULES_MAX_PER_FILE:
         return entries
     separator = t("mcp.rules.topic_separator")
@@ -206,19 +217,39 @@ def _trim_rules_entries(level: str, entries: list[dict]) -> list[dict]:
         max_tokens=16384,
         disable_thinking=True,
     )
+    reason = ""
+    kept: list[dict] = []
     if not raw:
+        reason = "llm_failed"
+        kept = entries[:RULES_MAX_PER_FILE]
+    else:
+        parsed = _parse_json_any(raw)
+        keep = parsed.get("keep_indexes", []) if parsed else []
+        keep = [int(i) for i in keep if str(i).strip().isdigit()]
+        kept = [entries[i] for i in keep if 0 <= i < len(entries)]
+        if not kept:
+            reason = "empty_pruning"
+            kept = entries[:RULES_MAX_PER_FILE]
+        elif len(kept) > RULES_MAX_PER_FILE:
+            reason = "hard_cap"
+            kept = kept[:RULES_MAX_PER_FILE]
+    if len(entries) > len(kept):
+        meta["truncated"] = True
+        meta["remaining"] = len(entries) - len(kept)
+        meta["overflow_titles"] = [
+            str(entry.get("title", "")) for entry in entries if entry not in kept
+        ][:20]
+        if reason:
+            meta["reason"] = reason
         logger.warning(
-            f"Rules-file pruning LLM call failed, keeping the first {RULES_MAX_PER_FILE} entries"
+            "Rules-file %s truncated: kept %s of %s entries (reason=%s, remaining=%s)",
+            level,
+            len(kept),
+            len(entries),
+            reason or "pruned",
+            meta["remaining"],
         )
-        return entries[:RULES_MAX_PER_FILE]
-    parsed = _parse_json_any(raw)
-    keep = parsed.get("keep_indexes", []) if parsed else []
-    keep = [int(i) for i in keep if str(i).strip().isdigit()]
-    kept = [entries[i] for i in keep if 0 <= i < len(entries)]
-    if not kept:
-        logger.warning("Pruning result is empty, falling back to the first N entries")
-        return entries[:RULES_MAX_PER_FILE]
-    return kept[:RULES_MAX_PER_FILE]
+    return kept
 
 
 def _run_phase3(groups: list[dict], today_str: str) -> dict:
@@ -287,6 +318,11 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
         return {"skipped": "norms_lt_min", "count": len(norms)}
 
     updated = {}
+    truncation: dict = {
+        "truncated": False,
+        "remaining": 0,
+        "events": [],
+    }
     for norm in norms:
         title = str(norm.get("title", "")).strip()
         level = str(norm.get("level", "global")).strip()
@@ -315,7 +351,19 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
                 "date": today_str,
             }
         )
-        entries = _trim_rules_entries(level, entries)
+        trim_meta: dict = {}
+        entries = _trim_rules_entries(level, entries, trim_meta)
+        if trim_meta.get("truncated"):
+            truncation["truncated"] = True
+            truncation["remaining"] += int(trim_meta.get("remaining") or 0)
+            truncation["events"].append(
+                {
+                    "level": level,
+                    "remaining": int(trim_meta.get("remaining") or 0),
+                    "reason": trim_meta.get("reason") or "",
+                    "overflow_titles": trim_meta.get("overflow_titles") or [],
+                }
+            )
         SKILLS_RULES_DIR.mkdir(parents=True, exist_ok=True)
         path.write_text(_render_rules_file(level, entries), encoding="utf-8")
         updated[path.name] = updated.get(path.name, 0) + 1
@@ -323,4 +371,14 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
     logger.info(f"Phase 3 done: {updated}")
     # Return an empty string when nothing was actually written; main() uses this to
     # skip git_commit and avoid an empty commit
-    return {"updated": ", ".join(f"{k}+{v}" for k, v in updated.items())}
+    result = {"updated": ", ".join(f"{k}+{v}" for k, v in updated.items())}
+    if truncation["truncated"]:
+        result.update(
+            {
+                "truncated": True,
+                "remaining": truncation["remaining"],
+                "next_action": "rerun_phase3_prune",
+                "truncations": truncation["events"],
+            }
+        )
+    return result

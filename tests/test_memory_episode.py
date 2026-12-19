@@ -56,10 +56,10 @@ class EpisodeIdTest(unittest.TestCase):
 
     def test_build_metadata_keeps_grouping_dimensions(self):
         meta = memory_hot._build_metadata(
-            {"content": "x", "project": "yjzt", "task": "修复导航"}, "t"
+            {"content": "x", "project": "demo-project", "task": "修复导航"}, "t"
         )
 
-        self.assertEqual(meta["project"], "yjzt")
+        self.assertEqual(meta["project"], "demo-project")
         self.assertEqual(meta["task"], "修复导航")
 
     def test_build_metadata_keeps_enum_dimensions(self):
@@ -265,7 +265,7 @@ class BatchEpisodeTest(unittest.TestCase):
         async def call():
             return await server_memory._handle_remember_batch(
                 {
-                    "project": "yjzt",
+                    "project": "demo-project",
                     "task": "修复导航",
                     "memories": [
                         {"content": "a"},
@@ -280,7 +280,9 @@ class BatchEpisodeTest(unittest.TestCase):
         ):
             asyncio.run(call())
 
-        self.assertEqual(written, [("yjzt", "修复导航"), ("utility", "修复导航")])
+        self.assertEqual(
+            written, [("demo-project", "修复导航"), ("utility", "修复导航")]
+        )
 
     def test_batch_applies_enum_dimensions_to_items_without_own(self):
         written = []

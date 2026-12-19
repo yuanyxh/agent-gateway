@@ -33,6 +33,10 @@ RECALL_TOP_KEYS = {
     "trace_id",
     "anchors",
     "anchors_truncated",
+    "truncated",
+    "truncated_by",
+    "dropped",
+    "remaining",
 }
 RECALL_ITEM_KEYS = {
     "id",

@@ -67,15 +67,14 @@ def index_results(path: str) -> dict[str, dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dir", default="tests/eval/datasets")
-    parser.add_argument("--md", default="")
-    parser.add_argument("--jsonl", default="")
-    parser.add_argument("--out", default="")
+    parser.add_argument("--md", required=True)
+    parser.add_argument("--jsonl", required=True)
+    parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    md_path = args.md or os.path.join(args.dir, "annotation_round1.md")
-    jsonl_path = args.jsonl or os.path.join(args.dir, "annotation_round1.jsonl")
-    out_path = args.out or os.path.join(args.dir, "queries_gold.jsonl")
+    md_path = args.md
+    jsonl_path = args.jsonl
+    out_path = args.out
 
     judged = parse_markdown(md_path)
     results = index_results(jsonl_path)

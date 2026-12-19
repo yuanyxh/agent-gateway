@@ -67,7 +67,7 @@
 
 **依赖 / 规模**：无 / M
 
-- [ ] 写失败测试：`{"content": "用户计划去西藏", "context": "用户位于DemoCity（DemoCameraCo DemoModelB）"}`，mock `_extract_semantics` 断言入参
+- [ ] 写失败测试：`{"content": "用户计划去西藏", "context": "用户位于示例市（示例相机品牌 示例型号B）"}`，mock `_extract_semantics` 断言入参
 - [ ] 运行测试确认失败
 - [ ] 修改 `_contradiction_check_hot` 签名与两个调用点
 - [ ] 运行验证命令确认通过
@@ -123,7 +123,7 @@
 
 **验收**
 
-- [ ] 提示词判断两个实体名是否指同一对象，考虑中英文别名、型号写法（如 DemoModelA 与 DemoModelA2）、大小写与空格差异；不确定时返回低置信
+- [ ] 提示词判断两个实体名是否指同一对象，考虑中英文别名、型号写法（如 示例型号A 与 示例型号A）、大小写与空格差异；不确定时返回低置信
 - [ ] 模板可加载且 `json_keys` 含 `same_entity`；gateway 与 utility 副本 `cmp` 一致
 
 **验证**
@@ -162,7 +162,7 @@
 
 **验收**
 
-- [ ] 写入「DemoCameraCo DemoModelA」（aliases 含「DemoModelA2」）后再写「DemoModelA2」或「DemoCameraCo z6 iii」归到同一 entity_id，不新建实体
+- [ ] 写入「示例相机品牌 示例型号A」（aliases 含「示例型号A」）后再写「示例型号A」或「示例相机品牌 z6 iii」归到同一 entity_id，不新建实体
 - [ ] 语义候选判定置信 0.9 → 自动合并并写 `decision='auto'`；置信 0.5 → 不合并并写 `decision='candidate'`；LLM 异常或超时不阻断写入
 - [ ] 合并后 source 实体行保留且 metadata 含 `merged_into`，mentions/aliases/edges 归 target，旧 `anchors.merge_anchors` 用例通过
 
@@ -270,7 +270,7 @@
 
 **验收**
 
-- [ ] 规则：只使用原文明确陈述；咨询/比较/推荐/计划/假设不得抽成 `拥有`/`使用` 类 fact；任务元语句归 `task_meta` 或 `technical`；否定句标 `polarity=negative`；实体给规范全称与常见别名（如 DemoModelA2）
+- [ ] 规则：只使用原文明确陈述；咨询/比较/推荐/计划/假设不得抽成 `拥有`/`使用` 类 fact；任务元语句归 `task_meta` 或 `technical`；否定句标 `polarity=negative`；实体给规范全称与常见别名（如 示例型号A）
 - [ ] 模板可加载；中英双份与 utility 副本 `cmp` 一致
 
 **验证**
@@ -429,7 +429,7 @@
 
 **验收**
 
-- [ ] 「用户配置校验」不命中隐式自我锚点；「我准备从DemoDistrict去看DemoPeakA」命中且 `matched_alias="我"`；`anchor_get("用户")` 仍可用
+- [ ] 「用户配置校验」不命中隐式自我锚点；「我准备从示例区去看示例地标」命中且 `matched_alias="我"`；`anchor_get("用户")` 仍可用
 - [ ] 候选 ≤20 送 LLM；核心槽位直带 ≤3；注入 facts ≤ `maxFacts`；LLM 异常/超时返回 `degraded=True` 并回退 `profile_score` 排序
 - [ ] 同查询连续 recall 只调用 LLM 一次（LRU 缓存）；`memory_anchors_recall_relevance()` 为 false 时不调用 LLM
 

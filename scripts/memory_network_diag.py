@@ -48,7 +48,16 @@ def _ratio(part: int, total: int) -> float:
     return round(part / total, 4) if total else 0.0
 
 
-def _neighbor_gap(rows, neurons: set[str], linked: set[str], sample: int) -> dict:
+def _neighbor_gap(
+    rows,
+    neurons: set[str],
+    linked: set[str],
+    sample: int,
+    *,
+    seed: int | None = None,
+    floor: float | None = None,
+    high_floor: float | None = None,
+) -> dict:
     import numpy as np
 
     from agent_gateway.services.memory import network
@@ -67,7 +76,9 @@ def _neighbor_gap(rows, neurons: set[str], linked: set[str], sample: int) -> dic
     matrix = matrix / np.maximum(norms, 1e-9)
     index = {node_id: position for position, node_id in enumerate(ids)}
     isolated = sorted(neurons - linked)
-    rng = random.Random(20261128)
+    if seed is None:
+        seed = random.SystemRandom().randrange(1 << 32)
+    rng = random.Random(seed)
     picks = rng.sample(isolated, min(sample, len(isolated)))
     tops: list[float] = []
     for node_id in picks:
@@ -80,17 +91,37 @@ def _neighbor_gap(rows, neurons: set[str], linked: set[str], sample: int) -> dic
     if not tops:
         return {"sample": 0}
     tops.sort()
-    return {
+    result = {
         "sample": len(tops),
         "top1_p50": round(tops[len(tops) // 2], 4),
         "top1_p90": round(tops[int(len(tops) * 0.9)], 4),
-        "top1_ge_floor": _ratio(sum(1 for value in tops if value >= 0.56), len(tops)),
-        "top1_ge_062": _ratio(sum(1 for value in tops if value >= 0.62), len(tops)),
-        "top1_lt_floor": _ratio(sum(1 for value in tops if value < 0.56), len(tops)),
+        "floor": floor,
+        "high_floor": high_floor,
+        "seed": seed,
     }
+    if floor is not None:
+        result["top1_ge_floor"] = _ratio(
+            sum(1 for value in tops if value >= floor), len(tops)
+        )
+        result["top1_lt_floor"] = _ratio(
+            sum(1 for value in tops if value < floor), len(tops)
+        )
+    if high_floor is not None:
+        result["top1_ge_high"] = _ratio(
+            sum(1 for value in tops if value >= high_floor), len(tops)
+        )
+    return result
 
 
-def diagnose(db: str, now: datetime, neighbor_sample: int = 200) -> dict:
+def diagnose(
+    db: str,
+    now: datetime,
+    neighbor_sample: int = 200,
+    *,
+    seed: int | None = None,
+    floor: float | None = None,
+    high_floor: float | None = None,
+) -> dict:
     from agent_gateway.services.memory import network, store
 
     with store.readonly_connect(db) as connection:
@@ -147,7 +178,15 @@ def diagnose(db: str, now: datetime, neighbor_sample: int = 200) -> dict:
         adjacency[right].add(left)
     linked = set(adjacency)
     isolated = neurons - linked
-    gap = _neighbor_gap(centroid_rows, neurons, linked, neighbor_sample)
+    gap = _neighbor_gap(
+        centroid_rows,
+        neurons,
+        linked,
+        neighbor_sample,
+        seed=seed,
+        floor=floor,
+        high_floor=high_floor,
+    )
     by_state = Counter(
         "linked" if node_id in linked else "isolated" for node_id in neurons
     )
@@ -248,11 +287,21 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--now", default="")
     parser.add_argument("--neighbors", type=int, default=200)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--floor", type=float, default=None)
+    parser.add_argument("--high-floor", type=float, default=None)
     args = parser.parse_args()
     now = datetime.fromisoformat(args.now) if args.now else datetime.now(timezone.utc)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    result = diagnose(args.db, now, args.neighbors)
+    result = diagnose(
+        args.db,
+        now,
+        args.neighbors,
+        seed=args.seed,
+        floor=args.floor,
+        high_floor=args.high_floor,
+    )
     (out / "diagnose.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )

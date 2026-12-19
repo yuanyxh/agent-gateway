@@ -6,6 +6,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel
@@ -31,6 +32,41 @@ class Transport(Protocol):
     def probe(self, card: ServiceCard, timeout: float = 1.5) -> bool: ...
 
 
+def origin_of(url: str) -> tuple[str, str, int] | None:
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    hostname = (parts.hostname or "").lower()
+    if scheme not in ("http", "https") or not hostname:
+        return None
+    if parts.username or parts.password:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, hostname, port
+
+
+def same_origin(left: str, right: str) -> bool:
+    left_origin = origin_of(left)
+    return left_origin is not None and left_origin == origin_of(right)
+
+
+def find_peer_by_origin(peers: list["Peer"], endpoint: str) -> "Peer | None":
+    endpoint_origin = origin_of(endpoint)
+    if endpoint_origin is None:
+        return None
+    for peer in peers:
+        if origin_of(peer.base_url) == endpoint_origin:
+            return peer
+    return None
+
+
 class DirectoryTransport:
     """Writes one JSON file per message into the card's inbox directory."""
 
@@ -38,8 +74,26 @@ class DirectoryTransport:
         self.inbox_root = Path(inbox_root)
 
     def mailbox(self, card: ServiceCard) -> Path:
-        box = Path(card.endpoint)
-        return box if box.is_absolute() else self.inbox_root / box
+        raw = str(card.endpoint or "")
+        if not raw or "\x00" in raw:
+            raise TransportError(
+                MeshErrorCode.INVALID_CARD, "invalid directory endpoint"
+            )
+        root = self.inbox_root.resolve()
+        box = Path(raw)
+        candidate = box if box.is_absolute() else root / box
+        resolved = candidate.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError as exc:
+            raise TransportError(
+                MeshErrorCode.INVALID_CARD, "endpoint outside mesh inbox"
+            ) from exc
+        if resolved == root:
+            raise TransportError(
+                MeshErrorCode.INVALID_CARD, "endpoint must name a subdirectory"
+            )
+        return resolved
 
     def deliver(self, card: ServiceCard, message: MeshMessage) -> None:
         box = self.mailbox(card)
@@ -69,7 +123,10 @@ class DirectoryTransport:
             raise
 
     def probe(self, card: ServiceCard, timeout: float = 1.5) -> bool:
-        return self.mailbox(card).is_dir()
+        try:
+            return self.mailbox(card).is_dir()
+        except TransportError:
+            return False
 
 
 class Peer(BaseModel):
@@ -91,22 +148,38 @@ class HTTPTransport:
         self.timeout = timeout
         self._client = client or httpx.Client(timeout=timeout)
 
+    def peer_for_endpoint(self, endpoint: str) -> Peer | None:
+        return find_peer_by_origin(self.peers, endpoint)
+
     def _peer_for(self, card: ServiceCard) -> Peer | None:
+        matched = self.peer_for_endpoint(card.endpoint)
+        if card.transport == "http":
+            if matched is None:
+                return None
+            if card.owner_gateway:
+                named = next(
+                    (peer for peer in self.peers if peer.name == card.owner_gateway),
+                    None,
+                )
+                if named is not None:
+                    return (
+                        named
+                        if origin_of(named.base_url) == origin_of(matched.base_url)
+                        else None
+                    )
+            return matched
         for peer in self.peers:
             if peer.name == card.owner_gateway:
                 return peer
-        for peer in self.peers:
-            if card.endpoint.startswith(peer.base_url.rstrip("/")):
-                return peer
-        return None
+        return matched
 
     def _base_for(self, card: ServiceCard) -> tuple[str, str]:
-        if card.transport == "http":
-            peer = self._peer_for(card)
-            return card.endpoint, peer.token if peer else ""
         peer = self._peer_for(card)
         if peer is None:
-            raise TransportError(MeshErrorCode.PEER_UNREACHABLE, card.owner_gateway)
+            raise TransportError(
+                MeshErrorCode.PEER_UNREACHABLE,
+                card.owner_gateway or card.endpoint,
+            )
         return peer.base_url, peer.token
 
     def deliver(self, card: ServiceCard, message: MeshMessage) -> None:

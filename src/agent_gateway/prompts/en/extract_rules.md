@@ -3,31 +3,31 @@ name: extract_rules
 placeholders: [facts_text, level_labels, titles_block]
 json_keys: [candidates, norms]
 ---
-You are extracting norms from a batch of already-aggregated long-term memories. That aggregated content mixes two kinds: "an occasional bug / a one-off fix" and "a genuine norm / rule". This pass extracts **only the latter**, preferring omission over inclusion.
+You are extracting norms from a batch of already-aggregated long-term memories. That aggregated content mixes two kinds: "a single incident / one-off handling" and "a durable norm / principle". This pass extracts **only the latter**, preferring omission over inclusion.
 
 Aggregated memories of this period:
 {facts_text}
 
-### What counts as a genuine norm (extractable) — four criteria, the more the better
-1. **Proactive convention**: a code of conduct or agreement set in advance, not a remedy applied after stepping in a pit
-2. **Abstract and general**: it still holds after switching project or tech stack; the sentence still makes sense once the concrete library names / field names / version numbers / error messages are removed
+### What counts as an extractable norm — four criteria, the more the better
+1. **Proactive convention**: a code of conduct or agreement formed in advance, not a remedy after the fact
+2. **Abstract and general**: it still holds across scenarios and subjects; the sentence still makes sense once concrete names, versions and environment details are removed
 3. **Recurring**: the same lesson has been recorded repeatedly across memories and scenarios, rather than met once by accident
-4. **Architecture / principle**: architectural decisions, design principles, engineering process agreements (e.g. layered decoupling, single responsibility, configuration as constants, verify before committing)
+4. **Principle**: a decision principle, method agreement or long-lived rule
 
 ### What does not count as a norm (never extract) — discard all of these
-- Conclusions drawn from a specific bug fix or one-off investigation, even when they can be stated in one sentence
-- One-off remedies tied to a specific error message / version number / environment
-- A single pitfall experience that did not recur across scenarios
+- Conclusions drawn from a one-off investigation or single handling
+- One-off remedies tied to a specific error, version or environment
+- A single experience that did not recur across scenarios
 - Pure step-by-step operational records
 
 ### How to tell
-- Ask yourself: had I never hit that pit, would I still state this rule on my own? — No → it is a pitfall lesson, not a norm
-- Ask yourself: with every technical term removed, what is left of this sentence? — Nothing left → not abstract enough, discard
+- Ask yourself: without that particular incident, would I still state this rule on my own? — No → it is a case lesson, not a norm
+- Ask yourself: after removing concrete nouns, is this rule still actionable? — No → not abstract enough, discard
 
 ### Extraction requirements
-1. Extract 0-5 norms, preferring omission; return an empty array when nothing qualifies
+1. Extract the number of norms that genuinely hold in the input; prefer omission and return an empty array when nothing qualifies
 2. Each norm states one thing clearly and actionably, **bound to no concrete technical detail**
-3. Each norm carries `keywords`: 3-5 trigger keywords / scenarios (covering the tech domain, the action, the subject, and other trigger surfaces), so the tool description can generate a "triggered when xxx" signal
+3. Each norm carries trigger keywords / scenarios (covering the applicable domain, action, subject and other trigger surfaces), so the tool description can generate a trigger signal
 4. Choose `level` from the list below; use `global` when it cannot be decided:
 {level_labels}
 

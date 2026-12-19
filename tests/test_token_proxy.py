@@ -540,13 +540,13 @@ class ClassifierInjectionTests(ProxyTestBase):
                 "url": upstream_url,
                 "apiFormat": "anthropic",
                 "apiKey": "",
-                "models": ["deepseek-flash"],
+                "models": ["test-flash"],
             },
         ]
         for module in (proxy_config, proxy_state, proxy_models):
             module.PROVIDERS = providers
         self._orig_classifier_model = proxy_config.CLASSIFIER_MODEL
-        proxy_config.CLASSIFIER_MODEL = "deepseek-flash"
+        proxy_config.CLASSIFIER_MODEL = "test-flash"
         fd, self.prompt_path = tempfile.mkstemp(suffix=".md")
         os.close(fd)
         with open(self.prompt_path, "w", encoding="utf-8") as fh:
@@ -599,7 +599,7 @@ class ClassifierInjectionTests(ProxyTestBase):
             "/v1/messages",
             headers={"x-anthropic-billing-header": "test"},
             json={
-                "model": "claude-sonnet-5",
+                "model": "test-sonnet-5",
                 "max_tokens": 64,
                 "stream": False,
                 "thinking": {"type": "enabled"},
@@ -647,7 +647,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         )
         self.assertEqual(resp.status, 200)
         sent = self.upstream.requests[0]["body"]
-        self.assertEqual(sent["model"], "deepseek-flash")
+        self.assertEqual(sent["model"], "test-flash")
         self.assertEqual(sent["thinking"], {"type": "disabled"})
         self.assertNotIn("reasoning_effort", sent)
         self.assertNotIn("output_config", sent)
@@ -670,7 +670,7 @@ class ClassifierInjectionTests(ProxyTestBase):
             with sqlite3.connect(proxy_usage.DB_PATH) as conn:
                 row = conn.execute(
                     "SELECT route_tier, route_reason, route_detail FROM api_usage "
-                    "WHERE route_detail LIKE 'requested=claude-sonnet-5%' "
+                    "WHERE route_detail LIKE 'requested=test-sonnet-5%' "
                     "ORDER BY id DESC LIMIT 1"
                 ).fetchone()
             if row:
@@ -681,7 +681,7 @@ class ClassifierInjectionTests(ProxyTestBase):
             (
                 "deepseek",
                 "model_match",
-                "requested=claude-sonnet-5 override=deepseek-flash",
+                "requested=test-sonnet-5 override=test-flash",
             ),
         )
 
@@ -790,7 +790,7 @@ class ClassifierInjectionTests(ProxyTestBase):
 class RequestProfileUnitTests(unittest.TestCase):
     def test_classifier_policy_requires_shape_and_allowlist(self) -> None:
         body = {
-            "model": "claude-sonnet-5",
+            "model": "test-sonnet-5",
             "stream": False,
             "messages": [{"role": "user", "content": "x"}],
         }
@@ -822,7 +822,7 @@ class RequestProfileUnitTests(unittest.TestCase):
         policy = proxy_request_profiles.RequestPolicy(
             name="probe",
             bypass_rewrites=True,
-            model="deepseek-flash",
+            model="test-flash",
             disable_thinking=True,
         )
         anthropic = {
@@ -833,14 +833,14 @@ class RequestProfileUnitTests(unittest.TestCase):
         self.assertTrue(
             proxy_request_profiles.apply_request_policy(policy, anthropic, "anthropic")
         )
-        self.assertEqual(anthropic["model"], "deepseek-flash")
+        self.assertEqual(anthropic["model"], "test-flash")
         self.assertEqual(anthropic["thinking"], {"type": "disabled"})
         self.assertNotIn("reasoning_effort", anthropic)
         self.assertNotIn("output_config", anthropic)
 
-        openai = {"model": "deepseek-flash", "reasoning_effort": "high"}
+        openai = {"model": "test-flash", "reasoning_effort": "high"}
         proxy_request_profiles.apply_request_policy(policy, openai, "openai")
-        self.assertEqual(openai["model"], "deepseek-flash")
+        self.assertEqual(openai["model"], "test-flash")
         self.assertNotIn("thinking", openai)
         self.assertNotIn("reasoning_effort", openai)
 

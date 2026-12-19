@@ -1,6 +1,7 @@
 """Cold-layer sync, note scanning, target paths, and git commits."""
 
 import hashlib
+import json
 import re
 import sqlite3
 import subprocess
@@ -32,30 +33,407 @@ from agent_gateway.services.summarize.constants import (
 
 logger = _log_setup("summarize")
 
+MAX_COLD_SYNC_ATTEMPTS = 5
+MAX_KW_FAIL_ATTEMPTS = 3
+
+
+def _cold_sync_hash(content: str, source_file: str) -> str:
+    return hashlib.sha256(f"{source_file}|{content}".encode("utf-8")).hexdigest()
+
 
 def _cold_already_synced(content: str, source_file: str) -> bool:
-    """Dedup by source_file+content hash: skip content already synced, to avoid duplicate writes to the cold layer."""
-    h = hashlib.sha256(f"{source_file}|{content}".encode("utf-8")).hexdigest()
+    """Check whether this source/content hash was confirmed synced to the cold layer."""
+    h = _cold_sync_hash(content, source_file)
     try:
-        GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
+        if not COLD_SYNC_DB.is_file():
+            return False
         conn = sqlite3.connect(str(COLD_SYNC_DB))
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS synced (hash TEXT PRIMARY KEY, at TEXT)"
             )
-            exists = conn.execute("SELECT 1 FROM synced WHERE hash=?", (h,)).fetchone()
-            if exists:
-                return True
+            return (
+                conn.execute("SELECT 1 FROM synced WHERE hash=?", (h,)).fetchone()
+                is not None
+            )
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def _mark_cold_synced(content: str, source_file: str) -> None:
+    h = _cold_sync_hash(content, source_file)
+    try:
+        GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
+        COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
             conn.execute(
-                "INSERT OR IGNORE INTO synced (hash, at) VALUES (?, ?)",
+                "CREATE TABLE IF NOT EXISTS synced (hash TEXT PRIMARY KEY, at TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO synced (hash, at) VALUES (?, ?) "
+                "ON CONFLICT(hash) DO UPDATE SET at=excluded.at",
                 (h, date.today().isoformat()),
             )
             conn.commit()
         finally:
             conn.close()
+    except Exception as e:
+        logger.warning(f"Cold sync stamp write failed: {e}")
+
+
+def _ensure_pending_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS cold_sync_pending ("
+        "hash TEXT PRIMARY KEY, payload TEXT NOT NULL, "
+        "attempts INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)"
+    )
+
+
+def _ensure_dead_letter_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS cold_sync_dead_letter ("
+        "hash TEXT PRIMARY KEY, payload TEXT NOT NULL, "
+        "attempts INTEGER NOT NULL, dead_at TEXT NOT NULL)"
+    )
+
+
+def record_cold_sync_pending(
+    content: str,
+    source_file: str,
+    category: str,
+    tags: list | None = None,
+    confidence: float = 1.0,
+    source_memory_ids: list | None = None,
+) -> bool:
+    h = _cold_sync_hash(content, source_file)
+    payload = json.dumps(
+        {
+            "content": content,
+            "source_file": source_file,
+            "category": category,
+            "tags": tags or [],
+            "confidence": confidence,
+            "source_memory_ids": list(source_memory_ids or []),
+        },
+        ensure_ascii=False,
+    )
+    try:
+        GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
+        COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            _ensure_pending_table(conn)
+            conn.execute(
+                "INSERT INTO cold_sync_pending (hash, payload, attempts, updated_at) "
+                "VALUES (?, ?, 0, ?) ON CONFLICT(hash) DO UPDATE SET "
+                "payload=excluded.payload, updated_at=excluded.updated_at",
+                (h, payload, date.today().isoformat()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return True
+    except Exception as e:
+        logger.warning(f"Cold sync pending ledger write failed: {e}")
         return False
-    except Exception:
+
+
+def pending_cold_syncs() -> list[dict]:
+    if not COLD_SYNC_DB.is_file():
+        return []
+    try:
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='cold_sync_pending'"
+            ).fetchone()
+            if not exists:
+                return []
+            rows = conn.execute(
+                "SELECT hash, payload, attempts FROM cold_sync_pending "
+                "ORDER BY updated_at"
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Cold sync pending ledger read failed: {e}")
+        return []
+    entries = []
+    for h, raw, attempts in rows:
+        try:
+            item = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(item, dict):
+            continue
+        item["hash"] = str(h)
+        item["attempts"] = int(attempts or 0)
+        entries.append(item)
+    return entries
+
+
+def pending_cold_sync_blocks(memory_ids: list | None) -> bool:
+    entries = pending_cold_syncs()
+    if not entries:
         return False
+    target = {str(item) for item in memory_ids or [] if str(item)}
+    for entry in entries:
+        source_ids = {
+            str(item) for item in entry.get("source_memory_ids") or [] if str(item)
+        }
+        if source_ids and source_ids & target:
+            return True
+    return False
+
+
+def _clear_cold_sync_pending(h: str) -> None:
+    try:
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            _ensure_pending_table(conn)
+            conn.execute("DELETE FROM cold_sync_pending WHERE hash=?", (h,))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Cold sync pending ledger clear failed: {e}")
+
+
+def _bump_cold_sync_attempt(h: str) -> str:
+    try:
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            _ensure_pending_table(conn)
+            _ensure_dead_letter_table(conn)
+            row = conn.execute(
+                "SELECT payload, attempts FROM cold_sync_pending WHERE hash=?",
+                (h,),
+            ).fetchone()
+            if row is None:
+                return "missing"
+            attempts = int(row[1] or 0) + 1
+            now = date.today().isoformat()
+            if attempts >= MAX_COLD_SYNC_ATTEMPTS:
+                conn.execute(
+                    "INSERT INTO cold_sync_dead_letter "
+                    "(hash, payload, attempts, dead_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(hash) DO UPDATE SET payload=excluded.payload, "
+                    "attempts=excluded.attempts, dead_at=excluded.dead_at",
+                    (h, row[0], attempts, now),
+                )
+                conn.execute("DELETE FROM cold_sync_pending WHERE hash=?", (h,))
+                conn.commit()
+                return "dead_letter"
+            conn.execute(
+                "UPDATE cold_sync_pending SET attempts=?, updated_at=? WHERE hash=?",
+                (attempts, now, h),
+            )
+            conn.commit()
+            return "pending"
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Cold sync pending ledger update failed: {e}")
+        return "error"
+
+
+def cold_sync_dead_letters() -> list[dict]:
+    if not COLD_SYNC_DB.is_file():
+        return []
+    try:
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='cold_sync_dead_letter'"
+            ).fetchone()
+            if not exists:
+                return []
+            rows = conn.execute(
+                "SELECT hash, payload, attempts, dead_at FROM cold_sync_dead_letter "
+                "ORDER BY dead_at"
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Cold sync dead letter read failed: {e}")
+        return []
+    entries = []
+    for h, raw, attempts, dead_at in rows:
+        try:
+            item = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(item, dict):
+            continue
+        item["hash"] = str(h)
+        item["attempts"] = int(attempts or 0)
+        item["dead_at"] = str(dead_at or "")
+        entries.append(item)
+    return entries
+
+
+def _ensure_kw_fail_tables(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS kw_fail_ledger ("
+        "topic TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS kw_fail_dead_letter ("
+        "topic TEXT PRIMARY KEY, attempts INTEGER NOT NULL, dead_at TEXT NOT NULL)"
+    )
+
+
+def record_kw_fail_attempt(topic: str) -> tuple[int, bool]:
+    key = str(topic or "").strip()
+    if not key:
+        return 0, False
+    try:
+        GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
+        COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            _ensure_kw_fail_tables(conn)
+            row = conn.execute(
+                "SELECT attempts FROM kw_fail_ledger WHERE topic=?", (key,)
+            ).fetchone()
+            attempts = int(row[0] or 0) + 1 if row else 1
+            now = date.today().isoformat()
+            if attempts >= MAX_KW_FAIL_ATTEMPTS:
+                conn.execute(
+                    "INSERT INTO kw_fail_dead_letter (topic, attempts, dead_at) "
+                    "VALUES (?, ?, ?) ON CONFLICT(topic) DO UPDATE SET "
+                    "attempts=excluded.attempts, dead_at=excluded.dead_at",
+                    (key, attempts, now),
+                )
+                conn.execute("DELETE FROM kw_fail_ledger WHERE topic=?", (key,))
+                conn.commit()
+                return attempts, True
+            conn.execute(
+                "INSERT INTO kw_fail_ledger (topic, attempts, updated_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(topic) DO UPDATE SET "
+                "attempts=excluded.attempts, updated_at=excluded.updated_at",
+                (key, attempts, now),
+            )
+            conn.commit()
+            return attempts, False
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Keyword failure ledger write failed: {e}")
+        return 0, False
+
+
+def clear_kw_fail(topic: str) -> None:
+    key = str(topic or "").strip()
+    if not key or not COLD_SYNC_DB.is_file():
+        return
+    try:
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            _ensure_kw_fail_tables(conn)
+            conn.execute("DELETE FROM kw_fail_ledger WHERE topic=?", (key,))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Keyword failure ledger clear failed: {e}")
+
+
+def kw_fail_dead_letters() -> list[dict]:
+    if not COLD_SYNC_DB.is_file():
+        return []
+    try:
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='kw_fail_dead_letter'"
+            ).fetchone()
+            if not exists:
+                return []
+            rows = conn.execute(
+                "SELECT topic, attempts, dead_at FROM kw_fail_dead_letter "
+                "ORDER BY dead_at, topic"
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Keyword dead letter read failed: {e}")
+        return []
+    return [
+        {
+            "topic": str(topic),
+            "attempts": int(attempts or 0),
+            "dead_at": str(dead_at or ""),
+        }
+        for topic, attempts, dead_at in rows
+    ]
+
+
+def dead_letter_counts() -> dict:
+    return {
+        "cold_sync": len(cold_sync_dead_letters()),
+        "kw_fail": len(kw_fail_dead_letters()),
+    }
+
+
+def warn_dead_letters(context: str = "summarize") -> dict:
+    counts = dead_letter_counts()
+    if counts["cold_sync"] or counts["kw_fail"]:
+        logger.warning(
+            "dead letters pending manual action (%s): cold_sync=%s kw_fail=%s",
+            context,
+            counts["cold_sync"],
+            counts["kw_fail"],
+        )
+    return counts
+
+
+def retry_pending_cold_syncs() -> dict:
+    entries = pending_cold_syncs()
+    summary = {
+        "pending": len(entries),
+        "retried": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "dead_lettered": 0,
+        "remaining": len(entries),
+    }
+    for entry in entries:
+        summary["retried"] += 1
+        ok = write_to_cold_layer(
+            content=str(entry.get("content") or ""),
+            source_file=str(entry.get("source_file") or ""),
+            category=str(entry.get("category") or ""),
+            tags=entry.get("tags") or [],
+            confidence=float(entry.get("confidence") or 1.0),
+            source_memory_ids=entry.get("source_memory_ids") or [],
+        )
+        if ok:
+            _clear_cold_sync_pending(str(entry.get("hash") or ""))
+            summary["succeeded"] += 1
+        else:
+            summary["failed"] += 1
+            outcome = _bump_cold_sync_attempt(str(entry.get("hash") or ""))
+            if outcome == "dead_letter":
+                summary["dead_lettered"] += 1
+                logger.warning(
+                    "Cold sync pending moved to dead letter after %s attempts: hash=%s source_file=%s",
+                    MAX_COLD_SYNC_ATTEMPTS,
+                    entry.get("hash"),
+                    entry.get("source_file"),
+                )
+                write_error_log(
+                    f"Cold sync moved to dead letter after {MAX_COLD_SYNC_ATTEMPTS} attempts: {entry.get('source_file')}",
+                    code="COLD_SYNC_DEAD_LETTER",
+                )
+    summary["remaining"] = len(pending_cold_syncs())
+    return summary
 
 
 def _inherited_importance(source_memory_ids: list | None) -> tuple[int, str]:
@@ -80,9 +458,9 @@ def write_to_cold_layer(
     tags: list | None = None,
     confidence: float = 1.0,
     source_memory_ids: list | None = None,
-):
+) -> bool:
     if _cold_already_synced(content, source_file):
-        return
+        return True
     importance, importance_source = _inherited_importance(source_memory_ids)
     try:
         resp = _HTTP.post(
@@ -99,12 +477,26 @@ def write_to_cold_layer(
                 COLD_SOURCE_MEMORY_IDS_FIELD: source_memory_ids or [],
             },
         )
-        if resp.status_code != 200:
-            logger.warning(
-                f"Cold layer write failed: {resp.status_code} {resp.text[:200]}"
-            )
+        ok = 200 <= int(resp.status_code) < 300
+        if ok:
+            try:
+                body = resp.json()
+            except Exception:
+                body = None
+            if isinstance(body, dict) and body.get("success") is False:
+                ok = False
+        if not ok:
+            message = f"Cold layer write failed: {resp.status_code} {getattr(resp, 'text', '')[:200]}"
+            logger.warning(message)
+            write_error_log(message, code="COLD_SYNC")
+            return False
+        _mark_cold_synced(content, source_file)
+        return True
     except Exception as e:
-        logger.warning(f"Cold layer write failed: {e}")
+        message = f"Cold layer write failed: {e}"
+        logger.warning(message)
+        write_error_log(message, code="COLD_SYNC")
+        return False
 
 
 def scan_notes_structure(root: Path, max_depth: int = 3) -> str:

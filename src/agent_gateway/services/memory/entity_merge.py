@@ -117,6 +117,41 @@ def _merge_evidence_metadata(first, second) -> str:
     return json.dumps(merged, ensure_ascii=False)
 
 
+def _merge_edge_metadata(
+    connection, first, second, fallback_supports: int
+) -> tuple[str, int]:
+    from agent_gateway.services.memory import entities as entity_store
+
+    merged: dict = {}
+    evidence: list[str] = []
+    for raw in (first, second):
+        loaded = _json_dict(raw)
+        merged.update(loaded)
+        items = loaded.get("evidence")
+        if isinstance(items, list):
+            for item in items:
+                text = str(item)
+                if text and text not in evidence:
+                    evidence.append(text)
+    for key in (
+        "closed_reason",
+        "closed_at",
+        "superseded_memory_ids",
+        "superseded_evidence",
+    ):
+        merged.pop(key, None)
+    if evidence:
+        statuses = entity_store._node_statuses(connection, evidence)
+        active = [
+            item
+            for item in evidence
+            if entity_store._is_active_status(statuses.get(item))
+        ]
+        merged["evidence"] = active
+        return json.dumps(merged, ensure_ascii=False), len(active)
+    return json.dumps(merged, ensure_ascii=False), fallback_supports
+
+
 def _follow_merged(connection, entity_id: str) -> str:
     current = str(entity_id or "")
     seen: set[str] = set()
@@ -256,6 +291,7 @@ async def judge_merge_candidate(
             kind_a=kind_a or "unknown",
             name_b=name_b,
             kind_b=kind_b or "unknown",
+            schema=fact_rules.schema_text(prompt_loader.current_lang()),
         )
         timeout = config.yaml_value(
             "memory.entityMerge.llmTimeoutSeconds", ENTITY_MERGE_LLM_TIMEOUT
@@ -360,47 +396,91 @@ def record_merge_candidate(
 
 
 def _merge_v6_columns(keep: tuple, incoming: tuple) -> tuple:
-    keep_category, keep_slot, keep_polarity, keep_confidence = keep
-    src_category, src_slot, src_polarity, src_confidence = incoming
+    (
+        keep_category,
+        keep_slot,
+        keep_polarity,
+        keep_confidence,
+        keep_worthy,
+        keep_reason,
+        keep_functional,
+    ) = keep
+    (
+        src_category,
+        src_slot,
+        src_polarity,
+        src_confidence,
+        src_worthy,
+        src_reason,
+        src_functional,
+    ) = incoming
     category = (
-        keep_category if keep_category and keep_category != "other" else src_category
+        keep_category
+        if keep_category not in ("", "other")
+        else (src_category or keep_category)
     )
     slot = keep_slot or src_slot
     polarity = keep_polarity or src_polarity
     confidences = [c for c in (keep_confidence, src_confidence) if c is not None]
     confidence = max(confidences) if confidences else None
-    return (category, slot, polarity, confidence)
+    worthy = keep_worthy if keep_worthy is not None else src_worthy
+    reason = keep_reason or src_reason
+    functional = keep_functional if keep_functional is not None else src_functional
+    return (category, slot, polarity, confidence, worthy, reason, functional)
 
 
 def _enforce_single_value_slots(connection, from_ids: set[str], now: str) -> None:
+    from agent_gateway.services.memory import entities as entity_store
+
     for from_id in sorted(from_ids):
         rows = connection.execute(
-            "SELECT edge_id, slot, confidence, supports, valid_from FROM memory_edges "
-            "WHERE from_id=? AND type='fact' AND valid_to IS NULL AND slot!=''",
+            "SELECT edge_id, to_id, predicate, slot, functional, confidence, "
+            "supports, valid_from FROM memory_edges "
+            "WHERE from_id=? AND type='fact' AND valid_to IS NULL",
             (from_id,),
         ).fetchall()
-        by_slot: dict[str, list] = {}
+        groups: dict[tuple[str, str], list] = {}
         for row in rows:
-            if fact_rules.is_single_value(str(row[1] or "")):
-                by_slot.setdefault(str(row[1]), []).append(row)
-        for group in by_slot.values():
-            if len(group) < 2:
+            (
+                edge_id,
+                to_id,
+                predicate,
+                slot,
+                functional,
+                confidence,
+                supports,
+                valid_from,
+            ) = row
+            slot_key = fact_rules.normalize_slot(slot)
+            if slot_key and fact_rules.is_functional(slot, functional):
+                groups.setdefault(("slot", slot_key), []).append(row)
+            if fact_rules.is_functional(slot, functional) and predicate:
+                groups.setdefault(("predicate", str(predicate)), []).append(row)
+        closed: set[int] = set()
+        for group in groups.values():
+            if len({str(row[1]) for row in group}) < 2:
                 continue
             group.sort(
                 key=lambda row: (
-                    row[2] is not None,
-                    row[2] or 0.0,
-                    int(row[3] or 0),
-                    str(row[4] or ""),
+                    row[5] is not None,
+                    row[5] or 0.0,
+                    int(row[6] or 0),
+                    str(row[7] or ""),
                     int(row[0]),
                 ),
                 reverse=True,
             )
-            for edge_id, *_ in group[1:]:
-                connection.execute(
-                    "UPDATE memory_edges SET valid_to=?, contradicts=contradicts+1 "
-                    "WHERE edge_id=?",
-                    (now, edge_id),
+            for row in group[1:]:
+                edge_id = int(row[0])
+                if edge_id in closed:
+                    continue
+                closed.add(edge_id)
+                entity_store._close_fact_edge(
+                    connection,
+                    edge_id,
+                    now,
+                    "contradicted",
+                    increment_contradicts=True,
                 )
 
 
@@ -451,28 +531,43 @@ def merge_entities(
         connection.execute("DELETE FROM entity_mentions WHERE entity_id=?", (source,))
         aliases = 0
         alias_rows = connection.execute(
-            "SELECT alias_key, scope, alias, created_at FROM entity_aliases "
-            "WHERE entity_id=?",
+            "SELECT alias_key, scope, alias, created_at, role, source "
+            "FROM entity_aliases WHERE entity_id=?",
             (source,),
         ).fetchall()
-        for alias_key, scope, alias, created_at in alias_rows:
+        for alias_key, scope, alias, created_at, role, alias_source in alias_rows:
             owner = connection.execute(
-                "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=?",
+                "SELECT entity_id, role, source FROM entity_aliases "
+                "WHERE alias_key=? AND scope=?",
                 (alias_key, scope),
             ).fetchone()
             if owner is not None and str(owner[0]) not in (target, source):
                 continue
-            connection.execute(
-                "DELETE FROM entity_aliases WHERE alias_key=? AND scope=?",
-                (alias_key, scope),
-            )
-            cursor = connection.execute(
-                "INSERT INTO entity_aliases "
-                "(alias_key, scope, entity_id, alias, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (alias_key, scope, target, alias, created_at),
-            )
-            aliases += cursor.rowcount
+            if owner is None:
+                cursor = connection.execute(
+                    "INSERT INTO entity_aliases "
+                    "(alias_key, scope, entity_id, alias, created_at, role, source) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (alias_key, scope, target, alias, created_at, role, alias_source),
+                )
+                aliases += cursor.rowcount
+                continue
+            if str(owner[0]) == source or str(owner[0]) == target:
+                merged_role = str(role or owner[1] or "")
+                merged_source = str(alias_source or owner[2] or "")
+                connection.execute(
+                    "UPDATE entity_aliases SET entity_id=?, alias=?, role=?, source=? "
+                    "WHERE alias_key=? AND scope=?",
+                    (
+                        target,
+                        alias,
+                        merged_role,
+                        merged_source,
+                        alias_key,
+                        scope,
+                    ),
+                )
+                aliases += 1
         source_name_row = connection.execute(
             "SELECT name FROM entities WHERE entity_id=?", (source,)
         ).fetchone()
@@ -480,14 +575,11 @@ def merge_entities(
         key = _alias_key(source_name)
         if key:
             owner = connection.execute(
-                "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=''",
+                "SELECT entity_id, alias, role, source FROM entity_aliases "
+                "WHERE alias_key=? AND scope=''",
                 (key,),
             ).fetchone()
-            if owner is None or str(owner[0]) in (target, source):
-                connection.execute(
-                    "DELETE FROM entity_aliases WHERE alias_key=? AND scope=''",
-                    (key,),
-                )
+            if owner is None:
                 cursor = connection.execute(
                     "INSERT OR IGNORE INTO entity_aliases "
                     "(alias_key, scope, entity_id, alias, created_at) "
@@ -495,12 +587,20 @@ def merge_entities(
                     (key, target, source_name, now),
                 )
                 aliases += cursor.rowcount
+            elif str(owner[0]) == source:
+                connection.execute(
+                    "UPDATE entity_aliases SET entity_id=?, alias=? "
+                    "WHERE alias_key=? AND scope=''",
+                    (target, source_name, key),
+                )
+                aliases += 1
         edges = 0
+        affected_from_ids: set[str] = {target}
         edge_rows = connection.execute(
             "SELECT edge_id, from_id, to_id, type, predicate, weight, metadata, "
             "valid_from, valid_to, supports, contradicts, category, slot, "
-            "polarity, confidence FROM memory_edges "
-            "WHERE from_id=? OR to_id=?",
+            "polarity, confidence, anchor_worthy, anchor_reason, functional "
+            "FROM memory_edges WHERE from_id=? OR to_id=?",
             (source, source),
         ).fetchall()
         for row in edge_rows:
@@ -520,9 +620,16 @@ def merge_entities(
                 slot,
                 polarity,
                 confidence,
+                anchor_worthy,
+                anchor_reason,
+                functional,
             ) = row
             new_from = target if from_id == source else from_id
             new_to = target if to_id == source else to_id
+            if from_id:
+                affected_from_ids.add(str(from_id))
+            if new_from:
+                affected_from_ids.add(str(new_from))
             if new_from == new_to:
                 connection.execute(
                     "DELETE FROM memory_edges WHERE edge_id=?", (edge_id,)
@@ -531,9 +638,10 @@ def merge_entities(
                 continue
             existing = connection.execute(
                 "SELECT edge_id, metadata, valid_from, valid_to, supports, "
-                "contradicts, weight, category, slot, polarity, confidence "
-                "FROM memory_edges WHERE from_id=? AND to_id=? AND type=? "
-                "AND predicate=? AND edge_id!=?",
+                "contradicts, weight, category, slot, polarity, confidence, "
+                "anchor_worthy, anchor_reason, functional FROM memory_edges "
+                "WHERE from_id=? AND to_id=? AND type=? AND predicate=? "
+                "AND edge_id!=?",
                 (new_from, new_to, etype, predicate, edge_id),
             ).fetchone()
             if existing is not None:
@@ -549,6 +657,9 @@ def merge_entities(
                     keep_slot,
                     keep_polarity,
                     keep_confidence,
+                    keep_worthy,
+                    keep_reason,
+                    keep_functional,
                 ) = existing
                 starts = [x for x in (keep_from, valid_from) if x]
                 merged_from = min(starts) if starts else None
@@ -556,24 +667,50 @@ def merge_entities(
                 ends = [x for x in (keep_to, valid_to) if x]
                 merged_to = None if active else (max(ends) if ends else None)
                 merged_v6 = _merge_v6_columns(
-                    (keep_category, keep_slot, keep_polarity, keep_confidence),
-                    (category, slot, polarity, confidence),
+                    (
+                        keep_category,
+                        keep_slot,
+                        keep_polarity,
+                        keep_confidence,
+                        keep_worthy,
+                        keep_reason,
+                        keep_functional,
+                    ),
+                    (
+                        category,
+                        slot,
+                        polarity,
+                        confidence,
+                        anchor_worthy,
+                        anchor_reason,
+                        functional,
+                    ),
+                )
+                merged_meta, merged_supports = _merge_edge_metadata(
+                    connection,
+                    keep_meta,
+                    metadata,
+                    int(keep_supports or 0) + int(supports or 0),
                 )
                 connection.execute(
                     "UPDATE memory_edges SET weight=?, metadata=?, valid_from=?, "
                     "valid_to=?, supports=?, contradicts=?, category=?, slot=?, "
-                    "polarity=?, confidence=? WHERE edge_id=?",
+                    "polarity=?, confidence=?, anchor_worthy=?, anchor_reason=?, "
+                    "functional=? WHERE edge_id=?",
                     (
                         max(float(keep_weight or 0), float(weight or 0)),
-                        _merge_evidence_metadata(keep_meta, metadata),
+                        merged_meta,
                         merged_from,
                         merged_to,
-                        int(keep_supports or 0) + int(supports or 0),
+                        merged_supports,
                         int(keep_contradicts or 0) + int(contradicts or 0),
                         merged_v6[0],
                         merged_v6[1],
                         merged_v6[2],
                         merged_v6[3],
+                        merged_v6[4],
+                        merged_v6[5],
+                        merged_v6[6],
                         keep_id,
                     ),
                 )
@@ -586,7 +723,8 @@ def merge_entities(
                     (new_from, new_to, edge_id),
                 )
             edges += 1
-        _enforce_single_value_slots(connection, {target}, now)
+        affected_from_ids.discard("")
+        _enforce_single_value_slots(connection, affected_from_ids, now)
         source_anchor = connection.execute(
             "SELECT kind, scope, priority, metadata FROM anchors WHERE entity_id=?",
             (source,),

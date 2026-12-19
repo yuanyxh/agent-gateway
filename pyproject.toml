@@ -47,6 +47,7 @@ proxy = [
 memory = [
     "mem0ai>=2.2,<3.0",
     "fastembed>=0.9",
+    "jieba>=0.42.1",
     "numpy>=2.5",
     "qdrant-client>=1.20",
 ]

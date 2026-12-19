@@ -8,7 +8,7 @@ json_keys: [kind, category, types, dimensions, reasons, deduction]
 维度与权重：
 {dimensions_text}
 
-规则前置信号：{signals_text}（仅作参考，不要复述为分数）。若信号包含 truncated，表示正文因长度限制被截断或只提供了节选：不得以缺少未提供内容为由扣分，也不得因此把 types 标为 shallow；只对已出现的内容评分，reasons 与 deduction 都不得把截断/节选本身列为扣分点。
+规则前置信号：{signals_text}（仅作参考，不要复述为分数）。若信号表明正文被截断或只提供节选，只对已出现的内容评分，不得因缺少未提供内容而扣分，也不得把截断或节选本身列为扣分点。
 
 用户配置的过滤类型（每项是自定义文本；正文命中时将其原样写入 types，不要改写）：
 {filter_types}
@@ -31,23 +31,10 @@ json_keys: [kind, category, types, dimensions, reasons, deduction]
 - document：以 PDF、白皮书、规范、手册、幻灯片等独立文档为主的内容。
 - other：非独立文章页面，如代码仓库主页或 README、PR/issue 页、工具或产品主页、索引或链接列表页、变更日志、进度记录或结果列表页。
 
-内容类型（types，数组，可多选；没有匹配时返回空数组 []）。types 只标注内容体裁与命中的过滤类型，不是质量扣分项，不得仅因体裁标签扣分；高深度文章即使涉及发布或事件通报，也不要标 shallow：
+内容类型（types，数组，可多选；没有匹配时返回空数组 []）。types 只标注内容形态与命中的过滤类型，不是质量扣分项，不得仅因形态标签扣分。
 - 必须把正文命中的下方「用户配置的过滤类型」按原样字符串加入 types。
-- 内置类型：personal_narrative（个人叙事、个人经历或观点随笔）
-- statistics_only（纯统计数据、调查结果或数据概览）
-- release_announcement（官方版本发布公告或独立 release notes/changelog）
-- advertisement（广告、赞助、推广或招聘）
-- tool_showcase（纯工具、项目展示或自荐作品）
-- duplicate（逐字或近乎逐字重复转载）
-- outdated（明显过时）
-- shallow（正文整体缺乏技术细节、论证或可复用信息；不得因为正文被截断、条目被节选或部分段落缺失而标 shallow）
-- policy_advocacy（政策倡议、请愿或公开信）
-- institutional_statement（机构立场文件或声明公告）
-- product_launch（模型或产品发布、上线或开源发布）
-- podcast_episode（播客节目单或单集页面）
-- security_roundup（例行多条安全更新或漏洞汇总）
-- dataset_release（数据集发布或基准数据集公告）
-- opinion_roundup（观点汇总或观点集锦）
+- 按正文实际形态给出简短、小写、稳定的类型标签，不要套用与本页无关的体裁。
+- 仅当正文整体空泛、缺少可复用信息时才可使用 shallow；不得因截断、节选或部分段落缺失标 shallow。
 
 标题（仅背景）：{title}
 来源（仅背景）：{source}

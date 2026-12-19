@@ -30,13 +30,49 @@ from agent_gateway.services.summarize.memory import (
     fetch_memories,
 )
 from agent_gateway.services.summarize.quality import _filter_memory_quality
-from agent_gateway.services.summarize.storage import git_commit, scan_notes_structure
+from agent_gateway.services.summarize.storage import (
+    git_commit,
+    pending_cold_sync_blocks,
+    retry_pending_cold_syncs,
+    scan_notes_structure,
+    warn_dead_letters,
+)
 from agent_gateway.services.summarize.aggregate import _run_aggregate_v2
 from agent_gateway.services.summarize.refine import _run_refine
 from agent_gateway.services.summarize.writer import _collect_tags, _write_articles_v2
 
 
 logger = _log_setup("summarize")
+
+
+def _all_groups_written(
+    writes: list[dict], refine_stats: dict, *, require_written: bool = True
+) -> bool:
+    if require_written:
+        written = [
+            item
+            for item in writes
+            if item.get("written") and item.get("cold_synced", True) is not False
+        ]
+        if len(written) != len(writes):
+            return False
+    total = refine_stats.get("groups_total")
+    if total is None or total <= 0:
+        return False
+    completed = refine_stats.get("completed")
+    if completed is None:
+        skip_keys = (
+            "dup_skip",
+            "too_short",
+            "too_low_quality",
+            "kw_empty",
+            "kw_dead_letter",
+        )
+        completed = int(refine_stats.get("ok") or 0) + sum(
+            int(refine_stats.get(key) or 0) for key in skip_keys
+        )
+    failed = int(refine_stats.get("failed_groups") or 0)
+    return not failed and completed >= total and len(writes) <= total
 
 
 def main():
@@ -55,14 +91,37 @@ def main():
     today = date.today()
     today_str = today.isoformat()
     EXTRACTS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        retry_stats = retry_pending_cold_syncs()
+        if retry_stats.get("retried"):
+            logger.info(f"cold sync retry: {retry_stats}")
+    except Exception as e:  # noqa: BLE001 - retry must not block summarize
+        logger.warning(f"cold sync retry failed: {e}")
+    try:
+        warn_dead_letters("run")
+    except Exception as e:  # noqa: BLE001 - dead-letter reporting must not block summarize
+        logger.warning(f"dead letter report failed: {e}")
 
-    logger.info("Fetching memories from past 3 days via REST API...")
-    recent_memories = fetch_memories(today)
-    if recent_memories is None:
+    logger.info("Fetching memories from the configured lookback window via REST API...")
+    fetched = fetch_memories(today)
+    if fetched is None:
         print("❌ Failed to fetch memories")
         return
+    if isinstance(fetched, list):
+        recent_memories = fetched
+        fetch_meta = {}
+    else:
+        recent_memories = fetched.get("results", []) or []
+        fetch_meta = fetched
+    if fetch_meta.get("truncated") or fetch_meta.get("remaining"):
+        logger.warning(
+            "memory fetch incomplete: truncated=%s remaining=%s next_cursor=%s",
+            fetch_meta.get("truncated"),
+            fetch_meta.get("remaining"),
+            fetch_meta.get("next_cursor"),
+        )
     if not recent_memories:
-        print("No new memories in the past 3 days, skipping summary")
+        print("No new memories in the lookback window, skipping summary")
         return
 
     # Input filtering: skip processed + excluded tags + quality gate (better none than a bad one); collect only the ids of passing memories
@@ -111,7 +170,8 @@ def main():
         print("REFINE_STATS=" + json.dumps(_stats_dump, ensure_ascii=False))
     except Exception:
         pass
-    if not writes:
+    all_written = _all_groups_written(writes, refine_stats, require_written=False)
+    if not writes and not all_written:
         print(
             "All article generation failed or content was too short, skipping summary"
         )
@@ -122,11 +182,24 @@ def main():
         writes, today_str, all_tags, source_memory_ids=consumed_ids
     )
 
-    # Mark as processed only when something was written: set bit0 on successfully consumed
-    # memories to avoid reprocessing next round. Without any write (this round everything was
-    # judged by the LLM to have no sedimentation value), do not mark; re-evaluate next round.
-    if updated_files and consumed_ids:
+    # Mark processed only when every group has an explicit outcome: written or a
+    # legitimate covered skip (no_increment/dup_skip). Any generation/write
+    # failure leaves the batch unprocessed for retry.
+    written_items = [item for item in writes if item.get("written")]
+    all_written = _all_groups_written(writes, refine_stats)
+    cold_blocked = pending_cold_sync_blocks(consumed_ids)
+    if consumed_ids and all_written and not cold_blocked:
         _mark_processed(consumed_ids)
+    elif consumed_ids:
+        logger.warning(
+            "partial summary success: wrote %s/%s groups, completed %s/%s, cold_pending=%s, leaving %s memories unprocessed",
+            len(written_items),
+            len(writes),
+            refine_stats.get("completed", refine_stats.get("ok", 0)),
+            refine_stats.get("groups_total", 0),
+            cold_blocked,
+            len(consumed_ids),
+        )
 
     # Phase 3: rules extraction (rule/convention memories -> MCP/Rules/*.md)
     phase3 = _run_phase3(groups, today_str)

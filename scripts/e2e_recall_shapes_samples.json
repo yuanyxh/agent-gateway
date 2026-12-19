@@ -1,0 +1,25 @@
+{
+  "samples": [
+    {
+      "name": "neutral-config-flow",
+      "query": "示例配置加载流程",
+      "keywords": ["示例配置", "加载流程"],
+      "project": null,
+      "expect_hit": null
+    },
+    {
+      "name": "absent-physics",
+      "query": "量子纠缠实验的采购流程",
+      "keywords": ["量子纠缠", "采购流程"],
+      "project": null,
+      "expect_hit": false
+    },
+    {
+      "name": "absent-token",
+      "query": "qzx-void-9471",
+      "keywords": ["qzx-void-9471"],
+      "project": null,
+      "expect_hit": false
+    }
+  ]
+}

@@ -13,7 +13,14 @@ from pathlib import Path
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.llm import client as llm_client
-from agent_gateway.services.memory import anchors, entities, entity_merge, facts, store
+from agent_gateway.services.memory import (
+    anchor_validation,
+    anchors,
+    entities,
+    entity_merge,
+    facts,
+    store,
+)
 
 CLASSIFY_TIMEOUT = 60.0
 
@@ -46,6 +53,18 @@ def _summary(dry_run: bool) -> dict:
             "skipped": 0,
             "items": [],
         },
+        "rejudge_anchors": {
+            "examined": 0,
+            "judged": 0,
+            "true": 0,
+            "false": 0,
+            "unknown": 0,
+            "failed": 0,
+            "remaining": 0,
+            "truncated": False,
+            "cursor": "",
+            "next_cursor": "",
+        },
         "facts": {"inserted": 0, "updated": 0, "duplicate": 0},
     }
 
@@ -72,12 +91,67 @@ def _columns(connection, table: str) -> set[str]:
     return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
-def _fact_rows(connection, anchor: str) -> tuple[list[dict], int]:
+def _evidence_ids(raw) -> list[str]:
+    meta = _meta_dict(raw)
+    items = meta.get("evidence")
+    return [str(item) for item in items if str(item)] if isinstance(items, list) else []
+
+
+def _load_source_texts(connection, rows: list[dict]) -> None:
+    evidence_ids = sorted(
+        {eid for row in rows for eid in row.get("evidence_ids") or []}
+    )
+    nodes: dict[str, str] = {}
+    for start in range(0, len(evidence_ids), 500):
+        chunk = evidence_ids[start : start + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        for node_id, title, raw_meta in connection.execute(
+            "SELECT node_id, title, metadata FROM memory_nodes "
+            f"WHERE node_id IN ({placeholders})",
+            chunk,
+        ).fetchall():
+            text = anchor_validation.node_source_text(
+                {"title": title, "metadata": _meta_dict(raw_meta)}
+            )
+            if text:
+                nodes[str(node_id)] = text
+    for row in rows:
+        evidence = [str(eid) for eid in row.get("evidence_ids") or []]
+        if not evidence:
+            row["source_text"] = ""
+            continue
+        parts = []
+        for eid in evidence:
+            text = nodes.get(eid, "")
+            if not text:
+                parts = []
+                break
+            parts.append(f"[{eid}]\n{text}")
+        row["source_text"] = "\n\n".join(parts)
+
+
+def _fact_rows(
+    connection,
+    anchor: str,
+    *,
+    active_only: bool = True,
+    worthy_only: bool = False,
+) -> list[dict]:
     cols = _columns(connection, "memory_edges")
     has_v6 = {"category", "slot", "polarity", "confidence"} <= cols
+    has_v7 = {"anchor_worthy", "anchor_reason", "functional"} <= cols
     category_expr = "me.category" if has_v6 else "'other'"
     slot_expr = "me.slot" if has_v6 else "''"
-    where = ["me.type='fact'", "me.valid_to IS NULL"]
+    worthy_expr = "me.anchor_worthy" if has_v7 else "NULL"
+    reason_expr = "me.anchor_reason" if has_v7 else "''"
+    functional_expr = "me.functional" if has_v7 else "NULL"
+    where = ["me.type='fact'"]
+    if active_only:
+        where.append("me.valid_to IS NULL")
+    if worthy_only:
+        if not has_v7:
+            return []
+        where.append("me.anchor_worthy=1")
     params: list = []
     if anchor:
         entity_id = anchors.canonical_entity_id(anchor)
@@ -85,7 +159,8 @@ def _fact_rows(connection, anchor: str) -> tuple[list[dict], int]:
         params.append(entity_id)
     rows = connection.execute(
         "SELECT me.edge_id, COALESCE(fe.name, me.from_id), me.predicate, "
-        f"COALESCE(te.name, me.to_id), {category_expr}, {slot_expr}, me.metadata "
+        f"COALESCE(te.name, me.to_id), {category_expr}, {slot_expr}, me.metadata, "
+        f"{worthy_expr}, {reason_expr}, {functional_expr} "
         "FROM memory_edges me "
         "LEFT JOIN entities fe ON fe.entity_id=me.from_id "
         "LEFT JOIN entities te ON te.entity_id=me.to_id "
@@ -98,12 +173,34 @@ def _fact_rows(connection, anchor: str) -> tuple[list[dict], int]:
             "subject": str(row[1] or ""),
             "predicate": str(row[2] or ""),
             "object": str(row[3] or ""),
-            "category": str(row[4] or "other"),
+            "category": str(row[4] or ""),
             "slot": str(row[5] or ""),
             "classified": bool(_meta_dict(row[6]).get("fact_classified")),
+            "evidence_ids": _evidence_ids(row[6]),
+            "anchor_worthy": row[7],
+            "anchor_reason": str(row[8] or ""),
+            "functional": row[9],
         }
         for row in rows
     ]
+
+
+def _page_rows(
+    rows: list[dict], *, cursor: str | int = "", offset: int = 0, limit: int = 0
+) -> tuple[list[dict], int, str]:
+    filtered = rows
+    if str(cursor or "").strip():
+        try:
+            cursor_id = int(str(cursor).strip())
+        except ValueError:
+            cursor_id = 0
+        filtered = [row for row in rows if row["edge_id"] > cursor_id]
+    if int(offset or 0) > 0:
+        filtered = filtered[int(offset) :]
+    selected = filtered[:limit] if limit > 0 else filtered
+    remaining = max(0, len(filtered) - len(selected))
+    next_cursor = str(selected[-1]["edge_id"]) if remaining > 0 and selected else ""
+    return selected, remaining, next_cursor
 
 
 def _meta_dict(raw) -> dict:
@@ -119,7 +216,9 @@ def _eligible_facts(rows: list[dict], *, force: bool) -> tuple[list[dict], int]:
     skipped = 0
     for row in rows:
         if not force and (
-            row["category"] != "other" or row["slot"] != "" or row["classified"]
+            row.get("classified")
+            or row.get("category") not in ("", "other")
+            or row.get("slot") != ""
         ):
             skipped += 1
             continue
@@ -137,7 +236,13 @@ def _facts_text(rows: list[dict]) -> str:
 async def _classify_batch(
     batch: list[dict], semaphore: asyncio.Semaphore
 ) -> tuple[dict[int, dict], bool]:
-    prompt = prompt_loader.prompt("fact_classify", facts_text=_facts_text(batch))
+    from agent_gateway.services.memory import facts as fact_rules
+
+    prompt = prompt_loader.prompt(
+        "fact_classify",
+        facts_text=_facts_text(batch),
+        schema=fact_rules.schema_text(prompt_loader.current_lang()),
+    )
     async with semaphore:
         try:
             raw = await llm_client.achat(
@@ -164,33 +269,118 @@ async def _classify_batch(
         if edge_id not in allowed:
             continue
         result[edge_id] = facts.fact_columns(item)
+    candidates = []
+    for row in batch:
+        columns = result.get(row["edge_id"])
+        if not columns or columns.get("anchor_worthy") != 1:
+            continue
+        source_text = str(row.get("source_text") or "").strip()
+        if not source_text:
+            cleared = dict(columns)
+            cleared["anchor_worthy"] = None
+            cleared["anchor_reason"] = ""
+            cleared["_anchor_override"] = True
+            result[row["edge_id"]] = cleared
+            continue
+        candidates.append(
+            anchor_validation.validation_item(
+                str(row["edge_id"]),
+                row,
+                reason=columns.get("anchor_reason", ""),
+                source_text=source_text,
+            )
+        )
+    if candidates:
+        verdicts = await anchor_validation.validate_async(
+            candidates, semaphore=semaphore
+        )
+        for row in batch:
+            edge_id = row["edge_id"]
+            columns = result.get(edge_id)
+            if not columns or columns.get("anchor_worthy") != 1:
+                continue
+            verdict = None if verdicts is None else verdicts.get(str(edge_id))
+            result[edge_id] = {
+                **anchor_validation.apply_columns(row, columns, verdict),
+                "_anchor_override": True,
+            }
     return result, True
 
 
-def _apply_classifications(connection, updates: dict[int, dict]) -> int:
+def _apply_classifications(
+    connection, updates: dict[int, dict], *, anchor_only: bool = False
+) -> int:
     applied = 0
     for edge_id, columns in updates.items():
         row = connection.execute(
-            "SELECT metadata FROM memory_edges WHERE edge_id=?", (edge_id,)
+            "SELECT metadata, category, slot, polarity, confidence, "
+            "anchor_worthy, anchor_reason, functional FROM memory_edges "
+            "WHERE edge_id=?",
+            (edge_id,),
         ).fetchone()
         if row is None:
             continue
         meta = _meta_dict(row[0])
-        meta["fact_classified"] = True
-        meta["category"] = columns["category"]
-        meta["slot"] = columns["slot"]
-        if columns["polarity"]:
-            meta["polarity"] = columns["polarity"]
-        if columns["confidence"] is not None:
-            meta["confidence"] = columns["confidence"]
+        override = bool(columns.get("_anchor_override"))
+        worthy = (
+            columns.get("anchor_worthy")
+            if override or columns.get("anchor_worthy") is not None
+            else row[5]
+        )
+        reason = (
+            columns.get("anchor_reason")
+            if override
+            else (columns.get("anchor_reason") or str(row[6] or ""))
+        )
+        functional = (
+            columns.get("functional")
+            if columns.get("functional") is not None
+            else row[7]
+        )
+        if anchor_only:
+            category, slot, polarity, confidence = row[1], row[2], row[3], row[4]
+            if worthy is not None:
+                meta["anchor_judged"] = True
+                meta["anchor_worthy"] = bool(worthy)
+            elif override:
+                meta["anchor_judged"] = False
+                meta.pop("anchor_worthy", None)
+        else:
+            category = columns["category"]
+            slot = columns["slot"]
+            polarity = columns["polarity"]
+            confidence = columns["confidence"]
+            meta["fact_classified"] = True
+            meta["category"] = category
+            meta["slot"] = slot
+            if polarity:
+                meta["polarity"] = polarity
+            if confidence is not None:
+                meta["confidence"] = confidence
+            if worthy is not None:
+                meta["anchor_worthy"] = bool(worthy)
+        if worthy is not None:
+            meta["anchor_worthy"] = bool(worthy)
+        elif override:
+            meta.pop("anchor_worthy", None)
+        if reason:
+            meta["anchor_reason"] = reason
+        elif override:
+            meta.pop("anchor_reason", None)
+        if functional is not None:
+            meta["functional"] = bool(functional)
         cursor = connection.execute(
             "UPDATE memory_edges SET category=?, slot=?, polarity=?, confidence=?, "
-            "metadata=? WHERE edge_id=?",
+            "anchor_worthy=?, anchor_reason=?, functional=?, metadata=? "
+            "WHERE edge_id=?",
             (
-                columns["category"],
-                columns["slot"],
-                columns["polarity"],
-                columns["confidence"],
+                category,
+                slot,
+                polarity,
+                confidence,
+                worthy,
+                reason,
+                functional,
                 json.dumps(meta, ensure_ascii=False),
                 edge_id,
             ),
@@ -210,16 +400,24 @@ def _run_reclassify(
     classify_batch: int,
     concurrency: int,
     force: bool,
+    cursor: str = "",
+    offset: int = 0,
 ) -> None:
     result = summary["reclassify"]
     rows = _fact_rows(connection, anchor)
     all_eligible, skipped = _eligible_facts(rows, force=force)
-    eligible = all_eligible[:limit] if limit > 0 else all_eligible
+    eligible, remaining, next_cursor = _page_rows(
+        all_eligible, cursor=cursor, offset=offset, limit=limit
+    )
     result["skipped"] += skipped
     result["examined"] = len(eligible)
-    result["remaining"] = max(0, len(all_eligible) - len(eligible))
+    result["remaining"] = remaining
+    result["truncated"] = remaining > 0
+    result["cursor"] = str(cursor or "")
+    result["next_cursor"] = next_cursor
     if dry_run or not eligible:
         return
+    _load_source_texts(connection, eligible)
     size = max(1, int(classify_batch))
     batches = [
         eligible[index : index + size] for index in range(0, len(eligible), size)
@@ -242,6 +440,86 @@ def _run_reclassify(
             {k: v for k, v in updates.items() if k in {r["edge_id"] for r in batch}},
         )
         result["failed"] += max(0, len(batch) - len(updates))
+
+
+def _run_rejudge_anchors(
+    connection,
+    summary: dict,
+    *,
+    dry_run: bool,
+    anchor: str,
+    limit: int,
+    classify_batch: int,
+    concurrency: int,
+    cursor: str = "",
+    offset: int = 0,
+    active_only: bool = False,
+    worthy_only: bool = False,
+) -> None:
+    result = summary["rejudge_anchors"]
+    rows = _fact_rows(
+        connection, anchor, active_only=active_only, worthy_only=worthy_only
+    )
+    selected, remaining, next_cursor = _page_rows(
+        rows, cursor=cursor, offset=offset, limit=limit
+    )
+    result["examined"] = len(selected)
+    result["remaining"] = remaining
+    result["truncated"] = remaining > 0
+    result["cursor"] = str(cursor or "")
+    result["next_cursor"] = next_cursor
+    if dry_run or not selected:
+        return
+    _load_source_texts(connection, selected)
+    size = max(1, int(classify_batch))
+    batches = [
+        selected[index : index + size] for index in range(0, len(selected), size)
+    ]
+
+    async def _all():
+        semaphore = asyncio.Semaphore(max(1, min(2, int(concurrency))))
+        return await asyncio.gather(
+            *(_classify_batch(batch, semaphore) for batch in batches)
+        )
+
+    outcomes = asyncio.run(_all())
+    result["llm_calls"] = len(batches)
+    for batch, (updates, ok) in zip(batches, outcomes):
+        batch_ids = {r["edge_id"] for r in batch}
+        clear = {
+            edge_id: {
+                "anchor_worthy": None,
+                "anchor_reason": "",
+                "_anchor_override": True,
+            }
+            for edge_id in batch_ids
+        }
+        if not ok:
+            result["failed"] += len(batch)
+            result["unknown"] += len(batch)
+            _apply_classifications(connection, clear, anchor_only=True)
+            continue
+        valid = {k: v for k, v in updates.items() if k in batch_ids}
+        judged = {
+            edge_id: columns
+            for edge_id, columns in valid.items()
+            if columns.get("anchor_worthy") is not None
+        }
+        result["unknown"] += len(batch) - len(judged)
+        result["true"] += sum(
+            1 for columns in judged.values() if columns["anchor_worthy"] == 1
+        )
+        result["false"] += sum(
+            1 for columns in judged.values() if columns["anchor_worthy"] == 0
+        )
+        applied = {
+            edge_id: {**columns, "_anchor_override": True}
+            for edge_id, columns in valid.items()
+        }
+        for edge_id in batch_ids - set(valid):
+            applied[edge_id] = clear[edge_id]
+        _apply_classifications(connection, applied, anchor_only=True)
+        result["judged"] += len(judged)
 
 
 def _extract_targets(connection, *, force: bool) -> list[tuple[str, str]]:
@@ -314,7 +592,9 @@ def _run_extract(
                 result["failed"] += len(chunk)
                 continue
             entities.store_batch(parsed, db_path=db_path)
-            counts = entities.store_facts(parsed, db_path=db_path)
+            counts = await asyncio.to_thread(
+                entities.store_facts, parsed, db_path=db_path
+            )
             for key in ("inserted", "updated", "duplicate"):
                 summary["facts"][key] += int(counts.get(key, 0))
             result["processed"] += len(chunk)
@@ -668,10 +948,13 @@ def run(
     *,
     dry_run: bool = True,
     reclassify: bool = False,
+    rejudge_anchors: bool = False,
     extract: bool = False,
     merge_entities: bool = False,
     anchor: str = "",
     limit: int = 200,
+    cursor: str = "",
+    offset: int = 0,
     batch: int = 10,
     classify_batch: int = 40,
     concurrency: int = 1,
@@ -679,40 +962,54 @@ def run(
     merge_scope: str = "all",
     min_mentions: int = 1,
     rollback_invalid_merges: bool = False,
+    active_only: bool = False,
+    worthy_only: bool = False,
 ) -> dict:
     if not Path(db_path).is_file():
         raise ValueError(f"database not found: {db_path}")
     summary = _summary(dry_run)
-    any_mode = bool(reclassify or extract or merge_entities or rollback_invalid_merges)
+    any_mode = bool(
+        reclassify
+        or rejudge_anchors
+        or extract
+        or merge_entities
+        or rollback_invalid_merges
+    )
     if not dry_run and any_mode:
         summary["backup"] = _backup(db_path)
     if rollback_invalid_merges:
         _run_rollback(summary, db_path, dry_run=dry_run)
     if reclassify:
-        if dry_run:
-            with store.readonly_connect(db_path) as connection:
-                _run_reclassify(
-                    connection,
-                    summary,
-                    dry_run=True,
-                    anchor=anchor,
-                    limit=limit,
-                    classify_batch=classify_batch,
-                    concurrency=concurrency,
-                    force=force,
-                )
-        else:
-            with store.connect(db_path) as connection:
-                _run_reclassify(
-                    connection,
-                    summary,
-                    dry_run=False,
-                    anchor=anchor,
-                    limit=limit,
-                    classify_batch=classify_batch,
-                    concurrency=concurrency,
-                    force=force,
-                )
+        opener = store.readonly_connect if dry_run else store.connect
+        with opener(db_path) as connection:
+            _run_reclassify(
+                connection,
+                summary,
+                dry_run=dry_run,
+                anchor=anchor,
+                limit=limit,
+                classify_batch=classify_batch,
+                concurrency=concurrency,
+                force=force,
+                cursor=cursor,
+                offset=offset,
+            )
+    if rejudge_anchors:
+        opener = store.readonly_connect if dry_run else store.connect
+        with opener(db_path) as connection:
+            _run_rejudge_anchors(
+                connection,
+                summary,
+                dry_run=dry_run,
+                anchor=anchor,
+                limit=limit,
+                classify_batch=classify_batch,
+                concurrency=concurrency,
+                cursor=cursor,
+                offset=offset,
+                active_only=active_only,
+                worthy_only=worthy_only,
+            )
     if merge_entities:
         _run_merge_entities(
             summary,
@@ -745,10 +1042,19 @@ def main() -> int:
     parser.add_argument("--db", required=True, help="memory_graph.sqlite path")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--reclassify", action="store_true")
+    parser.add_argument(
+        "--rejudge-anchors",
+        "--anchor-worthy",
+        dest="rejudge_anchors",
+        action="store_true",
+        help="rejudge anchor_worthy for every fact edge in pages",
+    )
     parser.add_argument("--extract", action="store_true")
     parser.add_argument("--merge-entities", action="store_true")
     parser.add_argument("--anchor", default="")
     parser.add_argument("--limit", type=int, default=200)
+    parser.add_argument("--cursor", default="")
+    parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--batch", type=int, default=10)
     parser.add_argument("--classify-batch", type=int, default=40)
     parser.add_argument("--concurrency", type=int, choices=(1, 2, 3, 4), default=1)
@@ -756,16 +1062,21 @@ def main() -> int:
     parser.add_argument("--merge-scope", choices=("all", "core"), default="all")
     parser.add_argument("--min-mentions", type=int, default=1)
     parser.add_argument("--rollback-invalid-merges", action="store_true")
+    parser.add_argument("--active-only", action="store_true")
+    parser.add_argument("--anchor-worthy-only", action="store_true")
     args = parser.parse_args()
     try:
         result = run(
             args.db,
             dry_run=args.dry_run,
             reclassify=args.reclassify,
+            rejudge_anchors=args.rejudge_anchors,
             extract=args.extract,
             merge_entities=args.merge_entities,
             anchor=args.anchor,
             limit=max(0, args.limit),
+            cursor=args.cursor,
+            offset=max(0, args.offset),
             batch=max(1, args.batch),
             classify_batch=max(1, args.classify_batch),
             concurrency=max(1, min(4, args.concurrency)),
@@ -773,6 +1084,8 @@ def main() -> int:
             merge_scope=args.merge_scope,
             min_mentions=max(1, args.min_mentions),
             rollback_invalid_merges=args.rollback_invalid_merges,
+            active_only=args.active_only,
+            worthy_only=args.anchor_worthy_only,
         )
     except ValueError as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False))

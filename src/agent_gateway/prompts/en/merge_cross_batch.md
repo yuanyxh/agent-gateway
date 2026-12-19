@@ -1,7 +1,7 @@
 ---
 name: merge_cross_batch
 placeholders: [entries]
-json_keys: []
+json_keys: [groups]
 ---
 These are memory groups produced by batched aggregation; topics may repeat across batches. Consolidate groups whose `topic` is the same or similar into one.
 

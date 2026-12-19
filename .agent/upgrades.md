@@ -29,3 +29,10 @@
 - 一次只推荐一批升级；主要版本必须附风险说明并取得用户确认。
 - 已采纳的推荐进入计划或待办；本文件只记录候选项与决策，不记录执行步骤。
 - 每批升级后与发布前重新扫描。
+
+## 数据升级说明
+
+- schema v7 升级旧 `memory_graph.sqlite` 后，历史活跃事实边的 `anchor_worthy` 保持 NULL，不会自动回填。部署后先运行 `scripts/backfill_memory_facts.py --db <memory_graph.sqlite> --rejudge-anchors --dry-run`，确认后去掉 `--dry-run` 执行（脚本会先用 `VACUUM INTO` 备份，支持 `--cursor` 续跑）。
+- 未执行前：锚点画像、`anchor_list` 与锚点召回不展示这些事实，只计入 `unjudged_count`；普通非锚点召回与事实冲突处理仍可用；首次召回与启动日志会告警 NULL 占比，不会自动写库。
+- 启用 `EMBEDDER_DOC_PREFIX` 或 `EMBEDDER_QUERY_PREFIX` 的部署升级后，热层此前写入的向量未带前缀；部署后需调用 `POST /api/retrieval/rebuild` 且 `target=hot` 重建热索引。两者均未启用的部署不受影响。
+- `server.mcp.bind` 设为非回环地址时，应配置 `server.mesh.advertiseUrl` 为远程客户端访问的基址（必须带 `http://` 或 `https://`，缺 scheme 会被忽略并启动告警）；未配置会启动告警。携带有效 `server.mesh.token` 的请求在 MCP（`/`、`/mcp`）、REST 与 mesh 路由均按合法 Host 放行，但仍严格校验 Origin；回环非法 Host/Origin 仍拒绝。首启或每轮 summarize 会告警 `cold_sync.sqlite` 中的冷同步/关键词死信。

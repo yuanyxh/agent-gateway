@@ -57,6 +57,12 @@ class RecallBudgetTest(unittest.TestCase):
         self.assertTrue(data["results"][0]["content_truncated"])
         self.assertEqual(data["related"], [])
         self.assertEqual(data["candidates"], [])
+        self.assertTrue(data["truncated"])
+        self.assertEqual(data["dropped"]["results"], 1)
+        self.assertEqual(data["dropped"]["candidates"], 1)
+        self.assertEqual(data["dropped"]["related"], 1)
+        self.assertGreater(data["remaining"], 0)
+        self.assertTrue(data["truncation_hint"])
 
     def test_candidates_share_the_remaining_budget(self):
         out = _out(
@@ -68,6 +74,8 @@ class RecallBudgetTest(unittest.TestCase):
         data = self._run(out, {"keywords": ["q"], "max_chars": 700})
 
         self.assertEqual([row["id"] for row in data["candidates"]], ["c1"])
+        self.assertTrue(data["truncated"])
+        self.assertEqual(data["dropped"]["candidates"], 1)
 
     def test_related_rows_use_the_remaining_budget(self):
         out = _out(
@@ -92,6 +100,7 @@ class RecallBudgetTest(unittest.TestCase):
 
         self.assertFalse(data["results"][0].get("content_truncated"))
         self.assertEqual(len(data["related"]), 1)
+        self.assertFalse(data["truncated"])
 
     def test_primary_order_is_unchanged(self):
         out = _out(

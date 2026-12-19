@@ -73,15 +73,15 @@ class EntityMergeTest(unittest.TestCase):
         parsed = {
             "m1": {
                 "entities": [
-                    {"name": "DemoCameraCo DemoModelA", "type": "device", "aliases": ["DemoModelA2"]}
+                    {"name": "星野 A2 Pro", "type": "device", "aliases": ["A1"]}
                 ],
                 "facts": [],
             },
             "m2": {
-                "entities": [{"name": "DemoModelA2", "type": "device"}],
+                "entities": [{"name": "A1", "type": "device"}],
                 "facts": [
                     {
-                        "subject": "DemoModelA2",
+                        "subject": "A1",
                         "predicate": "使用的相机",
                         "object": "机身",
                     }
@@ -97,30 +97,30 @@ class EntityMergeTest(unittest.TestCase):
             names = [
                 row[0]
                 for row in connection.execute(
-                    "SELECT name FROM entities WHERE name IN ('DemoCameraCo DemoModelA', 'DemoModelA2')"
+                    "SELECT name FROM entities WHERE name IN ('星野 A2 Pro', 'A1')"
                 ).fetchall()
             ]
             from_id = connection.execute(
                 "SELECT from_id FROM memory_edges WHERE predicate='使用的相机'"
             ).fetchone()[0]
-        self.assertEqual(names, ["DemoCameraCo DemoModelA"])
-        self.assertEqual(from_id, entities.entity_id("DemoCameraCo DemoModelA"))
+        self.assertEqual(names, ["星野 A2 Pro"])
+        self.assertEqual(from_id, entities.entity_id("星野 A2 Pro"))
 
     def test_case_insensitive_name_resolves(self):
         entities.store_batch(
-            {"m1": {"entities": [{"name": "Longhua"}], "facts": []}},
+            {"m1": {"entities": [{"name": "Qinghe"}], "facts": []}},
             db_path=self.db,
         )
         with store.connect(self.db) as connection:
-            resolved = entity_merge.find_exact_entity(connection, "longhua")
-        self.assertEqual(resolved, entities.entity_id("Longhua"))
+            resolved = entity_merge.find_exact_entity(connection, "qinghe")
+        self.assertEqual(resolved, entities.entity_id("Qinghe"))
 
     def test_high_confidence_auto_merges(self):
         with store.connect(self.db) as connection:
-            target = _add_entity(connection, "DemoCameraCo DemoModelA", "device")
-            source = _add_entity(connection, "DemoCameraCo DemoModelA2", "device")
-            _add_alias(connection, target, "DemoCameraCo DemoModelA")
-            _add_alias(connection, source, "DemoCameraCo DemoModelA2")
+            target = _add_entity(connection, "星野 A2 Pro", "device")
+            source = _add_entity(connection, "星野 A3", "device")
+            _add_alias(connection, target, "星野 A2 Pro")
+            _add_alias(connection, source, "星野 A3")
             connection.execute(
                 "INSERT INTO entity_mentions VALUES (?, 'm1', 'mention', 1.0, 't')",
                 (source,),
@@ -141,7 +141,7 @@ class EntityMergeTest(unittest.TestCase):
             asyncio.run(
                 entity_merge.resolve_entity_async(
                     [source],
-                    {source: "DemoCameraCo DemoModelA2"},
+                    {source: "星野 A3"},
                     {source: "device"},
                     db_path=self.db,
                 )
@@ -164,10 +164,10 @@ class EntityMergeTest(unittest.TestCase):
 
     def test_low_confidence_records_candidate_only(self):
         with store.connect(self.db) as connection:
-            target = _add_entity(connection, "DemoCameraCo DemoModelA", "device")
-            source = _add_entity(connection, "DemoCameraCo DemoModelA2", "device")
-            _add_alias(connection, target, "DemoCameraCo DemoModelA")
-            _add_alias(connection, source, "DemoCameraCo DemoModelA2")
+            target = _add_entity(connection, "星野 A2 Pro", "device")
+            source = _add_entity(connection, "星野 A3", "device")
+            _add_alias(connection, target, "星野 A2 Pro")
+            _add_alias(connection, source, "星野 A3")
             connection.commit()
         raw = json.dumps({"same_entity": True, "confidence": 0.4, "reason": "unsure"})
         with (
@@ -181,7 +181,7 @@ class EntityMergeTest(unittest.TestCase):
             asyncio.run(
                 entity_merge.resolve_entity_async(
                     [source],
-                    {source: "DemoCameraCo DemoModelA2"},
+                    {source: "星野 A3"},
                     {source: "device"},
                     db_path=self.db,
                 )
@@ -200,9 +200,9 @@ class EntityMergeTest(unittest.TestCase):
 
     def test_unavailable_judge_records_candidate(self):
         with store.connect(self.db) as connection:
-            _add_entity(connection, "DemoCameraCo DemoModelA", "device")
-            source = _add_entity(connection, "DemoCameraCo DemoModelA2", "device")
-            _add_alias(connection, source, "DemoCameraCo DemoModelA2")
+            _add_entity(connection, "星野 A2 Pro", "device")
+            source = _add_entity(connection, "星野 A3", "device")
+            _add_alias(connection, source, "星野 A3")
             connection.commit()
         with mock.patch.object(
             entity_merge.llm_client, "is_configured", return_value=False
@@ -210,7 +210,7 @@ class EntityMergeTest(unittest.TestCase):
             asyncio.run(
                 entity_merge.resolve_entity_async(
                     [source],
-                    {source: "DemoCameraCo DemoModelA2"},
+                    {source: "星野 A3"},
                     {source: "device"},
                     db_path=self.db,
                 )

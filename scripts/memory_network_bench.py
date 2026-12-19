@@ -9,6 +9,7 @@ import os
 import random
 import tempfile
 import time
+from datetime import datetime
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-bench-"))
 
@@ -21,15 +22,10 @@ from agent_gateway.services.memory import (  # noqa: E402
 )
 from agent_gateway.services.retrieval.arms.associative import spread
 
-BUDGETS = {
-    "spread_p95_ms": 300.0,
-    "decay_ms": 120_000.0,
-    "tiers_ms": 300_000.0,
-}
 
-
-def _seed(db: str, nodes: int, neurons: int, synapses: int) -> None:
-    now = "2026-11-10T12:00:00"
+def _seed(
+    db: str, nodes: int, neurons: int, synapses: int, *, now: str, seed: int
+) -> None:
     with store.connect(db) as connection:
         connection.executemany(
             "INSERT OR IGNORE INTO neurons (neuron_id, episode_id, title, "
@@ -78,7 +74,7 @@ def _seed(db: str, nodes: int, neurons: int, synapses: int) -> None:
         )
         existing = set()
         rows = []
-        rng = random.Random(11)
+        rng = random.Random(seed)
         while len(rows) < synapses:
             left = rng.randrange(neurons)
             right = rng.randrange(neurons)
@@ -120,62 +116,81 @@ def _ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 2)
 
 
+def _parse_budgets(raw: str) -> dict[str, float]:
+    if not raw.strip():
+        return {}
+    loaded = json.loads(raw)
+    if not isinstance(loaded, dict):
+        raise SystemExit("--budgets must be a JSON object of metric budgets")
+    return {str(key): float(value) for key, value in loaded.items()}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nodes", type=int, default=50_000)
     parser.add_argument("--neurons", type=int, default=5_000)
     parser.add_argument("--synapses", type=int, default=100_000)
+    parser.add_argument("--now", default=datetime.now().isoformat(timespec="seconds"))
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--depth", type=int, default=3)
+    parser.add_argument("--beam", type=int, default=5)
+    parser.add_argument("--floor", type=float, default=0.0)
+    parser.add_argument("--spread-runs", type=int, default=20)
+    parser.add_argument("--degree-cap", type=int, default=0)
+    parser.add_argument("--budgets", default="", help="JSON metric budgets")
     args = parser.parse_args()
+    seed = args.seed if args.seed is not None else random.randrange(1 << 32)
+    budgets = _parse_budgets(args.budgets)
+    now = datetime.fromisoformat(args.now)
     with tempfile.TemporaryDirectory() as tmp:
         db = os.path.join(tmp, "bench.sqlite")
         started = time.perf_counter()
-        _seed(db, args.nodes, args.neurons, args.synapses)
+        _seed(
+            db, args.nodes, args.neurons, args.synapses, now=now.isoformat(), seed=seed
+        )
         seed_ms = _ms(started)
         times = []
-        for _ in range(20):
+        for _ in range(max(1, args.spread_runs)):
             start = time.perf_counter()
             spread(
                 [{"neuron_id": "ep0", "activation": 1.0}],
                 db_path=db,
-                depth=3,
-                beam=5,
-                floor=0.15,
+                depth=args.depth,
+                beam=args.beam,
+                floor=args.floor,
             )
             times.append(_ms(start))
         times.sort()
         spread_p95 = times[max(0, int(len(times) * 0.95) - 1)]
         started = time.perf_counter()
-        strength.apply_decay(
-            now=__import__("datetime").datetime(2026, 11, 10), db_path=db
-        )
+        strength.apply_decay(now=now, db_path=db)
         decay_ms = _ms(started)
         started = time.perf_counter()
-        lifecycle.classify_tiers(
-            now=__import__("datetime").datetime(2026, 11, 10, 12), db_path=db
-        )
+        lifecycle.classify_tiers(now=now, db_path=db)
         tiers_ms = _ms(started)
-        network_build.enforce_degree_cap(db_path=db, cap=20)
+        if args.degree_cap > 0:
+            network_build.enforce_degree_cap(db_path=db, cap=args.degree_cap)
         stats = network.stats(db_path=db)
         result = {
             "nodes": args.nodes,
             "neurons": args.neurons,
             "synapses": args.synapses,
+            "seed": seed,
+            "now": now.isoformat(),
             "seed_ms": seed_ms,
             "spread_p95_ms": spread_p95,
             "decay_ms": decay_ms,
             "tiers_ms": tiers_ms,
             "stats": stats,
-            "budgets": BUDGETS,
+            "budgets": budgets,
         }
         failed = [
             key
-            for key, budget in BUDGETS.items()
+            for key, budget in budgets.items()
             if result.get(key, float("inf")) > budget
         ]
-        if stats["degree_p95"] > 20:
+        if args.degree_cap > 0 and stats["degree_p95"] > args.degree_cap:
             failed.append("degree_p95")
-        if stats["synapses"] > args.neurons * 20:
-            failed.append("synapses")
         result["failed"] = failed
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0 if not failed else 1

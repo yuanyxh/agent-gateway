@@ -1,0 +1,6 @@
+{
+  "paths": {
+    "src/agent_gateway/core/models.py": "model registry defaults and legacy index-name compatibility",
+    "src/agent_gateway/services/retrieval/rerank.py": "optional cross-encoder default model"
+  }
+}

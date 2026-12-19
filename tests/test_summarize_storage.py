@@ -16,7 +16,10 @@ from agent_gateway.services.summarize import storage  # noqa: E402
 class ColdImportanceTest(unittest.TestCase):
     def _post_body(self, source_ids, nodes):
         response = mock.Mock(status_code=200, text="")
+        sync_db = Path(tempfile.mkdtemp(prefix="cold-sync-test-")) / "cold_sync.sqlite"
         with (
+            mock.patch.object(storage, "COLD_SYNC_DB", sync_db),
+            mock.patch.object(storage, "GATEWAY_HOME_DIR", sync_db.parent),
             mock.patch.object(storage, "_cold_already_synced", return_value=False),
             mock.patch.object(storage.memory_store, "get_nodes", return_value=nodes),
             mock.patch.object(storage._HTTP, "post", return_value=response) as post,

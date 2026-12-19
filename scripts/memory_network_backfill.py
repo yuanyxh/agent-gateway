@@ -20,6 +20,7 @@ def anchor_ids(
     member_max: int = 0,
     months: tuple[str, ...] = (),
     limit: int = 0,
+    offset: int = 0,
 ) -> list[str]:
     filtered = only_isolated or member_max > 0 or bool(months)
     with store.connect(db_path) as connection:
@@ -48,26 +49,23 @@ def anchor_ids(
             if having:
                 sql += " HAVING " + " AND ".join(having)
             sql += " ORDER BY MIN(n.created_at) ASC"
-            if limit > 0:
-                sql += " LIMIT ?"
-                params.append(limit)
             rows = connection.execute(sql, params).fetchall()
         elif all_groups:
             rows = connection.execute(
                 "SELECT neuron_id FROM neuron_members GROUP BY neuron_id "
                 "ORDER BY neuron_id"
             ).fetchall()
-            if limit > 0:
-                rows = rows[:limit]
         else:
             rows = connection.execute(
                 "SELECT neuron_id, COUNT(*) AS n FROM neuron_members "
                 "GROUP BY neuron_id HAVING n >= ? AND n <= ? ORDER BY neuron_id",
                 (low, high),
             ).fetchall()
-            if limit > 0:
-                rows = rows[:limit]
-    return [str(row[0]) for row in rows]
+    ids = [str(row[0]) for row in rows]
+    ids = ids[max(0, int(offset)) :]
+    if limit > 0:
+        ids = ids[:limit]
+    return ids
 
 
 async def run(args) -> dict:
@@ -87,13 +85,16 @@ async def run(args) -> dict:
         member_max=args.member_max,
         months=months,
         limit=args.limit,
+        offset=args.offset,
     )
     batches = [
         anchors[start : start + args.batch_anchors]
         for start in range(0, len(anchors), args.batch_anchors)
     ]
+    all_batches = batches
     if args.max_batches:
         batches = batches[: args.max_batches]
+    truncated_batches = len(all_batches) > len(batches)
     report = []
     for index, batch in enumerate(batches, 1):
         started = time.perf_counter()
@@ -132,6 +133,8 @@ async def run(args) -> dict:
     if not args.dry_run and args.pair_mode == "v3" and not args.skip_bridges:
         proposed = network_build.bridge_components(args.db)
         bridges = network_build.write_bridges(proposed, db_path=args.db)
+    processed_anchors = sum(len(batch) for batch in batches)
+    remaining_anchors = len(anchors) - processed_anchors
     return {
         "anchors": len(anchors),
         "batches": len(batches),
@@ -140,14 +143,21 @@ async def run(args) -> dict:
         "calls": sum(item["calls"] for item in report),
         "bridges": bridges,
         "run_tag": args.run_tag,
+        "offset": args.offset,
+        "processed_anchors": processed_anchors,
+        "remaining": remaining_anchors,
+        "truncated": truncated_batches or remaining_anchors > 0,
+        "next_offset": args.offset + processed_anchors
+        if truncated_batches or remaining_anchors > 0
+        else None,
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--db", default=str(store.graph_db_path()))
+    parser.add_argument("--db", required=True)
     parser.add_argument("--batch-anchors", type=int, default=BATCH_ANCHORS)
-    parser.add_argument("--pair-limit", type=int, default=network_build.PAIR_LIMIT)
+    parser.add_argument("--pair-limit", type=int, default=None)
     parser.add_argument("--llm-pairs", type=int, default=200)
     parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--max-batches", type=int, default=0)
@@ -158,6 +168,7 @@ def main() -> int:
     parser.add_argument("--member-max", type=int, default=0)
     parser.add_argument("--months", default="")
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--run-tag", default="")
     parser.add_argument("--skip-bridges", action="store_true")
     args = parser.parse_args()
