@@ -180,6 +180,25 @@ class MarkdownStructureTest(unittest.TestCase):
         self.assertIn("失败可感知", text)
         self.assertIn("不要静默返回空内容", text)
 
+    def test_pre_code_preserves_indentation_and_blank_lines(self):
+        html = "<pre>def f():\n    return  1\n\n\n    x = 2\n</pre>"
+        text = md.html_to_markdown(html)
+        self.assertIn("    return  1", text)
+        self.assertIn("\n\n\n    x = 2", text)
+
+    def test_normalize_resolves_links_outside_code(self):
+        text = (
+            "## \n\t\nHeading\n\n"
+            "See [Guide](/guide/start), `[raw](/kept)`, and [top](#part).\n"
+            "```\n[inside](/code)\n```\n"
+        )
+        out = md.normalize_markdown(text, base_url="https://example.com/blog/post")
+        self.assertIn("## Heading", out)
+        self.assertIn("(https://example.com/guide/start)", out)
+        self.assertIn("`[raw](/kept)`", out)
+        self.assertIn("(#part)", out)
+        self.assertIn("[inside](/code)", out)
+
 
 class EngineParserTest(unittest.TestCase):
     def test_empty_snippet_ranks_below_snippet(self):

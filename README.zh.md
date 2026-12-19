@@ -41,7 +41,7 @@
 ### 网页访问
 
 - `websearch_engine` 查询可配置的搜索引擎（Bing、DuckDuckGo、Brave、Sogou、360、Baidu、Marginalia）；Google 可通过外部命令 provider 接入。内置搜索缓存、单引擎限流与可选的首页抓取。
-- `read_url` 使用 trafilatura 把页面转成 Markdown，短页或空页回退到轻量转换器，并剔除样板内容。读取顺序为本地抓取 → 代理层 → 宿主注入的离屏渲染器（仅 `/api/read` 传 `render: true` 时使用 `GATEWAY_RENDER_PROVIDER`），渲染出的 HTML 走同一条转换链。
+- `read_url` 使用 trafilatura 把页面转成 Markdown，短页或空页回退到轻量转换器，并剔除样板内容。提取后的 Markdown 会按抓取 URL 绝对化相对链接并合并分离的标题文本；回退转换器保留代码块的缩进与空行。读取顺序为本地抓取 → 代理层 → 宿主注入的离屏渲染器（仅 `/api/read` 传 `render: true` 时使用 `GATEWAY_RENDER_PROVIDER`），渲染出的 HTML 走同一条转换链。
 - 读取失败返回 `ok: false`、`error_code`、`failure_kind` 和 `hint`。`failure_kind` 取值包括 `paywall`、`network_ssl`、`network_error`、`fetch_failed`、`renderer_unavailable`、`render_timeout`、`render_failed`、`empty_content`、`login_shell`、`blocked` 或 `unknown`。付费墙检测扫描转换后的正文与 HTTP 401/402/403 响应体中的订阅标记；HTTP 402 或 401/403 带标记时以 `paywall` 失败。普通 401/403/429 仍会经代理层重试，所有层都失败时归为 `blocked`。被拒主机来自 `read.unsupportedHosts`（或 `READ_UNSUPPORTED_HOSTS` JSON），默认列表为空。
 
 ### 内容质量评分

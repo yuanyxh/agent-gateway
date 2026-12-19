@@ -80,6 +80,22 @@ class ArticleExtractTest(unittest.TestCase):
         self.assertIn("truncated", out)
         self.assertLess(len(out), 5000)
 
+    def test_normalizes_detached_headings_and_relative_links(self):
+        extracted = (
+            "# \n\t\t\n\t\n\t\tDetached Heading\n\n"
+            "See [Guide](/guide/start) and ![Logo](/assets/logo.png).\n\n"
+            + "Body text. "
+            * 30
+        )
+        with patch.object(article, "_extract", lambda *a, **k: extracted):
+            out = article.extract_article(
+                BODY, base_url="https://example.com/blog/post"
+            )
+        self.assertIn("# Detached Heading", out)
+        self.assertNotIn("\t", out)
+        self.assertIn("(https://example.com/guide/start)", out)
+        self.assertIn("(https://example.com/assets/logo.png)", out)
+
 
 if __name__ == "__main__":
     unittest.main()

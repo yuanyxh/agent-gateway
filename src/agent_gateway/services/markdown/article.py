@@ -38,6 +38,8 @@ def extract_article(raw: str, base_url: str = "", max_chars: int = 0) -> str:
             )
         except Exception:  # a broken page must not break the fetch path
             text = None
+        if text:
+            text = md.normalize_markdown(text, base_url=base_url)
         if text and len(text) >= MIN_ARTICLE_CHARS:
             title = _html_title(raw)
             if title and not _HEADING_RE.search(text):
