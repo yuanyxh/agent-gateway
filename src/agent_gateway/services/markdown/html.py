@@ -52,13 +52,41 @@ _BOILERPLATE_RE = re.compile(
     r"(?:$|[-_ ]|[A-Z])",
     re.IGNORECASE,
 )
+_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+_HEADING_MARKER_RE = re.compile(r"^(#{1,6})[ \t]*$")
+_BLOCK_LINE_RE = re.compile(r"^(?:#{1,6}\s|[-+*]\s|\d+[.)]\s|>|\||`{3,}|~{3,}|!\[)")
+_MD_LINK_RE = re.compile(r"(!?\[[^\]]*\]\()([^)\s]+)([^)]*\))")
+_INLINE_CODE_RE = re.compile(r"(`+[^`]*`+)")
 
 
 def _clean_markdown(text: str) -> str:
-    text = re.sub(r"[ \t\r\f\v]+", " ", text)
-    text = re.sub(r" *\n *", "\n", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out: list[str] = []
+    fence = ""
+    blank_run = 0
+    for line in lines:
+        stripped = line.lstrip()
+        if fence:
+            out.append(line)
+            if stripped.startswith(fence):
+                fence = ""
+                blank_run = 0
+            continue
+        match = _FENCE_OPEN_RE.match(line)
+        if match:
+            fence = match.group(1)
+            out.append(line.rstrip())
+            blank_run = 0
+            continue
+        cleaned = re.sub(r"[ \t\f\v]+", " ", line).strip()
+        if not cleaned:
+            blank_run += 1
+            if out and blank_run == 1:
+                out.append("")
+            continue
+        blank_run = 0
+        out.append(cleaned)
+    return "\n".join(out).strip()
 
 
 def truncate_markdown(text: str, max_chars: int) -> tuple[str, bool]:
@@ -78,6 +106,72 @@ def _truncate(text: str, max_chars: int) -> str:
 
 def _cell_text(value: str) -> str:
     return _clean_markdown(value).replace("|", "\\|").replace("\n", " ")
+
+
+def _resolve_markdown_links(line: str, base_url: str) -> str:
+    if not base_url:
+        return line
+
+    def repl(match: re.Match[str]) -> str:
+        target = match.group(2)
+        if target.startswith("#") or urllib.parse.urlsplit(target).scheme:
+            return match.group(0)
+        resolved = urllib.parse.urljoin(base_url, target)
+        return match.group(1) + resolved + match.group(3)
+
+    return _MD_LINK_RE.sub(repl, line)
+
+
+def _map_outside_inline_code(line: str, fn) -> str:
+    parts = _INLINE_CODE_RE.split(line)
+    return "".join(part if i % 2 else fn(part) for i, part in enumerate(parts))
+
+
+def normalize_markdown(text: str, base_url: str = "") -> str:
+    """Repair extractor quirks: detached heading text and relative links."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out: list[str] = []
+    fence = ""
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        stripped = line.lstrip()
+        if fence:
+            out.append(line)
+            if stripped.startswith(fence):
+                fence = ""
+            index += 1
+            continue
+        match = _FENCE_OPEN_RE.match(line)
+        if match:
+            fence = match.group(1)
+            out.append(line.rstrip())
+            index += 1
+            continue
+        heading = _HEADING_MARKER_RE.match(line)
+        if heading:
+            cursor = index + 1
+            while cursor < len(lines) and not lines[cursor].strip():
+                cursor += 1
+            if cursor < len(lines):
+                candidate = lines[cursor].strip()
+                if not _BLOCK_LINE_RE.match(candidate):
+                    merged = f"{heading.group(1)} {candidate}"
+                    out.append(
+                        _map_outside_inline_code(
+                            merged,
+                            lambda part: _resolve_markdown_links(part, base_url),
+                        )
+                    )
+                    index = cursor + 1
+                    continue
+        out.append(
+            _map_outside_inline_code(
+                line, lambda part: _resolve_markdown_links(part, base_url)
+            )
+        )
+        index += 1
+    return _clean_markdown("\n".join(out))
 
 
 class _MarkdownParser(HTMLParser):
