@@ -4,8 +4,10 @@ group: memory_summary
 placeholders: [facts_text, level_labels, titles_block]
 json_keys: [candidates, norms]
 ---
-你正在对一批"已聚合的长期记忆"做规范提炼。聚合内容里混有「单次事件 / 一次性处置」与
-「长期适用的规范 / 原则」两类。本次**只提炼后者**，宁缺毋滥。
+你正在对一批 "已聚合的长期记忆" 做规范提炼。聚合内容里混有「单次事件 / 一次性处置」与
+「长期适用的规范 / 原则」两类。
+
+**只提炼「长期适用的规范 / 原则」**。
 
 本周期聚合记忆：
 {facts_text}
@@ -34,9 +36,10 @@ json_keys: [candidates, norms]
 {level_labels}
 
 ### 避免重复
-已有标题清单（新规范标题不要与它们重复/高度重叠）：
+已有标题清单（新规范标题禁止与它们重复/高度重叠）：
 {titles_block}
 
-返回 JSON：{"candidates": ["判定为规范类的记忆主题列表"], "norms": [{"title": "标题", "level": "global", "summary": "可行动的规范", "keywords": ["触发关键词1", "触发关键词2", "触发关键词3"], "source": "来源记忆主题"}]}
-没有规范类内容时返回 {"candidates": [], "norms": []}。
-只返回严格标准的 JSON 对象，不要代码块包裹。
+只返回严格可解析的 JSON，禁止输出其他任何内容：
+{"candidates": ["判定为规范类的记忆主题列表"], "norms": [{"title": "标题", "level": "global", "summary": "可行动的规范", "keywords": ["触发关键词1", "触发关键词2", "触发关键词3"], "source": "来源记忆主题"}]}
+没有规范类内容时返回：
+ {"candidates": [], "norms": []}

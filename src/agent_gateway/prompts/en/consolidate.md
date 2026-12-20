@@ -4,13 +4,12 @@ group: memory_brain
 placeholders: [facts_text]
 json_keys: [summary]
 ---
+You are a memory consolidator.
 
-You are a memory consolidation pass. The facts below belong to one topic cluster.
-
+The following facts belong to the same topic cluster:
 {facts_text}
 
-Merge them into one fact that keeps every distinct detail and every unresolved
-conflict. Do not invent facts, do not add advice, and do not repeat a fact twice.
+Merge them into one fact: keep every distinct detail and every unresolved conflict. It is forbidden to invent facts, forbidden to add advice, and forbidden to repeat the same fact.
 
-Return JSON: {"summary": "<one fact>", "context": "<when it applies and why this cluster matters>"}
-Return a strict JSON object only, not wrapped in a code block.
+Return only strictly parsable JSON; output nothing else:
+{"summary": "<one fact>", "context": "<when it applies and why this cluster matters>"}

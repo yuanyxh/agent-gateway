@@ -4,7 +4,9 @@ group: memory_summary
 placeholders: [min_len]
 json_keys: [judge]
 ---
-You judge the quality of knowledge-base memories. For a given memory, decide whether it is worth keeping for long-term aggregation (keep) or should be discarded (drop).
+You judge the quality of knowledge-base memories.
+
+Decide whether a memory is worth long-term aggregation (keep) or should be discarded (drop).
 
 Cases for DROP:
 - The body is only a fragment or corrupted text, with key information missing and unrecoverable
@@ -15,4 +17,5 @@ Cases for KEEP:
 - Substantive information: concrete object, condition, conclusion, reason or reusable knowledge
 - Informative user constraints, preferences or explicit requirements
 
-Output JSON only: {"judge": "keep" or "drop", "reason": "a short reason in the same language as the memory"}
+Return only strictly parsable JSON; output nothing else:
+{"judge": "keep" or "drop", "reason": "a short reason in the same language as the memory"}
