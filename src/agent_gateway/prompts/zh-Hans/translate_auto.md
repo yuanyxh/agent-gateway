@@ -1,5 +1,6 @@
 ---
 name: translate_auto
+group: translation
 placeholders: [first, second]
 json_keys: []
 # 翻译功能的 system prompt；自定义副本放在 GATEWAY_HOME/prompts/ 下同名文件修改。

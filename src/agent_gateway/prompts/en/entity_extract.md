@@ -1,5 +1,6 @@
 ---
 name: entity_extract
+group: memory_brain
 placeholders: [memories_text, schema]
 json_keys: [memories]
 ---

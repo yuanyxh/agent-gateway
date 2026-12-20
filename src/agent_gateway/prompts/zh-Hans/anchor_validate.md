@@ -1,5 +1,6 @@
 ---
 name: anchor_validate
+group: memory_brain
 placeholders: [facts_text]
 json_keys: [facts]
 ---

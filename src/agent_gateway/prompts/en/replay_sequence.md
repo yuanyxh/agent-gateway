@@ -1,5 +1,6 @@
 ---
 name: replay_sequence
+group: memory_brain
 placeholders: [current, sequences_text]
 json_keys: [reinforce]
 ---

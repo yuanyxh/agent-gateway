@@ -122,8 +122,14 @@ def data_contract() -> dict:
     return {"package": "agent-gateway", "files": [dict(item) for item in DATA_FILES]}
 
 
+def prompts_contract() -> dict:
+    from agent_gateway.core.prompt_catalog import prompts_contract as build
+
+    return build()
+
+
 def export(dest: Path | None = None) -> Path:
-    """Write `env.json`, `entries.json`, `graph.json` and `data.json` into `dest`."""
+    """Write the cross-repo contract JSON files into `dest`."""
     problems = check_entries()
     if problems:
         raise SystemExit("entry contract broken:\n" + "\n".join(problems))
@@ -157,6 +163,11 @@ def export(dest: Path | None = None) -> Path:
     data_path = target / "data.json"
     data_path.write_text(
         json.dumps(data_contract(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    prompts_path = target / "prompts.json"
+    prompts_path.write_text(
+        json.dumps(prompts_contract(), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     return target

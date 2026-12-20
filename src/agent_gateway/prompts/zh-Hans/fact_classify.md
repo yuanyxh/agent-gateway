@@ -1,5 +1,6 @@
 ---
 name: fact_classify
+group: memory_brain
 placeholders: [facts_text, schema]
 json_keys: [facts]
 ---

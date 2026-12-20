@@ -428,7 +428,7 @@ python scripts/reconcile_memory_facts.py --db <memory_graph.sqlite> [--dry-run] 
 
 The reconcile script writes a `VACUUM INTO` backup before applying, is idempotent, and reports `truncated`/`remaining`/`next_cursor`.
 
-`contracts/env.json` is generated from the implementation and lists every environment variable the package reads. `contracts/entries.json` lists the module entry points a host can start. `contracts/data.json` declares the persistent data files the gateway owns and whether the host archives them. Consumers can validate against these files instead of scanning source across repositories:
+`contracts/env.json` is generated from the implementation and lists every environment variable the package reads. `contracts/entries.json` lists the module entry points a host can start. `contracts/data.json` declares the persistent data files the gateway owns and whether the host archives them. `contracts/prompts.json` lists every prompt under `prompts/<lang>/` with its `group` front-matter (`translation`/`rss`/`memory_summary`/`memory_brain`/`quality`), placeholders, JSON output keys and languages. Consumers can validate against these files instead of scanning source across repositories:
 
 ```bash
 agent-gateway --export-contracts --contracts-out contracts
@@ -453,7 +453,7 @@ The same commands run in GitHub Actions. Enable the local hooks once:
 git config core.hooksPath .githooks
 ```
 
-`pre-commit` runs formatting and lint checks; `commit-msg` enforces `type(scope): summary`.
+`pre-commit` runs formatting and lint checks; `commit-msg` enforces `type(scope): summary`. After the host saves a gateway prompt override it calls `POST /api/prompts/reload` to clear the `prompt_loader` in-process cache.
 
 Run tests through the module entry with `PYTHONPATH=src` so `src/sitecustomize.py` and `tests/__init__.py` apply the isolated `GATEWAY_HOME`, `QDRANT_PATH`, and cache overrides; `-t .` is required. A single file can be run as `PYTHONPATH=src .venv/bin/python -m unittest tests.test_x` or `PYTHONPATH=src .venv/bin/python tests/test_x.py`. Bare `python tests/test_x.py` without `PYTHONPATH=src` skips the bootstrap and must not be used.
 

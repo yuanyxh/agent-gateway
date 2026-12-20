@@ -1,5 +1,6 @@
 ---
 name: aggregate
+group: memory_summary
 placeholders: [label, facts_text]
 json_keys: [groups]
 ---

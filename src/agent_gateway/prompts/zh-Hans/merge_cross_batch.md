@@ -1,5 +1,6 @@
 ---
 name: merge_cross_batch
+group: memory_summary
 placeholders: [entries]
 json_keys: [groups]
 ---

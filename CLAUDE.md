@@ -47,6 +47,8 @@
   `services.graph.indexer`
 - 宿主随包分发本仓 wheel，首启装进 venv；依赖只从 wheel extras（`proxy,memory,server`）来，不另发 `requirements.txt`
 - 提示词必须留在包内（wheel 里），宿主读的是打包时拷出的副本；新增或修改提示词后，utility 仓 `Sources/Gateway/prompts/` 副本必须同步
+- 每个提示词 front-matter 必须声明 `group`（`translation`/`rss`/`memory_summary`/`memory_brain`/`quality`）；`prompt_catalog.py` 校验基线与 `en` 一致并导出 `contracts/prompts.json`；新增或删除提示词须重跑 `agent-gateway --export-contracts`
+- `prompt_loader` 进程内缓存模板，宿主保存覆盖文件后调用 `POST /api/prompts/reload` → `clear_cache()`；长驻进程新增提示词消费方必须走 `prompt_loader.prompt()` 以自动受缓存失效覆盖
 - `read_url` 的 render tier 只读 env `GATEWAY_RENDER_PROVIDER`（`{"command": [...], "timeout": 30}`）；未配置时记 `renderer_unavailable` 并回退原有 tier，不得让读取本身失败
 - `read_url` 付费墙与失败分类：gzip/deflate 解压后的 HTTP 401/402/403 响应体命中订阅标记或状态为 402 时，本地 tier 直接以 `error_code`/`failure_kind` = `paywall` 终止；转换正文命中付费墙标记记 `status=paywall`，所有 tier 失败后 `failure_kind=paywall`；未命中标记的普通 401/403/429 仍可走代理 tier，全部失败归 `failure_kind=blocked`
 - `extract_article` 调用 trafilatura 必须传 `include_links=True`；关闭会丢掉正文中的全部链接，导致索引页拆解链路拿不到外链；提取结果统一经 `normalize_markdown` 合并分离标题并把相对链接按 `base_url` 绝对化（跳过代码围栏与行内代码），`_clean_markdown` 保留代码围栏内缩进与空行

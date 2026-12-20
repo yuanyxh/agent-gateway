@@ -1,5 +1,6 @@
 ---
 name: extract_rules
+group: memory_summary
 placeholders: [facts_text, level_labels, titles_block]
 json_keys: [candidates, norms]
 ---

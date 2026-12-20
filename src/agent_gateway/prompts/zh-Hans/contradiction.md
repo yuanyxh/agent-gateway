@@ -1,5 +1,6 @@
 ---
 name: contradiction
+group: memory_brain
 placeholders: [items_text, content, schema]
 json_keys: [relation]
 ---
