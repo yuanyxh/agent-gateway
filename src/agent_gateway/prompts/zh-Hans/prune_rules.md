@@ -1,5 +1,6 @@
 ---
 name: prune_rules
+group: memory_summary
 placeholders: [level, limit, items]
 json_keys: [keep_indexes]
 ---

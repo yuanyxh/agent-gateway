@@ -1,5 +1,6 @@
 ---
 name: gen_merge
+group: memory_summary
 placeholders: [topic, facts, target, context]
 json_keys: [action]
 ---

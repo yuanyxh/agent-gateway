@@ -1,5 +1,6 @@
 ---
 name: extract_keywords
+group: memory_summary
 placeholders: [SUMMARY_KEYWORD_COUNT, topic, facts, SEARCH_MIN_TOKEN_LEN]
 json_keys: []
 ---

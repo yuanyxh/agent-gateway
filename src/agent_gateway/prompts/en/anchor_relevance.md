@@ -1,5 +1,6 @@
 ---
 name: anchor_relevance
+group: memory_brain
 placeholders: [query_text, facts_text]
 json_keys: [relevant]
 ---

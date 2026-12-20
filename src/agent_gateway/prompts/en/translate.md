@@ -1,5 +1,6 @@
 ---
 name: translate
+group: translation
 placeholders: [source, target]
 json_keys: []
 # Translation system prompt; customize by placing an override with the same name under GATEWAY_HOME/prompts/.

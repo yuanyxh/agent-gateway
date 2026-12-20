@@ -428,7 +428,7 @@ python scripts/reconcile_memory_facts.py --db <memory_graph.sqlite> [--dry-run] 
 
 修复脚本在写入前用 `VACUUM INTO` 备份，重复执行幂等，并输出 `truncated`/`remaining`/`next_cursor`。
 
-`contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口；`contracts/data.json` 声明网关拥有的持久化数据文件及宿主是否归档。消费方可以直接校验这些文件，无需跨仓扫描源码：
+`contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口；`contracts/data.json` 声明网关拥有的持久化数据文件及宿主是否归档；`contracts/prompts.json` 列出 `prompts/<lang>/` 下全部提示词的分组（front-matter `group`：`translation`/`rss`/`memory_summary`/`memory_brain`/`quality`）、占位符、JSON 输出键与语言集合。消费方可以直接校验这些文件，无需跨仓扫描源码：
 
 ```bash
 agent-gateway --export-contracts --contracts-out contracts
@@ -453,7 +453,7 @@ GitHub Actions 运行同一组命令。本地钩子启用一次即可：
 git config core.hooksPath .githooks
 ```
 
-`pre-commit` 执行格式化与 lint 检查，`commit-msg` 校验 `type(scope): summary`。
+`pre-commit` 执行格式化与 lint 检查，`commit-msg` 校验 `type(scope): summary`。宿主保存 gateway 提示词覆盖文件后会调用 `POST /api/prompts/reload` 清除 `prompt_loader` 进程内缓存。
 
 测试必须通过带 `PYTHONPATH=src` 的模块入口运行，使 `src/sitecustomize.py` 与 `tests/__init__.py` 生效并隔离 `GATEWAY_HOME`、`QDRANT_PATH` 与缓存；`-t .` 不可省略。单文件可运行 `PYTHONPATH=src .venv/bin/python -m unittest tests.test_x` 或 `PYTHONPATH=src .venv/bin/python tests/test_x.py`。不带 `PYTHONPATH=src` 直接执行 `python tests/test_x.py` 会跳过引导，禁止使用。
 

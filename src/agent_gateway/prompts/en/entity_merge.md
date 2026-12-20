@@ -1,5 +1,6 @@
 ---
 name: entity_merge
+group: memory_brain
 placeholders: [name_a, kind_a, name_b, kind_b, schema]
 json_keys: [same_entity]
 ---

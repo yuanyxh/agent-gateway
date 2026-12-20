@@ -1,0 +1,93 @@
+"""Prompt catalog exported to the host as `contracts/prompts.json`."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from agent_gateway.core.prompt_template import (
+    PromptLoadError,
+    PromptTemplate,
+    parse_template,
+)
+
+BASELINE_LANG = "zh-Hans"
+PROMPT_GROUPS = ("translation", "rss", "memory_summary", "memory_brain", "quality")
+PROMPTS_ROOT = Path(__file__).resolve().parent.parent / "prompts"
+
+
+def _load_lang_dir(lang_dir: Path) -> dict[str, PromptTemplate]:
+    templates: dict[str, PromptTemplate] = {}
+    for path in sorted(lang_dir.glob("*.md")):
+        raw = path.read_text(encoding="utf-8")
+        templates[path.stem] = parse_template(raw, path.stem, path)
+    return templates
+
+
+def collect_prompts(root: Path | None = None) -> list[dict]:
+    """Scan language dirs and validate the prompt catalog contract."""
+    base = root or PROMPTS_ROOT
+    baseline_dir = base / BASELINE_LANG
+    if not baseline_dir.is_dir():
+        raise PromptLoadError(f"prompt catalog missing baseline dir: {baseline_dir}")
+
+    baseline = _load_lang_dir(baseline_dir)
+    languages: dict[str, dict[str, PromptTemplate]] = {BASELINE_LANG: baseline}
+    for directory in sorted(base.iterdir()):
+        if not directory.is_dir() or directory.name == BASELINE_LANG:
+            continue
+        languages[directory.name] = _load_lang_dir(directory)
+
+    for feature, tpl in baseline.items():
+        if not tpl.group:
+            raise PromptLoadError(f"{tpl.path}: missing group in front-matter")
+        if tpl.group not in PROMPT_GROUPS:
+            raise PromptLoadError(
+                f"{tpl.path}: unknown group {tpl.group!r} "
+                f"(allowed: {', '.join(PROMPT_GROUPS)})"
+            )
+
+    for lang, templates in languages.items():
+        if lang == BASELINE_LANG:
+            continue
+        for feature, tpl in templates.items():
+            ref = baseline.get(feature)
+            if ref is None:
+                raise PromptLoadError(
+                    f"{tpl.path}: feature {feature!r} missing in {BASELINE_LANG}"
+                )
+            if tpl.group != ref.group:
+                raise PromptLoadError(
+                    f"{tpl.path}: group {tpl.group!r} != baseline {ref.group!r}"
+                )
+            if set(tpl.placeholders) != set(ref.placeholders):
+                raise PromptLoadError(
+                    f"{tpl.path}: placeholders {sorted(tpl.placeholders)} "
+                    f"!= baseline {sorted(ref.placeholders)}"
+                )
+            if set(tpl.json_keys) != set(ref.json_keys):
+                raise PromptLoadError(
+                    f"{tpl.path}: json_keys {sorted(tpl.json_keys)} "
+                    f"!= baseline {sorted(ref.json_keys)}"
+                )
+
+    order = {group: index for index, group in enumerate(PROMPT_GROUPS)}
+    entries: list[dict] = []
+    for feature in sorted(baseline, key=lambda key: (order[baseline[key].group], key)):
+        tpl = baseline[feature]
+        present = [
+            lang for lang, templates in languages.items() if feature in templates
+        ]
+        entries.append(
+            {
+                "key": feature,
+                "group": tpl.group,
+                "placeholders": list(tpl.placeholders),
+                "json_keys": list(tpl.json_keys),
+                "languages": present,
+            }
+        )
+    return entries
+
+
+def prompts_contract(root: Path | None = None) -> dict:
+    return {"package": "agent-gateway", "prompts": collect_prompts(root)}

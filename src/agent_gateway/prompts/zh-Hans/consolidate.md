@@ -1,5 +1,6 @@
 ---
 name: consolidate
+group: memory_brain
 placeholders: [facts_text]
 json_keys: [summary]
 ---

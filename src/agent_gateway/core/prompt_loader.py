@@ -131,10 +131,18 @@ def _candidate_paths(feature: str) -> list[tuple[Path, str | None]]:
     return paths
 
 
+def clear_cache() -> int:
+    """Drop cached templates so edited override files take effect; returns evicted count."""
+    count = len(_cache)
+    _cache.clear()
+    return count
+
+
 def template(feature: str) -> PromptTemplate:
     """Get a template by priority (cached in-process)."""
-    if feature in _cache:
-        return _cache[feature]
+    cached = _cache.get(feature)
+    if cached is not None:
+        return cached
     if not _FEATURE_RE.match(feature):
         raise PromptLoadError(f"invalid feature name: {feature!r}")
 

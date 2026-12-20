@@ -110,5 +110,66 @@ class PromptContractsTest(unittest.TestCase):
                 self.assertNotIn(legacy, schema)
 
 
+class PromptCatalogContractTest(unittest.TestCase):
+    def test_catalog_covers_every_prompt_file(self):
+        from agent_gateway.core import prompt_catalog
+
+        entries = prompt_catalog.collect_prompts()
+        keys = {entry["key"] for entry in entries}
+        files = {path.stem for path in (PROMPTS / "zh-Hans").glob("*.md")}
+        self.assertEqual(keys, files)
+        self.assertTrue(keys)
+        groups = {entry["group"] for entry in entries}
+        self.assertTrue(groups <= set(prompt_catalog.PROMPT_GROUPS))
+        self.assertEqual(
+            next(e for e in entries if e["key"] == "rss_digest")["group"], "rss"
+        )
+
+    def test_catalog_rejects_unknown_group_and_missing_baseline(self):
+        import shutil
+        import tempfile
+
+        from agent_gateway.core import prompt_catalog
+        from agent_gateway.core.prompt_template import PromptLoadError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "prompts"
+            shutil.copytree(PROMPTS, root)
+            path = root / "zh-Hans" / "translate.md"
+            path.write_text(
+                path.read_text(encoding="utf-8").replace(
+                    "group: translation", "group: bogus"
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(PromptLoadError):
+                prompt_catalog.collect_prompts(root)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "prompts"
+            (root / "zh-Hans").mkdir(parents=True)
+            shutil.copy(PROMPTS / "zh-Hans" / "translate.md", root / "zh-Hans")
+            (root / "en").mkdir()
+            shutil.copy(
+                PROMPTS / "en" / "translate_auto.md", root / "en" / "translate_auto.md"
+            )
+            with self.assertRaises(PromptLoadError):
+                prompt_catalog.collect_prompts(root)
+
+    def test_export_includes_prompts_contract(self):
+        import tempfile
+
+        from agent_gateway.cli import contracts
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = contracts.export(Path(tmp))
+            payload = __import__("json").loads(
+                (target / "prompts.json").read_text(encoding="utf-8")
+            )
+        from agent_gateway.core import prompt_catalog
+
+        self.assertEqual(payload["prompts"], prompt_catalog.collect_prompts())
+
+
 if __name__ == "__main__":
     unittest.main()

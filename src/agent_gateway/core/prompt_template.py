@@ -29,6 +29,7 @@ class PromptTemplate:
     text: str
     placeholders: tuple[str, ...]
     json_keys: tuple[str, ...]
+    group: str = ""
 
 
 def _parse_list(raw: str) -> tuple[str, ...]:
@@ -77,6 +78,7 @@ def parse_template(raw: str, feature: str, path: Path | str) -> PromptTemplate:
         text=text,
         placeholders=declared,
         json_keys=_parse_list(meta.get("json_keys", "")),
+        group=meta.get("group", "").strip(),
     )
 
 

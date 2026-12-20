@@ -1,5 +1,6 @@
 ---
 name: quality_score
+group: quality
 placeholders: [title, source, dimensions_text, signals_text, reason_language, filter_types, content]
 json_keys: [kind, category, form, gates, evidence, type_checks, type_hits, dimensions, reasons, deduction]
 ---

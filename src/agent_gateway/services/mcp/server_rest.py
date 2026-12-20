@@ -12,6 +12,7 @@ import asyncio
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from agent_gateway.core import prompt_loader
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_READ_MAX_CHARS,
@@ -185,7 +186,16 @@ async def api_quality_stats(request):
     return JSONResponse({"ok": True, "stats": payload})
 
 
+async def api_prompts_reload(request):
+    try:
+        cleared = prompt_loader.clear_cache()
+    except Exception as e:  # noqa: BLE001 - endpoint must not return 500
+        return JSONResponse({"ok": False, "error": str(e)})
+    return JSONResponse({"ok": True, "cleared": cleared})
+
+
 REST_ROUTES = [
+    Route("/api/prompts/reload", endpoint=api_prompts_reload, methods=["POST"]),
     Route("/api/summarize", endpoint=api_summarize, methods=["POST"]),
     Route("/api/read", endpoint=api_read, methods=["POST"]),
     Route("/api/llm/chat", endpoint=api_llm_chat, methods=["POST"]),

@@ -1,0 +1,399 @@
+{
+  "package": "agent-gateway",
+  "prompts": [
+    {
+      "key": "translate",
+      "group": "translation",
+      "placeholders": [
+        "source",
+        "target"
+      ],
+      "json_keys": [],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "translate_auto",
+      "group": "translation",
+      "placeholders": [
+        "first",
+        "second"
+      ],
+      "json_keys": [],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "rss_digest",
+      "group": "rss",
+      "placeholders": [
+        "feed_name",
+        "page_text"
+      ],
+      "json_keys": [
+        "links"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "rss_summary",
+      "group": "rss",
+      "placeholders": [
+        "items_text",
+        "source_lang",
+        "target_lang"
+      ],
+      "json_keys": [
+        "items"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "rss_titles",
+      "group": "rss",
+      "placeholders": [
+        "items_text",
+        "source_lang",
+        "target_lang"
+      ],
+      "json_keys": [
+        "items"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "aggregate",
+      "group": "memory_summary",
+      "placeholders": [
+        "label",
+        "facts_text"
+      ],
+      "json_keys": [
+        "groups"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "decide_merge",
+      "group": "memory_summary",
+      "placeholders": [
+        "topic",
+        "facts",
+        "candidates"
+      ],
+      "json_keys": [
+        "action"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "extract_keywords",
+      "group": "memory_summary",
+      "placeholders": [
+        "SUMMARY_KEYWORD_COUNT",
+        "topic",
+        "facts",
+        "SEARCH_MIN_TOKEN_LEN"
+      ],
+      "json_keys": [],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "extract_rules",
+      "group": "memory_summary",
+      "placeholders": [
+        "facts_text",
+        "level_labels",
+        "titles_block"
+      ],
+      "json_keys": [
+        "candidates",
+        "norms"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "gen_merge",
+      "group": "memory_summary",
+      "placeholders": [
+        "topic",
+        "facts",
+        "target",
+        "context"
+      ],
+      "json_keys": [
+        "action"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "gen_new",
+      "group": "memory_summary",
+      "placeholders": [
+        "topic",
+        "facts",
+        "dir_tree",
+        "tops_block",
+        "exclude_dirs"
+      ],
+      "json_keys": [
+        "dir",
+        "title",
+        "content"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "merge_cross_batch",
+      "group": "memory_summary",
+      "placeholders": [
+        "entries"
+      ],
+      "json_keys": [
+        "groups"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "prune_rules",
+      "group": "memory_summary",
+      "placeholders": [
+        "level",
+        "limit",
+        "items"
+      ],
+      "json_keys": [
+        "keep_indexes"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "quality_judge",
+      "group": "memory_summary",
+      "placeholders": [
+        "min_len"
+      ],
+      "json_keys": [
+        "judge"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "quality_judge_user",
+      "group": "memory_summary",
+      "placeholders": [
+        "text"
+      ],
+      "json_keys": [],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "anchor_relevance",
+      "group": "memory_brain",
+      "placeholders": [
+        "query_text",
+        "facts_text"
+      ],
+      "json_keys": [
+        "relevant"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "anchor_validate",
+      "group": "memory_brain",
+      "placeholders": [
+        "facts_text"
+      ],
+      "json_keys": [
+        "facts"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "consolidate",
+      "group": "memory_brain",
+      "placeholders": [
+        "facts_text"
+      ],
+      "json_keys": [
+        "summary"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "contradiction",
+      "group": "memory_brain",
+      "placeholders": [
+        "items_text",
+        "content",
+        "schema"
+      ],
+      "json_keys": [
+        "relation"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "entity_extract",
+      "group": "memory_brain",
+      "placeholders": [
+        "memories_text",
+        "schema"
+      ],
+      "json_keys": [
+        "memories"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "entity_merge",
+      "group": "memory_brain",
+      "placeholders": [
+        "name_a",
+        "kind_a",
+        "name_b",
+        "kind_b",
+        "schema"
+      ],
+      "json_keys": [
+        "same_entity"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "fact_classify",
+      "group": "memory_brain",
+      "placeholders": [
+        "facts_text",
+        "schema"
+      ],
+      "json_keys": [
+        "facts"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "neuron_link",
+      "group": "memory_brain",
+      "placeholders": [
+        "pairs_text"
+      ],
+      "json_keys": [
+        "decisions"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "replay_sequence",
+      "group": "memory_brain",
+      "placeholders": [
+        "current",
+        "sequences_text"
+      ],
+      "json_keys": [
+        "reinforce"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    },
+    {
+      "key": "quality_score",
+      "group": "quality",
+      "placeholders": [
+        "title",
+        "source",
+        "dimensions_text",
+        "signals_text",
+        "reason_language",
+        "filter_types",
+        "content"
+      ],
+      "json_keys": [
+        "kind",
+        "category",
+        "form",
+        "gates",
+        "evidence",
+        "type_checks",
+        "type_hits",
+        "dimensions",
+        "reasons",
+        "deduction"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ]
+    }
+  ]
+}

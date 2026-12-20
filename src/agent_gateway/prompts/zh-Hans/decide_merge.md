@@ -1,5 +1,6 @@
 ---
 name: decide_merge
+group: memory_summary
 placeholders: [topic, facts, candidates]
 json_keys: [action]
 ---

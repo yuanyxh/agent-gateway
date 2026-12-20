@@ -1,5 +1,6 @@
 ---
 name: gen_new
+group: memory_summary
 placeholders: [topic, facts, dir_tree, tops_block, exclude_dirs]
 json_keys: [dir, title, content]
 ---

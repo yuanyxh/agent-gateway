@@ -1,5 +1,6 @@
 ---
 name: quality_judge
+group: memory_summary
 placeholders: [min_len]
 json_keys: [judge]
 ---

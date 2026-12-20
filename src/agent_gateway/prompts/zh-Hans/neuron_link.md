@@ -1,5 +1,6 @@
 ---
 name: neuron_link
+group: memory_brain
 placeholders: [pairs_text]
 json_keys: [decisions]
 ---
