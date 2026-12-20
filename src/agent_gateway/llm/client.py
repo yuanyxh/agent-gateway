@@ -177,6 +177,21 @@ def _headers(target: LLMTarget) -> dict[str, str]:
     return headers
 
 
+SYSTEM_PROMPTS_DELIMITER = "---system_prompts"
+CONTENT_DELIMITER = "---content"
+
+
+def compose_user_prompt(content: str, *, system: str | None = None) -> str:
+    """Fold a system prompt into a single user message for models that ignore system roles."""
+    system_text = (system or "").strip()
+    if not system_text:
+        return content
+    return (
+        f"{SYSTEM_PROMPTS_DELIMITER}\n{system_text}\n{SYSTEM_PROMPTS_DELIMITER}\n\n"
+        f"{CONTENT_DELIMITER}\n{content}\n{CONTENT_DELIMITER}"
+    )
+
+
 def _body(
     prompt: str,
     target: LLMTarget,
@@ -187,9 +202,9 @@ def _body(
     disable_thinking: bool,
     extra_body: dict | None,
 ) -> dict:
-    messages: list[dict] = [{"role": "user", "content": prompt}]
-    if system:
-        messages.insert(0, {"role": "system", "content": system})
+    messages: list[dict] = [
+        {"role": "user", "content": compose_user_prompt(prompt, system=system)}
+    ]
 
     body: dict = {"model": target.model, "messages": messages}
     if temperature is not None:

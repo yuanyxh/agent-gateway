@@ -110,6 +110,8 @@ flowchart TD
 | Summarize | `src/agent_gateway/services/summarize/` | 记忆摘要管线 |
 | Mesh | `src/agent_gateway/services/mesh/` | 服务卡、节点路由与消息投递 |
 
+`llm.client` 是模型调用唯一出口。可选的系统提示词会与正文折叠为单条 user 消息（`---system_prompts` … `---system_prompts`，随后 `---content` … `---content`）；系统提示词为空时保持纯正文，不发送 `role=system` 消息。
+
 ## 环境要求
 
 - Python 3.12 或更高版本。
