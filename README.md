@@ -110,6 +110,8 @@ flowchart TD
 | Summarize | `src/agent_gateway/services/summarize/` | Memory summarization pipeline |
 | Mesh | `src/agent_gateway/services/mesh/` | Service cards, peer routing, messaging |
 
+`llm.client` is the single model-call exit point. An optional system prompt is folded with the content into one user message (`---system_prompts` … `---system_prompts`, then `---content` … `---content`); an empty system prompt keeps plain content, and no `role=system` message is sent.
+
 ## Requirements
 
 - Python 3.12 or newer.

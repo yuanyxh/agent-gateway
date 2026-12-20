@@ -55,6 +55,41 @@ class ThinkingBodyTest(unittest.TestCase):
         self.assertNotIn("reasoning_effort", body)
         self.assertNotIn("enable_thinking", body)
 
+    def test_system_prompt_is_folded_into_user_message(self):
+        body = client._body(
+            "hello",
+            _target("https://api.example.com/v1/chat/completions"),
+            system="rules",
+            temperature=None,
+            max_tokens=128,
+            disable_thinking=False,
+            extra_body=None,
+        )
+        self.assertEqual(
+            body["messages"],
+            [
+                {
+                    "role": "user",
+                    "content": (
+                        "---system_prompts\nrules\n---system_prompts\n\n"
+                        "---content\nhello\n---content"
+                    ),
+                }
+            ],
+        )
+
+    def test_empty_system_keeps_plain_user_message(self):
+        body = client._body(
+            "hello",
+            _target("https://api.example.com/v1/chat/completions"),
+            system="  ",
+            temperature=None,
+            max_tokens=128,
+            disable_thinking=False,
+            extra_body=None,
+        )
+        self.assertEqual(body["messages"], [{"role": "user", "content": "hello"}])
+
 
 if __name__ == "__main__":
     unittest.main()
