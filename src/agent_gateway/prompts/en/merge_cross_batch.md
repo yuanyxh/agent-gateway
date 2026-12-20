@@ -11,5 +11,5 @@ Memory groups:
 
 Requirements: after merging, `facts` is ordered chronologically (earliest first); when a topic evolved across batches, keep the evolution and the date markers on key milestones.
 
-Return JSON: {"groups": [{"topic": "merged topic", "facts": "complete merged fact text, ordered chronologically", "tags": ["tag"], "retain": true}]}
-Return a strict JSON object only, not wrapped in a code block.
+Return only strictly parsable JSON; output nothing else:
+{"groups": [{"topic": "merged topic", "facts": "complete merged fact text, ordered chronologically", "tags": ["tag"], "retain": true}]}

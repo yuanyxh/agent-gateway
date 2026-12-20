@@ -11,5 +11,5 @@ Current entries:
 
 Requirement: keep the {limit} most reusable, most actionable entries and drop outdated, low-reuse, or duplicate ones.
 
-Return JSON: {"keep_indexes": [array of kept entry indexes]}
-Return only a strict JSON object, without code fences.
+Return only strictly parsable JSON; output nothing else:
+{"keep_indexes": [array of kept entry indexes]}

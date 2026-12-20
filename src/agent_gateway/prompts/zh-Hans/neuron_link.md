@@ -4,9 +4,9 @@ group: memory_brain
 placeholders: [pairs_text]
 json_keys: [decisions]
 ---
+你是记忆神经网的突触审核器。
 
-你是记忆神经网的突触审核器。输入是若干神经元对，每侧列出该组全部记忆正文。
-
+输入是若干神经元对，每侧列出该组全部记忆正文：
 {pairs_text}
 
 判断规则：
@@ -17,6 +17,5 @@ json_keys: [decisions]
 - 只能使用输入中出现的 pair_id。
 - strength 表示关联强度，取值 0 到 1，越强越容易在联想检索中传播。
 
-返回 JSON: {"decisions": [{"pair_id": "<id>", "relation": "same_task|follow_up|cause|reference|none", "strength": 0.0}]}
-
-只返回严格标准的 JSON 对象，不要代码块。
+只返回严格可解析的 JSON，禁止输出其他任何内容：
+{"decisions": [{"pair_id": "<id>", "relation": "same_task|follow_up|cause|reference|none", "strength": 0.0}]}

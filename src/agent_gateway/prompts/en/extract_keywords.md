@@ -13,9 +13,9 @@ Related facts:
 Requirements:
 1. Noun-form keywords: concrete entities, objects, domain terms and the central term of the topic
 2. Each keyword is at least {SEARCH_MIN_TOKEN_LEN} characters long
-3. Avoid vague high-frequency words and generic action words; do not hardcode a single domain's vocabulary
+3. Vague high-frequency words and generic action words are forbidden; hardcoding a single domain's vocabulary is forbidden
 4. Use concrete terms, not descriptive sentences
 5. Between 3 and {SUMMARY_KEYWORD_COUNT} keywords
 
-Return JSON: {"keywords": ["keyword1", "keyword2", ...]}
-Return a strict JSON object only, not wrapped in a code block.
+Return only strictly parsable JSON; output nothing else:
+{"keywords": ["keyword1", "keyword2", ...]}

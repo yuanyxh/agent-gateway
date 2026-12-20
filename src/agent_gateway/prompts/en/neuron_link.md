@@ -4,9 +4,9 @@ group: memory_brain
 placeholders: [pairs_text]
 json_keys: [decisions]
 ---
+You review synapses for a memory network.
 
-You review synapses for a memory network. Input is a list of neuron pairs, each side listing every memory text of that group.
-
+Input is a list of neuron pairs, each side listing every memory text of that group:
 {pairs_text}
 
 Rules:
@@ -17,6 +17,5 @@ Rules:
 - Only use pair_id values present in the input.
 - strength is the association strength from 0 to 1; stronger links propagate further in associative recall.
 
-Return JSON: {"decisions": [{"pair_id": "<id>", "relation": "same_task|follow_up|cause|reference|none", "strength": 0.0}]}
-
-Return a strict JSON object only, without code fences.
+Return only strictly parsable JSON; output nothing else:
+{"decisions": [{"pair_id": "<id>", "relation": "same_task|follow_up|cause|reference|none", "strength": 0.0}]}

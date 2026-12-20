@@ -4,7 +4,9 @@ group: memory_summary
 placeholders: [facts_text, level_labels, titles_block]
 json_keys: [candidates, norms]
 ---
-You are extracting norms from a batch of already-aggregated long-term memories. That aggregated content mixes two kinds: "a single incident / one-off handling" and "a durable norm / principle". This pass extracts **only the latter**, preferring omission over inclusion.
+You are extracting norms from a batch of "already-aggregated long-term memories". The aggregated content mixes two kinds: "a single incident / one-off handling" and "a long-term applicable norm / principle".
+
+**Extract only "long-term applicable norms / principles"**.
 
 Aggregated memories of this period:
 {facts_text}
@@ -33,9 +35,10 @@ Aggregated memories of this period:
 {level_labels}
 
 ### Avoid duplication
-Existing titles (new norm titles must not duplicate or heavily overlap them):
+Existing titles (new norm titles are forbidden from duplicating or heavily overlapping them):
 {titles_block}
 
-Return JSON: {"candidates": ["list of memory topics judged to be norms"], "norms": [{"title": "title", "level": "global", "summary": "an actionable norm", "keywords": ["trigger1", "trigger2", "trigger3"], "source": "source memory topic"}]}
-Return {"candidates": [], "norms": []} when there is nothing norm-like.
-Return a strict JSON object only, not wrapped in a code block.
+Return only strictly parsable JSON; output nothing else:
+{"candidates": ["list of memory topics judged to be norms"], "norms": [{"title": "title", "level": "global", "summary": "an actionable norm", "keywords": ["trigger1", "trigger2", "trigger3"], "source": "source memory topic"}]}
+When there is no norm-like content, return:
+{"candidates": [], "norms": []}
