@@ -26,7 +26,7 @@ dependencies = [
     "httpx>=0.28.0",
     "pathspec>=1.1",
     "PyYAML>=6.0.3",
-    "tree-sitter>=0.26,<0.27",
+    "tree-sitter>=0.27,<0.28",
     "tree-sitter-python>=0.25,<0.26",
     # Graph parsers pin their own grammars; none ship in the language pack.
     "tree-sitter-swift>=0.7.4,<0.8",
