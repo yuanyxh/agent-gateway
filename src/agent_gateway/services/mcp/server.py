@@ -69,6 +69,7 @@ from agent_gateway.services.graph.tools import (
     tool_project_impact,
     tool_project_lookup,
 )
+from agent_gateway.services.memory import archive as memory_archive
 from agent_gateway.services.memory.archive import archive_scheduler
 from agent_gateway.services.mcp.server_memory import (
     HANDLERS as MEMORY_HANDLERS,
@@ -1223,6 +1224,49 @@ async def serve():
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=500)
 
+    async def api_memories_archive(request):
+        """Inspect or trigger physical relocation of archived hot points."""
+        if request.method == "GET":
+            if get_hot_memory() is None:
+                await ensure_hot_memory()
+            result = await asyncio.to_thread(
+                memory_archive.archive_status, get_hot_memory()
+            )
+            return JSONResponse(result)
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+        action = str(body.get("action") or "").strip()
+        if action not in ("run", "rollback"):
+            return JSONResponse(
+                {"error": "action must be run or rollback"},
+                status_code=400,
+            )
+        if not await ensure_hot_memory():
+            return JSONResponse({"error": ERR_HOT_LAYER_NOT_READY}, status_code=503)
+        hot = get_hot_memory()
+        if action == "rollback":
+            result = await asyncio.to_thread(memory_archive.rollback_relocated, hot)
+            status = await asyncio.to_thread(memory_archive.archive_status, hot)
+            code = 200 if result.get("failed", 0) == 0 else 500
+            return JSONResponse(
+                {"action": action, **result, **status}, status_code=code
+            )
+        archived_hot, cold_archived, cold_decayed = await asyncio.to_thread(
+            memory_archive.run_archive_sync_impl, hot, get_qdrant()
+        )
+        status = await asyncio.to_thread(memory_archive.archive_status, hot)
+        return JSONResponse(
+            {
+                "action": action,
+                "archived_hot": archived_hot,
+                "cold_archived": cold_archived,
+                "cold_decayed": cold_decayed,
+                **status,
+            }
+        )
+
     async def api_consolidation_run(request):
         """Maintenance entry: run one consolidation job with an explicit clock."""
         body = {}
@@ -1395,6 +1439,11 @@ async def serve():
                 "/api/memories/status",
                 endpoint=api_memories_status,
                 methods=["POST"],
+            ),
+            Route(
+                "/api/memories/archive",
+                endpoint=api_memories_archive,
+                methods=["GET", "POST"],
             ),
             Route(
                 "/api/consolidation/run",

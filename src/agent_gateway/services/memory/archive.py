@@ -8,9 +8,17 @@ the scheduler starts.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta
 
-from qdrant_client.models import FieldCondition, Filter, MatchAny
+from qdrant_client.models import (
+    FieldCondition,
+    Filter,
+    MatchAny,
+    MatchValue,
+    PointIdsList,
+    PointStruct,
+)
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.settings import (
@@ -34,6 +42,442 @@ from agent_gateway.services.memory import retention
 from agent_gateway.services.memory import store as memory_store
 
 logger = setup_logging("server")
+
+ARCHIVE_COLLECTION_SUFFIX = "_archive"
+RELOCATE_BATCH_SIZE = 100
+_MEM0_CORE_PAYLOAD_KEYS = {
+    "data",
+    "hash",
+    "created_at",
+    "updated_at",
+    "id",
+    "text_lemmatized",
+    "attributed_to",
+    "user_id",
+    "agent_id",
+    "run_id",
+    "actor_id",
+    "role",
+}
+
+
+def archive_collection_name(hot) -> str:
+    vector_store = getattr(hot, "vector_store", None)
+    collection = str(getattr(vector_store, "collection_name", "") or "")
+    return f"{collection}{ARCHIVE_COLLECTION_SUFFIX}" if collection else ""
+
+
+def _is_archived_payload(payload: dict) -> bool:
+    nested = payload.get("metadata")
+    return bool(
+        payload.get("archived")
+        or payload.get(STATUS_FIELD) == STATUS_ARCHIVED
+        or (
+            isinstance(nested, dict)
+            and (nested.get("archived") or nested.get(STATUS_FIELD) == STATUS_ARCHIVED)
+        )
+    )
+
+
+def _archived_filter() -> Filter:
+    return Filter(
+        should=[
+            FieldCondition(key="archived", match=MatchValue(value=True)),
+            FieldCondition(key=STATUS_FIELD, match=MatchValue(value=STATUS_ARCHIVED)),
+            FieldCondition(key="metadata.archived", match=MatchValue(value=True)),
+            FieldCondition(
+                key=f"metadata.{STATUS_FIELD}",
+                match=MatchValue(value=STATUS_ARCHIVED),
+            ),
+        ]
+    )
+
+
+def _payload_signature(payload: dict | None) -> str:
+    return json.dumps(payload or {}, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _hot_store(hot):
+    vector_store = getattr(hot, "vector_store", None) if hot is not None else None
+    if vector_store is None:
+        return None, "", ""
+    return (
+        getattr(vector_store, "client", None),
+        str(getattr(vector_store, "collection_name", "") or ""),
+        archive_collection_name(hot),
+    )
+
+
+def _ensure_archive_collection(client, hot_collection: str, archive_collection: str):
+    if client.collection_exists(archive_collection):
+        return
+    info = client.get_collection(hot_collection)
+    params = info.config.params
+    sparse = getattr(params, "sparse_vectors", None)
+    client.create_collection(
+        collection_name=archive_collection,
+        vectors_config=getattr(params, "vectors", None),
+        sparse_vectors_config=sparse or None,
+    )
+
+
+def get_archived_payload(hot, memory_id: str) -> dict | None:
+    client, _, archive_name = _hot_store(hot)
+    if not client or not archive_name or not memory_id:
+        return None
+    try:
+        if not client.collection_exists(archive_name):
+            return None
+        points = client.retrieve(
+            collection_name=archive_name,
+            ids=[memory_id],
+            with_payload=True,
+            with_vectors=False,
+        )
+    except Exception as e:
+        logger.warning(f"Archive read failed for {memory_id}: {e}")
+        return None
+    if not points:
+        return None
+    return dict(points[0].payload or {})
+
+
+def row_from_payload(memory_id: str, payload: dict | None) -> dict:
+    payload = payload or {}
+    additional = {
+        key: value
+        for key, value in payload.items()
+        if key not in _MEM0_CORE_PAYLOAD_KEYS
+    }
+    return {
+        "id": memory_id,
+        "memory": payload.get("data", ""),
+        "hash": payload.get("hash"),
+        "created_at": payload.get("created_at"),
+        "updated_at": payload.get("updated_at"),
+        "metadata": additional,
+    }
+
+
+def _merged_payload(payload: dict, meta: dict | None) -> dict:
+    updated = dict(payload or {})
+    for key, value in (meta or {}).items():
+        if key != "metadata":
+            updated[key] = value
+    nested = updated.get("metadata")
+    if isinstance(nested, dict):
+        merged = dict(nested)
+        for key, value in (meta or {}).items():
+            if key != "metadata":
+                merged[key] = value
+        updated["metadata"] = merged
+    return updated
+
+
+def _retrieve_archive_record(client, archive_name: str, memory_id: str):
+    points = client.retrieve(
+        collection_name=archive_name,
+        ids=[memory_id],
+        with_payload=True,
+        with_vectors=True,
+    )
+    return points[0] if points else None
+
+
+def relocate_archived_points(hot) -> dict:
+    """Copy archived hot points into the archive collection, verify, then delete."""
+    stats = {"relocated": 0, "failed": 0}
+    client, hot_name, archive_name = _hot_store(hot)
+    if not client or not hot_name or not archive_name:
+        return stats
+    try:
+        _ensure_archive_collection(client, hot_name, archive_name)
+    except Exception as e:
+        logger.warning(f"Archive collection setup failed: {e}")
+        stats["failed"] += 1
+        return stats
+    offset = None
+    while True:
+        try:
+            points, next_offset = client.scroll(
+                collection_name=hot_name,
+                scroll_filter=_archived_filter(),
+                limit=RELOCATE_BATCH_SIZE,
+                offset=offset,
+                with_payload=True,
+                with_vectors=True,
+            )
+        except Exception as e:
+            logger.warning(f"Archive hot scan failed: {e}")
+            stats["failed"] += 1
+            break
+        if not points:
+            break
+        moved_ids = []
+        for point in points:
+            payload = dict(point.payload or {})
+            if not _is_archived_payload(payload):
+                continue
+            try:
+                client.upsert(
+                    collection_name=archive_name,
+                    points=[
+                        PointStruct(id=point.id, vector=point.vector, payload=payload)
+                    ],
+                )
+                archived = client.retrieve(
+                    collection_name=archive_name,
+                    ids=[point.id],
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                if not archived or _payload_signature(
+                    archived[0].payload
+                ) != _payload_signature(payload):
+                    raise RuntimeError("archive copy verification failed")
+                moved_ids.append(point.id)
+            except Exception as e:
+                stats["failed"] += 1
+                logger.warning(f"Archive relocate failed for {point.id}: {e}")
+        if moved_ids:
+            try:
+                client.delete(
+                    collection_name=hot_name,
+                    points_selector=PointIdsList(points=moved_ids),
+                )
+                stats["relocated"] += len(moved_ids)
+            except Exception as e:
+                stats["failed"] += len(moved_ids)
+                logger.warning(f"Archive hot delete failed: {e}")
+        if next_offset is None:
+            break
+        offset = next_offset
+    if stats["relocated"] or stats["failed"]:
+        logger.info(
+            f"Archive relocation: relocated={stats['relocated']} "
+            f"failed={stats['failed']}"
+        )
+    return stats
+
+
+def restore_archived_point(hot, memory_id: str, meta: dict | None) -> bool:
+    """Move one archived point back into the hot collection with updated metadata."""
+    client, hot_name, archive_name = _hot_store(hot)
+    if not client or not hot_name or not archive_name:
+        return False
+    try:
+        record = _retrieve_archive_record(client, archive_name, memory_id)
+        if record is None:
+            return False
+        payload = _merged_payload(dict(record.payload or {}), meta)
+        client.upsert(
+            collection_name=hot_name,
+            points=[PointStruct(id=record.id, vector=record.vector, payload=payload)],
+        )
+        restored = client.retrieve(
+            collection_name=hot_name,
+            ids=[memory_id],
+            with_payload=True,
+            with_vectors=False,
+        )
+        if not restored or _payload_signature(
+            restored[0].payload
+        ) != _payload_signature(payload):
+            raise RuntimeError("restore verification failed")
+        try:
+            client.delete(
+                collection_name=archive_name,
+                points_selector=PointIdsList(points=[memory_id]),
+            )
+        except Exception as e:
+            logger.warning(f"Archive cleanup after restore failed for {memory_id}: {e}")
+        return True
+    except Exception as e:
+        logger.warning(f"Restore archived point failed for {memory_id}: {e}")
+        return False
+
+
+def update_archived_payload(hot, memory_id: str, meta: dict | None) -> bool:
+    client, _, archive_name = _hot_store(hot)
+    if not client or not archive_name:
+        return False
+    try:
+        record = _retrieve_archive_record(client, archive_name, memory_id)
+        if record is None:
+            return False
+        payload = _merged_payload(dict(record.payload or {}), meta)
+        client.upsert(
+            collection_name=archive_name,
+            points=[PointStruct(id=record.id, vector=record.vector, payload=payload)],
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Archive payload update failed for {memory_id}: {e}")
+        return False
+
+
+def delete_archived_point(hot, memory_id: str) -> bool:
+    client, _, archive_name = _hot_store(hot)
+    if not client or not archive_name or not memory_id:
+        return False
+    try:
+        if not client.collection_exists(archive_name):
+            return False
+        points = client.retrieve(
+            collection_name=archive_name,
+            ids=[memory_id],
+            with_payload=False,
+            with_vectors=False,
+        )
+        if not points:
+            return False
+        client.delete(
+            collection_name=archive_name,
+            points_selector=PointIdsList(points=[memory_id]),
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Archive delete failed for {memory_id}: {e}")
+        return False
+
+
+def drop_archived_points(hot, memory_ids: list[str]) -> int:
+    """Remove stale archive copies when hot is authoritative for these ids."""
+    ids = [str(memory_id) for memory_id in memory_ids if memory_id]
+    if not ids:
+        return 0
+    client, _, archive_name = _hot_store(hot)
+    if not client or not archive_name:
+        return 0
+    try:
+        if not client.collection_exists(archive_name):
+            return 0
+        points = client.retrieve(
+            collection_name=archive_name,
+            ids=ids,
+            with_payload=False,
+            with_vectors=False,
+        )
+        found = [point.id for point in points or []]
+        if not found:
+            return 0
+        client.delete(
+            collection_name=archive_name,
+            points_selector=PointIdsList(points=found),
+        )
+        return len(found)
+    except Exception as e:
+        logger.warning(f"Archive duplicate cleanup failed: {e}")
+        return 0
+
+
+def rollback_relocated(hot) -> dict:
+    """Move every archived point back to hot unchanged."""
+    stats = {"restored": 0, "failed": 0}
+    client, hot_name, archive_name = _hot_store(hot)
+    if not client or not hot_name or not archive_name:
+        stats["failed"] += 1
+        return stats
+    try:
+        exists = client.collection_exists(archive_name)
+    except Exception as e:
+        logger.warning(f"Archive rollback collection check failed: {e}")
+        stats["failed"] += 1
+        exists = False
+    if exists:
+        offset = None
+        while True:
+            try:
+                points, next_offset = client.scroll(
+                    collection_name=archive_name,
+                    limit=RELOCATE_BATCH_SIZE,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=True,
+                )
+            except Exception as e:
+                logger.warning(f"Archive rollback scan failed: {e}")
+                stats["failed"] += 1
+                break
+            if not points:
+                break
+            restored_ids = []
+            for point in points:
+                payload = dict(point.payload or {})
+                try:
+                    existing = client.retrieve(
+                        collection_name=hot_name,
+                        ids=[point.id],
+                        with_payload=False,
+                        with_vectors=False,
+                    )
+                    if not existing:
+                        client.upsert(
+                            collection_name=hot_name,
+                            points=[
+                                PointStruct(
+                                    id=point.id,
+                                    vector=point.vector,
+                                    payload=payload,
+                                )
+                            ],
+                        )
+                        restored = client.retrieve(
+                            collection_name=hot_name,
+                            ids=[point.id],
+                            with_payload=True,
+                            with_vectors=False,
+                        )
+                        if not restored or _payload_signature(
+                            restored[0].payload
+                        ) != _payload_signature(payload):
+                            raise RuntimeError("rollback verification failed")
+                    restored_ids.append(point.id)
+                except Exception as e:
+                    stats["failed"] += 1
+                    logger.warning(f"Archive rollback failed for {point.id}: {e}")
+            if restored_ids:
+                try:
+                    client.delete(
+                        collection_name=archive_name,
+                        points_selector=PointIdsList(points=restored_ids),
+                    )
+                    stats["restored"] += len(restored_ids)
+                except Exception as e:
+                    stats["failed"] += len(restored_ids)
+                    logger.warning(f"Archive rollback delete failed: {e}")
+            if next_offset is None:
+                break
+            offset = next_offset
+    return stats
+
+
+def archive_status(hot) -> dict:
+    hot_archived = 0
+    archived_points = 0
+    client, hot_name, archive_name = _hot_store(hot)
+    if client and hot_name:
+        try:
+            result = client.count(
+                collection_name=hot_name,
+                count_filter=_archived_filter(),
+                exact=True,
+            )
+            hot_archived = int(result.count)
+        except Exception as e:
+            logger.warning(f"Archive status hot count failed: {e}")
+        if archive_name:
+            try:
+                if client.collection_exists(archive_name):
+                    archived_points = int(
+                        client.count(collection_name=archive_name, exact=True).count
+                    )
+            except Exception as e:
+                logger.warning(f"Archive status archive count failed: {e}")
+    return {
+        "hot_archived": hot_archived,
+        "archive_points": archived_points,
+    }
 
 
 def _mark_cold_stale_for(
@@ -234,6 +678,10 @@ def run_archive_sync_impl(
                 require_all_sources=True,
                 db_path=db_path,
             )
+        relocated = relocate_archived_points(hot_memory)
+        if meta is not None:
+            meta["relocated"] = relocated["relocated"]
+            meta["relocate_failed"] = relocated["failed"]
     archived_cold_points: list[str] = []
     if qdrant:
         try:
