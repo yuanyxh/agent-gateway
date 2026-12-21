@@ -135,6 +135,7 @@
 
 ## 最近完成
 
+- 2026-12-21 基座种子升级 1.7.2 → 1.7.3（15:50 UTC+8）：新增 `.agent/rules/protocolization.md`（PRO-01 至 PRO-06，已剥离种子 frontmatter，并加入 `.agent/rules/core.md` 索引），`build`/`review` 技能规则读取加入 `protocolization.md` 并保留项目既有定制，`.agent/profile.yaml` 的 `seed_version` 更新为 1.7.3。跳过：`protocols/zh/protocol.md` 属种子仓库协议层模板，按任务要求不复制进项目；冲突：无（新规则此前不存在，技能仅增量追加规则读取项）。回退依据：本次提交 diff 与 1.7.2 基线（删除 `protocolization.md`、还原 `build`/`review` 规则读取列表与 `core.md` 索引行、`seed_version` 写回 1.7.2）。`verify-instantiation.sh` 结果：0 errors / 1 warnings（既有 `.agent/profile.yaml: stack.lockfile is not declared`）；本次仅 agent 资产变更，未跑全量测试。
 - 2026-12-21 基座种子升级 1.7.1 → 1.7.2：新增规则 `.agent/rules/generalization.md`（GEN-01 至 GEN-09 反过拟合与泛化规则）并加入 `.agent/rules/core.md` 索引，`build`/`review` 技能接入读取；本地既有 `.agent/rules/overfitting.md` 保留。`verify-instantiation.sh` 1 error（既有：`.agent/rules/documentation.md` 超 120 行）/ 1 warning（既有：stack.lockfile 未声明）；未提交。
 - 2026-12-21 移除孤儿包 jusText 3.0.2：确认无引用后整体移入 `~/.Trash/justext-removal-20261221-094843/`，全套验证通过并更新 backlog/upgrades/decisions/status；当时未触碰生产 venv 与 utility constraints，后由 1.3.12 部署后同步生产 venv 并移除 jusText。
 - 2026-12-21 主版本依赖追加升级完成：huggingface_hub 2.8.0、posthog 8.19.1、cryptography 51.0.1、sse-starlette 4.0.1、flatbuffers 26.12.11、tree-sitter 0.27.0（pyproject `>=0.27,<0.28`）；6 项逐项全量验证与专项冒烟通过，protobuf/tokenizers 上游阻断与 jusText 孤儿保持；详见 `.agent/plans/2026-12-21-major-dependency-upgrade.md` 与 `.agent/upgrades.md`。
