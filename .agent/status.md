@@ -2,6 +2,12 @@
 
 ## 当前目标
 
+2026-12-21 孤儿包 jusText 3.0.2 移除已完成：确认 `.venv` 无非 extra 反向依赖、`src`/`tests`/`scripts` AST 扫描无 import、`project_lookup` no_match；将 `justext` 包目录（含 `__pycache__`）与 `justext-3.0.2.dist-info` 整体移入 `~/.Trash/justext-removal-20261221-094843/`（未用 pip uninstall）；移除后 `.venv/bin/pip check` 通过、`python -c "import justext"` 失败（ModuleNotFoundError）、trafilatura 2.4.0 真实 `extract_article` 正常（保留标题并绝对化相对链接）、unittest 1332 OK（skipped=1）、ruff format/check 399 files、check_overfitting 458 files 0 findings、隔离 `--check` 与 contracts diff 退出码 0；未触碰宿主生产 venv 与 utility `Sources/Gateway/constraints.txt`；1.3.12 部署后宿主会话已同步生产 venv 并移除 jusText，utility constraints 待下次打包刷新；未提交、未推送。
+
+2026-12-21 主版本/上限阻断项追加升级已完成：按顺序逐项安装并验证 huggingface_hub 2.8.0、posthog 8.19.1、cryptography 51.0.1、sse-starlette 4.0.1、flatbuffers 26.12.11、tree-sitter 0.27.0（`pyproject.toml` 约束改为 `>=0.27,<0.28` 并以 `pip install --no-deps -e .` 刷新元数据）；每项均通过全量 unittest 1332 OK（skipped=1）、ruff format/check（399 files）、check_overfitting（458 files 0 findings）、隔离 `--check`、contracts diff、pip check 与 pip-audit（0 漏洞），并完成 fastembed 离线嵌入/顺序维度、mem0 初始化与遥测禁用、PyJWT RS256/ES256、真实 MCP SSE 启停与 24 工具、onnxruntime/fastembed/rerank（3 tests OK）、graph 137 tests + graph index 专项验证；protobuf 6.33.6 被 mem0ai 2.2.1 `protobuf<7.0.0` 阻断、tokenizers 0.23.3 被 fastembed 0.10.0 `tokenizers<1.0` 阻断、jusText 3.0.2 为孤儿保持不动；无失败与回滚，未提交、未推送、未触碰生产 venv 与生产数据。
+
+2026-12-21 开发环境非破坏性依赖升级已完成：按批 1（安全补丁 filelock 4.7.0、lxml-html-clean 0.4.8、lxml 6.2.1）、批 2（补丁 PyYAML 6.0.5、numpy 2.5.5、pydantic 2.14.4、pydantic_core 2.50.5、qdrant-client 1.20.1 及补丁传递依赖，新增 python-dotenv 1.2.4）、批 3（次要 httpx 0.29.0、mcp/mcp-types 2.4.0、uvicorn 0.58.0、starlette 1.11.2、trafilatura 2.4.0、fastembed 0.10.0、backports.zstd 1.9.0 及次要传递依赖，新增 pydantic-settings 2.16.4）精确版本安装到 `.venv`；posthog 7.x、cryptography 50.x、sse-starlette 3.x、flatbuffers 25.x、huggingface_hub 1.x、protobuf 6.x、tokenizers 0.x、tree-sitter 0.26.x、jusText 3.x 保持原版本。每批后全量 unittest 1332 OK（skipped=1）、ruff format/check（399 files）、check_overfitting（458 files 0 findings）、隔离 `--check` 与 contracts diff（退出码 0）、`pip check` 均通过；批 3 专项验证 fastembed 384 维/顺序、qdrant-client 本地存储、trafilatura 2.4 `extract_article` 与真实 MCP server 启停/工具列表通过；`pip-audit` 0 漏洞。未提交、未推送、未触碰生产 venv 与生产数据；无失败批次与回滚。
+
 2026-12-19 任务 29（剩余工作区路径占位清理）已完成：将 3 个计划文档与 1 个测试中的旧工作区目录名替换为 `demo-workspace`（共 12 处，测试断言仍通过）；将 `scripts/check_overfitting.py` 第 23-24 行两条具体路径正则合并为通用模式 `(?:~|\$HOME)/Documents/(?!demo-workspace(?:/|\b))`，保留对用户主目录 `Documents` 下个人路径的检测且不误报已替换的 `demo-workspace` 文档，同时消除扫描器自身误报；按 `git ls-files -co --exclude-standard` 扫描全部文本文件（不限扩展名，492 路径中 491 个文本文件）确认映射源词与旧工作区目录名残留 0；utility 默认/扩展词表扫描 P0 均由 2/3 降至 0（P2=60 不变，退出码 1 由既有 P2 导致）；全量 unittest 1314 OK（skipped=1）、ruff format/check、仓库 check_overfitting、隔离 `--check` 与 contracts diff 退出码均 0；未提交、未改历史、未主动写生产。
 
 2026-12-19 任务 28（工作树私人信息替换为合成占位）已完成：按用户提供的映射顺序扫描当前工作树 tracked+untracked 文本文件，共替换 21 个文件（原命中 22 个，含扫描器自身 regex 1 个保留未动）；同步 `src/agent_gateway/services/mcp/server.py` 的 `SERVER_NAME="demo-mcp"` 与注释、`tests/test_memory_episode.py` 的合成项目值、README 双语、`pyproject.toml`、`LICENSE` 与计划文档/证据文档；未提交、未改 Git 历史、未写生产，已有未提交改动保留。utility 扫描默认词表 P0 由 91 降至 2，扩展词表 P0=3，均来自 `scripts/check_overfitting.py` 第 23-24 行自身检测 regex，属扫描器自身误报；`scripts/check_overfitting.py` regex 按要求未改；全量 unittest、ruff format/check、check_overfitting、隔离 `--check` 与契约 diff 全部通过。
@@ -127,6 +133,8 @@
 
 ## 最近完成
 
+- 2026-12-21 移除孤儿包 jusText 3.0.2：确认无引用后整体移入 `~/.Trash/justext-removal-20261221-094843/`，全套验证通过并更新 backlog/upgrades/decisions/status；当时未触碰生产 venv 与 utility constraints，后由 1.3.12 部署后同步生产 venv 并移除 jusText。
+- 2026-12-21 主版本依赖追加升级完成：huggingface_hub 2.8.0、posthog 8.19.1、cryptography 51.0.1、sse-starlette 4.0.1、flatbuffers 26.12.11、tree-sitter 0.27.0（pyproject `>=0.27,<0.28`）；6 项逐项全量验证与专项冒烟通过，protobuf/tokenizers 上游阻断与 jusText 孤儿保持；详见 `.agent/plans/2026-12-21-major-dependency-upgrade.md` 与 `.agent/upgrades.md`。
 - 2026-12-19 任务 13 完成：`SELF_ENTITY_ID` 由 `LEGACY_SELF_ENTITY_NAME` 经 `entities.entity_id` uuid5 推导（源码无 UUID 字面量）；运行期移除 legacy 代词词表与 ensure 打标，v7 旧行分类冻结常量集中在 `self_migration.py` 并保持迁移幂等；CJK 单字 self_ref 用通用分词边界（缺失回退 Unicode 脚本边界）并补 `私立学校`/`私は学生です` 回归；`tests/test_self_anchor_language.py` 现 4 例（任务 12 时实际 3 例，报告口径修正），全量 1292 tests OK（skipped=1）、ruff 386 files、overfitting 443 files 0 findings、契约无差异、隔离 `--check` 通过。
 - 2026-12-19 任务 12 完成：自我锚点跨语种泛化（role=self 提示词与 schema 契约、schema v8、canonical self、alias role/source、role=self_ref 召回过滤、`scripts/migrate_memory_self.py` 幂等迁移与分批游标）；新增 `tests/test_self_anchor_language.py` 4 例；全量 1291 tests OK（skipped=1）、ruff 386 files 通过、overfitting 443 files 0 findings、契约无差异、隔离 `--check` 通过。
 - 2026-12-19 任务 9 完成：P2-1 MCP `/`、`/mcp` 由 `remote_token_middleware` 统一做 Host/Origin（SDK TransportSecuritySettings 关闭二次拦截），新增 token+LAN Host/initialize、无 token、evil Origin 与 loopback 回归；P3 advertiseUrl 缺 scheme 告警忽略、`_hot_source_path` meta 预检、kw_fail 3 次死信与成功清账、死信启动/每轮告警、consolidation all-source stale、unknown reconcile 3 次清理说明；新增 `tests/test_stage8_review_fixes.py` 11 例。全量 1288 tests OK（skipped=1）、ruff 通过、overfitting 439 files 0 findings、契约无差异。
@@ -153,6 +161,16 @@
 
 | 时间 | 命令 | 结果 |
 | --- | --- | --- |
+| 2026-12-21 | jusText 移除后 `.venv/bin/pip check` / `python -c "import justext"` / trafilatura `extract_article` 冒烟 | pip check 无破损；import 失败 ModuleNotFoundError；extract_article 保留标题与绝对化链接正常 |
+| 2026-12-21 | jusText 移除后 unittest/ruff/overfitting/隔离 check/contracts diff | 1332 tests OK（skipped=1）；ruff 399 files；overfitting 458 files 0 findings；check 与 contracts diff 退出码 0 |
+| 2026-12-21 | 主版本 6 项逐项全量验证（unittest/ruff/overfitting/隔离 check/contracts diff/pip check/pip-audit） | 每项均 1332 tests OK（skipped=1）、ruff 399 files、overfitting 458 files 0 findings、check/diff 0、pip check 通过、audit 0 漏洞 |
+| 2026-12-21 | 主版本专项冒烟（fastembed 离线缓存嵌入、mem0 初始化+遥测禁用、PyJWT RS256/ES256、真实 MCP SSE、fastembed/onnxruntime/rerank、tree-sitter 解析与 graph index/graph 137 tests） | 全部通过；无失败与回滚 |
+| 2026-12-21 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .`（基线/批1/批2/批3） | 每批均 1332 tests OK（skipped=1）；隔离 GATEWAY_HOME/QDRANT_PATH |
+| 2026-12-21 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 399 files 已格式化，All checks passed |
+| 2026-12-21 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 458 files, 0 findings |
+| 2026-12-21 | 隔离 `agent-gateway --check` / `--export-contracts` + `diff -r contracts` | check passed，exit 0；contracts 无差异（每批） |
+| 2026-12-21 | 批 3 专项冒烟（fastembed 0.10.0 缓存模型、qdrant-client 1.20.1 本地存储、trafilatura 2.4.0 `extract_article`、真实 MCP server 启停与 `tools/list` 24 工具） | 全部通过；未写生产 |
+| 2026-12-21 | `.venv/bin/pip-audit` / `pip check` | No known vulnerabilities found（本地包跳过）；无破损依赖 |
 | 2026-12-19 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` | 1314 tests OK（skipped=1），含任务 25 合成中性回归；隔离执行 |
 | 2026-12-19 | `.venv/bin/ruff format --check src tests scripts` / `ruff check` | 390 files formatted，All checks passed |
 | 2026-12-19 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` | 447 files, 0 findings |

@@ -1,26 +1,137 @@
 # 依赖升级
 
-最近扫描：2026-11-03
-命令：`pip list --outdated`
-范围：直接依赖、运行时与工具链
+最近扫描：2026-12-21
+命令：`pip list --outdated --format=json`、`pip-audit`、`pip check`
+范围：开发 `.venv` 直接依赖、运行时与传递依赖（对照 utility `Sources/Gateway/constraints.txt`）
 
 ## 候选项
 
-| 包或运行时 | 当前到最新 | 变更类型 | 推荐 |
+### 本轮已执行（2026-12-21，开发 `.venv`）
+
+| 批次 | 包 | 版本变化 | 变更类型 | 推荐与结果 |
+| --- | --- | --- | --- | --- |
+| 批 1 | filelock | 4.2.8 → 4.7.0 | 补丁（安全） | 立即；已执行，修复 30 条 GHSA |
+| 批 1 | lxml-html-clean | 0.4.6 → 0.4.8 | 补丁（安全） | 立即；已执行，修复 XSS GHSA |
+| 批 1 | lxml | 6.1.3 → 6.2.1 | 补丁 | 立即；已执行 |
+| 批 2 | PyYAML | 6.0.3 → 6.0.5 | 补丁 | 立即；已执行 |
+| 批 2 | numpy | 2.5.4 → 2.5.5 | 补丁 | 立即；已执行 |
+| 批 2 | pydantic / pydantic_core | 2.14.2 → 2.14.4 / 2.50.2 → 2.50.5 | 补丁 | 立即；已执行 |
+| 批 2 | qdrant-client | 1.20.0 → 1.20.1 | 补丁 | 立即；已执行 |
+| 批 2 | charset-normalizer | 3.5.2 → 3.5.3 | 补丁 | 立即；已执行 |
+| 批 2 | click | 8.5.0 → 8.5.1 | 补丁 | 立即；已执行 |
+| 批 2 | hf-xet | 1.8.0 → 1.8.2 | 补丁 | 立即；已执行 |
+| 批 2 | mmh3 | 5.3.1 → 5.3.2 | 补丁 | 立即；已执行 |
+| 批 2 | python-dotenv | 未安装 → 1.2.4 | 新增（约束内） | 立即；已执行 |
+| 批 2 | python-multipart | 0.0.33 → 0.0.37 | 补丁 | 立即；已执行 |
+| 批 2 | SQLAlchemy | 2.1.8 → 2.1.10 | 补丁 | 立即；已执行 |
+| 批 2 | tqdm | 4.70.1 → 4.70.2 | 补丁 | 立即；已执行 |
+| 批 2 | typing-inspection | 0.4.4 → 0.4.5 | 补丁 | 立即；已执行 |
+| 批 2 | urllib3 | 2.8.0 → 2.8.1 | 补丁 | 立即；已执行 |
+| 批 3 | httpx | 0.28.1 → 0.29.0 | 次要 | 立即；已执行 |
+| 批 3 | mcp / mcp-types | 2.3.0 → 2.4.0 | 次要 | 立即；已执行 |
+| 批 3 | uvicorn | 0.54.0 → 0.58.0 | 次要 | 立即；已执行 |
+| 批 3 | starlette | 1.10.0 → 1.11.2 | 次要 | 立即；已执行 |
+| 批 3 | trafilatura | 2.3.1 → 2.4.0 | 次要 | 立即；已执行 |
+| 批 3 | fastembed | 0.9.1 → 0.10.0 | 次要 | 立即；已执行 |
+| 批 3 | backports.zstd | 1.8.0 → 1.9.0 | 次要 | 立即；已执行 |
+| 批 3 | certifi | 2026.10.23 → 2026.11.20 | 次要 | 立即；已执行（传递依赖） |
+| 批 3 | courlan | 1.4.0 → 1.5.0 | 次要 | 立即；已执行（trafilatura 2.4 要求 ≥1.5.0） |
+| 批 3 | dateparser | 1.4.3 → 1.5.1 | 次要 | 立即；已执行 |
+| 批 3 | grpcio | 1.85.1 → 1.86.1 | 次要 | 立即；已执行 |
+| 批 3 | httpcore2 / httpx2 | 2.16.0 → 2.18.1 | 次要 | 立即；已执行 |
+| 批 3 | hyperframe | 6.1.0 → 6.2.0 | 次要 | 立即；已执行 |
+| 批 3 | idna | 3.20 → 3.22 | 次要 | 立即；已执行 |
+| 批 3 | jiter | 0.18.0 → 0.21.0 | 次要 | 立即；已执行 |
+| 批 3 | loguru | 0.7.3 → 0.8.0 | 次要 | 立即；已执行 |
+| 批 3 | multidict | 7.2.1 → 7.3.0 | 次要 | 立即；已执行 |
+| 批 3 | onnxruntime | 1.31.1 → 1.32.0 | 次要 | 立即；已执行 |
+| 批 3 | openai | 3.45.0 → 3.74.1 | 次要 | 立即；已执行 |
+| 批 3 | opentelemetry-api | 1.45.2 → 1.46.2 | 次要 | 立即；已执行 |
+| 批 3 | packaging | 26.3 → 26.4 | 次要 | 立即；已执行 |
+| 批 3 | pydantic-settings | 未安装 → 2.16.4 | 新增（约束内） | 立即；已执行 |
+| 批 3 | portalocker | 4.4.2 → 4.5.0 | 次要 | 立即；已执行 |
+| 批 3 | regex | 2026.9.29 → 2026.12.19 | 次要 | 立即；已执行 |
+| 批 3 | babel | 2.18.0 → 2.19.0 | 次要 | 立即；已执行（courlan 传递依赖） |
+
+#### 追加：主版本/上限阻断项（2026-12-21 用户追加授权，逐项验证）
+
+| 顺序 | 包 | 版本变化 | 变更类型 | 推荐与结果 |
+| --- | --- | --- | --- | --- |
+| 1 | huggingface_hub | 1.33.0 → 2.8.0 | 主要 | 已执行；fastembed 0.10 声明 `huggingface-hub>=0.20,<3.0`，离线缓存与嵌入顺序/维度冒烟通过 |
+| 2 | posthog | 7.83.1 → 8.19.1 | 主要 | 已执行；mem0ai 允许 `posthog>=7.14.0`，mem0 导入/初始化与遥测禁用通过 |
+| 3 | cryptography | 50.0.2 → 51.0.1 | 主要 | 已执行；仅经 mcp→pyjwt[crypto] 使用，RS256/ES256 JWT 冒烟与 mcp 导入通过 |
+| 4 | sse-starlette | 3.6.0 → 4.0.1 | 主要 | 已执行；mcp 仅用 EventSourceResponse，真实 MCP SSE/streamable HTTP 启停与工具列表通过 |
+| 5 | flatbuffers | 25.12.19 → 26.12.11 | 主要 | 已执行；onnxruntime 传递依赖，fastembed/onnxruntime/rerank 冒烟通过 |
+| 6 | tree-sitter | 0.26.0 → 0.27.0 | 主要 | 已执行；`pyproject.toml` 约束改为 `>=0.27,<0.28`，图解析与全量测试通过 |
+
+### 保持原版本（上游约束阻断）
+
+| 包 | 当前 → 最新 | 阻断原因 | 推荐 |
 | --- | --- | --- | --- |
-| anyio | 4.15.1 到 4.16.0 | 次要 | 下批；随 server extra 回归 |
-| openai | 3.37.0 到 3.42.1 | 次要 | 下批；传递依赖，随 mem0/fastembed 验证 |
-| pip | 26.1.2 到 26.3 | 次要 | 下批；工具链 |
-| protobuf | 6.33.6 到 7.36.2 | 主要 | 暂缓；传递依赖，主版本需单独验证 |
-| huggingface_hub | 1.33.0 到 2.4.0 | 主要 | 暂缓；影响 fastembed 缓存与离线安装 |
-| tree-sitter | 0.25.2 到 0.26.0 | 次要 | 暂缓；项目上限 `>=0.25,<0.26`，需同步语法包 |
-| 其余补丁项 | 见扫描输出 | 补丁 | 下批批量；失败即回滚 |
+| protobuf | 6.33.6 → 7.37.1 | mem0ai 2.2.1 要求 `protobuf<7.0.0,>=5.29.6`（onnxruntime/qdrant-client 无此上限） | 暂缓；待 mem0ai 放宽约束后评估 |
+| tokenizers | 0.23.3 → 1.0.0 | fastembed 0.10.0 要求 `tokenizers>=0.20,<1.0` | 暂缓；待 fastembed 放宽约束后评估 |
+
+#### 移除：孤儿包（2026-12-21 用户指示）
+
+| 包 | 版本 | 处理 | 路径 |
+| --- | --- | --- | --- |
+| jusText | 3.0.2 | 确认非 extra 反向依赖为空、源码无 import 后，按删除改移废纸篓规则将 `justext` 与 `justext-3.0.2.dist-info` 整体移入废纸篓（未用 pip uninstall） | `~/.Trash/justext-removal-20261221-094843/` |
+
+### 其余待升级（仅开发环境、非生产约束）
+
+| 包 | 当前 → 最新 | 推荐 |
+| --- | --- | --- |
+| annotated-doc | 0.0.5 → 0.0.7 | 下批；typer 传递依赖 |
+| CacheControl | 0.14.4 → 0.15.0 | 下批；pip-audit 传递依赖（0.x 需看 release notes） |
+| cloudpickle | 3.1.2 → 3.1.3 | 下批 |
+| cyclonedx-python-lib | 11.12.0 → 11.14.0 | 下批；pip-audit 传递依赖 |
+| markdown-it-py | 4.2.0 → 4.4.0 | 下批 |
+| mpmath | 1.3.0 → 1.4.1 | 下批 |
+| narwhals | 2.28.0 → 2.31.0 | 下批 |
+| pip | 26.3 → 26.3.1 | 下批；工具链 |
+| platformdirs | 4.14.5 → 4.16.0 | 下批；pip-audit 传递依赖 |
+| pyparsing | 3.3.3 → 3.3.4 | 下批 |
+| ruff | 0.17.3 → 0.17.8 | 下批；工具链 |
+| scikit-learn | 1.9.1 → 1.10.0 | 下批；仅开发环境 |
+| typer | 0.27.3 → 0.29.5 | 下批；mcp cli extra 未启用，当前 0.27.3 满足 `>=0.16` |
+
+### 本轮验证（非破坏性批次，2026-12-21）
+
+- 基线、批 1、批 2、批 3 每批后：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` 均 1332 tests OK（skipped=1）；`ruff format --check` 399 files 已格式化；`ruff check` All checks passed；`check_overfitting.py` 458 files 0 findings；隔离 `agent-gateway --check` 与 `--export-contracts` + `diff -r contracts` 退出码 0；`pip check` 无破损依赖。
+- 批 3 专项抽查：fastembed 0.10.0 缓存模型实际嵌入 shape (3, 384) float32，同文本余弦 1.0、不同文本 0.0837，批量与单条 allclose max_diff 0.0，`resolve_embedder_dims` = 384；qdrant-client 1.20.1 本地 `QdrantClient(path=...)` 建集合/写入/query_points/scroll 通过；trafilatura 2.4.0 真实 `extract_article` 保留标题且将相对链接绝对化；隔离启动真实 MCP server（mcp 2.4.0 + starlette 1.11.2 + uvicorn 0.58.0）：`/health` 200、`initialize` 成功、`tools/list` 24 个工具、SIGTERM 退出码 0。
+- `pip-audit`：No known vulnerabilities found（本地包 agent-gateway 不在 PyPI 跳过审计）。
+- 本轮未提交、未推送、未触碰生产 venv 与生产数据；无失败批次与回滚。
+
+### 本轮验证（主版本追加，2026-12-21）
+
+每项安装前先保存 `pip freeze --all` 回滚点（`/tmp/gw-venv-rollback-{hf,posthog,crypto,sse,flat,ts}.txt`），逐项 `pip install --no-deps <精确版本>` 后立即执行全量验证；任一项失败即回滚该项并停止后续项。6 项均通过，无失败与回滚。
+
+- 每项公共验证：unittest 1332 tests OK（skipped=1）；ruff format/check 399 files 通过；`check_overfitting.py` 458 files 0 findings；隔离 `--check` 与 contracts diff 退出码 0；`pip check` 无破损依赖；`pip-audit` No known vulnerabilities found（本地包跳过）。
+- huggingface_hub 2.8.0：`from huggingface_hub import constants, list_repo_tree, model_info, snapshot_download` 均可用；离线复制 fastembed 缓存 `HF_HUB_OFFLINE=1` 实际嵌入 shape (3, 384) float32，同文本余弦 1.0、不同文本 0.0837，批量与单条 allclose max_diff 0.0。
+- posthog 8.19.1：导入 `services.mcp.server` 后 `POSTHOG_DISABLED=1`、`MEM0_TELEMETRY=False`；`from posthog import Posthog` 可用；mem0 导入成功；将 `posthog.Posthog` 替换为抛错桩后 `Memory.from_config` 初始化成功，确认未构造遥测客户端；mem0 FastEmbedEmbedding 嵌入维度 384。
+- cryptography 51.0.1：PyJWT 2.15.1 使用新生成 RSA/EC 密钥完成 RS256、ES256 编码与解码；`import mcp` 成功。
+- sse-starlette 4.0.1：隔离启动真实 MCP server，`/health` 200；`initialize` 200 `text/event-stream` 返回 result；`/mcp` `tools/list` 200 `text/event-stream` 返回 24 工具；仅 `Accept: text/event-stream` 返回预期 406；SIGTERM 退出码 0。
+- flatbuffers 26.12.11：onnxruntime 1.32.0 + fastembed 离线嵌入 shape (2, 384)；复制 `bge-reranker-base-int8` 到临时目录设置 `GATEWAY_RERANK_MODEL_DIR` 后 `tests.test_rerank_wiring` 3 tests OK（含真实交叉编码器排序）。
+- tree-sitter 0.27.0：`pyproject.toml` 改为 `tree-sitter>=0.27,<0.28` 后执行 `pip install --no-deps -e .` 刷新本包元数据（`pip freeze` 中本包安装来源由 utility 构建 wheel 变为当前仓库 editable），`pip check` 通过；语法包 `~=0.22/0.23/0.24` 经 SpecifierSet 均允许 0.27.0；python/javascript/typescript/java/kotlin/swift 6 个语法模块导入并解析成功；`tests/graph` 137 tests OK；临时目录 `graph index --root ... --json` 返回 nodes=4/symbols=3/files=1/failed_files=0；全量 unittest 1332 OK。
+- 阻断项复核：mem0ai 2.2.1 元数据 `posthog>=7.14.0`、`protobuf<7.0.0,>=5.29.6`；fastembed 0.10.0 元数据 `tokenizers>=0.20,<1.0`、`huggingface-hub>=0.20,<3.0`；onnxruntime 1.32.0 仅要求 `protobuf>=4.25.8`；反向依赖中 protobuf 来自 mem0ai/onnxruntime/qdrant-client、tokenizers 来自 fastembed、jusText 无非 extra 引用。
+- 最终状态：`pip check` 无破损依赖；`pip-audit` 0 已知漏洞；本轮未提交、未推送、未触碰生产 venv 与生产数据。
+
+### 本轮验证（jusText 移除，2026-12-21）
+
+- 移除前确认：`.venv` 中无非 extra 反向依赖引用 jusText；AST 扫描 `src`/`tests`/`scripts` 0 处 import；`project_lookup` 查询 no_match。
+- 移动路径：`~/.Trash/justext-removal-20261221-094843/`，内含 `justext/`（含 `__pycache__`）与 `justext-3.0.2.dist-info/`；site-packages 中已不存在，`pip freeze` 无 justext。
+- 验证：`.venv/bin/pip check` 无破损依赖；`.venv/bin/python -c "import justext"` 失败（ModuleNotFoundError，退出码 1）；trafilatura 2.4.0 真实 `extract_article` 仍保留标题并将相对链接绝对化（extract_article 只依赖 lxml）；unittest 1332 tests OK（skipped=1）；ruff format/check 399 files 通过；`check_overfitting.py` 458 files 0 findings；隔离 `--check` 与 contracts diff 退出码 0。
+- 未触碰宿主生产 venv 与 utility `Sources/Gateway/constraints.txt`；1.3.12 部署后宿主会话已将生产 venv 同步到 gateway 已测版本并移除 jusText，utility constraints 待下次打包刷新。
 
 ## 决策
 
 | 日期 | 事项 | 决策 | 依据 |
 | --- | --- | --- | --- |
 | 2026-11-03 | 本轮依赖 | 延后 | 仅完成基座升级；依赖批次需用户确认后执行 |
+| 2026-12-21 | 开发环境非破坏性依赖 | 分 3 批精确版本升级并通过全量验证：批 1 安全补丁、批 2 补丁、批 3 次要版本；禁止 pip 自动升级，使用 `--no-deps` + `pip check` 锁定范围 | mesh 任务 9d73748326f543d1bdeb26486b121a95；主版本项保持原版本；三批均 1332 tests OK 且契约无差异 |
+| 2026-12-21 | 主版本与 dev-only minor 项 | 暂缓并登记 backlog | 本轮仅授权非破坏性依赖；主版本需单独验证，dev-only 项不在生产约束扫描范围 |
+| 2026-12-21 | 主版本/上限阻断项（追加授权） | 逐项升级 huggingface_hub 2.8.0、posthog 8.19.1、cryptography 51.0.1、sse-starlette 4.0.1、flatbuffers 26.12.11、tree-sitter 0.27.0（同步 pyproject `>=0.27,<0.28`）；protobuf 6.33.6 与 tokenizers 0.23.3 维持并记录上游阻断，jusText 3.0.2 为孤儿保持不动 | mesh 任务 0de8fd4c2a374f8b80bd880a280bc3d2；每项全量验证与专项冒烟通过，无失败回滚 |
+| 2026-12-21 | 孤儿包 jusText 3.0.2 | 用户指示「jusText 没用就移除」；确认无引用后将包与 dist-info 整体移入 `~/.Trash/justext-removal-20261221-094843/`，未用 pip uninstall | mesh 任务 93a112f9c3184edfad9d4842166d26c5；移除后 pip check/import 失败/trafilatura/unittest 1332 OK/ruff/overfitting/隔离 check/contracts diff 全部通过 |
 
 ## 规则
 
