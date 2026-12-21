@@ -33,7 +33,17 @@ def _hot_content(node_id: str) -> str:
     if hot is None:
         return ""
     row = hot.get(node_id) or {}
-    return str(row.get("memory") or row.get("content") or "")
+    content = str(row.get("memory") or row.get("content") or "")
+    if content:
+        return content
+    from agent_gateway.services.memory import archive as memory_archive
+
+    payload = memory_archive.get_archived_payload(hot, node_id)
+    if payload is None:
+        return ""
+    return str(
+        payload.get("data") or payload.get("content") or payload.get("memory") or ""
+    )
 
 
 def _cold_content(node: dict) -> str:

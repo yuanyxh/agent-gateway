@@ -236,7 +236,17 @@ def purge_expired(
             continue
         try:
             if layer == "hot":
-                hot.delete(node_id)
+                try:
+                    hot.delete(node_id)
+                except Exception:
+                    from agent_gateway.services.memory import archive as memory_archive
+
+                    if not memory_archive.delete_archived_point(hot, node_id):
+                        raise
+                else:
+                    from agent_gateway.services.memory import archive as memory_archive
+
+                    memory_archive.delete_archived_point(hot, node_id)
             elif layer == "cold":
                 from agent_gateway.core.settings import COLD_COLLECTION
 

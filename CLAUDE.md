@@ -28,6 +28,7 @@
 12. **先隔离再 E2E**：集成与端到端验证前用 `sandbox` 建一次性环境，禁用生产凭据与数据。
 13. **用户纠正优先**：记忆、规则与用户当次修正冲突时停止确认，旧条目标记 superseded。
 14. **自动化输入完整性**：LLM、质量门、分组、矛盾、合并与评估的输入必须用原始正文，禁止用 `title`、`snippet`、摘要切片等展示字段；截断必须命名预算并标 `truncated`/`degraded`。
+15. **架构升级一次到位**：架构与逻辑升级不保留旧实现、不做降级兼容、不加开关或配置项，直接升级并移除旧路径。
 <!-- core:end -->
 
 ## 架构边界
@@ -35,6 +36,7 @@
 - 依赖方向 `core/ ← services/* ← services/mcp/`：禁止 `core` import `services`，禁止领域服务 import `services.mcp`（AST 测试 `tests/test_architecture.py` 守卫）
 - 配置读取唯一入口是 `core.config.raw`，禁止服务层直接调用 `config_loader`；模型规格在 `core.models`，运行态单例在 `core.runtime_state`，嵌入器在 `core.embedder`，设置常量在 `core.settings`
 - 记忆领域实现在 `services/memory/hot.py`，`services/mcp/server_memory.py` 只保留 MCP handlers 与重导出；归档在 `services/memory/archive.py`，图工具在 `services/graph/tools.py`
+- 归档物理迁出：归档 pass 始终按“复制到热层同存储的 `<hot>_archive` collection → 校验 payload → 删除热层点”迁出，`GET/POST /api/memories/archive` 支持 `run` 与 `rollback`（无开关、无配置文件键）；`memory_get` 与状态恢复/删除感知归档层，恢复为 active 时带向量搬回热层并校验，`rollback` 将归档点原样搬回热层
 - 持久化数据文件清单在 `core/storage.py`（`DATA_FILES`，含 `mesh/`、`summarize_last_run`、`runtime/*.json` 及 archive 标记），随契约导出为 `contracts/data.json`，宿主据此校验归档覆盖
 - 神经元质心所属向量空间记录在 `memory_graph.sqlite` 的 `network_meta.embedder_tag`（`ModelSpec.identity` = tag:维度[:前缀摘要]）：无 tag 旧库按质心实际维度校验，校验/持久化成功后才写入身份；`build_synapse_candidates` 维度不符直接抛错；换模型先跑 `scripts/memory_centroids.py` 重算并写回新 identity
 

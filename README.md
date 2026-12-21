@@ -308,12 +308,16 @@ The MCP service exposes generic REST capabilities on the same port:
 | `GET` | `/api/memories/recent` | List recent memories with cursor/offset pagination (`truncated`/`has_more`/`next_offset`); invalid timestamps are skipped and counted |
 | `POST` | `/api/memories/processed` | Update memory processing state |
 | `POST` | `/api/memories/status` | Set lifecycle status |
+| `GET` | `/api/memories/archive` | Archive relocation status (`hot_archived`, `archive_points`) |
+| `POST` | `/api/memories/archive` | Trigger archive relocation: `action` is `run` or `rollback` |
 | `POST` | `/api/consolidation/run` | Run consolidation, optionally dry-run |
 | `GET` | `/api/retrieval/stats` | Retrieval counters |
 | `POST` | `/api/retrieval/rebuild` | Rebuild a vector index |
 | `GET` | `/api/retrieval/rebuild/status` | Rebuild progress |
 | `POST` | `/api/retrieval/diagnose` | Diagnose retrieval for a query |
 | `POST` | `/api/retrieval/calibrate` | Calibrate relevance floors |
+
+Archived hot points are always physically relocated during the archive pass to the sibling archive collection; `POST /api/memories/archive` supports `run` (trigger an archive pass) and `rollback` (move every archived point back to hot). `memory_get` and lifecycle restore read/move points across hot and archive.
 
 The token proxy adds:
 

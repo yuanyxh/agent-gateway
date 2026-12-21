@@ -308,12 +308,16 @@ MCP 服务在同一端口提供通用 REST 能力：
 | `GET` | `/api/memories/recent` | 列出近期记忆，支持游标/偏移分页（`truncated`/`has_more`/`next_offset`）；坏时间戳记录会跳过并计数 |
 | `POST` | `/api/memories/processed` | 更新记忆处理状态 |
 | `POST` | `/api/memories/status` | 设置生命周期状态 |
+| `GET` | `/api/memories/archive` | 查询归档物理迁出状态（`hot_archived`、`archive_points`） |
+| `POST` | `/api/memories/archive` | 触发归档物理迁出：`action` 为 `run` 或 `rollback` |
 | `POST` | `/api/consolidation/run` | 执行浓缩，可 dry-run |
 | `GET` | `/api/retrieval/stats` | 检索计数器 |
 | `POST` | `/api/retrieval/rebuild` | 重建向量索引 |
 | `GET` | `/api/retrieval/rebuild/status` | 重建进度 |
 | `POST` | `/api/retrieval/diagnose` | 诊断某个查询的检索过程 |
 | `POST` | `/api/retrieval/calibrate` | 校准相关性下限 |
+
+归档 pass 始终把热层归档点物理迁出到同存储的归档 collection；`POST /api/memories/archive` 支持 `run`（触发一次归档 pass）与 `rollback`（把全部归档点搬回热层）。`memory_get` 与生命周期恢复支持热层/归档层读取与搬移。
 
 Token 代理额外提供：
 

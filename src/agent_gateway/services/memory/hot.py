@@ -90,6 +90,7 @@ from agent_gateway.core.runtime_state import (
     set_hot_memory,
 )
 from agent_gateway.services.memory import anchors as memory_anchors
+from agent_gateway.services.memory import archive as memory_archive
 from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import link as memory_link
 from agent_gateway.services.memory import project_infer
@@ -327,11 +328,28 @@ def _episode_size(episode_id: str) -> int:
         return 0
 
 
+def _read_memory_row(memory_id: str) -> tuple[dict | None, bool]:
+    hot = get_hot_memory()
+    if hot is None:
+        return None, False
+    try:
+        row = hot.get(memory_id)
+    except Exception:
+        row = None
+    if row:
+        return row, False
+    payload = memory_archive.get_archived_payload(hot, memory_id)
+    if payload is None:
+        return None, False
+    return memory_archive.row_from_payload(memory_id, payload), True
+
+
 def _inherit_episode_id(supersedes: list[str], similar: list[dict]) -> str:
     """Reuse the target's group, then the majority group among close memories."""
     for sid in supersedes:
         try:
-            meta = (get_hot_memory().get(sid) or {}).get("metadata") or {}
+            row, _ = _read_memory_row(sid)
+            meta = (row or {}).get("metadata") or {}
         except Exception:
             meta = {}
         inherited = str(meta.get(EPISODE_FIELD) or "").strip()
@@ -585,10 +603,7 @@ def _mark_superseded(
     """Soft-retire old memories: keep content and bit0, set status plus the retired bit."""
     done, failed = [], []
     for sid in old_ids:
-        try:
-            old = get_hot_memory().get(sid)
-        except Exception:
-            old = None
+        old, in_archive = _read_memory_row(sid)
         if not old:
             failed.append(sid)
             continue
@@ -599,7 +614,11 @@ def _mark_superseded(
         meta[PROCESSED_FIELD] = (
             int(meta.get(PROCESSED_FIELD, 0) or 0) | PROCESSED_RETIRED_MASK
         )
-        if _update_metadata(sid, meta):
+        if in_archive:
+            ok = memory_archive.update_archived_payload(get_hot_memory(), sid, meta)
+        else:
+            ok = _update_metadata(sid, meta)
+        if ok:
             done.append(sid)
         else:
             failed.append(sid)
@@ -779,7 +798,8 @@ def _write_memory(item: dict, now_iso: str, db_path: str | None = None) -> dict:
     revision = 1
     for sid in supersedes:
         try:
-            old = get_hot_memory().get(sid) or {}
+            row, _ = _read_memory_row(sid)
+            old = row or {}
         except Exception:
             old = {}
         old_rev = int((old.get("metadata") or {}).get(REVISION_FIELD, 1) or 1)
@@ -1055,13 +1075,17 @@ def set_processed_bit(memory_id: str, bit: int, value: int) -> bool:
     if not (0 <= bit <= PROCESSED_MAX_BIT):
         raise ValueError(err_bit_out_of_range(bit))
     try:
-        old = get_hot_memory().get(memory_id)
+        old, in_archive = _read_memory_row(memory_id)
         if not old:
             return False
         meta = dict(old.get("metadata", {}) or {})
         flags = int(meta.get(PROCESSED_FIELD, 0) or 0)
         mask = 1 << bit
         meta[PROCESSED_FIELD] = flags | mask if value else flags & ~mask
+        if in_archive:
+            return memory_archive.update_archived_payload(
+                get_hot_memory(), memory_id, meta
+            )
         get_hot_memory().update(memory_id, metadata=meta)
         return True
     except Exception as e:
@@ -1094,12 +1118,9 @@ def set_memory_status(
     if not get_hot_memory():
         raise RuntimeError(ERR_HOT_LAYER_NOT_READY)
     now_iso = datetime.now().isoformat()
-    updated, failed, retired, updated_ids = 0, [], [], []
+    updated, failed, retired, updated_ids, hot_written_ids = 0, [], [], [], []
     for mid in memory_ids:
-        try:
-            old = get_hot_memory().get(mid)
-        except Exception:
-            old = None
+        old, in_archive = _read_memory_row(mid)
         if not old:
             failed.append(mid)
             continue
@@ -1125,11 +1146,22 @@ def set_memory_status(
                 meta[DELETED_AT_FIELD] = now_iso
                 meta["archived"] = True
             retired.append(mid)
-        if _update_metadata(mid, meta):
+        if in_archive:
+            if status == STATUS_ACTIVE:
+                ok = memory_archive.restore_archived_point(get_hot_memory(), mid, meta)
+            else:
+                ok = memory_archive.update_archived_payload(get_hot_memory(), mid, meta)
+        else:
+            ok = _update_metadata(mid, meta)
+        if ok:
             updated += 1
             updated_ids.append(mid)
+            if not in_archive or status == STATUS_ACTIVE:
+                hot_written_ids.append(mid)
         else:
             failed.append(mid)
+    if hot_written_ids:
+        memory_archive.drop_archived_points(get_hot_memory(), hot_written_ids)
     memory_link.record_hot_status(
         updated_ids, status, superseded_by=superseded_by, db_path=db_path
     )

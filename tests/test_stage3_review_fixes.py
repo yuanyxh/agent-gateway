@@ -1058,6 +1058,11 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
                 memory_archive.memory_entities, "reconcile_superseded_memories"
             ) as reconcile,
             mock.patch.object(memory_archive, "_mark_cold_stale_for") as stale,
+            mock.patch.object(
+                memory_archive,
+                "relocate_archived_points",
+                return_value={"relocated": 0, "failed": 0},
+            ),
         ):
             archived, _, _ = memory_archive.run_archive_sync_impl(
                 hot,
