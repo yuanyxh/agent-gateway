@@ -24,6 +24,16 @@
 | 构建工具 | 已安装 | `.venv/bin/pip install build`（非运行依赖） |
 | 系统 PATH | 注意 | `python` 不存在，需用 `.venv/bin/python` 或 `python3.12` |
 
+## 2026-12-21（刷新）
+
+| 项 | 状态 | 版本 / 说明 | 替代或影响 |
+| --- | --- | --- | --- |
+| Python | 可用 | 3.12.16（项目 `.venv`） | 无 |
+| 格式化 / 静态检查 | 可用 | ruff 0.17.3 | 无 |
+| pip-audit | 可用 | 2.10.1（dev extras） | 已取代 2026-10-26 的缺失记录 |
+| tree-sitter | 可用 | 0.27.0（`pyproject.toml` 约束 `>=0.27,<0.28`） | 2026-12-21 依赖升级 |
+| 运行依赖 | 可用 | trafilatura 2.4.0、fastembed 0.10.0、mcp 2.4.0 | 开发 `.venv` 已升级；justext 已移入废纸篓 |
+
 ## 判定
 
 - 质量门 `ruff`、`unittest`、`python -m build` 在当前环境可执行。

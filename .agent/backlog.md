@@ -9,6 +9,8 @@
 | todo-20261103-004 | 安装 pip-audit 并执行首次漏洞扫描 | P2；open | 已装入 dev extras 且全环境审计 0 已知漏洞；CI 暂无 audit 步骤 |
 | todo-20261103-005 | 评估依赖锁定文件策略 | P2；open | 画像声明 `stack.lockfile: none` |
 | todo-20261103-006 | 按部署目标与 UI 出现再生长 ship/deploy/ui | P3；open | 当前 `deploy_target: none`、`has_ui: false` |
+| todo-20261221-003 | 下批升级仅开发环境传递依赖/工具链（annotated-doc、CacheControl、cloudpickle、cyclonedx-python-lib、markdown-it-py、mpmath、narwhals、pip、platformdirs、pyparsing、ruff、scikit-learn、typer） | P3；open | 不在生产 constraints 扫描范围，2026-12-21 未改 |
+| todo-20261221-004 | 跟踪 protobuf 7.x / tokenizers 1.0.0 上游约束解除后评估升级 | P3；blocked | mem0ai 2.2.1 要求 `protobuf<7.0.0,>=5.29.6`；fastembed 0.10.0 要求 `tokenizers>=0.20,<1.0` |
 
 ## 规则
 
@@ -27,3 +29,6 @@
 | todo-20261103-007 | 决定 `claude-sonnet-5` 摘要请求的处理 | 用户判定无需处理：Claude 客户端后台请求，回退符合预期 | 2026-12-18 |
 | todo-20261108-001 | 分组治理离线报告增量落盘 | 分组治理已于 2026-11-28 整体移除，事项失效 | 2026-12-18 |
 | todo-20261108-002 | 修复自动化链路的截断输入 | 8 处已修；fact 回填全量完成并线上验证（2026-12-18） | 2026-12-18 |
+| todo-20261221-001 | 评估主版本依赖升级 | 6 项已追加授权升级并通过验证；protobuf/tokenizers 阻断转 todo-20261221-004，jusText 孤儿转 todo-20261221-005 | 2026-12-21 |
+| todo-20261221-002 | tree-sitter 0.26→0.27 晋级与 pyproject 约束同步 | 已完成：0.27.0，`>=0.27,<0.28`，graph 137 tests 与全量 1332 tests 通过 | 2026-12-21 |
+| todo-20261221-005 | 移除孤儿 jusText 3.0.2 | 完成：确认无非 extra 反向依赖与源码 import，包与 dist-info 已移入 `~/.Trash/justext-removal-20261221-094843/`，全量验证通过（当时生产 venv 与 utility constraints 未动；1.3.12 部署后宿主会话已同步生产 venv 并移除 jusText） | 2026-12-21 |
