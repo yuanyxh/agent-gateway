@@ -1302,10 +1302,11 @@ def recall_anchors(
             _UNJUDGED_WARNED.add(warn_key)
             logger.warning(
                 "[anchors] anchor_worthy is NULL for %s/%s active fact edges "
-                "(ratio=%s); run scripts/backfill_memory_facts.py --rejudge-anchors",
-                judgment["unjudged"],
-                judgment["total"],
-                judgment["ratio"],
+                "(ratio=%s); automatic rejudge will process them with "
+                "bounded retry/backoff",
+                judgment.get("unjudged", 0),
+                judgment.get("total", 0),
+                judgment.get("ratio", 0.0),
             )
     max_facts = config.memory_anchors_recall_max_facts()
     profiles: list[dict] = []

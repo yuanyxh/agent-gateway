@@ -8,21 +8,19 @@ import asyncio
 import json
 import re
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
-from agent_gateway.core import prompt_loader
-from agent_gateway.llm import client as llm_client
+from agent_gateway.llm import client as llm_client  # noqa: F401
 from agent_gateway.services.memory import (
-    anchor_validation,
-    anchors,
+    anchor_rejudge,
     entities,
     entity_merge,
-    facts,
     store,
 )
 
-CLASSIFY_TIMEOUT = 60.0
+CLASSIFY_TIMEOUT = anchor_rejudge.CLASSIFY_TIMEOUT
 
 
 def _summary(dry_run: bool) -> dict:
@@ -98,36 +96,7 @@ def _evidence_ids(raw) -> list[str]:
 
 
 def _load_source_texts(connection, rows: list[dict]) -> None:
-    evidence_ids = sorted(
-        {eid for row in rows for eid in row.get("evidence_ids") or []}
-    )
-    nodes: dict[str, str] = {}
-    for start in range(0, len(evidence_ids), 500):
-        chunk = evidence_ids[start : start + 500]
-        placeholders = ",".join("?" for _ in chunk)
-        for node_id, title, raw_meta in connection.execute(
-            "SELECT node_id, title, metadata FROM memory_nodes "
-            f"WHERE node_id IN ({placeholders})",
-            chunk,
-        ).fetchall():
-            text = anchor_validation.node_source_text(
-                {"title": title, "metadata": _meta_dict(raw_meta)}
-            )
-            if text:
-                nodes[str(node_id)] = text
-    for row in rows:
-        evidence = [str(eid) for eid in row.get("evidence_ids") or []]
-        if not evidence:
-            row["source_text"] = ""
-            continue
-        parts = []
-        for eid in evidence:
-            text = nodes.get(eid, "")
-            if not text:
-                parts = []
-                break
-            parts.append(f"[{eid}]\n{text}")
-        row["source_text"] = "\n\n".join(parts)
+    anchor_rejudge.load_source_texts(connection, rows)
 
 
 def _fact_rows(
@@ -137,52 +106,9 @@ def _fact_rows(
     active_only: bool = True,
     worthy_only: bool = False,
 ) -> list[dict]:
-    cols = _columns(connection, "memory_edges")
-    has_v6 = {"category", "slot", "polarity", "confidence"} <= cols
-    has_v7 = {"anchor_worthy", "anchor_reason", "functional"} <= cols
-    category_expr = "me.category" if has_v6 else "'other'"
-    slot_expr = "me.slot" if has_v6 else "''"
-    worthy_expr = "me.anchor_worthy" if has_v7 else "NULL"
-    reason_expr = "me.anchor_reason" if has_v7 else "''"
-    functional_expr = "me.functional" if has_v7 else "NULL"
-    where = ["me.type='fact'"]
-    if active_only:
-        where.append("me.valid_to IS NULL")
-    if worthy_only:
-        if not has_v7:
-            return []
-        where.append("me.anchor_worthy=1")
-    params: list = []
-    if anchor:
-        entity_id = anchors.canonical_entity_id(anchor)
-        where.append("me.from_id=?")
-        params.append(entity_id)
-    rows = connection.execute(
-        "SELECT me.edge_id, COALESCE(fe.name, me.from_id), me.predicate, "
-        f"COALESCE(te.name, me.to_id), {category_expr}, {slot_expr}, me.metadata, "
-        f"{worthy_expr}, {reason_expr}, {functional_expr} "
-        "FROM memory_edges me "
-        "LEFT JOIN entities fe ON fe.entity_id=me.from_id "
-        "LEFT JOIN entities te ON te.entity_id=me.to_id "
-        f"WHERE {' AND '.join(where)} ORDER BY me.edge_id",
-        params,
-    ).fetchall()
-    return [
-        {
-            "edge_id": int(row[0]),
-            "subject": str(row[1] or ""),
-            "predicate": str(row[2] or ""),
-            "object": str(row[3] or ""),
-            "category": str(row[4] or ""),
-            "slot": str(row[5] or ""),
-            "classified": bool(_meta_dict(row[6]).get("fact_classified")),
-            "evidence_ids": _evidence_ids(row[6]),
-            "anchor_worthy": row[7],
-            "anchor_reason": str(row[8] or ""),
-            "functional": row[9],
-        }
-        for row in rows
-    ]
+    return anchor_rejudge.fact_rows(
+        connection, anchor, active_only=active_only, worthy_only=worthy_only
+    )
 
 
 def _page_rows(
@@ -227,167 +153,30 @@ def _eligible_facts(rows: list[dict], *, force: bool) -> tuple[list[dict], int]:
 
 
 def _facts_text(rows: list[dict]) -> str:
-    return "\n".join(
-        f"{row['edge_id']} | {row['subject']} | {row['predicate']} | {row['object']}"
-        for row in rows
-    )
+    return anchor_rejudge.facts_text(rows)
 
 
 async def _classify_batch(
     batch: list[dict], semaphore: asyncio.Semaphore
 ) -> tuple[dict[int, dict], bool]:
-    from agent_gateway.services.memory import facts as fact_rules
-
-    prompt = prompt_loader.prompt(
-        "fact_classify",
-        facts_text=_facts_text(batch),
-        schema=fact_rules.schema_text(prompt_loader.current_lang()),
-    )
-    async with semaphore:
-        try:
-            raw = await llm_client.achat(
-                prompt,
-                temperature=0.0,
-                timeout=CLASSIFY_TIMEOUT,
-                disable_thinking=True,
-                label="Fact classification failed",
-            )
-        except Exception:  # noqa: BLE001 - one failed batch must not stop backfill
-            return {}, False
-    parsed = llm_client.parse_json(str(raw or ""))
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("facts"), list):
-        return {}, False
-    allowed = {row["edge_id"] for row in batch}
-    result: dict[int, dict] = {}
-    for item in parsed["facts"]:
-        if not isinstance(item, dict):
-            continue
-        try:
-            edge_id = int(str(item.get("id")).strip())
-        except (TypeError, ValueError):
-            continue
-        if edge_id not in allowed:
-            continue
-        result[edge_id] = facts.fact_columns(item)
-    candidates = []
-    for row in batch:
-        columns = result.get(row["edge_id"])
-        if not columns or columns.get("anchor_worthy") != 1:
-            continue
-        source_text = str(row.get("source_text") or "").strip()
-        if not source_text:
-            cleared = dict(columns)
-            cleared["anchor_worthy"] = None
-            cleared["anchor_reason"] = ""
-            cleared["_anchor_override"] = True
-            result[row["edge_id"]] = cleared
-            continue
-        candidates.append(
-            anchor_validation.validation_item(
-                str(row["edge_id"]),
-                row,
-                reason=columns.get("anchor_reason", ""),
-                source_text=source_text,
-            )
-        )
-    if candidates:
-        verdicts = await anchor_validation.validate_async(
-            candidates, semaphore=semaphore
-        )
-        for row in batch:
-            edge_id = row["edge_id"]
-            columns = result.get(edge_id)
-            if not columns or columns.get("anchor_worthy") != 1:
-                continue
-            verdict = None if verdicts is None else verdicts.get(str(edge_id))
-            result[edge_id] = {
-                **anchor_validation.apply_columns(row, columns, verdict),
-                "_anchor_override": True,
-            }
-    return result, True
+    return await anchor_rejudge.classify_batch(batch, semaphore)
 
 
 def _apply_classifications(
-    connection, updates: dict[int, dict], *, anchor_only: bool = False
+    connection,
+    updates: dict[int, dict],
+    *,
+    anchor_only: bool = False,
+    track_anchor_retry: bool = False,
+    now: float | None = None,
 ) -> int:
-    applied = 0
-    for edge_id, columns in updates.items():
-        row = connection.execute(
-            "SELECT metadata, category, slot, polarity, confidence, "
-            "anchor_worthy, anchor_reason, functional FROM memory_edges "
-            "WHERE edge_id=?",
-            (edge_id,),
-        ).fetchone()
-        if row is None:
-            continue
-        meta = _meta_dict(row[0])
-        override = bool(columns.get("_anchor_override"))
-        worthy = (
-            columns.get("anchor_worthy")
-            if override or columns.get("anchor_worthy") is not None
-            else row[5]
-        )
-        reason = (
-            columns.get("anchor_reason")
-            if override
-            else (columns.get("anchor_reason") or str(row[6] or ""))
-        )
-        functional = (
-            columns.get("functional")
-            if columns.get("functional") is not None
-            else row[7]
-        )
-        if anchor_only:
-            category, slot, polarity, confidence = row[1], row[2], row[3], row[4]
-            if worthy is not None:
-                meta["anchor_judged"] = True
-                meta["anchor_worthy"] = bool(worthy)
-            elif override:
-                meta["anchor_judged"] = False
-                meta.pop("anchor_worthy", None)
-        else:
-            category = columns["category"]
-            slot = columns["slot"]
-            polarity = columns["polarity"]
-            confidence = columns["confidence"]
-            meta["fact_classified"] = True
-            meta["category"] = category
-            meta["slot"] = slot
-            if polarity:
-                meta["polarity"] = polarity
-            if confidence is not None:
-                meta["confidence"] = confidence
-            if worthy is not None:
-                meta["anchor_worthy"] = bool(worthy)
-        if worthy is not None:
-            meta["anchor_worthy"] = bool(worthy)
-        elif override:
-            meta.pop("anchor_worthy", None)
-        if reason:
-            meta["anchor_reason"] = reason
-        elif override:
-            meta.pop("anchor_reason", None)
-        if functional is not None:
-            meta["functional"] = bool(functional)
-        cursor = connection.execute(
-            "UPDATE memory_edges SET category=?, slot=?, polarity=?, confidence=?, "
-            "anchor_worthy=?, anchor_reason=?, functional=?, metadata=? "
-            "WHERE edge_id=?",
-            (
-                category,
-                slot,
-                polarity,
-                confidence,
-                worthy,
-                reason,
-                functional,
-                json.dumps(meta, ensure_ascii=False),
-                edge_id,
-            ),
-        )
-        applied += int(cursor.rowcount or 0)
-    connection.commit()
-    return applied
+    return anchor_rejudge.apply_classifications(
+        connection,
+        updates,
+        anchor_only=anchor_only,
+        track_anchor_retry=track_anchor_retry,
+        now=now,
+    )
 
 
 def _run_reclassify(
@@ -418,26 +207,22 @@ def _run_reclassify(
     if dry_run or not eligible:
         return
     _load_source_texts(connection, eligible)
-    size = max(1, int(classify_batch))
-    batches = [
-        eligible[index : index + size] for index in range(0, len(eligible), size)
-    ]
-
-    async def _all():
-        semaphore = asyncio.Semaphore(max(1, min(2, int(concurrency))))
-        return await asyncio.gather(
-            *(_classify_batch(batch, semaphore) for batch in batches)
+    outcomes = asyncio.run(
+        anchor_rejudge.classify_rows(
+            eligible,
+            batch_size=classify_batch,
+            concurrency=concurrency,
         )
-
-    outcomes = asyncio.run(_all())
-    result["llm_calls"] = len(batches)
-    for batch, (updates, ok) in zip(batches, outcomes):
+    )
+    result["llm_calls"] = len(outcomes)
+    for batch, updates, ok in outcomes:
         if not ok:
             result["failed"] += len(batch)
             continue
+        batch_ids = {r["edge_id"] for r in batch}
         result["classified"] += _apply_classifications(
             connection,
-            {k: v for k, v in updates.items() if k in {r["edge_id"] for r in batch}},
+            {k: v for k, v in updates.items() if k in batch_ids},
         )
         result["failed"] += max(0, len(batch) - len(updates))
 
@@ -471,55 +256,22 @@ def _run_rejudge_anchors(
     if dry_run or not selected:
         return
     _load_source_texts(connection, selected)
-    size = max(1, int(classify_batch))
-    batches = [
-        selected[index : index + size] for index in range(0, len(selected), size)
-    ]
-
-    async def _all():
-        semaphore = asyncio.Semaphore(max(1, min(2, int(concurrency))))
-        return await asyncio.gather(
-            *(_classify_batch(batch, semaphore) for batch in batches)
+    outcomes = asyncio.run(
+        anchor_rejudge.classify_rows(
+            selected,
+            batch_size=classify_batch,
+            concurrency=concurrency,
         )
-
-    outcomes = asyncio.run(_all())
-    result["llm_calls"] = len(batches)
-    for batch, (updates, ok) in zip(batches, outcomes):
-        batch_ids = {r["edge_id"] for r in batch}
-        clear = {
-            edge_id: {
-                "anchor_worthy": None,
-                "anchor_reason": "",
-                "_anchor_override": True,
-            }
-            for edge_id in batch_ids
-        }
-        if not ok:
-            result["failed"] += len(batch)
-            result["unknown"] += len(batch)
-            _apply_classifications(connection, clear, anchor_only=True)
-            continue
-        valid = {k: v for k, v in updates.items() if k in batch_ids}
-        judged = {
-            edge_id: columns
-            for edge_id, columns in valid.items()
-            if columns.get("anchor_worthy") is not None
-        }
-        result["unknown"] += len(batch) - len(judged)
-        result["true"] += sum(
-            1 for columns in judged.values() if columns["anchor_worthy"] == 1
-        )
-        result["false"] += sum(
-            1 for columns in judged.values() if columns["anchor_worthy"] == 0
-        )
-        applied = {
-            edge_id: {**columns, "_anchor_override": True}
-            for edge_id, columns in valid.items()
-        }
-        for edge_id in batch_ids - set(valid):
-            applied[edge_id] = clear[edge_id]
-        _apply_classifications(connection, applied, anchor_only=True)
-        result["judged"] += len(judged)
+    )
+    result["llm_calls"] = len(outcomes)
+    stats = anchor_rejudge.apply_rejudge_outcomes(
+        connection,
+        outcomes,
+        now=time.time(),
+        track_anchor_retry=True,
+    )
+    for key in ("judged", "true", "false", "unknown", "failed"):
+        result[key] += stats[key]
 
 
 def _extract_targets(connection, *, force: bool) -> list[tuple[str, str]]:

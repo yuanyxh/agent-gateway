@@ -711,6 +711,11 @@ class AnchorRejudgeBackfillTest(unittest.TestCase):
                         "anchor_worthy": worthy,
                         "subject_bound": worthy,
                         "session_independent": worthy,
+                        "source_direct": worthy,
+                        "source_about_subject": worthy,
+                        "personal_attribute": worthy,
+                        "stable_general": worthy,
+                        "profile_value": worthy,
                         "anchor_reason": "stable" if worthy else "task detail",
                         "functional": False,
                     }
