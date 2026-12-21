@@ -244,6 +244,37 @@ class LLMEngineTest(unittest.TestCase):
             )
         return result, chat
 
+    def _evaluate_with_logs(
+        self,
+        payload,
+        *,
+        text=ARTICLE_BODY,
+        filter_types=(),
+        attempts=2,
+    ):
+        engine = engines.LLMEngine()
+        cfg = _cfg(llm=quality_config.LlmConfig(max_attempts=attempts))
+        with (
+            mock.patch.object(engines.llm_client, "chat", return_value=payload) as chat,
+            mock.patch.object(engines.logger, "warning") as warning,
+        ):
+            result = engine.evaluate(
+                QualityInput(
+                    item_id="1",
+                    text=text,
+                    reason_language="zh",
+                    filter_types=tuple(filter_types),
+                ),
+                quality_config.default_profile(),
+                cfg,
+                timeout=5.0,
+            )
+        messages = []
+        for call in warning.call_args_list:
+            if call.args:
+                messages.append(str(call.args[0]) % call.args[1:])
+        return result, chat, "\n".join(messages)
+
     def test_grounded_article_scores_weighted_dimensions(self):
         result, chat = self._evaluate(
             self._payload(
@@ -399,6 +430,92 @@ class LLMEngineTest(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
         self.assertEqual(chat.call_count, cfg.llm.max_attempts)
+
+    def test_invalid_json_response_logs_reason_attempt_and_no_secrets(self):
+        secret_input = "SECRET_INPUT_BODY"
+        secret_raw = "SECRET_RAW_RESPONSE"
+        result, chat, logs = self._evaluate_with_logs(
+            f"{secret_raw} not json",
+            text=f"{ARTICLE_BODY}\n{secret_input}",
+            attempts=3,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
+        self.assertEqual(chat.call_count, 3)
+        self.assertIn("reason=json_not_object", logs)
+        self.assertIn("attempt=1/3", logs)
+        self.assertIn("attempt=3/3", logs)
+        self.assertNotIn(secret_input, logs)
+        self.assertNotIn(secret_raw, logs)
+
+    def test_missing_json_keys_log_includes_missing_keys_and_attempts(self):
+        parsed = json.loads(self._payload())
+        parsed.pop("deduction")
+        secret_input = "SECRET_INPUT_BODY"
+        secret_raw = "SECRET_RAW_RESPONSE"
+        result, chat, logs = self._evaluate_with_logs(
+            f"{secret_raw}\n{json.dumps(parsed)}",
+            text=f"{ARTICLE_BODY}\n{secret_input}",
+            attempts=2,
+        )
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
+        self.assertEqual(chat.call_count, 2)
+        self.assertIn("reason=missing_json_keys", logs)
+        self.assertIn("missing_keys=deduction", logs)
+        self.assertIn("attempt=1/2", logs)
+        self.assertIn("attempt=2/2", logs)
+        self.assertNotIn(secret_input, logs)
+        self.assertNotIn(secret_raw, logs)
+
+    def test_invalid_field_parse_logs_field_names_without_secrets(self):
+        cases = [
+            ("dimensions", lambda d: d.__setitem__("dimensions", {"depth": 120})),
+            ("reasons", lambda d: d.__setitem__("reasons", "not-a-list")),
+            ("deduction", lambda d: d.__setitem__("deduction", None)),
+            ("category", lambda d: d.__setitem__("category", 3)),
+            ("form", lambda d: d.__setitem__("form", 3)),
+            ("gates", lambda d: d.__setitem__("gates", {"analysis": True})),
+            ("evidence", lambda d: d.__setitem__("evidence", "quote")),
+            ("type_checks", lambda d: d.__setitem__("type_checks", "none")),
+        ]
+        secret_input = "SECRET_INPUT_BODY"
+        secret_raw = "SECRET_RAW_RESPONSE"
+        for field, mutate in cases:
+            with self.subTest(field=field):
+                parsed = json.loads(self._payload())
+                mutate(parsed)
+                result, chat, logs = self._evaluate_with_logs(
+                    f"{secret_raw}\n{json.dumps(parsed)}",
+                    text=f"{ARTICLE_BODY}\n{secret_input}",
+                    attempts=2,
+                )
+                self.assertFalse(result.ok)
+                self.assertEqual(result.error_code, ERROR_INVALID_RESPONSE)
+                self.assertEqual(chat.call_count, 2)
+                self.assertIn("reason=invalid_fields", logs)
+                self.assertIn(f"fields={field}", logs)
+                self.assertIn("attempt=1/2", logs)
+                self.assertNotIn(secret_input, logs)
+                self.assertNotIn(secret_raw, logs)
+
+    def test_unverified_gate_logs_gate_name_without_secrets(self):
+        evidence = [item for item in EVIDENCE if item["gate"] != "value"]
+        secret_input = "SECRET_INPUT_BODY"
+        secret_raw = "SECRET_RAW_RESPONSE"
+        result, chat, logs = self._evaluate_with_logs(
+            f"{secret_raw}\n{self._payload(evidence=evidence)}",
+            text=f"{ARTICLE_BODY}\n{secret_input}",
+            attempts=3,
+        )
+        self.assertTrue(result.ok)
+        self.assertEqual(chat.call_count, 3)
+        self.assertIn("reason=evidence_unverified", logs)
+        self.assertIn("gates=value", logs)
+        self.assertIn("attempt=1/3", logs)
+        self.assertIn("attempt=2/3", logs)
+        self.assertNotIn(secret_input, logs)
+        self.assertNotIn(secret_raw, logs)
 
     def test_unconfigured_llm_does_not_retry(self):
         engine = engines.LLMEngine()

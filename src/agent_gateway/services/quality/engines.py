@@ -134,6 +134,20 @@ def _error_code(exc: llm_client.LLMClientError) -> str:
     return ERROR_INVALID_RESPONSE
 
 
+def _log_invalid_response(
+    reason: str, attempt: int, attempts: int, **details: str
+) -> None:
+    extra = " ".join(f"{key}={value}" for key, value in details.items() if value)
+    suffix = f" {extra}" if extra else ""
+    logger.warning(
+        "quality invalid_response reason=%s attempt=%d/%d%s",
+        reason,
+        attempt + 1,
+        attempts,
+        suffix,
+    )
+
+
 def _parse_dimensions(
     parsed: dict, profile: QualityProfile
 ) -> tuple[list[dict], float] | None:
@@ -388,9 +402,17 @@ class LLMEngine:
                 degraded=True,
             )
             if not isinstance(parsed, dict):
+                _log_invalid_response("json_not_object", attempt, attempts)
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
-            if missing_json_keys(profile.prompt, parsed):
+            missing_keys = missing_json_keys(profile.prompt, parsed)
+            if missing_keys:
+                _log_invalid_response(
+                    "missing_json_keys",
+                    attempt,
+                    attempts,
+                    missing_keys=",".join(missing_keys),
+                )
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
             dimensions = _parse_dimensions(parsed, profile)
@@ -402,24 +424,41 @@ class LLMEngine:
             gates = _parse_gates(parsed)
             evidence = _parse_evidence(parsed)
             types = _parse_type_checks(parsed, inp.filter_types, inp.text)
-            if (
-                dimensions is None
-                or reasons is None
-                or deduction is None
-                or category is None
-                or form is None
-                or gates is None
-                or evidence is None
-                or types is None
-            ):
+            invalid_fields = [
+                name
+                for name, value in (
+                    ("dimensions", dimensions),
+                    ("reasons", reasons),
+                    ("deduction", deduction),
+                    ("category", category),
+                    ("form", form),
+                    ("gates", gates),
+                    ("evidence", evidence),
+                    ("type_checks", types),
+                )
+                if value is None
+            ]
+            if invalid_fields:
+                _log_invalid_response(
+                    "invalid_fields",
+                    attempt,
+                    attempts,
+                    fields=",".join(invalid_fields),
+                )
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
             dims, raw_score = dimensions
             verified = _verified_gates(gates, evidence, inp.text)
-            if (
-                any(gates[name] and not verified[name] for name in GATE_NAMES)
-                and attempt < attempts - 1
-            ):
+            unverified_gates = [
+                name for name in GATE_NAMES if gates[name] and not verified[name]
+            ]
+            if unverified_gates and attempt < attempts - 1:
+                _log_invalid_response(
+                    "evidence_unverified",
+                    attempt,
+                    attempts,
+                    gates=",".join(unverified_gates),
+                )
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
             passed = sum(1 for value in verified.values() if value)
