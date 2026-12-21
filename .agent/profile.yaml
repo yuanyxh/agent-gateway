@@ -1,4 +1,4 @@
-seed_version: 1.7.3
+seed_version: 1.8.0
 project:
   name: agent-gateway
   one_liner: 为 Utility 客户端提供 AI 能力层：MCP 记忆、LLM 网关、token 代理与桌面自动化服务
@@ -12,7 +12,7 @@ stack:
   language: python
   framework: none
   package_manager: pip
-  lockfile: none
+  lockfile: requirements.lock
   runtime: ">=3.12"
 
 ui:
@@ -90,7 +90,7 @@ supply_chain:
   sbom: false
 
 agent:
-  platform: claude-code
+  platforms: [claude-code]
   rules_scope: core+type
   maintenance_cadence: weekly
   maintenance_mode: hook

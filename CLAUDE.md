@@ -82,7 +82,7 @@
 | 内容 | 层 | 触发 | 机制 |
 | --- | --- | --- | --- |
 | 本契约与常驻约束 | L0 | 每次会话 | 平台自动加载 |
-| `.claude/skills/` | L1 | 任务命中技能描述 | 平台按 description 触发 |
+| `.agent/skills/`（经 `.claude/skills/` 薄入口） | L2 | 任务命中技能描述 | 入口按 description 触发后读取权威技能 |
 | `.agent/rules/` | L2 | 任务命中规则范围 | 技能正文引用后读取 |
 | `.agent/domains/` | L3 | 涉及能力层关注点 | 按需读取 |
 | `.agent/knowledge/` | L3 | 命中索引主题 | 每次 1~3 篇 |
