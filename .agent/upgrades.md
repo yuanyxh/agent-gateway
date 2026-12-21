@@ -123,6 +123,12 @@
 - 验证：`.venv/bin/pip check` 无破损依赖；`.venv/bin/python -c "import justext"` 失败（ModuleNotFoundError，退出码 1）；trafilatura 2.4.0 真实 `extract_article` 仍保留标题并将相对链接绝对化（extract_article 只依赖 lxml）；unittest 1332 tests OK（skipped=1）；ruff format/check 399 files 通过；`check_overfitting.py` 458 files 0 findings；隔离 `--check` 与 contracts diff 退出码 0。
 - 未触碰宿主生产 venv 与 utility `Sources/Gateway/constraints.txt`；1.3.12 部署后宿主会话已将生产 venv 同步到 gateway 已测版本并移除 jusText，utility constraints 待下次打包刷新。
 
+### 本轮验证（spaCy 持久化，2026-12-21）
+
+- `pyproject.toml` 的 `memory` extra 改为 `mem0ai[nlp]>=2.2,<3.0`；`pip install -e ".[proxy,memory,server]"` 解析并新增 spacy 3.8.21 与 16 个传递依赖（blis、catalogue、cloudpathlib、confection、cymem、Jinja2、murmurhash、preshed、smart_open、spacy-legacy、spacy-loggers、srsly、thinc、wasabi、weasel、wrapt），既有包版本零漂移。
+- `requirements.lock` 按项目 `.venv` 执行 `pip freeze --exclude-editable` 重新生成：139 → 156 个包，仅新增上述 spaCy 依赖行。
+- 验证：`.venv/bin/python -c "import spacy, mem0"` 输出 spacy 3.8.21 / mem0 2.2.1，`spacy.blank("en")` 可运行，`pip check` 无破损依赖；临时构建 wheel 的 METADATA 含 `Requires-Dist: mem0ai[nlp]<3.0,>=2.2; extra == 'memory'`；unittest 1445 tests OK（skipped=1）、ruff format/check、overfitting 509 files 0 findings、`--check-contracts`/`--check-config-schema`/隔离 `--check` 通过；生产 mcp-venv 未触碰（已手动安装 spacy 3.8.21 + en_core_web_sm 3.8.0）。
+
 ## 决策
 
 | 日期 | 事项 | 决策 | 依据 |
@@ -132,6 +138,7 @@
 | 2026-12-21 | 主版本与 dev-only minor 项 | 暂缓并登记 backlog | 本轮仅授权非破坏性依赖；主版本需单独验证，dev-only 项不在生产约束扫描范围 |
 | 2026-12-21 | 主版本/上限阻断项（追加授权） | 逐项升级 huggingface_hub 2.8.0、posthog 8.19.1、cryptography 51.0.1、sse-starlette 4.0.1、flatbuffers 26.12.11、tree-sitter 0.27.0（同步 pyproject `>=0.27,<0.28`）；protobuf 6.33.6 与 tokenizers 0.23.3 维持并记录上游阻断，jusText 3.0.2 为孤儿保持不动 | mesh 任务 0de8fd4c2a374f8b80bd880a280bc3d2；每项全量验证与专项冒烟通过，无失败回滚 |
 | 2026-12-21 | 孤儿包 jusText 3.0.2 | 用户指示「jusText 没用就移除」；确认无引用后将包与 dist-info 整体移入 `~/.Trash/justext-removal-20261221-094843/`，未用 pip uninstall | mesh 任务 93a112f9c3184edfad9d4842166d26c5；移除后 pip check/import 失败/trafilatura/unittest 1332 OK/ruff/overfitting/隔离 check/contracts diff 全部通过 |
+| 2026-12-21 | spaCy 依赖持久化 | 将 `memory` extra 的 `mem0ai` 改为 `mem0ai[nlp]>=2.2,<3.0`，由上游 extra 约束稳定引入 `spacy>=3.7.0`；更新 `requirements.lock` 与打包依赖回归测试，不额外锁死 spaCy 版本 | mesh 任务 017d788110de4ca586cc863763f954d3；生产已手动安装 spacy/en_core_web_sm，重建 venv 需由 pyproject 稳定带入 |
 
 ## 规则
 
@@ -143,7 +150,8 @@
 
 ## 数据升级说明
 
-- schema v7 升级旧 `memory_graph.sqlite` 后，历史活跃事实边的 `anchor_worthy` 保持 NULL，不会自动回填。部署后先运行 `scripts/backfill_memory_facts.py --db <memory_graph.sqlite> --rejudge-anchors --dry-run`，确认后去掉 `--dry-run` 执行（脚本会先用 `VACUUM INTO` 备份，支持 `--cursor` 续跑）。
-- 未执行前：锚点画像、`anchor_list` 与锚点召回不展示这些事实，只计入 `unjudged_count`；普通非锚点召回与事实冲突处理仍可用；首次召回与启动日志会告警 NULL 占比，不会自动写库。
+- schema v7 升级旧 `memory_graph.sqlite` 后，历史活跃事实边的 `anchor_worthy` 保持 NULL，由 `consolidation_scheduler` 小时 tick 调用 `anchor_rejudge.run_auto_rejudge` 自动有界重判（每轮上限 80 条、批 ≤40、并发 ≤2、单次超时 60s；失败保持 NULL 并按指数退避重试，新边优先；无待判或 LLM 未配置不调用）。需要手动批量恢复或游标续跑时可选运行 `scripts/backfill_memory_facts.py --db <memory_graph.sqlite> --rejudge-anchors --dry-run`，确认后去掉 `--dry-run` 执行（脚本会先用 `VACUUM INTO` 备份）。
+- 自动重判处理前：锚点画像、`anchor_list` 与锚点召回不展示这些事实，只计入 `unjudged_count`；普通非锚点召回与事实冲突处理仍可用；首次召回与启动日志会告警 NULL 占比并提示自动重判按退避处理。
 - 启用 `EMBEDDER_DOC_PREFIX` 或 `EMBEDDER_QUERY_PREFIX` 的部署升级后，热层此前写入的向量未带前缀；部署后需调用 `POST /api/retrieval/rebuild` 且 `target=hot` 重建热索引。两者均未启用的部署不受影响。
+- 质量评分 invalid_response 日志新增固定字段 `reason`（`json_not_object`/`missing_json_keys`/`invalid_fields`/`evidence_unverified`）、`attempt/attempts` 与安全细节（缺失键/字段/gate 名），不记录正文或原始响应；`memory` extra 使用 `mem0ai[nlp]>=2.2,<3.0` 稳定带入 spaCy，`requirements.lock` 同步解析结果。
 - `server.mcp.bind` 设为非回环地址时，应配置 `server.mesh.advertiseUrl` 为远程客户端访问的基址（必须带 `http://` 或 `https://`，缺 scheme 会被忽略并启动告警）；未配置会启动告警。携带有效 `server.mesh.token` 的请求在 MCP（`/`、`/mcp`）、REST 与 mesh 路由均按合法 Host 放行，但仍严格校验 Origin；回环非法 Host/Origin 仍拒绝。首启或每轮 summarize 会告警 `cold_sync.sqlite` 中的冷同步/关键词死信。

@@ -22,7 +22,7 @@
 - **记忆图。** SQLite 图记录版本链、episode 归属、派生关系、矛盾、关联条目、突触与事实，通过 `memory_graph` 和 `memory_expand` 暴露。
 - **增长有界。** 定时任务归档陈旧条目、浓缩摘要并折叠摘要预算，热层不会无限增长。
 - **关联网络。** episode 分组形成神经元，通过每日向量近邻搜索加 LLM 审查建立带权突触。边权使用原始余弦值，门槛由 `retrieval.network.minSynapseWeight` 控制（默认 0.62），稀疏 engram 编码负责候选排序。召回时经 attractor 激活扩散，共召回的记忆会强化突触；夜间重放补充低权推断边（14 天未审查则撤销）。每周任务把神经元分级为 active、warm、archive、trash，并在到期后物理清理。 <!-- overfit-allow: 配置默认值说明 -->
-- **记忆锚点。** 有持久证据的实体升级为锚点；内置一个隐式自我锚点，规范名为 `self`，稳定实体 ID 由旧规范名按共享 uuid5 实体规则推导（不写 UUID 字面量）。运行期解析只读取已存储的 role/source；v7 旧行分类冻结在迁移模块内，`ensure_default_anchors` 不做任何语种打标。事实抽取对任意语言的第一人称自指标记 `role="self"` 与保留名 `self`，把原语种自指表面形式原样保留为自指别名，不依赖硬编码代词词表；CJK 单字自指别名使用词边界分词（缺分词器时回退 Unicode 脚本边界）避免复合词误命中，泛化标签只用于精确解析，不参与召回匹配。`anchor_worthy` 默认 false，按开放判定树判断：来源核心须直接陈述主体自身可跨情境保持的一般性画像属性，命题须为属性句而非情境句，归属须属于主体自身而非外部环境或非主体自身的状态、清单与归属；脱离语境画像价值与全部门控均须满足。来源体裁不决定真假，来源核心对主体持久属性的纠正或确认可满足；指令、规则、风格约束、对助手行为的要求与记忆系统自身元数据不是主体画像；来源中转述、引用其他记忆、记录、标签或他人结论，或把偏好、评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 false；若来源把软件、工具、终端或设备作为机器、系统、配置或操作环境中的现状、可用性或清单来描述，或从场景、操作或问题处理上下文归纳主体使用某工具，属于外部环境上下文，不是主体画像，不得因来源出现“仅”“使用”“长期”等措辞或对象客观上存在于主体环境就判 true；这里的环境清单不包括来源直接陈述主体自身长期持有或使用的个人物品，个人持有物即使以多项并举、分件或规格细节陈述仍属于主体自身长期属性；只有来源核心直接以主体自身长期属性、偏好或持有物为陈述重点且不是机器或场景现状或操作记录时才可满足，不要求来源体裁是画像介绍，来源在核实、纠正或确认语境中直接断言主体长期属性、偏好或持有物即满足该重点；来源描述主体在特定语境下对某个具体对象、主题或事项的一次性反应、顾虑、计划、判断、评价或选择属于情境句或当前状态，不得由单次对象语境自行升级为“持久”“长期”或“一贯”属性，除非来源直接以跨情境的一般属性或倾向陈述它而非针对当时对象；主体针对某个具体议题、对象或事项提出的观点、理论、概念、原则或设计主张属于议题内容或情境句，即使写成某人认为、理念、长期原则、偏好或标准，也不得由单次分享或讨论语境升格为主体的一般性倾向；长期职责或关系本身的事实及其起止时间、归属等关系细节属于该持久属性的组成部分，不因包含日期、项目或关系名称而自动判为情境句，长期职责或关系即使限定在具体项目、组织或关系范围或带有起止时间仍可为持久属性，纯当前项目分工或任务归属仅指当次任务中的临时分工与归属而不指主体的长期职责或关系本身；不预设领域、属性、类别、关键词或来源标题关键词白名单，`anchor_worthy` 不与 `category` 绑定。初次判定为 `true` 的候选在写入与重判路径经独立 `anchor_validate` 语义复核（输入含来源记忆 title/context/fact；要求来源文本非空且 `subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空可追溯 `anchor_reason` 同时满足；任一缺失、为假、未知、来源缺失或校验不可用/失败均失败闭合）。锚点按查询文本解析，精确别名优先，其次用同模型向量相似度（余弦 ≥ 0.55），并把有界画像注入 `recall`；`anchor_get` 和 `anchor_list` 返回完整画像与目录。事实抽取与矛盾判定只使用原始正文。
+- **记忆锚点。** 有持久证据的实体升级为锚点；内置一个隐式自我锚点，规范名为 `self`，稳定实体 ID 由旧规范名按共享 uuid5 实体规则推导（不写 UUID 字面量）。运行期解析只读取已存储的 role/source；v7 旧行分类冻结在迁移模块内，`ensure_default_anchors` 不做任何语种打标。事实抽取对任意语言的第一人称自指标记 `role="self"` 与保留名 `self`，把原语种自指表面形式原样保留为自指别名，不依赖硬编码代词词表；CJK 单字自指别名使用词边界分词（缺分词器时回退 Unicode 脚本边界）避免复合词误命中，泛化标签只用于精确解析，不参与召回匹配。`anchor_worthy` 默认 false，按开放判定树判断：来源核心须直接陈述主体自身可跨情境保持的一般性画像属性，命题须为属性句而非情境句，归属须属于主体自身而非外部环境或非主体自身的状态、清单与归属；脱离语境画像价值与全部门控均须满足。来源体裁不决定真假，来源核心对主体持久属性的纠正或确认可满足；指令、规则、风格约束、对助手行为的要求与记忆系统自身元数据不是主体画像；来源中转述、引用其他记忆、记录、标签或他人结论，或把偏好、评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 false；若来源把软件、工具、终端或设备作为机器、系统、配置或操作环境中的现状、可用性或清单来描述，或从场景、操作或问题处理上下文归纳主体使用某工具，属于外部环境上下文，不是主体画像，不得因来源出现“仅”“使用”“长期”等措辞或对象客观上存在于主体环境就判 true；这里的环境清单不包括来源直接陈述主体自身长期持有或使用的个人物品，个人持有物即使以多项并举、分件或规格细节陈述仍属于主体自身长期属性；只有来源核心直接以主体自身长期属性、偏好或持有物为陈述重点且不是机器或场景现状或操作记录时才可满足，不要求来源体裁是画像介绍，来源在核实、纠正或确认语境中直接断言主体长期属性、偏好或持有物即满足该重点；来源描述主体在特定语境下对某个具体对象、主题或事项的一次性反应、顾虑、计划、判断、评价或选择属于情境句或当前状态，不得由单次对象语境自行升级为“持久”“长期”或“一贯”属性，除非来源直接以跨情境的一般属性或倾向陈述它而非针对当时对象；主体针对某个具体议题、对象或事项提出的观点、理论、概念、原则或设计主张属于议题内容或情境句，即使写成某人认为、理念、长期原则、偏好或标准，也不得由单次分享或讨论语境升格为主体的一般性倾向；长期职责或关系本身的事实及其起止时间、归属等关系细节属于该持久属性的组成部分，不因包含日期、项目或关系名称而自动判为情境句，长期职责或关系即使限定在具体项目、组织或关系范围或带有起止时间仍可为持久属性，纯当前项目分工或任务归属仅指当次任务中的临时分工与归属而不指主体的长期职责或关系本身；不预设领域、属性、类别、关键词或来源标题关键词白名单，`anchor_worthy` 不与 `category` 绑定。初次判定为 `true` 的候选在写入与重判路径经独立 `anchor_validate` 语义复核（输入含来源记忆 title/context/fact；要求来源文本非空且 `subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空可追溯 `anchor_reason` 同时满足；明确判否（`anchor_worthy=0`）或任一必需 gate 显式为 0 写 false；gate 缺失或为 None、理由为空、来源缺失、响应结构不完整、校验不可用或失败保留 `anchor_worthy=NULL` 交自动重判）。锚点按查询文本解析，精确别名优先，其次用同模型向量相似度（余弦 ≥ 0.55），并把有界画像注入 `recall`；`anchor_get` 和 `anchor_list` 返回完整画像与目录。事实抽取与矛盾判定只使用原始正文。
 
 ### 检索
 
@@ -50,7 +50,7 @@
 - 画像定义提示词、最大输入字数、引擎链与加权维度。默认画像按深度、原创性、证据、信息密度与可操作性给出 0–100 整数分，再加权汇总总分。LLM 响应还必须给出内容形态 `form`（`article`、`announcement`、`reference`、`news_brief`、`aggregation`、`other`）、四个质量门槛（`analysis`、`mechanism`、`evidence`、`value`）以及每个为真门槛的 `evidence` 逐字引文；引文会与正文核对（缺失或改写即该门槛不成立并重试）。非 `article` 形态得分封顶 `nonArticleCap`（默认 45）；`article` 形态已验证门槛少于 3 项时封顶 `gateDeficientCap`（默认 55）。`types` 只包含带正文逐字证据的已配置 `filter_types` 命中项，不再输出内置标签。
 - 每条结果携带 `kind`（`article` 或 `digest`）、`category`（`text`、`media`、`document`、`other`）、`form`、`gates`、`types`、必需的 `deduction` 字段与 `reasons`。截断作为预检信号传入，也参与缓存键。
 - 各项结果互相隔离。批量请求默认 180 秒截止，拒绝超过 50 条或总计 600000 字符的请求，并按项返回错误码与部分结果。
-- 配置位于 `quality.*`，可用 `QUALITY_*` 环境变量覆盖：单次 LLM 调用 60 秒、并发 4、最多两次尝试、5 次失败后熔断 30 秒、内容哈希缓存 TTL 30 天、`quality.sqlite` 事件保留 30 天。可观测性包括 `quality.log`、`GET /api/quality/stats?days=7`、`/health` 中的 `quality` 状态以及每条响应的追踪 id。
+- 配置位于 `quality.*`，可用 `QUALITY_*` 环境变量覆盖：单次 LLM 调用 60 秒、并发 4、最多两次尝试、5 次失败后熔断 30 秒、内容哈希缓存 TTL 30 天、`quality.sqlite` 事件保留 30 天。可观测性包括 `quality.log`、`GET /api/quality/stats?days=7`、`/health` 中的 `quality` 状态以及每条响应的追踪 id。LLM 无效响应会记录 `reason`（`json_not_object`、`missing_json_keys`、`invalid_fields`、`evidence_unverified`）、`attempt/attempts` 与安全细节（缺失键、字段或 gate 名），不记录用户正文或原始模型响应。
 
 ### 模型网关
 
@@ -130,12 +130,14 @@ python -m venv .venv
 pip install -e ".[proxy,memory,server]"
 ```
 
+`memory` extra 依赖 `mem0ai[nlp]>=2.2,<3.0` 以稳定带入 spaCy，`requirements.lock` 记录解析后的完整依赖集。
+
 extra 相互独立，按需安装：
 
 | Extra | 安装内容 |
 | --- | --- |
 | `server` | MCP 服务、HTTP 层、页面抽取 |
-| `memory` | mem0、fastembed、numpy、Qdrant 客户端 |
+| `memory` | `mem0ai[nlp]`（稳定带入 spaCy）、fastembed、numpy、Qdrant 客户端 |
 | `proxy` | aiohttp 与 Brotli/zstd 解码器 |
 | `dev` | pip-audit（仅审计用） |
 
@@ -310,6 +312,9 @@ MCP 服务在同一端口提供通用 REST 能力：
 | `POST` | `/api/memories/status` | 设置生命周期状态 |
 | `GET` | `/api/memories/archive` | 查询归档物理迁出状态（`hot_archived`、`archive_points`） |
 | `POST` | `/api/memories/archive` | 触发归档物理迁出：`action` 为 `run` 或 `rollback` |
+| `GET` | `/api/memory/schedules` | 只读查询归档/浓缩/重放/对账调度状态与追踪字段 |
+| `POST` | `/api/memory/snapshot/export` | 导出冷/热 Qdrant 存储为可续跑分片与 `manifest.json` |
+| `POST` | `/api/memory/snapshot/restore` | 校验快照并原子恢复到冷/热 Qdrant 目录 |
 | `POST` | `/api/consolidation/run` | 执行浓缩，可 dry-run |
 | `GET` | `/api/retrieval/stats` | 检索计数器 |
 | `POST` | `/api/retrieval/rebuild` | 重建向量索引 |
@@ -318,6 +323,8 @@ MCP 服务在同一端口提供通用 REST 能力：
 | `POST` | `/api/retrieval/calibrate` | 校准相关性下限 |
 
 归档 pass 始终把热层归档点物理迁出到同存储的归档 collection；`POST /api/memories/archive` 支持 `run`（触发一次归档 pass）与 `rollback`（把全部归档点搬回热层）。`memory_get` 与生命周期恢复支持热层/归档层读取与搬移。
+
+记忆快照也可完全离线通过 `memorySnapshot` 模块入口（`export`、`restore`、`validate`）执行，宿主 Setup 可在启动 MCP 服务前完成校验或恢复。归档内快照目录相对路径为 `snapshots/memory`；manifest 记录 schema/embedder 身份、collection 向量配置与点数，恢复会先完整校验快照，再把旧目录移入 `.trash` 并原子落位。未完成快照从已保存分片与游标续跑（热层目录尚未存在也可）；失败快照重导时把旧目标移入 `.trash` 后按源数据重建。服务未运行时离线导出可用；若其它进程持有本地 Qdrant 锁则返回 `snapshot_locked`。
 
 Token 代理额外提供：
 
@@ -364,7 +371,7 @@ server:
 
 ## 配置
 
-除非 `GATEWAY_CONFIG` 指向其他文件，`agent-gateway` 读取 `$GATEWAY_HOME/agent-gateway.yaml`。优先级为环境变量 > YAML > 内置默认值。
+除非 `GATEWAY_CONFIG` 指向其他文件，`agent-gateway` 读取 `$GATEWAY_HOME/agent-gateway.yaml`。优先级为环境变量 > YAML > 内置默认值。`contracts/config.json` 中的全部键（含 `QDRANT_PATH`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL`、`EMBEDDER_IDLE_UNLOAD_SECONDS`、`MCP_SYNONYMS`、`MCP_TOOL_DEFAULTS`、`MODEL_PROXY_*`）统一经 `core.config` 解析；默认值由 `GATEWAY_HOME`/`GATEWAY_CACHE` 派生，不依赖宿主注入。YAML `server.proxy.clientAccel` 与 `server.proxy.clientText` 同时接受 `replaceDefaults` 与 `replace_defaults`，映射为加载器的 `replace_defaults`（默认 false）。
 
 | 变量 | 用途 |
 | --- | --- |
@@ -404,7 +411,7 @@ server:
 
 `memory.brain` 保存网关原生开关（`pairMode` 默认 v3、`sparseFloor`、`attractor`、`forgetting`、`buffer`、`replay`、`semantic`）。宿主会把 `mcp.brain` 持久化到 `agent-gateway.yaml`；需要调整时改用户 `config.yaml` 并重启。`neurons.centroid` 必须与当前 `EMBEDDER_MODEL` 处于同一向量空间：更换模型后先运行 `scripts/memory_centroids.py`（重算质心并写入新的 `network_meta.embedder_tag`），再执行 `memory_brain_backfill.py --sparse --force`；建边时若记录的 tag 与当前模型不一致会直接拒绝。
 
-`memory.anchors` 通过 `MEMORY_ANCHORS_*` 环境变量覆盖控制记忆锚点：`enabled`、`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000）、`recall.relevance`（true）、`recall.maxFacts`（8，限制在 1–20）。图 schema 版本为 8：`anchors` 与 `entity_aliases` 保存锚点、别名、锚点 `role` 与别名 `role`/`source` 来源，`memory_edges(type='fact')` 增加开放的 `category`/`slot`/`polarity`/`confidence` 以及 `anchor_worthy`/`anchor_reason`/`functional`，并建部分索引 `idx_edges_fact_profile` 与 `idx_edges_fact_anchor`，`entity_merges` 审计已归并的实体。隐式自我锚点按 `role="self"`/`implicit=1` 与稳定实体 ID 识别，规范名为 `self`；`entity_extract` 输出 `role="self"` 与原语种表面形式别名，代码按角色归一，不依赖内置代词词表。只有 `role=self_ref` 的别名参与自我锚点召回匹配；历史泛化标签与身份名（如规范标签或用户 ID）只保留精确解析。开放描述只做去空白与小写，不设固定 category 或 slot 白名单；`anchor_worthy` 默认 false 且不与 category 绑定：来源体裁不决定真假；来源核心须直接陈述主体自身持续画像属性，命题须为属性句而非情境句，归属须属于主体自身且脱离语境画像价值成立；`anchor_worthy=true` 必须同时满足来源文本非空、`subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空 `anchor_reason`；指令/要求/风格约束与记忆系统元数据为 `false`；来源二手转述、引用其他记忆/记录/标签/他人结论，或把偏好/评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 `false`；不设维度/关键词/来源标题关键词白名单；初次判 `true` 的候选在写入与重判路径须经过独立 `anchor_validate` 复核，输入包含来源记忆 title/context/fact，来源缺失、任一字段缺失/为假/未知、校验不可用或未命中时失败闭合；写入路径从调用方传入的记忆原文或 `memory_nodes` 读取来源，重判路径按 edge `metadata.evidence` 读取来源，输入过大时分批调用而不静默截断；事实有非空 slot 或模型判定为 `functional` 时按单值关闭同槽旧边，多值事实并存。只有 `anchor_worthy=true` 的事实进入画像、召回与 `anchor_list`（`fact_count` 统计强锚点事实，`total_fact_count` 统计全部活跃事实边）；未判定事实不展示并通过 `unjudged_count` 返回，有证据的负面偏好仍是锚点事实。记忆被取代或退休时，仅由退休证据支撑的事实会关闭，混用证据保留并重算 `supports`，冲突事实关闭旧边并令 `contradicts+1`。旧库升级后请运行 `scripts/backfill_memory_facts.py --rejudge-anchors`（先用 `--dry-run` 检查；真实执行会用 `VACUUM INTO` 创建备份）重判已有活跃事实边；未回填前历史事实的 `anchor_worthy` 保持 NULL，普通非锚点召回与事实冲突处理不受影响，但不会出现在锚点画像、`anchor_list` 与锚点召回中，也不计为非锚点事实，只计入 `unjudged_count`，首次召回会记录 `anchor_worthy` NULL 占比告警日志。别名同步、默认自我锚点创建、历史兼容角色、升级与嵌入可用以下脚本回填： <!-- overfit-allow: 配置默认值说明 -->
+`memory.anchors` 通过 `MEMORY_ANCHORS_*` 环境变量覆盖控制记忆锚点：`enabled`、`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000）、`recall.relevance`（true）、`recall.maxFacts`（8，限制在 1–20）。图 schema 版本为 8：`anchors` 与 `entity_aliases` 保存锚点、别名、锚点 `role` 与别名 `role`/`source` 来源，`memory_edges(type='fact')` 增加开放的 `category`/`slot`/`polarity`/`confidence` 以及 `anchor_worthy`/`anchor_reason`/`functional`，并建部分索引 `idx_edges_fact_profile` 与 `idx_edges_fact_anchor`，`entity_merges` 审计已归并的实体。隐式自我锚点按 `role="self"`/`implicit=1` 与稳定实体 ID 识别，规范名为 `self`；`entity_extract` 输出 `role="self"` 与原语种表面形式别名，代码按角色归一，不依赖内置代词词表。只有 `role=self_ref` 的别名参与自我锚点召回匹配；历史泛化标签与身份名（如规范标签或用户 ID）只保留精确解析。开放描述只做去空白与小写，不设固定 category 或 slot 白名单；`anchor_worthy` 默认 false 且不与 category 绑定：来源体裁不决定真假；来源核心须直接陈述主体自身持续画像属性，命题须为属性句而非情境句，归属须属于主体自身且脱离语境画像价值成立；`anchor_worthy=true` 必须同时满足来源文本非空、`subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空 `anchor_reason`；指令/要求/风格约束与记忆系统元数据为 `false`；来源二手转述、引用其他记忆/记录/标签/他人结论，或把偏好/评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 `false`；不设维度/关键词/来源标题关键词白名单；初次判 `true` 的候选在写入与重判路径须经过独立 `anchor_validate` 复核，输入包含来源记忆 title/context/fact，明确判否（`anchor_worthy=0`）或任一必需 gate 显式为 0 写 false，缺失/None gate、空理由、缺来源、结构不完整、校验不可用或未得出结论保留 `anchor_worthy=NULL` 交自动重判；写入路径从调用方传入的记忆原文或 `memory_nodes` 读取来源，重判路径按 edge `metadata.evidence` 读取来源，输入过大时分批调用而不静默截断；事实有非空 slot 或模型判定为 `functional` 时按单值关闭同槽旧边，多值事实并存。只有 `anchor_worthy=true` 的事实进入画像、召回与 `anchor_list`（`fact_count` 统计强锚点事实，`total_fact_count` 统计全部活跃事实边）；未判定事实不展示并通过 `unjudged_count` 返回，有证据的负面偏好仍是锚点事实。记忆被取代或退休时，仅由退休证据支撑的事实会关闭，混用证据保留并重算 `supports`，冲突事实关闭旧边并令 `contradicts+1`。旧库升级后的历史 NULL 事实由 `consolidation_scheduler` 的小时 tick 自动、有界重判：每轮最多处理 80 条活跃 fact 边，每批最多 40 条、并发最多 2、单次调用超时 60s；无待判边或 LLM 未配置时不调用 LLM；新边优先，失败或未判定保持 NULL，并在 `memory_edges.metadata` 以 additive 键 `anchor_rejudge_attempts` / `anchor_rejudge_next_at` 记录尝试次数与下次重试时间，指数退避基数为 3600s、上限为 86400s；成功判定会清理重试键且不覆盖其他 metadata。写入路径在抽取未给出 `anchor_worthy`、true 候选缺可追溯理由，或独立校验不可用、未得出结论、抛出异常时也保留 NULL；未判定事实不进入锚点画像与召回，只计入 `unjudged_count`。需要批量或按游标处理历史数据时仍可运行 `scripts/backfill_memory_facts.py --rejudge-anchors`（与自动任务共用服务端实现；先用 `--dry-run` 检查，真实执行会用 `VACUUM INTO` 创建备份）。未判定前历史事实的 `anchor_worthy` 保持 NULL，普通非锚点召回与事实冲突处理不受影响，但不会出现在锚点画像、`anchor_list` 与锚点召回中，也不计为非锚点事实，只计入 `unjudged_count`，首次召回会记录 `anchor_worthy` NULL 占比告警日志，并说明自动重判会按有界重试与退避处理。别名同步、默认自我锚点创建、历史兼容角色、升级与嵌入可用以下脚本回填： <!-- overfit-allow: 配置默认值说明 -->
 
 ```bash
 python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]
@@ -426,7 +433,7 @@ python scripts/migrate_memory_self.py --db <memory_graph.sqlite> [--dry-run] [--
 python scripts/backfill_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--reclassify] [--rejudge-anchors] [--active-only] [--anchor-worthy-only] [--extract] [--merge-entities] [--merge-scope all|core] [--min-mentions N] [--rollback-invalid-merges] [--anchor NAME] [--limit N] [--cursor CURSOR] [--offset N] [--batch N] [--classify-batch N] [--concurrency 1..4] [--force]
 ```
 
-真实运行前会先通过 `VACUUM INTO` 写出 `memory_graph.pre-fact-backfill-<stamp>.sqlite`；`--rejudge-anchors` 分页重判 fact 边并返回 `remaining`/`truncated`/`next_cursor`，失败或未判定都会计数且不隐藏后续工作；`--rejudge-anchors` 对初次判 `true` 的候选再调用独立 `anchor_validate` 复核，`--active-only` 与 `--anchor-worthy-only` 可把重判范围收窄到活跃且当前 `anchor_worthy=1` 的事实边。需要按已退休记忆与矛盾关系修复活跃事实（含同主体冲突）时可用：
+真实运行前会先通过 `VACUUM INTO` 写出 `memory_graph.pre-fact-backfill-<stamp>.sqlite`；`--rejudge-anchors` 分页重判 fact 边并返回 `remaining`/`truncated`/`next_cursor`，失败或未判定都会计数且不隐藏后续工作；`--rejudge-anchors` 对初次判 `true` 的候选再调用独立 `anchor_validate` 复核，失败或未知保持 `anchor_worthy` 为 NULL 并记录重试元数据；`--active-only` 与 `--anchor-worthy-only` 可把重判范围收窄到活跃且当前 `anchor_worthy=1` 的事实边；手动路径与自动调度 tick 共用 `services/memory/anchor_rejudge.py`。需要按已退休记忆与矛盾关系修复活跃事实（含同主体冲突）时可用：
 
 ```bash
 python scripts/reconcile_memory_facts.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--cursor CURSOR] [--offset N] [--backup-dir DIR]
@@ -434,7 +441,7 @@ python scripts/reconcile_memory_facts.py --db <memory_graph.sqlite> [--dry-run] 
 
 修复脚本在写入前用 `VACUUM INTO` 备份，重复执行幂等，并输出 `truncated`/`remaining`/`next_cursor`。
 
-`contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口；`contracts/data.json` 声明网关拥有的持久化数据文件及宿主是否归档；`contracts/prompts.json` 列出 `prompts/<lang>/` 下全部提示词的分组（front-matter `group`：`translation`/`rss`/`memory_summary`/`memory_brain`/`quality`）、占位符、JSON 输出键与语言集合。消费方可以直接校验这些文件，无需跨仓扫描源码：
+`contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口（含 `memorySnapshot`）；`contracts/data.json` 声明网关拥有的持久化数据文件及宿主是否归档，并补充记忆 schema 版本、迁移注册表、Qdrant 目录与 collection 身份、embedder 身份与已知模型目录及快照布局；`contracts/prompts.json` 列出 `prompts/<lang>/` 下全部提示词的分组（front-matter `group`：`translation`/`rss`/`memory_summary`/`memory_brain`/`quality`）、占位符、JSON 输出键、语言集合与按语言真实计算的 SHA-256，并导出提示词加载器的覆盖优先级（当 `GATEWAY_HOME` 指向宿主配置根目录时 `<GATEWAY_HOME>/prompts/` 为语言无关覆盖）、reload 行为、LLM 请求折叠格式（`---system_prompts`/`---content`）与语言包清单；`contracts/graph.json` 记录图引擎版本、schema 版本与语言扩展；`contracts/conventions.json` 导出 `core/conventions.py` 的全局协议：命名与序列化、契约版本协商、UTC RFC3339 毫秒时间、ID/trace 规则、按命名空间登记的错误码与 HTTP 状态映射、响应信封、分页/截断字段、配置优先级与空值语义、锁与原子写、健康字段、日志字段及监听/鉴权边界。`contracts/config.json` 覆盖网关读取的全部配置键（`_YAML_FALLBACKS`、`config.get`/`raw`/`yaml_value`、env_builder 与调参读取），含键路径、类型、默认值、env 映射与序列化、owner（`shared`/`host`/`gateway`）、可写范围、枚举/约束及完整 `search.*`；`core/config_schema.py` 同时提供未登记键发现（`agent-gateway --check-config-schema`）。`contracts/api.json` 导出 MCP 服务 REST、mesh 与 proxy 的全部 HTTP 路由（请求/响应元数据、信封、已登记错误码、健康端点与流式/SSE 例外），并包含记忆调度状态与快照端点。`contracts/tools.json` 从真实 MCP 注册内省得到全部 24 个静态工具名、描述、input schema 以及与 `core.tool_defaults.arg_default` 同源的默认值；用户技能工具单列为动态工具。`contracts/graph-protocol.json` 定义图索引器 JSONL 操作、响应字段、已登记 reason 码、项目 `config.json` schema 与 stateDir 规则；`contracts/runtime.json` 定义 `runtime/<service>.json` 字段、健康/就绪探测、健康响应期望值（`demo-mcp`/`ok`）、就绪日志信号、固定标识、服务端口/名称与轮询字段。`contracts/memory.json` 导出生命周期状态、processed 位、浓缩折叠层级上限、冷/热/归档 collection 命名、检索阈值、embedder 身份与已知模型目录、调度状态字段以及快照 manifest/CLI/错误语义；`contracts/proxy.json` 覆盖代理路由、JSON/SSE 请求响应格式、`X-Trace-Id` 等 header、provider schema 与用量表；`contracts/quality.json` 覆盖内容分类/形态/门槛、引擎、请求/响应、日志/状态与错误码；`contracts/summarize.json` 覆盖流水线产物、退出/锁/幂等规则、账本与死信、CLI 入口、输出状态与文件路径；`contracts/mesh.json` 覆盖服务卡与消息字段、宿主使用的 kind/transport/capability/status、注册表与 inbox 布局、传输/鉴权规则、路由与错误码。每个契约文件顶层均含 `contract_version: 1`；`contracts/manifest.json` 按固定顺序（`env`、`entries`、`graph`、`data`、`prompts`、`conventions`、`config`、`api`、`tools`、`graph-protocol`、`runtime`、`memory`、`proxy`、`quality`、`summarize`、`mesh`）列出全部 16 个契约。消费方可以直接校验这些文件，无需跨仓扫描源码。契约所有权、16 个契约与 manifest 顺序、变更同步清单、单一来源常量与导出/校验门禁见 [docs/contracts.md](docs/contracts.md)。`--check-contracts` 将 `contracts/` 与临时导出的结果逐字节比对：
 
 ```bash
 agent-gateway --export-contracts --contracts-out contracts
