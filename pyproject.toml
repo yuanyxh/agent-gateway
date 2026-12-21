@@ -45,7 +45,7 @@ proxy = [
 ]
 # Vector memory: the heavy wheels (onnx runtime, qdrant client)
 memory = [
-    "mem0ai>=2.2,<3.0",
+    "mem0ai[nlp]>=2.2,<3.0",
     "fastembed>=0.9",
     "jieba>=0.42.1",
     "numpy>=2.5",
