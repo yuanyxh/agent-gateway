@@ -18,7 +18,7 @@ description: 当用户要求实现需求、修改功能、继续开发、修复�
 
 ## 规则读取
 
-执行前读取 `.agent/rules/engineering.md`、`design.md`、`vcs.md`、`testing.md`；文件不存在时跳过并说明。
+执行前读取 `.agent/rules/engineering.md`、`design.md`、`vcs.md`、`testing.md`、`generalization.md`；文件不存在时跳过并说明。
 
 ## 步骤
 

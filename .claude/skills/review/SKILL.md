@@ -11,7 +11,7 @@ description: 当用户说“审查”“看看改动”“检查代码”“合�
 
 ## 规则读取
 
-执行前读取 `.agent/rules/collaboration.md`、`design.md`、`testing.md`，以及变更范围对应的路径规则；文件不存在时跳过并说明。
+执行前读取 `.agent/rules/collaboration.md`、`design.md`、`testing.md`、`generalization.md`，以及变更范围对应的路径规则；文件不存在时跳过并说明。
 
 ## 步骤
 
