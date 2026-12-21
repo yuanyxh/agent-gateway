@@ -37,11 +37,13 @@ from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import is_public
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import (
+    anchor_rejudge,
     graph,
     lifecycle,
     network_build,
     replay,
     retention,
+    schedule_status,
     strength,
     store,
 )
@@ -577,7 +579,24 @@ async def run_daily(
         sampled["clusters"], sampled["rows"], now=now, db_path=db_path
     )
     merged = await merge_summaries(db_path=db_path, now=now)
-    replayed = await replay.run_replay(db_path=db_path, now=now)
+    replay_trace = schedule_status.start("replay")
+    try:
+        replayed = await replay.run_replay(db_path=db_path, now=now)
+    except Exception as exc:
+        schedule_status.finish("replay", "error", error=str(exc), trace_id=replay_trace)
+        raise
+    stopped = str(replayed.get("stopped") or "done")
+    replay_status = {
+        "done": "ok",
+        "disabled": "disabled",
+        "no_llm": "skipped",
+        "daily_budget": "skipped",
+        "budget": "timeout",
+        "time": "timeout",
+    }.get(stopped, "ok")
+    schedule_status.finish(
+        "replay", replay_status, result=replayed, trace_id=replay_trace
+    )
     return {
         "scored": scored,
         "pairs": len(sampled["pairs"]),
@@ -909,6 +928,12 @@ async def consolidation_scheduler(
     start_delay: int = 900,
 ) -> None:
     """Wall-clock driver: daily work every day, weekly work every week."""
+    schedule_status.configure(
+        "consolidation",
+        enabled=True,
+        interval_seconds=interval_seconds,
+        next_run_in_seconds=start_delay,
+    )
     logger.info(
         f"[consolidate] scheduler armed: start_delay={start_delay}s "
         f"daily={daily_seconds}s weekly={weekly_seconds}s interval={interval_seconds}s"
@@ -917,30 +942,64 @@ async def consolidation_scheduler(
     while True:
         try:
             await ensure_hot_memory()
+            try:
+                rejudged = await anchor_rejudge.run_auto_rejudge()
+            except Exception as exc:  # noqa: BLE001 - tick failure must not stop loop
+                logger.warning(f"[consolidate] anchor rejudge tick failed: {exc}")
+            else:
+                if rejudged.get("examined"):
+                    logger.info(f"[consolidate] anchor rejudge: {rejudged}")
             state = read_state()
             now_ts = time.time()
             if now_ts - float(state.get("daily", 0) or 0) >= daily_seconds:
                 started = time.monotonic()
+                trace_id = schedule_status.start("consolidation")
                 previous = float(state.get("daily", 0) or 0)
                 since = (
                     datetime.fromtimestamp(previous).astimezone().isoformat()
                     if previous
                     else ""
                 )
-                result = await run_daily(since=since)
+                try:
+                    result = await run_daily(since=since)
+                except Exception as exc:
+                    schedule_status.finish(
+                        "consolidation", "error", error=str(exc), trace_id=trace_id
+                    )
+                    raise
                 state["daily"] = now_ts
                 write_state(state)
+                schedule_status.finish(
+                    "consolidation",
+                    "ok",
+                    result={"job": "daily", "result": result},
+                    trace_id=trace_id,
+                )
                 logger.info(
                     f"[consolidate] daily done in {time.monotonic() - started:.1f}s: {result}"
                 )
             if now_ts - float(state.get("weekly", 0) or 0) >= weekly_seconds:
                 started = time.monotonic()
-                result = await run_weekly()
+                trace_id = schedule_status.start("consolidation")
+                try:
+                    result = await run_weekly()
+                except Exception as exc:
+                    schedule_status.finish(
+                        "consolidation", "error", error=str(exc), trace_id=trace_id
+                    )
+                    raise
                 state["weekly"] = now_ts
                 write_state(state)
+                schedule_status.finish(
+                    "consolidation",
+                    "ok",
+                    result={"job": "weekly", "result": result},
+                    trace_id=trace_id,
+                )
                 logger.info(
                     f"[consolidate] weekly done in {time.monotonic() - started:.1f}s: {result}"
                 )
         except Exception as e:  # noqa: BLE001 - the loop must survive one bad run
             logger.warning(f"[consolidate] run failed: {e}", exc_info=True)
+        schedule_status.configure("consolidation", next_run_in_seconds=interval_seconds)
         await asyncio.sleep(interval_seconds)

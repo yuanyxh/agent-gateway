@@ -159,26 +159,52 @@ class AnchorValidationUnitTest(unittest.TestCase):
             "stable_general",
             "profile_value",
         ):
-            for bad_value in (0, None):
-                verdict = {**base_verdict, gate: bad_value}
-                downgraded = anchor_validation.apply_fact(source, verdict)
-                self.assertEqual(downgraded["anchor_worthy"], 0, (gate, bad_value))
+            explicit_false = anchor_validation.apply_fact(
+                source, {**base_verdict, gate: 0}
+            )
+            self.assertEqual(explicit_false["anchor_worthy"], 0, gate)
+            missing_value = anchor_validation.apply_fact(
+                source, {**base_verdict, gate: None}
+            )
+            self.assertIsNone(missing_value["anchor_worthy"], gate)
             missing = {key: value for key, value in base_verdict.items() if key != gate}
-            self.assertEqual(
+            self.assertIsNone(
                 anchor_validation.apply_fact(source, missing)["anchor_worthy"],
-                0,
                 gate,
             )
         empty_reason = {**base_verdict, "anchor_reason": ""}
-        self.assertEqual(
-            anchor_validation.apply_fact(source, empty_reason)["anchor_worthy"], 0
+        self.assertIsNone(
+            anchor_validation.apply_fact(source, empty_reason)["anchor_worthy"]
         )
         no_source = anchor_validation.apply_fact(
             {key: value for key, value in source.items() if key != "source_text"},
             {**base_verdict, "anchor_reason": "来源缺失"},
         )
-        self.assertEqual(no_source["anchor_worthy"], 0)
+        self.assertIsNone(no_source["anchor_worthy"])
         self.assertIsNone(anchor_validation.apply_fact(source, None)["anchor_worthy"])
+        incomplete = {
+            key: value for key, value in base_verdict.items() if key != "anchor_worthy"
+        }
+        self.assertIsNone(
+            anchor_validation.apply_fact(source, incomplete)["anchor_worthy"]
+        )
+        mixed_false = {**base_verdict, "stable_general": 0, "profile_value": None}
+        self.assertEqual(
+            anchor_validation.apply_fact(source, mixed_false)["anchor_worthy"], 0
+        )
+        columns = {"category": "profile", "slot": "", "polarity": "", "confidence": 0.8}
+        accepted_columns = anchor_validation.apply_columns(
+            source, columns, base_verdict
+        )
+        self.assertEqual(accepted_columns["anchor_worthy"], 1)
+        inconclusive_columns = anchor_validation.apply_columns(
+            source, columns, {**base_verdict, "stable_general": None}
+        )
+        self.assertIsNone(inconclusive_columns["anchor_worthy"])
+        false_columns = anchor_validation.apply_columns(
+            source, columns, {**base_verdict, "stable_general": 0}
+        )
+        self.assertEqual(false_columns["anchor_worthy"], 0)
 
     def test_parse_verdicts_reads_new_profile_gates(self):
         raw = json.dumps(
@@ -345,7 +371,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
             worthy = connection.execute(
                 "SELECT anchor_worthy FROM memory_edges WHERE predicate='评测等级'"
             ).fetchone()[0]
-        self.assertEqual(worthy, 0)
+        self.assertIsNone(worthy)
 
     def test_store_facts_fails_closed_when_validator_unconfigured(self):
         tmp = tempfile.TemporaryDirectory()
@@ -376,7 +402,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
             worthy = connection.execute(
                 "SELECT anchor_worthy FROM memory_edges WHERE predicate='评测等级'"
             ).fetchone()[0]
-        self.assertEqual(worthy, 0)
+        self.assertIsNone(worthy)
 
     def test_store_facts_rejects_instructions_and_internal_metadata(self):
         facts_list = [
@@ -1129,7 +1155,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
                 "SELECT anchor_worthy, anchor_reason FROM memory_edges "
                 "WHERE type='fact' AND predicate='考试成绩'"
             ).fetchone()
-        self.assertEqual(row[0], 0)
+        self.assertIsNone(row[0])
         self.assertEqual(row[1], "")
 
     def test_validate_sync_splits_large_input_without_truncation(self):

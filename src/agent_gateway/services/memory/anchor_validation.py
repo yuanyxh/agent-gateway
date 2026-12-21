@@ -10,6 +10,15 @@ from agent_gateway.services.memory import facts as fact_rules
 logger = setup_logging("server")
 VALIDATION_TIMEOUT = 60.0
 VALIDATION_PROMPT_BUDGET = 24000
+REQUIRED_GATES = (
+    "subject_bound",
+    "session_independent",
+    "source_direct",
+    "source_about_subject",
+    "personal_attribute",
+    "stable_general",
+    "profile_value",
+)
 
 
 def needs_validation(fact: dict) -> bool:
@@ -119,30 +128,23 @@ def parse_verdicts(raw: str, ids: set[str]) -> dict[str, dict] | None:
 
 def _resolve(source: dict, verdict: dict | None) -> tuple[int | None, str]:
     fallback_reason = fact_rules.normalize_reason(source.get("anchor_reason"))
-    if verdict is None:
+    if not isinstance(verdict, dict):
         return None, ""
     source_text = str(
         source.get("source_text") or source.get("_source_text") or ""
     ).strip()
     reason = fact_rules.normalize_reason(verdict.get("anchor_reason"))
-    worthy = verdict.get("anchor_worthy")
+    worthy = fact_rules.normalize_flag(verdict.get("anchor_worthy"))
+    gates = [fact_rules.normalize_flag(verdict.get(gate)) for gate in REQUIRED_GATES]
     if worthy == 0:
         return 0, reason or fallback_reason
-    if worthy == 1:
-        if (
-            source_text
-            and verdict.get("subject_bound") == 1
-            and verdict.get("session_independent") == 1
-            and verdict.get("source_direct") == 1
-            and verdict.get("source_about_subject") == 1
-            and verdict.get("personal_attribute") == 1
-            and verdict.get("stable_general") == 1
-            and verdict.get("profile_value") == 1
-            and reason
-        ):
-            return 1, reason
+    if any(value == 0 for value in gates):
         return 0, reason or fallback_reason or "validation rejected"
-    return None, reason or fallback_reason
+    if worthy != 1:
+        return None, ""
+    if not source_text or any(value != 1 for value in gates) or not reason:
+        return None, ""
+    return 1, reason
 
 
 def apply_columns(source: dict, columns: dict, verdict: dict | None) -> dict:
@@ -296,7 +298,7 @@ def validate_parsed_facts(
         )
         if not source_text:
             updated = dict(fact)
-            updated["anchor_worthy"] = 0
+            updated["anchor_worthy"] = None
             updated["anchor_reason"] = ""
             result[memory_id]["facts"][fact_index] = updated
             continue
@@ -306,7 +308,7 @@ def validate_parsed_facts(
     if not llm_client.is_configured():
         for memory_id, fact_index, fact, _source_text in ready:
             updated = dict(fact)
-            updated["anchor_worthy"] = 0
+            updated["anchor_worthy"] = None
             updated["anchor_reason"] = ""
             result[memory_id]["facts"][fact_index] = updated
         return result
@@ -314,12 +316,14 @@ def validate_parsed_facts(
         validation_item(str(index), fact, source_text=source_text)
         for index, (_memory_id, _fact_index, fact, source_text) in enumerate(ready)
     ]
-    verdicts = validate_sync(items)
+    try:
+        verdicts = validate_sync(items)
+    except Exception as e:  # noqa: BLE001 - unavailable validation stays pending
+        logger.warning(f"[anchors] anchor validation failed: {e}")
+        verdicts = None
     for index, (memory_id, fact_index, fact, source_text) in enumerate(ready):
         verdict = None if verdicts is None else verdicts.get(str(index))
         updated = apply_fact({**fact, "_source_text": source_text}, verdict)
         updated.pop("_source_text", None)
-        if updated["anchor_worthy"] is None:
-            updated["anchor_worthy"] = 0
         result[memory_id]["facts"][fact_index] = updated
     return result

@@ -1256,8 +1256,30 @@ class AnchorBackfillStage4Tests(unittest.TestCase):
                 meta=meta,
             )
         self.assertTrue(any("anchor_worthy" in line for line in logs.output))
+        joined = "\n".join(logs.output)
+        self.assertIn(
+            "automatic rejudge will process them with bounded retry/backoff", joined
+        )
+        self.assertIn("ratio=", joined)
+        self.assertNotIn("backfill_memory_facts.py", joined)
         self.assertTrue(meta["anchor_backfill_required"])
         self.assertEqual(meta["unjudged_fact_count"], 2)
+
+
+class AnchorWarningCopyTests(unittest.TestCase):
+    def test_startup_warning_points_to_auto_rejudge(self):
+        with self.assertLogs("server", level="WARNING") as logs:
+            mcp_server._warn_unjudged_facts(
+                {"unjudged": 57, "total": 39552, "ratio": 0.0014}
+            )
+        joined = "\n".join(logs.output)
+        self.assertIn(
+            "[anchors] anchor_worthy is NULL for 57/39552 active fact edges "
+            "(ratio=0.0014); automatic rejudge will process them with "
+            "bounded retry/backoff",
+            joined,
+        )
+        self.assertNotIn("backfill_memory_facts.py", joined)
 
 
 class TestIsolationTests(unittest.TestCase):

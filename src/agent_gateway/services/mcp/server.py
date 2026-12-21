@@ -70,6 +70,8 @@ from agent_gateway.services.graph.tools import (
     tool_project_lookup,
 )
 from agent_gateway.services.memory import archive as memory_archive
+from agent_gateway.services.memory import schedule_status
+from agent_gateway.services.memory import snapshot as memory_snapshot
 from agent_gateway.services.memory.archive import archive_scheduler
 from agent_gateway.services.mcp.server_memory import (
     HANDLERS as MEMORY_HANDLERS,
@@ -83,6 +85,7 @@ from agent_gateway.services.mcp.server_memory import (
 from agent_gateway.core.runtime_state import (
     get_hot_memory,
     get_qdrant,
+    set_hot_memory,
     set_qdrant,
 )
 from agent_gateway.services.mcp.server_memory_graph import (
@@ -100,8 +103,19 @@ from agent_gateway.services.memory.consolidate import (
     run_weekly,
 )
 from agent_gateway.core import config as gateway_config, trace_context
+from agent_gateway.core.conventions import (
+    ERROR_INTERNAL,
+    ERROR_INVALID_REQUEST,
+    HEALTH_STATUS_OK,
+    MCP_SERVICE_NAME,
+    TRACE_ID_HEADER,
+    TRACE_ID_PATTERN,
+    error_envelope,
+    success_envelope,
+)
 from agent_gateway.services.mesh import state as mesh_state
 from agent_gateway.services.mesh.api import build_mesh_routes, remote_token_middleware
+from agent_gateway.services.mcp.server_rest_spec import SERVER_REST_ROUTE_SPECS
 from agent_gateway.services.mesh.tools import register_mesh_tools
 from agent_gateway.services.mesh.registry import FileRegistry
 from agent_gateway.services.mesh.router import Router
@@ -216,16 +230,16 @@ def _cleanup_qdrant_locks(roots: list[str] | None = None) -> list[dict]:
     return cleaned
 
 
+MCP_PORT = int(os.environ.get("MCP_PORT", "9001"))
+
 logger.info(
-    f"ENV CHECK: FASTEMBED_CACHE_PATH={FASTEMBED_CACHE_DIR}, MCP_PORT={os.environ.get('MCP_PORT')}, "
-    f"QDRANT_PATH={os.environ.get('QDRANT_PATH')}, MEM0_TELEMETRY={os.environ.get('MEM0_TELEMETRY')}"
+    f"ENV CHECK: FASTEMBED_CACHE_PATH={FASTEMBED_CACHE_DIR}, MCP_PORT={MCP_PORT}, "
+    f"QDRANT_PATH={QDRANT_PATH}, MEM0_TELEMETRY={os.environ.get('MEM0_TELEMETRY')}"
 )
 
-SERVER_NAME = "demo-mcp"
+SERVER_NAME = MCP_SERVICE_NAME
 
 SERVER_VERSION = "1.0.0"
-
-MCP_PORT = int(os.environ.get("MCP_PORT", "9001"))
 
 
 def _collection_vector_size(client, collection_name: str) -> int | None:
@@ -506,7 +520,7 @@ mcp = MCPServer(SERVER_NAME, version=SERVER_VERSION)
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health_check(request):
-    payload = {"status": "ok", "service": SERVER_NAME}
+    payload = {"status": HEALTH_STATUS_OK, "service": SERVER_NAME}
     try:
         from agent_gateway.services.memory import network
 
@@ -893,6 +907,17 @@ def _warn_dead_letters_if_needed() -> dict:
         return {}
 
 
+def _warn_unjudged_facts(judgment: dict) -> None:
+    logger.warning(
+        "[anchors] anchor_worthy is NULL for %s/%s active fact edges "
+        "(ratio=%s); automatic rejudge will process them with "
+        "bounded retry/backoff",
+        judgment.get("unjudged", 0),
+        judgment.get("total", 0),
+        judgment.get("ratio", 0.0),
+    )
+
+
 def _derive_remote_security(
     advertised: str = "", bind_host: str = "127.0.0.1", port: int | None = None
 ) -> tuple[list[str], list[str]]:
@@ -1012,9 +1037,26 @@ async def _replay_pending_reconciles_once() -> dict:
 
 
 async def pending_reconcile_scheduler() -> None:
+    interval = 1800
+    schedule_status.configure(
+        "pending_reconcile",
+        enabled=True,
+        interval_seconds=interval,
+        next_run_in_seconds=0,
+    )
     while True:
-        await _replay_pending_reconciles_once()
-        await asyncio.sleep(1800)
+        trace_id = schedule_status.start("pending_reconcile")
+        result = await _replay_pending_reconciles_once()
+        failed = int(result.get("failed") or 0)
+        schedule_status.finish(
+            "pending_reconcile",
+            "error" if failed else "ok",
+            result=result,
+            error=str(result.get("error") or ""),
+            trace_id=trace_id,
+        )
+        schedule_status.configure("pending_reconcile", next_run_in_seconds=interval)
+        await asyncio.sleep(interval)
 
 
 async def serve():
@@ -1419,62 +1461,200 @@ async def serve():
             out["floors"] = f"{type(e).__name__}: {e}"
         return JSONResponse(out)
 
+    async def api_memory_schedules(request):
+        """Read-only archive/consolidation/replay scheduler status."""
+        return JSONResponse(
+            success_envelope(
+                schedules=schedule_status.snapshot(),
+                conventions={
+                    "file": "conventions.json",
+                    "trace_header": TRACE_ID_HEADER,
+                    "trace_id_pattern": TRACE_ID_PATTERN,
+                    "time_format": "UTC RFC3339 milliseconds",
+                    "status_field": "status",
+                    "status_values": list(schedule_status.STATUS_VALUES),
+                    "log_event": "schedule_run",
+                    "log_fields": [
+                        "msg",
+                        "trace_id",
+                        "task",
+                        "status",
+                        "started_at",
+                        "ended_at",
+                        "elapsed_ms",
+                        "error",
+                    ],
+                },
+            )
+        )
+
+    async def api_memory_snapshot_export(request):
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                error_envelope(ERROR_INVALID_REQUEST, detail="invalid JSON body"),
+                status_code=400,
+            )
+        if not isinstance(body, dict):
+            return JSONResponse(
+                error_envelope(ERROR_INVALID_REQUEST, detail="body must be object"),
+                status_code=400,
+            )
+        target_dir = body.get("target_dir")
+        if not isinstance(target_dir, str) or not target_dir.strip():
+            return JSONResponse(
+                error_envelope(ERROR_INVALID_REQUEST, detail="target_dir is required"),
+                status_code=400,
+            )
+        await ensure_hot_memory()
+        hot = get_hot_memory()
+        hot_client = getattr(getattr(hot, "vector_store", None), "client", None)
+        try:
+            manifest = await asyncio.to_thread(
+                memory_snapshot.export_snapshot,
+                target_dir.strip(),
+                cold_path=QDRANT_PATH,
+                hot_path=MEM0_QDRANT_PATH,
+                cold_client=get_qdrant(),
+                hot_client=hot_client,
+                batch_size=body.get("batch_size", memory_snapshot.DEFAULT_BATCH_SIZE),
+                max_points=body.get("max_points"),
+                time_budget_seconds=body.get("time_budget_seconds"),
+            )
+        except memory_snapshot.SnapshotError as exc:
+            return JSONResponse(
+                error_envelope(exc.code, detail=exc.detail),
+                status_code=exc.http_status,
+            )
+        except Exception as exc:
+            logger.warning(f"snapshot export failed: {exc}")
+            return JSONResponse(
+                error_envelope(ERROR_INTERNAL, detail=str(exc)),
+                status_code=500,
+            )
+        return JSONResponse({"ok": True, **manifest})
+
+    def _release_qdrant_clients():
+        hot = get_hot_memory()
+        if hot is not None:
+            client = getattr(getattr(hot, "vector_store", None), "client", None)
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+        set_hot_memory(None)
+        cold = get_qdrant()
+        close = getattr(cold, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+        set_qdrant(None)
+        try:
+            from agent_gateway.services.memory import hot as hot_module
+
+            hot_module._hot_last_init_attempt = 0.0
+            hot_module._hot_runtime_failures = 0
+        except Exception:
+            pass
+
+    def _reopen_cold_qdrant():
+        try:
+            _cleanup_qdrant_locks([QDRANT_PATH])
+            client = QdrantClient(
+                path=QDRANT_PATH, force_disable_check_same_thread=True
+            )
+            if not _prepare_cold_layer(client):
+                client.close()
+                set_qdrant(None)
+                return
+            set_qdrant(client)
+        except Exception as exc:
+            logger.error(f"Cold layer reopen failed after restore: {exc}")
+            set_qdrant(None)
+
+    async def api_memory_snapshot_restore(request):
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                error_envelope(ERROR_INVALID_REQUEST, detail="invalid JSON body"),
+                status_code=400,
+            )
+        if not isinstance(body, dict):
+            return JSONResponse(
+                error_envelope(ERROR_INVALID_REQUEST, detail="body must be object"),
+                status_code=400,
+            )
+        source_dir = body.get("source_dir")
+        if not isinstance(source_dir, str) or not source_dir.strip():
+            return JSONResponse(
+                error_envelope(ERROR_INVALID_REQUEST, detail="source_dir is required"),
+                status_code=400,
+            )
+        source_dir = source_dir.strip()
+        try:
+            await asyncio.to_thread(memory_snapshot.validate_snapshot, source_dir)
+        except memory_snapshot.SnapshotError as exc:
+            return JSONResponse(
+                error_envelope(exc.code, detail=exc.detail),
+                status_code=exc.http_status,
+            )
+        _release_qdrant_clients()
+        try:
+            result = await asyncio.to_thread(
+                memory_snapshot.restore_snapshot,
+                source_dir,
+                cold_path=QDRANT_PATH,
+                hot_path=MEM0_QDRANT_PATH,
+            )
+        except memory_snapshot.SnapshotError as exc:
+            _reopen_cold_qdrant()
+            return JSONResponse(
+                error_envelope(exc.code, detail=exc.detail),
+                status_code=exc.http_status,
+            )
+        except Exception as exc:
+            _reopen_cold_qdrant()
+            logger.warning(f"snapshot restore failed: {exc}")
+            return JSONResponse(
+                error_envelope(ERROR_INTERNAL, detail=str(exc)),
+                status_code=500,
+            )
+        _reopen_cold_qdrant()
+        return JSONResponse({"ok": True, **result})
+
+    rest_endpoints = {
+        "/api/memory/add_knowledge": api_memory_add_knowledge,
+        "/api/memories/recent": api_memories_recent,
+        "/api/memories/processed": api_memories_processed,
+        "/api/memories/status": api_memories_status,
+        "/api/memories/archive": api_memories_archive,
+        "/api/memory/schedules": api_memory_schedules,
+        "/api/memory/snapshot/export": api_memory_snapshot_export,
+        "/api/memory/snapshot/restore": api_memory_snapshot_restore,
+        "/api/consolidation/run": api_consolidation_run,
+        "/api/retrieval/stats": api_retrieval_stats,
+        "/api/retrieval/rebuild": api_retrieval_rebuild,
+        "/api/retrieval/rebuild/status": api_retrieval_rebuild_status,
+        "/api/retrieval/diagnose": api_retrieval_diagnose,
+        "/api/retrieval/calibrate": api_retrieval_calibrate,
+    }
     rest_app = Starlette(
         routes=[
             *REST_ROUTES,
-            Route(
-                "/api/memory/add_knowledge",
-                endpoint=api_memory_add_knowledge,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/memories/recent", endpoint=api_memories_recent, methods=["GET"]
-            ),
-            Route(
-                "/api/memories/processed",
-                endpoint=api_memories_processed,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/memories/status",
-                endpoint=api_memories_status,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/memories/archive",
-                endpoint=api_memories_archive,
-                methods=["GET", "POST"],
-            ),
-            Route(
-                "/api/consolidation/run",
-                endpoint=api_consolidation_run,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/retrieval/stats",
-                endpoint=api_retrieval_stats,
-                methods=["GET"],
-            ),
-            Route(
-                "/api/retrieval/rebuild",
-                endpoint=api_retrieval_rebuild,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/retrieval/rebuild/status",
-                endpoint=api_retrieval_rebuild_status,
-                methods=["GET"],
-            ),
-            Route(
-                "/api/retrieval/diagnose",
-                endpoint=api_retrieval_diagnose,
-                methods=["POST"],
-            ),
-            Route(
-                "/api/retrieval/calibrate",
-                endpoint=api_retrieval_calibrate,
-                methods=["POST"],
-            ),
+            *[
+                Route(
+                    spec["path"],
+                    endpoint=rest_endpoints[spec["path"]],
+                    methods=list(spec["methods"]),
+                )
+                for spec in SERVER_REST_ROUTE_SPECS
+            ],
         ]
     )
 
@@ -1497,12 +1677,7 @@ async def serve():
     try:
         judgment = memory_store.anchor_judgment_stats()
         if judgment.get("unjudged"):
-            logger.warning(
-                "[anchors] anchor_worthy is NULL for %s/%s active fact edges; "
-                "run scripts/backfill_memory_facts.py --rejudge-anchors",
-                judgment["unjudged"],
-                judgment["total"],
-            )
+            _warn_unjudged_facts(judgment)
     except Exception as e:
         logger.warning(f"[anchors] startup judgment check failed: {e}")
     mesh = load_mesh_settings(True)
