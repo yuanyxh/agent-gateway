@@ -5,7 +5,7 @@
 **架构：** 新增 `memory_group_edges` 表；组内成员向量质心余弦生成候选，LLM 复核强度；日任务增量刷新；召回按强度折扣展开关联组成员；治理把高强度组对作为 merge 候选。
 **技术栈：** Python 3.12、SQLite（WAL）、Qdrant（mem0 热层）、现有 `llm/client.achat`、`core/prompt_loader`。
 **计划状态：** 已废弃（superseded by `.agent/plans/2026-11-10-memory-neuron-v2/plan.md`）
-**依据：** 用户 2026-11-10 三项选择；`.agent/status.md` 记忆分组治理条目；`services/memory/{store,graph,link,group_governance}.py`；`services/retrieval/arms/recall.py:474-706`；`.agent/plans/2026-11-08-group-governance.md`。
+**依据：** 用户 2026-11-10 三项选择；`.agent/status.md` 记忆分组治理条目；`services/memory/{store,graph,link,group_governance}.py`；`services/retrieval/arms/recall.py:474-706`；`.agent/plans/archive/2026-11-08-group-governance.md`。
 
 ## 非目标
 

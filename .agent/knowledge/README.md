@@ -10,6 +10,7 @@
 | 代码设计与模式 | 复制代码增多、需要抽出公共层 | `seeds/knowledge/design-patterns.md` |
 | 异步任务与队列 | 引入后台任务、重试、批量处理 | `seeds/knowledge/async-jobs.md` |
 | 部署自动化 | workspace 开工、容器化 | `seeds/knowledge/deployment.md` |
+| 交互观测 | 开发交互、交互缺陷、需要端到端证据 | `interaction-observability.md` |
 
 ## 项目内沉淀
 

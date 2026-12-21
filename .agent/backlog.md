@@ -11,6 +11,8 @@
 | todo-20261103-006 | 按部署目标与 UI 出现再生长 ship/deploy/ui | P3；open | 当前 `deploy_target: none`、`has_ui: false` |
 | todo-20261221-003 | 下批升级仅开发环境传递依赖/工具链（annotated-doc、CacheControl、cloudpickle、cyclonedx-python-lib、markdown-it-py、mpmath、narwhals、pip、platformdirs、pyparsing、ruff、scikit-learn、typer） | P3；open | 不在生产 constraints 扫描范围，2026-12-21 未改 |
 | todo-20261221-004 | 跟踪 protobuf 7.x / tokenizers 1.0.0 上游约束解除后评估升级 | P3；blocked | mem0ai 2.2.1 要求 `protobuf<7.0.0,>=5.29.6`；fastembed 0.10.0 要求 `tokenizers>=0.20,<1.0` |
+| todo-20261221-006 | GitHub Actions 重新开启后复验 ci.yml memory extra 并评估加入 pip-audit 步骤 | P3；blocked | 用户主动关闭 Actions（2026-11-05 后无新 run）；关联 todo-20261103-004 |
+| todo-20261221-007 | 制定 plans 归档策略（完成后或 14 天未动移入 archive） | P3；open | steward 2026-12-21：活动目录曾堆积已收口计划 |
 
 ## 规则
 
