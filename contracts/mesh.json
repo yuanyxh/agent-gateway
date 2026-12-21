@@ -1,0 +1,617 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "schema_version": "utility.mesh/service-card/v1",
+  "service_card": {
+    "model": "agent_gateway.services.mesh.models.ServiceCard",
+    "required_fields": [
+      "id",
+      "name",
+      "endpoint"
+    ],
+    "fields": {
+      "schema_version": {
+        "type": "string",
+        "required": false,
+        "default": "utility.mesh/service-card/v1"
+      },
+      "id": {
+        "type": "string",
+        "required": true
+      },
+      "name": {
+        "type": "string",
+        "required": true
+      },
+      "kind": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "workspace",
+          "agent",
+          "gateway",
+          "custom"
+        ],
+        "default": "agent"
+      },
+      "owner_gateway": {
+        "type": "string",
+        "required": false,
+        "default": ""
+      },
+      "transport": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "directory",
+          "http"
+        ],
+        "default": "directory"
+      },
+      "endpoint": {
+        "type": "string",
+        "required": true
+      },
+      "capabilities": {
+        "type": "array",
+        "required": false,
+        "default": {
+          "default_factory": "list",
+          "note": null
+        },
+        "items": "string"
+      },
+      "metadata": {
+        "type": "object",
+        "required": false,
+        "default": {
+          "default_factory": "dict",
+          "note": null
+        },
+        "additional_properties": true,
+        "optional": true
+      },
+      "status": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "offline",
+          "starting",
+          "ready",
+          "pending",
+          "busy",
+          "blocked"
+        ],
+        "default": "ready"
+      },
+      "start_command": {
+        "type": "string|null",
+        "required": false,
+        "default": null
+      },
+      "startable": {
+        "type": "boolean",
+        "required": false,
+        "default": false
+      },
+      "heartbeat_at": {
+        "type": "string",
+        "required": false,
+        "default": {
+          "default_factory": "_now",
+          "note": null
+        },
+        "format": "date-time",
+        "optional": true
+      },
+      "ttl_seconds": {
+        "type": "integer",
+        "required": false,
+        "default": 120,
+        "optional": true
+      }
+    },
+    "id_pattern": "^[A-Za-z0-9._-]{1,64}$",
+    "defaults": {
+      "schema_version": "utility.mesh/service-card/v1",
+      "kind": "agent",
+      "owner_gateway": "",
+      "transport": "directory",
+      "capabilities": [],
+      "metadata": {},
+      "status": "ready",
+      "start_command": null,
+      "startable": false,
+      "ttl_seconds": 120
+    },
+    "field_order": [
+      "schema_version",
+      "id",
+      "name",
+      "kind",
+      "owner_gateway",
+      "transport",
+      "endpoint",
+      "capabilities",
+      "metadata",
+      "status",
+      "start_command",
+      "startable",
+      "heartbeat_at",
+      "ttl_seconds"
+    ]
+  },
+  "message": {
+    "model": "agent_gateway.services.mesh.models.MeshMessage",
+    "required_fields": [
+      "sender",
+      "recipient"
+    ],
+    "fields": {
+      "id": {
+        "type": "string",
+        "required": false,
+        "default": {
+          "default_factory": "<lambda>",
+          "note": "uuid4 hex"
+        }
+      },
+      "sender": {
+        "type": "string",
+        "required": true
+      },
+      "recipient": {
+        "type": "string",
+        "required": true
+      },
+      "kind": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "notify",
+          "task",
+          "reply",
+          "control"
+        ],
+        "default": "notify"
+      },
+      "payload": {
+        "type": "object",
+        "required": false,
+        "default": {
+          "default_factory": "dict",
+          "note": null
+        },
+        "additional_properties": true
+      },
+      "reply_to": {
+        "type": "string|null",
+        "required": false,
+        "default": null
+      },
+      "sent_at": {
+        "type": "string",
+        "required": false,
+        "default": {
+          "default_factory": "_now",
+          "note": null
+        },
+        "format": "date-time"
+      }
+    },
+    "id_pattern": "^[0-9a-f]{32}$",
+    "id_generation": "uuid4 hex",
+    "payload_max_bytes": 65536,
+    "payload": {
+      "type": "object",
+      "default": {},
+      "structure": {
+        "service_start": {
+          "action": "start"
+        },
+        "task_start_sender": "gateway",
+        "note": "arbitrary JSON object; control start uses {action:'start'}"
+      }
+    }
+  },
+  "enums": {
+    "service_kinds": [
+      "workspace",
+      "agent",
+      "gateway",
+      "custom"
+    ],
+    "transports": [
+      "directory",
+      "http"
+    ],
+    "service_statuses": [
+      "offline",
+      "starting",
+      "ready",
+      "pending",
+      "busy",
+      "blocked"
+    ],
+    "message_kinds": [
+      "notify",
+      "task",
+      "reply",
+      "control"
+    ],
+    "absorb_kinds": [
+      "workspace",
+      "agent"
+    ],
+    "host_used": {
+      "kind": [
+        "workspace"
+      ],
+      "transport": [
+        "directory"
+      ],
+      "capability": [
+        "agent"
+      ],
+      "message_kinds": [
+        "notify",
+        "task",
+        "reply",
+        "control"
+      ],
+      "gateway_capability": [
+        "mesh"
+      ]
+    }
+  },
+  "errors": {
+    "namespace": "mesh",
+    "conventions_ref": "conventions.json errors.namespaces.mesh",
+    "codes": [
+      "delivery_failed",
+      "invalid_card",
+      "invalid_host",
+      "invalid_message",
+      "invalid_origin",
+      "mesh_disabled",
+      "payload_too_large",
+      "peer_unreachable",
+      "registry_full",
+      "target_offline",
+      "target_unknown",
+      "unauthorized"
+    ],
+    "enum_values": [
+      "invalid_card",
+      "invalid_message",
+      "payload_too_large",
+      "target_unknown",
+      "target_offline",
+      "peer_unreachable",
+      "delivery_failed",
+      "registry_full",
+      "unauthorized"
+    ],
+    "http_status": {
+      "delivery_failed": 500,
+      "invalid_card": 400,
+      "invalid_host": 421,
+      "invalid_message": 400,
+      "invalid_origin": 403,
+      "mesh_disabled": null,
+      "payload_too_large": 413,
+      "peer_unreachable": 502,
+      "registry_full": 409,
+      "target_offline": 409,
+      "target_unknown": 404,
+      "unauthorized": 401
+    },
+    "middleware_codes": [
+      "invalid_origin",
+      "invalid_host",
+      "unauthorized"
+    ],
+    "mesh_disabled": "mesh_disabled not in MeshErrorCode; disabled MCP tools return {ok:false,error_code:'mesh_disabled'}"
+  },
+  "registry": {
+    "root": "<GATEWAY_HOME>/mesh (or server.mesh.dataDir)",
+    "services_dir": "services",
+    "trash_dir": "services/.trash",
+    "card_file": "services/<service_id>.json",
+    "card_list": "sorted glob *.json",
+    "id_pattern": "^[A-Za-z0-9._-]{1,64}$",
+    "max_services": 500,
+    "ttl_seconds_default": 120,
+    "heartbeat_ttl_config": {
+      "path": "server.mesh.heartbeatTtlSeconds",
+      "type": "integer",
+      "default": 120,
+      "owner": "host"
+    },
+    "gateway_id": {
+      "config_key": "server.mesh.gatewayId",
+      "default": "gw-<hostname first label>"
+    },
+    "atomic_write": {
+      "temp_prefix": ".<stem>-",
+      "temp_suffix": ".tmp",
+      "fsync": true,
+      "mode": "0600",
+      "replace": "os.replace"
+    },
+    "expiry": {
+      "is_alive": "(now - heartbeat_at) <= ttl_seconds",
+      "expired_status": "offline",
+      "prune": "expired or unreadable cards move to .trash"
+    },
+    "remote_absorb": {
+      "kinds": [
+        "workspace",
+        "agent"
+      ],
+      "ttl_cap_seconds": 300,
+      "existing_card": "not overwritten"
+    }
+  },
+  "inbox": {
+    "root": "<GATEWAY_HOME>/mesh/inbox (server transport root)",
+    "mailbox": "card.endpoint; relative paths resolve inside inbox root; must be a strict subdirectory",
+    "filename": "{sent_at_unix_ms}-{message_id}.json",
+    "layout": {
+      "root": "<inbox_root>/",
+      "mailbox_dir": "<inbox_root>/<card.endpoint>/",
+      "message_file": "<inbox_root>/<card.endpoint>/{sent_at_unix_ms}-{message_id}.json",
+      "relative_endpoint": "resolved under inbox_root and must be a strict subdirectory",
+      "absolute_endpoint": "accepted only inside inbox_root"
+    },
+    "format": "json",
+    "encoding": "utf-8",
+    "indent": 2,
+    "listing": "sorted *.json reverse, then limit (default 20)",
+    "atomic_write": {
+      "temp_prefix": ".<stem>-",
+      "temp_suffix": ".tmp",
+      "fsync": true,
+      "replace": "os.replace"
+    },
+    "owner_gateway": "local directory cards are owned by gateway_id"
+  },
+  "transport": {
+    "directory": {
+      "kind": "directory",
+      "deliver": "write message JSON into card mailbox",
+      "probe": "mailbox is_dir()"
+    },
+    "http": {
+      "kind": "http",
+      "timeout_seconds": 3.0,
+      "deliver": "POST {peer.base_url}/mesh/send with Authorization: Bearer <peer.token> and body {message}",
+      "probe": "GET {peer.base_url}/mesh/health",
+      "list_peer": "GET {peer.base_url}/mesh/services?remote=0",
+      "find": "GET {peer.base_url}/mesh/services/{service_id}",
+      "peer_fields": [
+        "name",
+        "base_url",
+        "token"
+      ],
+      "peer_config": {
+        "path": "server.mesh.peers",
+        "type": "array",
+        "default": [],
+        "owner": "host"
+      },
+      "peer_yaml_fields": [
+        "name",
+        "baseUrl",
+        "token"
+      ]
+    },
+    "origin_validation": {
+      "scheme": [
+        "http",
+        "https"
+      ],
+      "userinfo_rejected": true,
+      "default_ports": {
+        "http": 80,
+        "https": 443
+      }
+    }
+  },
+  "auth": {
+    "loopback_hosts": [
+      "127.0.0.1",
+      "::1"
+    ],
+    "local_only_routes": [
+      "/mesh/register",
+      "/mesh/deregister"
+    ],
+    "middleware": "remote_token_middleware",
+    "scheme": "Bearer",
+    "header": "Authorization",
+    "comparison": "hmac.compare_digest",
+    "rules": {
+      "origin": "allowed_origins check when configured",
+      "token": "Bearer token valid -> Host header must be valid; allowed",
+      "local": "request.client.host in loopback hosts -> allowed",
+      "else": "unauthorized"
+    },
+    "non_loopback_requires_token": {
+      "config_key": "server.mesh.token",
+      "startup_fails": true
+    },
+    "register_local_only": "register and deregister reject non-local clients with unauthorized before parsing",
+    "remote_register": "only absorbs authenticated peer sender_card of kind workspace/agent; ttl <= 300; no overwrite"
+  },
+  "routes": [
+    {
+      "path": "/mesh/register",
+      "methods": [
+        "POST"
+      ],
+      "handler": "register",
+      "guarded": true
+    },
+    {
+      "path": "/mesh/deregister",
+      "methods": [
+        "POST"
+      ],
+      "handler": "deregister",
+      "guarded": true
+    },
+    {
+      "path": "/mesh/send",
+      "methods": [
+        "POST"
+      ],
+      "handler": "send",
+      "guarded": true
+    },
+    {
+      "path": "/mesh/heartbeat",
+      "methods": [
+        "POST"
+      ],
+      "handler": "heartbeat",
+      "guarded": true
+    },
+    {
+      "path": "/mesh/services",
+      "methods": [
+        "GET"
+      ],
+      "handler": "services",
+      "guarded": true
+    },
+    {
+      "path": "/mesh/services/{service_id}",
+      "methods": [
+        "GET"
+      ],
+      "handler": "service",
+      "guarded": true
+    },
+    {
+      "path": "/mesh/health",
+      "methods": [
+        "GET"
+      ],
+      "handler": "health",
+      "guarded": true
+    },
+    {
+      "path": "/.well-known/agent-card.json",
+      "methods": [
+        "GET"
+      ],
+      "handler": "agent_card",
+      "guarded": true
+    }
+  ],
+  "gateway_card": {
+    "id": "gateway_id",
+    "name": "agent-gateway",
+    "kind": "gateway",
+    "owner_gateway": "gateway_id",
+    "transport": "http",
+    "endpoint": "endpoint_base",
+    "capabilities": [
+      "mesh"
+    ],
+    "status": "ready",
+    "path": "/.well-known/agent-card.json"
+  },
+  "settings": {
+    "config_keys": {
+      "server.mesh.enabled": {
+        "path": "server.mesh.enabled",
+        "type": "boolean",
+        "default": true,
+        "owner": "host"
+      },
+      "server.mesh.gatewayId": {
+        "path": "server.mesh.gatewayId",
+        "type": "string",
+        "default": "",
+        "owner": "host"
+      },
+      "server.mesh.dataDir": {
+        "path": "server.mesh.dataDir",
+        "type": "string",
+        "default": "",
+        "owner": "host"
+      },
+      "server.mesh.token": {
+        "path": "server.mesh.token",
+        "type": "string",
+        "default": "",
+        "owner": "host"
+      },
+      "server.mesh.heartbeatTtlSeconds": {
+        "path": "server.mesh.heartbeatTtlSeconds",
+        "type": "integer",
+        "default": 120,
+        "owner": "host"
+      },
+      "server.mesh.peers": {
+        "path": "server.mesh.peers",
+        "type": "array",
+        "default": [],
+        "owner": "host"
+      },
+      "server.mesh.advertiseUrl": {
+        "path": "server.mesh.advertiseUrl",
+        "type": "string",
+        "default": "",
+        "owner": "host"
+      }
+    },
+    "defaults": {
+      "enabled": true,
+      "gateway_id": "gw-<hostname first label>",
+      "data_dir": "<GATEWAY_HOME>/mesh",
+      "heartbeat_ttl": 120
+    }
+  },
+  "tools": {
+    "names": [
+      "service_list",
+      "service_send",
+      "service_register",
+      "service_deregister",
+      "service_heartbeat",
+      "service_inbox",
+      "service_probe",
+      "service_start"
+    ],
+    "disabled_reply": {
+      "ok": false,
+      "error_code": "mesh_disabled"
+    },
+    "inbox_default_limit": 20
+  },
+  "conventions": {
+    "file": "conventions.json",
+    "error_namespace": "mesh",
+    "error_codes": [
+      "delivery_failed",
+      "invalid_card",
+      "invalid_host",
+      "invalid_message",
+      "invalid_origin",
+      "mesh_disabled",
+      "payload_too_large",
+      "peer_unreachable",
+      "registry_full",
+      "target_offline",
+      "target_unknown",
+      "unauthorized"
+    ],
+    "trace_header": "X-Trace-Id",
+    "message_id_pattern": "^[0-9a-f]{32}$",
+    "service_id_pattern": "^[A-Za-z0-9._-]{1,64}$"
+  }
+}

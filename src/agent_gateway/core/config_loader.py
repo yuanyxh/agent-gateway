@@ -1,4 +1,4 @@
-"""YAML configuration source: `agent-gateway.yaml` under `GATEWAY_HOME`."""
+"""YAML configuration source resolved from core.conventions constants."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from agent_gateway.core import paths, storage
+from agent_gateway.core import paths
+from agent_gateway.core.conventions import CONFIG_FILE_ENV, CONFIG_FILE_NAME
 
 try:
     import yaml
@@ -16,18 +17,17 @@ except ImportError:  # pragma: no cover - PyYAML is a declared dependency
 
 logger = logging.getLogger("gateway.config_loader")
 
-_NATIVE_NAME = storage.AGENT_GATEWAY_CONFIG_FILE
 
 #: (path, mtime_ns, size) -> parsed mapping. A config reload is picked up on the next read.
 _cache: tuple[tuple[str, int, int], dict[str, Any]] | None = None
 
 
 def config_file() -> Path:
-    """`GATEWAY_CONFIG` wins, otherwise `agent-gateway.yaml` under `GATEWAY_HOME`."""
-    explicit = (os.environ.get("GATEWAY_CONFIG") or "").strip()
+    """CONFIG_FILE_ENV wins, otherwise CONFIG_FILE_NAME under gateway_home()."""
+    explicit = (os.environ.get(CONFIG_FILE_ENV) or "").strip()
     if explicit:
         return Path(os.path.abspath(os.path.expanduser(explicit)))
-    return paths.gateway_home() / _NATIVE_NAME
+    return paths.gateway_home() / CONFIG_FILE_NAME
 
 
 def load(path: Path | None = None) -> dict[str, Any]:

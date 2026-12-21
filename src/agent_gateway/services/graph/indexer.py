@@ -17,6 +17,18 @@ import uuid
 from datetime import datetime, timezone
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.conventions import (
+    ERROR_BAD_REQUEST,
+    ERROR_CONTENT_HASH_MISMATCH,
+    ERROR_FILE_NOT_FOUND,
+    ERROR_INTERNAL,
+    ERROR_PARSE_FAILED,
+    ERROR_PATH_OUTSIDE_ROOT,
+    ERROR_ROOT_NOT_FOUND,
+    ERROR_SKIPPED_LARGE,
+    ERROR_UNKNOWN_OP,
+    ERROR_UNSUPPORTED_LANGUAGE,
+)
 from agent_gateway.services.graph import (
     indexer_marker,
     project_scan,
@@ -54,10 +66,10 @@ class ProtocolError(Exception):
 def _index_for(req: dict) -> ProjectIndex:
     root = req.get("root")
     if not isinstance(root, str) or not root.strip():
-        raise ProtocolError("bad_request", "root is required")
+        raise ProtocolError(ERROR_BAD_REQUEST, "root is required")
     root = os.path.realpath(root)
     if not os.path.isdir(root):
-        raise ProtocolError("root_not_found", f"not a directory: {root}")
+        raise ProtocolError(ERROR_ROOT_NOT_FOUND, f"not a directory: {root}")
     index = _INDEXES.get(root)
     if index is None:
         index = ProjectIndex(root)
@@ -67,16 +79,16 @@ def _index_for(req: dict) -> ProjectIndex:
 
 def _normalize_path(index: ProjectIndex, raw: object) -> tuple[str, str]:
     if not isinstance(raw, str) or not raw.strip():
-        raise ProtocolError("bad_request", "path is required")
+        raise ProtocolError(ERROR_BAD_REQUEST, "path is required")
     rel = raw.replace("\\", "/")
     if os.path.isabs(rel):
         rel = os.path.relpath(rel, index.root)
     rel = os.path.normpath(rel).replace(os.sep, "/")
     if rel == ".." or rel.startswith("../") or os.path.isabs(rel):
-        raise ProtocolError("path_outside_root", f"path escapes root: {raw}")
+        raise ProtocolError(ERROR_PATH_OUTSIDE_ROOT, f"path escapes root: {raw}")
     full = os.path.realpath(os.path.join(index.root, rel))
     if full != index.root and not full.startswith(index.root + os.sep):
-        raise ProtocolError("path_outside_root", f"path escapes root: {raw}")
+        raise ProtocolError(ERROR_PATH_OUTSIDE_ROOT, f"path escapes root: {raw}")
     return rel, full
 
 
@@ -85,28 +97,31 @@ def _language(req: dict, rel_path: str) -> str:
     if explicit:
         if explicit not in PARSERS:
             raise ProtocolError(
-                "unsupported_language", f"unsupported language: {explicit}"
+                ERROR_UNSUPPORTED_LANGUAGE, f"unsupported language: {explicit}"
             )
         return str(explicit)
     ext = os.path.splitext(rel_path)[1].lower()
     lang = EXTENSIONS.get(ext)
     if lang is None:
         raise ProtocolError(
-            "unsupported_language", f"no parser for extension: {ext or '(none)'}"
+            ERROR_UNSUPPORTED_LANGUAGE,
+            f"no parser for extension: {ext or '(none)'}",
         )
     return lang
 
 
 def _read_source(index: ProjectIndex, rel_path: str, full: str, req: dict) -> bytes:
     if not os.path.isfile(full):
-        raise ProtocolError("file_not_found", f"not a file: {rel_path}", path=rel_path)
+        raise ProtocolError(
+            ERROR_FILE_NOT_FOUND, f"not a file: {rel_path}", path=rel_path
+        )
     with open(full, "rb") as handle:
         data = handle.read()
     expected = req.get("content_hash")
     if isinstance(expected, str) and expected:
         if sha1(data) != expected:
             raise ProtocolError(
-                "content_hash_mismatch",
+                ERROR_CONTENT_HASH_MISMATCH,
                 f"content hash differs for {rel_path}",
                 path=rel_path,
             )
@@ -121,7 +136,7 @@ def _analyze(
     except ParseError as exc:
         raise ProtocolError(exc.reason, exc.detail, path=rel_path) from exc
     except Exception as exc:  # noqa: BLE001 - normalize parser crashes per file
-        raise ProtocolError("parse_failed", str(exc), path=rel_path) from exc
+        raise ProtocolError(ERROR_PARSE_FAILED, str(exc), path=rel_path) from exc
 
 
 def _symbol_dict(symbol) -> dict:
@@ -209,7 +224,12 @@ def _skipped_large(rel_path: str, size: int) -> dict:
     logger.warning(
         json.dumps({"event": "skipped_large", "file": rel_path, "size": size})
     )
-    return {"ok": True, "path": rel_path, "skipped": True, "reason": "skipped_large"}
+    return {
+        "ok": True,
+        "path": rel_path,
+        "skipped": True,
+        "reason": ERROR_SKIPPED_LARGE,
+    }
 
 
 def _file_size(full: str) -> int:
@@ -248,7 +268,7 @@ def _index_file(req: dict) -> dict:
 def _index_batch(req: dict) -> dict:
     files = req.get("files")
     if not isinstance(files, list) or not files:
-        raise ProtocolError("bad_request", "files must be a non-empty list")
+        raise ProtocolError(ERROR_BAD_REQUEST, "files must be a non-empty list")
     index = _index_for(req)
     index.ensure_loaded()
     results: list[dict | None] = [None] * len(files)
@@ -257,7 +277,9 @@ def _index_batch(req: dict) -> dict:
         path = item.get("path") if isinstance(item, dict) else None
         try:
             if not isinstance(item, dict):
-                raise ProtocolError("bad_request", "each file entry must be an object")
+                raise ProtocolError(
+                    ERROR_BAD_REQUEST, "each file entry must be an object"
+                )
             rel_path, full = _normalize_path(index, item.get("path"))
             if _skip_path(rel_path):
                 results[position] = {"ok": True, "path": rel_path, "skipped": True}
@@ -282,7 +304,7 @@ def _index_batch(req: dict) -> dict:
                 "ok": False,
                 "path": path,
                 "error": str(exc),
-                "reason": "parse_failed",
+                "reason": ERROR_PARSE_FAILED,
             }
     # Apply the whole batch before resolving: bindings must not depend on input order.
     for _, analysis, digest, _, _ in parsed:
@@ -301,7 +323,7 @@ def _prepare(req: dict) -> dict:
     index = _index_for(req)
     raw = req.get("paths")
     if not isinstance(raw, list):
-        raise ProtocolError("bad_request", "paths must be a list")
+        raise ProtocolError(ERROR_BAD_REQUEST, "paths must be a list")
     paths: set[str] = set()
     for item in raw:
         rel_path, _ = _normalize_path(index, item)
@@ -324,10 +346,10 @@ def _remove_file(req: dict) -> dict:
 def _root(req: dict) -> str:
     root = req.get("root")
     if not isinstance(root, str) or not root.strip():
-        raise ProtocolError("bad_request", "root is required")
+        raise ProtocolError(ERROR_BAD_REQUEST, "root is required")
     root = os.path.realpath(root)
     if not os.path.isdir(root):
-        raise ProtocolError("root_not_found", f"not a directory: {root}")
+        raise ProtocolError(ERROR_ROOT_NOT_FOUND, f"not a directory: {root}")
     return root
 
 
@@ -389,7 +411,7 @@ def _dispatch(req: dict) -> dict:
         return _sync(req)
     if op == "status":
         return _status(req)
-    raise ProtocolError("unknown_op", f"unknown op: {op!r}")
+    raise ProtocolError(ERROR_UNKNOWN_OP, f"unknown op: {op!r}")
 
 
 def _log(trace_id: str, req: dict, response: dict, elapsed_ms: float) -> None:
@@ -421,7 +443,7 @@ def handle_line(raw: str) -> dict:
     try:
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
-            raise ProtocolError("bad_request", "request must be a JSON object")
+            raise ProtocolError(ERROR_BAD_REQUEST, "request must be a JSON object")
         req = parsed
         response = _dispatch(req)
     except ProtocolError as exc:
@@ -438,7 +460,7 @@ def handle_line(raw: str) -> dict:
         response = {
             "ok": False,
             "error": f"invalid json: {exc}",
-            "reason": "bad_request",
+            "reason": ERROR_BAD_REQUEST,
         }
     except Exception as exc:
         logger.error(traceback.format_exc())
@@ -446,7 +468,7 @@ def handle_line(raw: str) -> dict:
             "ok": False,
             "op": req.get("op"),
             "error": str(exc),
-            "reason": "internal_error",
+            "reason": ERROR_INTERNAL,
         }
     _log(trace_id, req, response, (time.perf_counter() - started) * 1000)
     return response

@@ -1,0 +1,1731 @@
+"""Static schema for every configuration key the gateway reads.
+
+Keys are grouped by owner: `shared` (host-injected env plus gateway YAML
+fallback), `host` (host-facing YAML sections) and `gateway` (internal tuning).
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+from typing import Any
+
+from agent_gateway.core.config import _YAML_FALLBACKS
+from agent_gateway.core.conventions import (
+    CONFIG_FILE_ENV,
+    CONFIG_FILE_NAME,
+    CONTRACT_VERSION,
+)
+from agent_gateway.core.models import DEFAULT_MODEL_ID
+
+_PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+
+OWNER_GATEWAY = "gateway"
+OWNER_HOST = "host"
+OWNER_SHARED = "shared"
+OWNERS: dict[str, dict[str, Any]] = {
+    OWNER_GATEWAY: {
+        "description": "gateway internal tuning; host does not configure it",
+        "writable_by": [OWNER_GATEWAY],
+    },
+    OWNER_HOST: {
+        "description": "host-facing config section; gateway reads it",
+        "writable_by": [OWNER_HOST],
+    },
+    OWNER_SHARED: {
+        "description": "host injects env or YAML and gateway also reads it",
+        "writable_by": [OWNER_HOST, OWNER_GATEWAY],
+    },
+}
+
+_YAML_BY_PATH: dict[str, tuple[str, str]] = {
+    path: (env, kind) for env, (path, kind) in _YAML_FALLBACKS.items()
+}
+
+_SHARED_DESCRIPTION = "env-mapped configuration with YAML fallback"
+
+
+def _owner_for(path: str) -> str:
+    if path in _YAML_BY_PATH:
+        return OWNER_SHARED
+    if path.startswith(("server.", "graph.", "read.")):
+        return OWNER_HOST
+    if path.startswith("memory.embedder.") or path == "memory.qdrantPath":
+        return OWNER_HOST
+    return OWNER_GATEWAY
+
+
+def _key(
+    path: str,
+    default: Any,
+    *,
+    type_: str,
+    owner: str | None = None,
+    env: str | None = None,
+    env_serialization: str | None = None,
+    enum: list[Any] | None = None,
+    nullable: bool = False,
+    constraints: dict[str, Any] | None = None,
+    description: str = "",
+) -> dict[str, Any]:
+    resolved_owner = owner or _owner_for(path)
+    fallback = _YAML_BY_PATH.get(path)
+    yaml_fallback = fallback is not None
+    if fallback is not None:
+        env = env or fallback[0]
+        env_serialization = env_serialization or fallback[1]
+    if env is not None and env_serialization is None:
+        env_serialization = "text"
+    if resolved_owner == OWNER_SHARED and not description:
+        description = _SHARED_DESCRIPTION
+    return {
+        "path": path,
+        "type": type_,
+        "default": default,
+        "env": env,
+        "env_serialization": env_serialization,
+        "yaml_fallback": yaml_fallback,
+        "owner": resolved_owner,
+        "writable_by": list(OWNERS[resolved_owner]["writable_by"]),
+        "shared": resolved_owner == OWNER_SHARED,
+        "enum": enum,
+        "nullable": nullable,
+        "constraints": constraints or {},
+        "description": description,
+    }
+
+
+def _build_keys() -> dict[str, dict[str, Any]]:
+    keys: dict[str, dict[str, Any]] = {}
+
+    def add(entry: dict[str, Any]) -> None:
+        path = entry["path"]
+        if path in keys:
+            raise ValueError(f"duplicate config schema key: {path}")
+        keys[path] = entry
+
+    add(_key("llm.apiKey", "", type_="string"))
+    add(
+        _key(
+            "llm.timeout",
+            120.0,
+            type_="number",
+            constraints={"positive": True},
+            description="positive seconds; missing or <= 0 uses 120",
+        )
+    )
+    add(_key("language", "", type_="string"))
+    add(_key("llm.model", "", type_="string"))
+    add(_key("llm.baseURL", "", type_="string"))
+    add(
+        _key(
+            "notes.dir",
+            "",
+            type_="string",
+            description="empty derives from GATEWAY_HOME/notes",
+        )
+    )
+    add(
+        _key(
+            "notes.excludeTags",
+            [],
+            type_="array",
+            constraints={
+                "items": {"type": "string"},
+                "accepts": ["array<string>", "csv_string"],
+                "env_csv": "comma-separated tag list",
+            },
+            description=(
+                "host writes string array; env SUMMARY_EXCLUDE_TAGS is csv; "
+                "gateway accepts array or string"
+            ),
+        )
+    )
+    add(
+        _key(
+            "logging.maxSize",
+            10 * 1024 * 1024,
+            type_="integer",
+            constraints={"min": 1},
+        )
+    )
+    add(
+        _key(
+            "logging.backupCount",
+            3,
+            type_="integer",
+            constraints={"min": 1},
+        )
+    )
+    add(_key("notes.excludeDirs", [], type_="array"))
+    add(_key("notes.extensions", [], type_="array"))
+
+    def int_key(
+        path: str,
+        default: int | None,
+        *,
+        low: int | None = None,
+        high: int | None = None,
+        nullable: bool = False,
+        owner: str | None = None,
+        env: str | None = None,
+        constraints: dict[str, Any] | None = None,
+        description: str = "",
+    ) -> None:
+        merged = dict(constraints or {})
+        if low is not None:
+            merged["min"] = low
+        if high is not None:
+            merged["max"] = high
+        add(
+            _key(
+                path,
+                default,
+                type_="integer",
+                nullable=nullable,
+                owner=owner,
+                env=env,
+                constraints=merged or None,
+                description=description,
+            )
+        )
+
+    def float_key(
+        path: str,
+        default: float,
+        *,
+        low: float | None = None,
+        high: float | None = None,
+        owner: str | None = None,
+        env: str | None = None,
+        constraints: dict[str, Any] | None = None,
+        description: str = "",
+    ) -> None:
+        merged = dict(constraints or {})
+        if low is not None:
+            merged["min"] = low
+        if high is not None:
+            merged["max"] = high
+        add(
+            _key(
+                path,
+                default,
+                type_="number",
+                owner=owner,
+                env=env,
+                constraints=merged or None,
+                description=description,
+            )
+        )
+
+    def bool_key(
+        path: str,
+        default: bool,
+        *,
+        owner: str | None = None,
+        env: str | None = None,
+        description: str = "",
+    ) -> None:
+        add(
+            _key(
+                path,
+                default,
+                type_="boolean",
+                owner=owner,
+                env=env,
+                description=description,
+            )
+        )
+
+    def str_key(
+        path: str,
+        default: str,
+        *,
+        owner: str | None = None,
+        env: str | None = None,
+        enum: list[str] | None = None,
+        nullable: bool = False,
+        description: str = "",
+    ) -> None:
+        add(
+            _key(
+                path,
+                default,
+                type_="string",
+                owner=owner,
+                env=env,
+                enum=enum,
+                nullable=nullable,
+                description=description,
+            )
+        )
+
+    def list_key(
+        path: str,
+        default: list[Any],
+        *,
+        owner: str | None = None,
+        env: str | None = None,
+        env_serialization: str | None = None,
+        constraints: dict[str, Any] | None = None,
+        description: str = "",
+    ) -> None:
+        add(
+            _key(
+                path,
+                default,
+                type_="array",
+                owner=owner,
+                env=env,
+                env_serialization=env_serialization,
+                constraints=constraints,
+                description=description,
+            )
+        )
+
+    def obj_key(
+        path: str,
+        default: dict[str, Any],
+        *,
+        owner: str | None = None,
+        env: str | None = None,
+        env_serialization: str | None = None,
+        constraints: dict[str, Any] | None = None,
+    ) -> None:
+        add(
+            _key(
+                path,
+                default,
+                type_="object",
+                owner=owner,
+                env=env,
+                env_serialization=env_serialization,
+                constraints=constraints,
+            )
+        )
+
+    list_key("memory.projects", [], env="MEMORY_PROJECTS")
+    list_key("read.unsupportedHosts", [], env="READ_UNSUPPORTED_HOSTS")
+
+    int_key(
+        "memory.protectImportance",
+        None,
+        low=0,
+        nullable=True,
+        constraints={"zero_disables": True},
+    )
+    int_key("memory.maxContentChars", None, low=0, nullable=True)
+    int_key("memory.maxSummaries", None, low=0, nullable=True)
+    int_key("memory.maxSummariesPerEpisode", None, low=0, nullable=True)
+
+    bool_key("memory.neuron.enabled", True)
+    bool_key("memory.neuron.build", True)
+    bool_key("memory.neuron.maintenance", True)
+    int_key("memory.neuron.maxDepth", 3, low=1, high=5)
+    int_key("memory.neuron.beam", 5, low=1, high=20)
+    float_key("memory.neuron.activationFloor", 0.15, low=0.0, high=1.0)
+    int_key("memory.neuron.archiveDays", 180, low=1)
+    int_key("memory.neuron.trashDays", 30, low=1)
+    int_key("memory.neuron.llmPairs", 100, low=0)
+    int_key("memory.neuron.orphanSweep", 200, low=0)
+    int_key("memory.neuron.orphanLlmPairs", 40, low=0)
+    int_key("memory.neuron.reviewConcurrency", 1, low=1, high=32)
+    bool_key(
+        "memory.neuron.evalFreeze",
+        False,
+        env="MEMORY_NEURON_EVAL_FREEZE",
+    )
+
+    str_key(
+        "memory.brain.pairMode",
+        "v3",
+        enum=["v2", "v3"],
+    )
+    float_key("memory.brain.sparseFloor", 0.0, low=0.0, high=1.0)
+    bool_key("memory.brain.attractor", True)
+    bool_key("memory.brain.forgetting", True)
+    bool_key("memory.brain.buffer", True)
+    bool_key("memory.brain.replay", True)
+    bool_key("memory.brain.semantic", True)
+
+    bool_key("memory.anchors.enabled", True)
+    bool_key("memory.anchors.autoPromote", True)
+    int_key("memory.anchors.minMentions", 3, low=1)
+    int_key("memory.anchors.minFactDegree", 2, low=0)
+    int_key("memory.anchors.minImportance", 7, low=1, high=10)
+    int_key("memory.anchors.autoMax", 200, low=1)
+    bool_key("memory.anchors.fuzzyMatch", True)
+    float_key("memory.anchors.fuzzyFloor", 0.55, low=0.0, high=1.0)
+    int_key("memory.anchors.recall.maxAnchors", 3, low=1, high=20)
+    int_key("memory.anchors.recall.maxRelated", 3, low=0, high=20)
+    int_key("memory.anchors.recall.maxChars", 2000, low=0)
+    bool_key("memory.anchors.recall.relevance", True)
+    int_key("memory.anchors.recall.maxFacts", 8, low=1, high=20)
+    int_key(
+        "memory.anchors.aliasScanLimit",
+        2000,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.anchors.fuzzyCandidateLimit",
+        200,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.anchors.score.mentionsWeight",
+        1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.anchors.score.degreeWeight",
+        0.5,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.anchors.score.importanceWeight",
+        0.1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.anchors.relevance.timeoutSeconds",
+        2.5,
+        low=0.1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.anchors.relevance.maxCandidates",
+        20,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.anchors.relevance.cacheSize",
+        128,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.anchors.relevance.cacheTtlSeconds",
+        600,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+
+    float_key("memory.rankSignal.recency", 0.0, owner=OWNER_SHARED)
+    float_key("memory.rankSignal.access", 0.0, owner=OWNER_SHARED)
+    float_key("memory.rankSignal.quality", 0.0, owner=OWNER_SHARED)
+
+    bool_key("quality.enabled", True)
+    list_key(
+        "quality.pipeline",
+        ["rules", "llm"],
+        env="QUALITY_PIPELINE",
+        env_serialization="csv",
+        constraints={"items": {"enum": ["rules", "llm"]}},
+    )
+    obj_key("quality.profiles", {})
+    str_key(
+        "quality.dbPath",
+        "",
+        description="empty derives from GATEWAY_CACHE/quality.sqlite",
+    )
+    float_key("quality.llm.timeout", 60.0, low=5.0, high=180.0)
+    int_key("quality.llm.maxTokens", 1024, low=128, high=2048)
+    int_key("quality.llm.concurrency", 4, low=1, high=16)
+    int_key("quality.llm.maxAttempts", 2, low=1, high=5)
+    int_key("quality.llm.circuitThreshold", 5, low=1, high=100)
+    float_key(
+        "quality.llm.circuitCooldown",
+        30.0,
+        low=1.0,
+        high=600.0,
+    )
+    int_key("quality.rules.minChars", 200, low=0, high=10000)
+    int_key(
+        "quality.rules.minProseChars",
+        400,
+        low=0,
+        high=100000,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "quality.rules.minProseRatio",
+        0.30,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "quality.rules.referenceRatio",
+        0.45,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "quality.rules.referenceProseCeiling",
+        0.30,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "quality.rules.nonArticleCap",
+        45.0,
+        low=0.0,
+        high=100.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "quality.rules.gateDeficientCap",
+        55.0,
+        low=0.0,
+        high=100.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "quality.rules.linkHeavyRatio",
+        0.5,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "quality.rules.lowVarietyMinLines",
+        5,
+        low=1,
+        high=1000,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "quality.rules.lowVarietyRatio",
+        0.5,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    bool_key("quality.cache.enabled", True)
+    int_key("quality.cache.ttlDays", 30, low=1, high=365)
+    int_key("quality.cache.maxEntries", 20000, low=100, high=1000000)
+    int_key(
+        "quality.observe.statsRetentionDays",
+        30,
+        low=1,
+        high=365,
+    )
+
+    float_key("memory.summary.llmTemperature", 0.1, owner=OWNER_GATEWAY)
+    int_key("memory.hotInit.maxRetries", 3, low=0, owner=OWNER_GATEWAY)
+    float_key("memory.hotInit.retryBase", 0.5, low=0.0, owner=OWNER_GATEWAY)
+    float_key("memory.hotInit.retryMax", 8.0, low=0.0, owner=OWNER_GATEWAY)
+    int_key(
+        "memory.hotInit.runtimeCooldownSeconds",
+        60,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.hotInit.maxRuntimeFailures",
+        5,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key("memory.heat.defaultScore", 1.0, owner=OWNER_GATEWAY)
+    float_key("memory.heat.increment", 0.1, owner=OWNER_GATEWAY)
+    float_key("memory.heat.max", 1.0, owner=OWNER_GATEWAY)
+    float_key("memory.heat.decayPerDay", 0.01, owner=OWNER_GATEWAY)
+    int_key("memory.dedupe.topK", 3, low=1, owner=OWNER_GATEWAY)
+    float_key(
+        "memory.dedupe.exactSimilarity",
+        0.97,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.dedupe.noticeSimilarity",
+        0.90,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.episode.inheritSimilarity",
+        0.65,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.episode.expandTopN", 3, low=0, owner=OWNER_GATEWAY)
+    int_key(
+        "memory.episode.expandPerGroup",
+        3,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.episode.expandDecay",
+        0.98,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.episode.maxGroupSize",
+        8,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.episode.coldLookupLimit",
+        200,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.episode.coldMinSimilarity",
+        0.45,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.archive.days", 90, low=0, owner=OWNER_GATEWAY)
+    int_key(
+        "memory.archive.intervalHours",
+        24,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.contradiction.similarityMin",
+        0.4,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.contradiction.similarityMax",
+        0.75,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.contradiction.topK",
+        5,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+
+    for path, default in (
+        ("memory.strength.halfLifeDays", 30.0),
+        ("memory.strength.synapseHalfLifeDays", 90.0),
+        ("memory.strength.accessReinforce", 0.15),
+        ("memory.strength.pathReinforce", 0.10),
+        ("memory.strength.coactivateReinforce", 0.20),
+        ("memory.strength.unbindWeight", 0.15),
+        ("memory.strength.coactivateInitialFactor", 0.3),
+        ("memory.strength.ltdDelta", 0.05),
+        ("memory.strength.stabilityFloor", 1.0),
+        ("memory.strength.stabilityFallback", 30.0),
+        ("memory.forgetting.decayBase", 0.9),
+        ("memory.forgetting.gain", 0.8),
+        ("memory.forgetting.minStability", 1.0),
+        ("memory.forgetting.maxStability", 3650.0),
+        ("memory.forgetting.defaultStability", 30.0),
+        ("memory.forgetting.defaultDifficulty", 5.0),
+        ("memory.forgetting.initialBase", 3.0),
+        ("memory.forgetting.initialSpan", 12.0),
+    ):
+        float_key(path, default, owner=OWNER_GATEWAY)
+    int_key("memory.strength.unbindDays", 60, low=0, owner=OWNER_GATEWAY)
+
+    int_key("memory.buffer.ttlMinutes", 30, low=0, owner=OWNER_GATEWAY)
+    float_key(
+        "memory.buffer.decayPer5Min",
+        0.9,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.buffer.maxRows", 200, low=0, owner=OWNER_GATEWAY)
+    float_key(
+        "memory.buffer.keep",
+        0.01,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consolidate.relationPairSample",
+        200,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consolidate.contradictionJudgeBudget",
+        20,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consolidate.contradictionConcurrency",
+        3,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.consolidate.loadBatch", 200, low=1, owner=OWNER_GATEWAY)
+    int_key(
+        "memory.consolidate.nodeScanLimit",
+        5000,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consolidate.clusterSizeCap",
+        5,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consolidate.compressMinMembers",
+        2,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consolidate.summaryLevelMax",
+        3,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.entityMerge.maxEvidence",
+        50,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    str_key(
+        "memory.entityMerge.similarityMode",
+        "containment",
+        enum=["containment", "jaccard", "dice"],
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.entityMerge.prefixChars",
+        2,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.entityMerge.candidateScanLimit",
+        500,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.entityMerge.candidateFloor",
+        0.5,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.entityMerge.maxCandidates",
+        3,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.entityMerge.llmTimeoutSeconds",
+        8.0,
+        low=0.1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.entityMerge.autoConfidence",
+        0.8,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.lifecycle.activeMinStrength",
+        0.45,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.lifecycle.warmMinStrength",
+        0.20,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.lifecycle.weakIdleDays", 30, low=0, owner=OWNER_GATEWAY)
+    int_key(
+        "memory.lifecycle.weakImportanceMax",
+        3,
+        low=1,
+        high=10,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.lifecycle.archiveIdleDays",
+        90,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.network.pageSize", 2000, low=1, owner=OWNER_GATEWAY)
+    int_key("memory.network.llmPairs", 200, low=0, owner=OWNER_GATEWAY)
+    int_key("memory.network.llmBatch", 10, low=1, owner=OWNER_GATEWAY)
+    int_key("memory.network.llmMaxCalls", 20, low=0, owner=OWNER_GATEWAY)
+    int_key(
+        "memory.network.maxSynapseDegree",
+        20,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.network.promptPairChars",
+        120000,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.network.bridgeMaxMain",
+        4000,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.network.vectorChunk", 500, low=1, owner=OWNER_GATEWAY)
+    int_key("memory.replay.defaultCalls", 40, low=0, owner=OWNER_GATEWAY)
+    float_key(
+        "memory.replay.defaultSeconds",
+        1200.0,
+        low=0.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.replay.width", 5, low=1, owner=OWNER_GATEWAY)
+    int_key("memory.replay.hops", 4, low=1, owner=OWNER_GATEWAY)
+    float_key(
+        "memory.replay.reinforceDelta",
+        0.05,
+        low=0.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.replay.seedScanLimit",
+        500,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key("memory.replay.inferWeight", 0.35, low=0.0, owner=OWNER_GATEWAY)
+    float_key(
+        "memory.replay.inferAcceptWeight",
+        0.6,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.replay.inferDays", 14, low=0, owner=OWNER_GATEWAY)
+    int_key(
+        "memory.retention.accessCountCap",
+        10,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.retention.recencyWindowDays",
+        365,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key("memory.retention.highDays", 365, low=0, owner=OWNER_GATEWAY)
+    int_key("memory.retention.midDays", 180, low=0, owner=OWNER_GATEWAY)
+    int_key("memory.retention.lowMinDays", 30, low=0, owner=OWNER_GATEWAY)
+    int_key("memory.retention.lowMaxDays", 90, low=0, owner=OWNER_GATEWAY)
+    float_key(
+        "memory.retention.highQuality",
+        0.7,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.retention.midQuality",
+        0.5,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+
+    for path, default, typ, constraints in (
+        ("summary.memoryDays", 3, "integer", {"min": 0}),
+        ("summary.memoryLimit", 200, "integer", {"min": 0}),
+        ("summary.minContentLen", 150, "integer", {"min": 0}),
+        ("summary.gitTimeout", 30, "integer", {"min": 0}),
+        (
+            "summary.aggregateBatchThreshold",
+            60,
+            "integer",
+            {"min": 1},
+        ),
+        ("summary.aggregateBatchSize", 60, "integer", {"min": 1}),
+        ("summary.aggregateLlmTemperature", 0.2, "number", {}),
+        ("summary.aggregateMaxRounds", 3, "integer", {"min": 1}),
+        ("summary.keywordMaxTokens", 8192, "integer", {"min": 1}),
+        ("summary.judgeMaxTokens", 8192, "integer", {"min": 1}),
+        ("summary.genMaxTokens", 16384, "integer", {"min": 1}),
+        ("summary.searchLimit", 5, "integer", {"min": 0}),
+        ("summary.searchMinTokenLen", 2, "integer", {"min": 1}),
+        ("summary.keywordCount", 8, "integer", {"min": 1}),
+        ("summary.mergeLookbackChars", 8000, "integer", {"min": 0}),
+        ("summary.factsMaxChars", 20000, "integer", {"min": 0}),
+        ("summary.ruleSummaryMaxChars", 2000, "integer", {"min": 0}),
+        ("summary.dupSimThreshold", 0.7, "number", {"min": 0.0, "max": 1.0}),
+        ("summary.topicJaccard", 0.05, "number", {"min": 0.0, "max": 1.0}),
+        ("summary.fragmentLineMin", 10, "integer", {"min": 0}),
+        ("summary.memoryQuality.minLen", 15, "integer", {"min": 0}),
+        ("summary.memoryQuality.residualMin", 12, "integer", {"min": 0}),
+        ("summary.memoryQuality.halfMax", 60, "integer", {"min": 0}),
+        ("summary.memoryQuality.cnShortMax", 50, "integer", {"min": 0}),
+        ("summary.memoryQuality.reviewVotes", 3, "integer", {"min": 1}),
+        ("summary.memoryQuality.llmThreads", 4, "integer", {"min": 1}),
+    ):
+        add(
+            _key(
+                path,
+                default,
+                type_=typ,
+                owner=OWNER_GATEWAY,
+                constraints=constraints or None,
+            )
+        )
+
+    for path, default in (
+        (
+            "read.shellMarkers",
+            [
+                "sign in to continue",
+                "please sign in",
+                "log in to continue",
+                "请登录",
+                "登录后查看",
+                "just a moment...",
+                "checking your browser",
+                "enable javascript",
+                "verify you are human",
+                "访问验证",
+            ],
+        ),
+        ("read.shortLoginMarkers", ["登录", "注册", "log in", "sign up"]),
+        (
+            "read.paywallStrongMarkers",
+            [
+                "subscription required",
+                "subscribers only",
+                "subscribe to continue",
+                "subscribe to keep reading",
+                "this article is for subscribers",
+                "付费阅读",
+                "订阅后查看",
+                "仅限订阅者",
+            ],
+        ),
+        (
+            "read.paywallWeakMarkers",
+            [
+                "subscribe to read",
+                "become a subscriber",
+                "already a subscriber",
+                "behind a paywall",
+                "premium content",
+                "付费墙",
+                "订阅会员",
+            ],
+        ),
+        (
+            "read.challengeMarkers",
+            [
+                "verify you are human",
+                "unusual traffic",
+                "are you a robot",
+                "enable javascript",
+                "security check",
+                "captcha",
+                "访问验证",
+                "请输入验证码",
+                "滑动验证",
+            ],
+        ),
+        ("read.urlRewrites", []),
+    ):
+        list_key(path, default, owner=OWNER_HOST)
+    int_key("read.shortPageChars", 1500, low=1, owner=OWNER_HOST)
+    int_key("read.headChars", 8000, low=1, owner=OWNER_HOST)
+    int_key("read.minChars", 200, low=0, owner=OWNER_HOST)
+    int_key("read.minLines", 5, low=0, owner=OWNER_HOST)
+
+    str_key(
+        "graph.stateDir",
+        ".agent-gateway",
+        owner=OWNER_HOST,
+        env="GATEWAY_PROJECT_DIR",
+    )
+    list_key(
+        "graph.languages",
+        [],
+        owner=OWNER_HOST,
+        constraints={
+            "items": {
+                "enum": [
+                    "python",
+                    "swift",
+                    "javascript",
+                    "typescript",
+                    "java",
+                    "kotlin",
+                    "vue",
+                    "objc",
+                ]
+            }
+        },
+    )
+
+    bool_key("server.mcp.enabled", False, owner=OWNER_HOST)
+    int_key(
+        "server.mcp.port",
+        9001,
+        low=1,
+        high=65535,
+        owner=OWNER_HOST,
+    )
+    str_key("server.mcp.bind", "127.0.0.1", owner=OWNER_HOST)
+    obj_key("server.mcp.synonyms", {}, owner=OWNER_SHARED)
+    obj_key("server.mcp.toolDefaults", {}, owner=OWNER_SHARED)
+
+    bool_key("server.proxy.enabled", False, owner=OWNER_HOST)
+    int_key(
+        "server.proxy.port",
+        8613,
+        low=1,
+        high=65535,
+        owner=OWNER_HOST,
+    )
+    str_key("server.proxy.url", "", owner=OWNER_SHARED)
+    str_key("server.proxy.classifierModel", "", owner=OWNER_SHARED)
+    list_key(
+        "server.proxy.providers",
+        [],
+        owner=OWNER_SHARED,
+        constraints={
+            "items": {
+                "type": "object",
+                "fields": {
+                    "name": "string",
+                    "url": "string",
+                    "apiFormat": "string",
+                    "apiKey": "string",
+                    "models": "array",
+                },
+            }
+        },
+    )
+    obj_key(
+        "server.proxy.clientAccel",
+        {},
+        owner=OWNER_SHARED,
+        constraints={
+            "fields": {
+                "enabled": "boolean",
+                "replaceDefaults": "boolean",
+                "replace_defaults": "boolean",
+                "clients": "array",
+            }
+        },
+    )
+    obj_key(
+        "server.proxy.clientText",
+        {},
+        owner=OWNER_SHARED,
+        constraints={
+            "fields": {
+                "continuationPrefixes": "array",
+                "summaryPrefixes": "array",
+                "injectedTags": "array",
+                "replaceDefaults": "boolean",
+                "replace_defaults": "boolean",
+            }
+        },
+    )
+    obj_key(
+        "server.proxy.outputFilter",
+        {},
+        owner=OWNER_SHARED,
+        constraints={
+            "fields": {
+                "enabled": "boolean",
+                "maxBytes": "integer",
+                "formatCompress": "boolean",
+                "foldRepeatedLines": "boolean",
+                "bypassTools": "array",
+                "shellTools": "array",
+                "rules": "array",
+            }
+        },
+    )
+    bool_key("server.proxy.toolOutputDedup", True, owner=OWNER_SHARED)
+    bool_key(
+        "server.proxy.responseAnnotationEnabled",
+        True,
+        owner=OWNER_SHARED,
+    )
+    int_key(
+        "server.proxy.contextWarnTokens",
+        300000,
+        low=0,
+        owner=OWNER_SHARED,
+    )
+
+    bool_key("server.mesh.enabled", True, owner=OWNER_HOST)
+    str_key("server.mesh.gatewayId", "", owner=OWNER_HOST)
+    str_key("server.mesh.dataDir", "", owner=OWNER_HOST)
+    str_key("server.mesh.token", "", owner=OWNER_HOST)
+    int_key(
+        "server.mesh.heartbeatTtlSeconds",
+        120,
+        low=1,
+        owner=OWNER_HOST,
+    )
+    list_key("server.mesh.peers", [], owner=OWNER_HOST)
+    str_key("server.mesh.advertiseUrl", "", owner=OWNER_HOST)
+
+    str_key(
+        "memory.qdrantPath",
+        "<GATEWAY_HOME>/data/qdrant",
+        owner=OWNER_SHARED,
+        description="empty derives <GATEWAY_HOME>/data/qdrant; env QDRANT_PATH overrides",
+    )
+    str_key(
+        "memory.embedder.cacheDir",
+        "<GATEWAY_CACHE>/fastembed",
+        owner=OWNER_SHARED,
+        description="empty derives <GATEWAY_CACHE>/fastembed; env FASTEMBED_CACHE_PATH overrides",
+    )
+    str_key(
+        "memory.embedder.model",
+        DEFAULT_MODEL_ID,
+        owner=OWNER_SHARED,
+        description="empty uses built-in default; env EMBEDDER_MODEL overrides",
+    )
+    int_key(
+        "memory.embedder.idleUnloadSeconds",
+        0,
+        low=0,
+        owner=OWNER_SHARED,
+        description="0 keeps the embedder resident; env EMBEDDER_IDLE_UNLOAD_SECONDS overrides",
+    )
+
+    _add_retrieval_keys(keys)
+    _add_search_keys(keys)
+    return keys
+
+
+def _add_retrieval_keys(keys: dict[str, dict[str, Any]]) -> None:
+    defaults: dict[str, Any] = {
+        "pipeline.perArmLimit": 10,
+        "pipeline.termVariants": 3,
+        "pipeline.boost.enabled": True,
+        "pipeline.boost.step": 0.10,
+        "pipeline.boost.maxFields": 3,
+        "pipeline.rerankRescue.enabled": True,
+        "pipeline.rerankRescue.maxTokens": 3,
+        "pipeline.rerankRescue.stopwords": [
+            "the",
+            "a",
+            "an",
+            "of",
+            "to",
+            "in",
+            "on",
+            "at",
+            "by",
+            "for",
+            "is",
+            "and",
+            "or",
+            "with",
+        ],
+        "lexical.enabled": True,
+        "lexical.maxScore": 0.60,
+        "lexical.baseScore": 0.40,
+        "lexical.scoreSpan": 0.20,
+        "lexical.minDistinctiveDf": 30,
+        "lexical.maxDistinctiveDfRatio": 0.05,
+        "recall.floorFallbackRatio": 0.9,
+        "recall.floorFallback.enabled": True,
+        "recall.hotLiteralCoverage": 0.5,
+        "recall.notesSemanticCandidates": 6,
+        "recall.heatBase": 0.8,
+        "recall.heatWeight": 0.2,
+        "associative.hopDecay": 0.75,
+        "associative.neighborHeatFactor": 0.75,
+        "associative.maxVisitedNeurons": 50,
+        "associative.edgesPerNeuron": 8,
+        "associative.membersPerVisit": 5,
+        "associative.softSeedFloor": 0.40,
+        "associative.edgeExpandPerSeed": 5,
+        "associative.tierPenalty": {
+            "active": 1.0,
+            "warm": 0.85,
+            "archive": 0.60,
+            "trash": 0.0,
+        },
+        "attractor.steps": 10,
+        "attractor.topK": 32,
+        "attractor.alpha": 0.35,
+        "attractor.beta": 0.55,
+        "attractor.gamma": 0.10,
+        "attractor.relative": 0.02,
+        "attractor.restart": 0.6,
+        "attractor.floor": 0.005,
+        "attractor.hubDegree": 8,
+        "attractor.edgesPerNeuron": 8,
+        "attractor.maxActive": 200,
+        "attractor.convergenceDelta": 0.01,
+        "network.pairFloor": 0.56,
+        "network.minSynapseWeight": 0.62,
+        "network.perAnchor": 5,
+        "network.pairLimit": 2000,
+        "network.memberMin": 2,
+        "network.memberMax": 8,
+        "search.candidateTarget": 15,
+        "search.minScore": 0.25,
+        "search.cjkMinScore": 0.15,
+        "search.snippetMinChars": 20,
+        "search.snippetPenalty": 0.15,
+        "search.exactInDocBoost": 1.0,
+        "search.exactInTitleBoost": 0.5,
+        "search.titleTokenBoost": 0.1,
+        "search.wikiMinChars": 600,
+        "search.wikiGap": 1.2,
+        "search.snippetMaxChars": 200,
+        "search.timeout": 12,
+        "search.failureThreshold": 2,
+        "search.engineCooldown": 600.0,
+        "search.wikiTitleOverlapChars": 4,
+        "search.scoreGateMinTokens": 3,
+        "search.scoreGateMinMatched": 2,
+    }
+    keys["retrieval"] = _key(
+        "retrieval",
+        {},
+        type_="object",
+        owner=OWNER_GATEWAY,
+    )
+    for relative, value in defaults.items():
+        path = f"retrieval.{relative}"
+        if isinstance(value, bool):
+            type_ = "boolean"
+        elif isinstance(value, int):
+            type_ = "integer"
+        elif isinstance(value, float):
+            type_ = "number"
+        elif isinstance(value, list):
+            type_ = "array"
+        elif isinstance(value, dict):
+            type_ = "object"
+        else:
+            type_ = "string"
+        keys[path] = _key(path, value, type_=type_, owner=OWNER_GATEWAY)
+
+
+def _add_search_keys(keys: dict[str, dict[str, Any]]) -> None:
+    engines: dict[str, dict[str, Any]] = {
+        "bing": {
+            "endpoint": "https://www.bing.com/search?q={q}&count=10",
+            "home": "https://www.bing.com/",
+            "parser": "bing",
+            "min_interval": 1.2,
+            "warmup": False,
+        },
+        "duckduckgo": {
+            "endpoint": "https://html.duckduckgo.com/html/?q={q}",
+            "home": "https://html.duckduckgo.com/html/",
+            "parser": "duckduckgo",
+            "min_interval": 2.5,
+            "warmup": False,
+        },
+        "brave": {
+            "endpoint": "https://search.brave.com/search?q={q}",
+            "home": "https://search.brave.com/",
+            "parser": "brave",
+            "min_interval": 2.5,
+            "warmup": False,
+        },
+        "sogou": {
+            "endpoint": "https://www.sogou.com/web?query={q}",
+            "home": "https://www.sogou.com/",
+            "parser": "sogou",
+            "min_interval": 2.0,
+            "warmup": False,
+        },
+        "so360": {
+            "endpoint": "https://www.so.com/s?q={q}",
+            "home": "https://www.so.com/",
+            "parser": "so360",
+            "min_interval": 1.5,
+            "warmup": False,
+        },
+        "baidu": {
+            "endpoint": "https://www.baidu.com/s?wd={q}&rn=10",
+            "home": "https://www.baidu.com/",
+            "parser": "baidu",
+            "min_interval": 2.0,
+            "warmup": True,
+        },
+        "marginalia": {
+            "endpoint": "https://old-search.marginalia.nu/search?query={q}",
+            "home": "https://old-search.marginalia.nu/",
+            "parser": "marginalia",
+            "min_interval": 1.5,
+            "warmup": False,
+        },
+    }
+    order = {
+        "cjk": [
+            "sogou",
+            "google",
+            "so360",
+            "baidu",
+            "bing",
+            "marginalia",
+            "brave",
+            "duckduckgo",
+        ],
+        "latin": [
+            "bing",
+            "google",
+            "marginalia",
+            "brave",
+            "duckduckgo",
+            "sogou",
+            "so360",
+            "baidu",
+        ],
+    }
+    runtime = {
+        "timeoutSeconds": 25.0,
+        "parallel": False,
+        "concurrency": 4,
+    }
+    engine_defaults = {
+        name: {
+            "enabled": True,
+            "endpoint": spec["endpoint"],
+            "home": spec["home"],
+            "parser": spec["parser"],
+            "min_interval": spec["min_interval"],
+            "warmup": spec["warmup"],
+        }
+        for name, spec in engines.items()
+    }
+
+    def entry(
+        path: str,
+        default: Any,
+        type_: str,
+        *,
+        env: str | None = None,
+        constraints: dict[str, Any] | None = None,
+        enum: list[Any] | None = None,
+    ) -> dict[str, Any]:
+        return _key(
+            path,
+            default,
+            type_=type_,
+            owner=OWNER_SHARED,
+            env=env,
+            env_serialization="json" if env else None,
+            constraints=constraints,
+            enum=enum,
+        )
+
+    keys["search"] = entry(
+        "search",
+        {
+            "order": order,
+            "engines": engine_defaults,
+            "providers": {},
+            "runtime": runtime,
+        },
+        "object",
+    )
+    keys["search.order"] = entry(
+        "search.order",
+        order,
+        "object",
+        env="GATEWAY_SEARCH_ORDER",
+    )
+    keys["search.order.cjk"] = entry(
+        "search.order.cjk",
+        order["cjk"],
+        "array",
+        env="GATEWAY_SEARCH_ORDER",
+        constraints={"items": {"type": "string"}},
+    )
+    keys["search.order.latin"] = entry(
+        "search.order.latin",
+        order["latin"],
+        "array",
+        env="GATEWAY_SEARCH_ORDER",
+        constraints={"items": {"type": "string"}},
+    )
+    keys["search.engines"] = entry(
+        "search.engines",
+        engine_defaults,
+        "object",
+        env="GATEWAY_SEARCH_ENGINES",
+        constraints={"additional_properties": "engine"},
+    )
+    for name, spec in engine_defaults.items():
+        base = f"search.engines.{name}"
+        keys[f"{base}.enabled"] = entry(
+            f"{base}.enabled",
+            True,
+            "boolean",
+            env="GATEWAY_SEARCH_ENGINES",
+            constraints={"disable_removes_engine": True},
+        )
+        keys[f"{base}.endpoint"] = entry(
+            f"{base}.endpoint",
+            spec["endpoint"],
+            "string",
+            env="GATEWAY_SEARCH_ENGINES",
+        )
+        keys[f"{base}.home"] = entry(
+            f"{base}.home",
+            spec["home"],
+            "string",
+            env="GATEWAY_SEARCH_ENGINES",
+        )
+        keys[f"{base}.parser"] = entry(
+            f"{base}.parser",
+            spec["parser"],
+            "string",
+            env="GATEWAY_SEARCH_ENGINES",
+        )
+        keys[f"{base}.min_interval"] = entry(
+            f"{base}.min_interval",
+            spec["min_interval"],
+            "number",
+            env="GATEWAY_SEARCH_ENGINES",
+            constraints={"min": 0.0},
+        )
+        keys[f"{base}.warmup"] = entry(
+            f"{base}.warmup",
+            spec["warmup"],
+            "boolean",
+            env="GATEWAY_SEARCH_ENGINES",
+        )
+    keys["search.providers"] = entry(
+        "search.providers",
+        {},
+        "object",
+        env="GATEWAY_SEARCH_PROVIDERS",
+        constraints={
+            "additional_properties": {
+                "command": "array|string",
+                "timeout": "integer",
+            }
+        },
+    )
+    keys["search.runtime"] = entry(
+        "search.runtime",
+        runtime,
+        "object",
+        env="GATEWAY_SEARCH_RUNTIME",
+    )
+    keys["search.runtime.timeoutSeconds"] = entry(
+        "search.runtime.timeoutSeconds",
+        runtime["timeoutSeconds"],
+        "number",
+        env="GATEWAY_SEARCH_RUNTIME",
+        constraints={"min": 1.0},
+    )
+    keys["search.runtime.parallel"] = entry(
+        "search.runtime.parallel",
+        runtime["parallel"],
+        "boolean",
+        env="GATEWAY_SEARCH_RUNTIME",
+    )
+    keys["search.runtime.concurrency"] = entry(
+        "search.runtime.concurrency",
+        runtime["concurrency"],
+        "integer",
+        env="GATEWAY_SEARCH_RUNTIME",
+        constraints={"min": 1, "max": 8},
+    )
+
+
+CONFIG_KEYS: dict[str, dict[str, Any]] = _build_keys()
+
+_HELPER_READERS = {
+    "_cfg_int",
+    "_cfg_float",
+    "_raw_cfg_int",
+    "_raw_cfg_float",
+    "_markers",
+    "_mapping",
+    "_listing",
+}
+_DIRECT_FUNCS = {"raw", "get", "yaml_value", "value"}
+_TUNING_FUNCS = {
+    "get",
+    "float_value",
+    "int_value",
+    "bool_value",
+    "list_value",
+    "map_value",
+}
+
+
+def _literal_str(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _env_path_map() -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for path, entry in CONFIG_KEYS.items():
+        env = entry.get("env")
+        if env and env not in mapping:
+            mapping[env] = path
+    for path, (env, _kind) in _YAML_BY_PATH.items():
+        mapping.setdefault(env, path)
+    return mapping
+
+
+def _scan_file_exports(tree: ast.Module, filename: str) -> set[str]:
+    keys: set[str] = set()
+    config_modules: set[str] = set()
+    config_funcs: set[str] = set()
+    loader_modules: set[str] = set()
+    loader_funcs: set[str] = set()
+    tuning_modules: set[str] = set()
+    tuning_funcs: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.asname or alias.name.split(".")[-1]
+                if alias.name == "agent_gateway.core.config":
+                    config_modules.add(name)
+                elif alias.name == "agent_gateway.core.config_loader":
+                    loader_modules.add(name)
+                elif alias.name == "agent_gateway.services.retrieval.tuning":
+                    tuning_modules.add(name)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if module in ("agent_gateway.core.config", "core.config"):
+                    if alias.name == "config":
+                        config_modules.add(local)
+                    elif alias.name in _DIRECT_FUNCS:
+                        config_funcs.add(local)
+                elif module in (
+                    "agent_gateway.core.config_loader",
+                    "core.config_loader",
+                ):
+                    if alias.name == "config_loader":
+                        loader_modules.add(local)
+                    elif alias.name == "value":
+                        loader_funcs.add(local)
+                elif module == "agent_gateway.services.retrieval.tuning":
+                    if alias.name in _TUNING_FUNCS:
+                        tuning_funcs.add(local)
+                elif module == "agent_gateway.services.retrieval":
+                    if alias.name == "tuning":
+                        tuning_modules.add(local)
+                elif module == "agent_gateway.core" and alias.name == "config":
+                    config_modules.add(local)
+                elif module == "agent_gateway.core" and alias.name == "config_loader":
+                    loader_modules.add(local)
+    if Path(filename).name == "config.py":
+        config_funcs.update({"get", "raw", "yaml_value"})
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not node.args:
+            continue
+        key = _literal_str(node.args[0])
+        if not key:
+            continue
+        kind: str | None = None
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            receiver = func.value.id
+            if receiver in config_modules and func.attr in ("raw", "get", "yaml_value"):
+                kind = f"config.{func.attr}"
+            elif receiver in loader_modules and func.attr == "value":
+                kind = "config_loader.value"
+            elif receiver in tuning_modules and func.attr in _TUNING_FUNCS:
+                keys.add(f"retrieval.{key}")
+                continue
+        elif isinstance(func, ast.Name):
+            if func.id in _HELPER_READERS:
+                kind = func.id
+            elif func.id in config_funcs:
+                kind = f"config.{func.id}"
+            elif func.id in loader_funcs:
+                kind = "config_loader.value"
+            elif func.id in tuning_funcs:
+                keys.add(f"retrieval.{key}")
+                continue
+        if not kind:
+            continue
+        if kind in ("config.get", "get"):
+            env_map = _env_path_map()
+            keys.add(env_map.get(key, f"env:{key}"))
+        else:
+            keys.add(key)
+    return keys
+
+
+def _scan_yaml_fallbacks(tree: ast.Module) -> set[str]:
+    paths: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "_YAML_FALLBACKS":
+                    try:
+                        value = ast.literal_eval(node.value)
+                    except (ValueError, SyntaxError):
+                        continue
+                    if isinstance(value, dict):
+                        for spec in value.values():
+                            if isinstance(spec, (tuple, list)) and spec:
+                                path = spec[0]
+                                if isinstance(path, str):
+                                    paths.add(path)
+    return paths
+
+
+def _scan_service_ports(tree: ast.Module) -> set[str]:
+    keys: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if not (isinstance(target, ast.Name) and target.id == "SERVICE_PORTS"):
+                continue
+            if not isinstance(node.value, ast.Dict):
+                continue
+            for item in node.value.values:
+                if (
+                    isinstance(item, (ast.Tuple, ast.List))
+                    and item.elts
+                    and isinstance(item.elts[0], ast.Constant)
+                    and isinstance(item.elts[0].value, str)
+                ):
+                    keys.add(item.elts[0].value)
+    return keys
+
+
+def _scan_tuning_defaults(tree: ast.Module) -> set[str]:
+    keys: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "_DEFAULTS":
+                    try:
+                        value = ast.literal_eval(node.value)
+                    except (ValueError, SyntaxError):
+                        continue
+                    if isinstance(value, dict):
+                        for key in value:
+                            if isinstance(key, str):
+                                keys.add(f"retrieval.{key}")
+    return keys
+
+
+def discover_source_keys(source: str, filename: str = "") -> set[str]:
+    """Return config keys read by a Python source string."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    keys = _scan_file_exports(tree, filename)
+    keys |= _scan_yaml_fallbacks(tree)
+    keys |= _scan_service_ports(tree)
+    keys |= _scan_tuning_defaults(tree)
+    return keys
+
+
+def discover_config_keys(root: Path | None = None) -> dict[str, list[str]]:
+    """Map each read key to the source files that read it."""
+    base = Path(root) if root is not None else _PACKAGE_ROOT
+    found: dict[str, set[str]] = {}
+    for path in sorted(base.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        if path.name == "config_schema.py":
+            continue
+        try:
+            source = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        try:
+            ast.parse(source)
+        except SyntaxError:
+            continue
+        keys = discover_source_keys(source, path.name)
+        for key in keys:
+            found.setdefault(key, set()).add(str(path.relative_to(base)))
+    return {key: sorted(files) for key, files in sorted(found.items())}
+
+
+def _covered(key: str) -> bool:
+    if key in CONFIG_KEYS:
+        return True
+    prefix = key + "."
+    return any(path.startswith(prefix) for path in CONFIG_KEYS)
+
+
+def unregistered_config_keys(root: Path | None = None) -> list[str]:
+    """Keys read in source but absent from CONFIG_KEYS."""
+    discovered = discover_config_keys(root)
+    return sorted(key for key in discovered if not _covered(key))
+
+
+def config_schema_contract() -> dict[str, Any]:
+    keys = CONFIG_KEYS
+    by_owner: dict[str, list[str]] = {
+        OWNER_GATEWAY: [],
+        OWNER_HOST: [],
+        OWNER_SHARED: [],
+    }
+    for path, entry in keys.items():
+        by_owner[entry["owner"]].append(path)
+    return {
+        "package": "agent-gateway",
+        "contract_version": CONTRACT_VERSION,
+        "config_file": CONFIG_FILE_NAME,
+        "env_file": CONFIG_FILE_ENV,
+        "priority": ["env", "yaml", "default"],
+        "owners": OWNERS,
+        "key_count": len(keys),
+        "keys": keys,
+        "owner_summary": {
+            owner: {"count": len(paths), "keys": sorted(paths)}
+            for owner, paths in by_owner.items()
+        },
+        "search_keys": sorted(
+            path for path in keys if path == "search" or path.startswith("search.")
+        ),
+    }

@@ -8,11 +8,50 @@ from __future__ import annotations
 
 import ast
 import json
+import tempfile
 from pathlib import Path
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+from agent_gateway.core.conventions import (
+    CONTRACT_VERSION as CONTRACT_VERSION,
+    conventions_contract,
+)
+from agent_gateway.core.config_schema import config_schema_contract
+from agent_gateway.cli.api_contract import api_contract
+from agent_gateway.cli.tools_contract import tools_contract
+from agent_gateway.cli.runtime_contracts import (
+    graph_protocol_contract,
+    runtime_contract,
+)
+from agent_gateway.cli.memory_contract import memory_contract
+from agent_gateway.cli.proxy_contract import proxy_contract
+from agent_gateway.cli.quality_contract import quality_contract
+from agent_gateway.cli.summarize_contract import summarize_contract
+from agent_gateway.cli.mesh_contract import mesh_contract
 
-_ENV_CALLS = {"get", "setdefault", "_json_env", "flag"}
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+#: Contract name/file pairs in fixed manifest order.
+CONTRACT_FILES: tuple[tuple[str, str], ...] = (
+    ("env", "env.json"),
+    ("entries", "entries.json"),
+    ("graph", "graph.json"),
+    ("data", "data.json"),
+    ("prompts", "prompts.json"),
+    ("conventions", "conventions.json"),
+    ("config", "config.json"),
+    ("api", "api.json"),
+    ("tools", "tools.json"),
+    ("graph-protocol", "graph-protocol.json"),
+    ("runtime", "runtime.json"),
+    ("memory", "memory.json"),
+    ("proxy", "proxy.json"),
+    ("quality", "quality.json"),
+    ("summarize", "summarize.json"),
+    ("mesh", "mesh.json"),
+)
+
+_ENV_CALLS = {"get", "setdefault", "_json_env", "flag", "_env_nonempty"}
 
 #: Modules the host launches by name. Keys are the host-facing stable names
 #: (`GatewayEntry` in the macOS host); renaming one is a contract change.
@@ -21,6 +60,7 @@ ENTRIES: dict[str, str] = {
     "tokenProxy": "agent_gateway.services.proxy.token_proxy",
     "summarize": "agent_gateway.services.summarize.summarize",
     "graphIndexer": "agent_gateway.services.graph.indexer",
+    "memorySnapshot": "agent_gateway.services.memory.snapshot",
 }
 
 
@@ -54,6 +94,13 @@ def _env_names(source: str) -> set[str]:
                     and target.value.id == "env"
                 ):
                     add(getattr(target.slice, "value", None))
+                elif (
+                    isinstance(target, ast.Name)
+                    and target.id in ("env", "environment")
+                    and isinstance(node.value, ast.Dict)
+                ):
+                    for key in node.value.keys:
+                        add(getattr(key, "value", None))
     return names
 
 
@@ -108,6 +155,7 @@ def graph_contract() -> dict:
 
     return {
         "package": "agent-gateway",
+        "contract_version": CONTRACT_VERSION,
         "engine_version": ENGINE_VERSION,
         "schema_version": SCHEMA_VERSION,
         "state_dir": DEFAULT_STATE_DIR,
@@ -117,15 +165,358 @@ def graph_contract() -> dict:
 
 
 def data_contract() -> dict:
-    from agent_gateway.core.storage import DATA_FILES
+    from agent_gateway.core.models import (
+        DEFAULT_MODEL_ID,
+        LEGACY_TAG,
+        index_name,
+        model_tag,
+    )
+    from agent_gateway.core.storage import (
+        DATA_CONTRACT_SCHEMA_VERSION,
+        DATA_FILES,
+        MEMORY_SCHEMA_MIGRATIONS,
+        MEMORY_SCHEMA_VERSION,
+        MEMORY_SNAPSHOT_DIR,
+        RETRIEVAL_THRESHOLDS_FILE,
+        TOKEN_USAGE_DB,
+        TOOL_OUTPUT_DB,
+    )
+    from agent_gateway.services.memory import snapshot as snapshot_mod
+    from agent_gateway.services.memory import store as memory_store
+    from agent_gateway.cli.memory_contract import (
+        _embedder_section,
+        _snapshot_section,
+    )
 
-    return {"package": "agent-gateway", "files": [dict(item) for item in DATA_FILES]}
+    default_tag = model_tag(DEFAULT_MODEL_ID)
+    snapshot_section = _snapshot_section()
+    return {
+        "package": "agent-gateway",
+        "contract_version": CONTRACT_VERSION,
+        "schema_version": MEMORY_SCHEMA_VERSION,
+        "data_contract_schema_version": DATA_CONTRACT_SCHEMA_VERSION,
+        "files": [dict(item) for item in DATA_FILES],
+        "migrations": [dict(item) for item in MEMORY_SCHEMA_MIGRATIONS],
+        "migration_runtime": {
+            "memory_schema_version": memory_store.SCHEMA_VERSION,
+            "backup_method": "VACUUM INTO",
+            "backup_versions": ["pre-v4", "pre-v5", "pre-v6", "pre-v7", "pre-v8"],
+            "sqlite_user_version": MEMORY_SCHEMA_VERSION,
+        },
+        "qdrant": {
+            "stores": {
+                "cold": {
+                    "id": "cold",
+                    "root_env": "QDRANT_PATH",
+                    "root_config_key": "memory.qdrantPath",
+                    "root_default": "<GATEWAY_HOME>/data/qdrant",
+                    "client": "QdrantClient(path=QDRANT_PATH)",
+                    "collections": [
+                        {
+                            "id": "knowledge_base",
+                            "naming": "index_name('knowledge_base', tag)",
+                            "legacy_tag_name": "knowledge_base",
+                            "tagged_template": "knowledge_base_<tag>",
+                            "default_name": "knowledge_base",
+                            "patterns": ["knowledge_base", "knowledge_base_<tag>"],
+                        }
+                    ],
+                },
+                "hot": {
+                    "id": "hot",
+                    "root_env": "MEM0_QDRANT_PATH (derived)",
+                    "root_derivation": "<QDRANT_PATH>/<index_name('mem0', tag)>",
+                    "legacy_root": "<QDRANT_PATH>/mem0",
+                    "tagged_root_template": "<QDRANT_PATH>/mem0_<tag>",
+                    "client": "QdrantClient(path=MEM0_QDRANT_PATH)",
+                    "collections": [
+                        {
+                            "id": "mem0",
+                            "name": "mem0",
+                            "naming": "mem0 (fixed hot collection)",
+                            "patterns": ["mem0"],
+                        },
+                        {
+                            "id": "mem0_archive",
+                            "name_template": "<hot>_archive",
+                            "suffix": "_archive",
+                            "default_name": "mem0_archive",
+                            "naming": "archive_collection_name(hot) = hot.collection_name + '_archive'",
+                            "same_root_as_hot": True,
+                            "patterns": ["mem0_archive"],
+                        },
+                    ],
+                },
+            },
+            "collection_identities": {
+                "legacy": {
+                    "tag": LEGACY_TAG,
+                    "cold": index_name("knowledge_base", LEGACY_TAG),
+                    "hot_root": index_name("mem0", LEGACY_TAG),
+                    "hot": "mem0",
+                    "archive": "mem0_archive",
+                },
+                "tagged_template": {
+                    "tag": "<tag>",
+                    "cold": "knowledge_base_<tag>",
+                    "hot_root": "mem0_<tag>",
+                    "hot": "mem0",
+                    "archive": "mem0_archive",
+                },
+                "default": {
+                    "tag": default_tag,
+                    "cold": index_name("knowledge_base", default_tag),
+                    "hot_root": index_name("mem0", default_tag),
+                    "hot": "mem0",
+                    "archive": "mem0_archive",
+                },
+            },
+            "observed_patterns": ["knowledge_base*", "mem0*", "mem0_archive"],
+            "local_lock": {
+                "file": "<qdrant_root>/.lock",
+                "exclusive_per_root": True,
+                "nested_hot_root": "<QDrant root>/<mem0 root> is a separate lock",
+            },
+        },
+        "embedder": _embedder_section(),
+        "snapshots": {
+            "relative_dir": MEMORY_SNAPSHOT_DIR,
+            "under": "GATEWAY_HOME",
+            "manifest_path": f"{MEMORY_SNAPSHOT_DIR}/{snapshot_mod.MANIFEST_NAME}",
+            "shards_path": f"{MEMORY_SNAPSHOT_DIR}/{snapshot_mod.SHARDS_DIR}",
+            "schema": snapshot_mod.SNAPSHOT_SCHEMA,
+            "schema_version": snapshot_mod.SNAPSHOT_SCHEMA_VERSION,
+            "required_manifest_fields": snapshot_section["manifest_required_fields"],
+            "collections_field_requirements": [
+                "store",
+                "name",
+                "vector_config",
+                "point_count",
+                "expected_point_count",
+                "shards",
+            ],
+            "host_validation_fields": snapshot_section["host_validation"]["fields"],
+            "host_validation_errors": snapshot_section["host_validation"]["errors"],
+            "rebuild_entry": snapshot_section["host_validation"]["rebuild_entry"],
+            "error_codes": sorted(
+                code
+                for code in snapshot_section["error_codes"]
+                if code.startswith("snapshot_")
+            ),
+            "archive": True,
+            "offline_cli": snapshot_section["cli"],
+            "server_endpoints": {
+                "export": "/api/memory/snapshot/export",
+                "restore": "/api/memory/snapshot/restore",
+            },
+        },
+        "conventions": {
+            "file": "conventions.json",
+            "time_format": "UTC RFC3339 milliseconds",
+            "error_namespace_memory": "memory",
+            "snapshot_error_codes": sorted(
+                code
+                for code in snapshot_section["error_codes"]
+                if code.startswith("snapshot_")
+            ),
+        },
+        "referenced_files": {
+            "memory_graph": "memory_graph.sqlite",
+            "retrieval_thresholds": RETRIEVAL_THRESHOLDS_FILE,
+            "token_usage": TOKEN_USAGE_DB,
+            "tool_output": TOOL_OUTPUT_DB,
+        },
+    }
 
 
 def prompts_contract() -> dict:
-    from agent_gateway.core.prompt_catalog import prompts_contract as build
+    from agent_gateway.core import prompt_catalog, prompt_loader
+    from agent_gateway.core.conventions import (
+        TRACE_ID_HEADER,
+    )
+    from agent_gateway.core.l10n import (
+        AVAILABLE_LANGUAGES,
+        BASELINE_LANG as LOCALE_BASELINE,
+    )
+    from agent_gateway.llm import client as llm_client
 
-    return build()
+    payload = prompt_catalog.prompts_contract()
+    entries = payload["prompts"]
+    files = [
+        {"key": entry["key"], "language": lang, "sha256": digest}
+        for entry in entries
+        for lang, digest in sorted((entry.get("file_sha256") or {}).items())
+    ]
+    groups = list(prompt_catalog.PROMPT_GROUPS)
+    return {
+        "package": payload["package"],
+        "contract_version": CONTRACT_VERSION,
+        "conventions_file": "conventions.json",
+        "baseline_language": prompt_catalog.BASELINE_LANG,
+        "groups": groups,
+        "prompts": entries,
+        "files": files,
+        "loader": {
+            "builtin_root": "agent_gateway/prompts/<lang>/<feature>.md",
+            "builtin_languages": sorted(
+                path.name
+                for path in prompt_catalog.PROMPTS_ROOT.iterdir()
+                if path.is_dir()
+            ),
+            "override_dir": "<GATEWAY_HOME>/prompts",
+            "host_override_dir": "$GATEWAY_HOME/prompts/ (host config root)",
+            "override_root": {
+                "resolution": "data_dir()/prompts = GATEWAY_HOME/prompts",
+                "host_example": "$GATEWAY_HOME/prompts/ (host config root)",
+                "standalone_default": "~/.config/agent-gateway/prompts",
+                "language_independent": True,
+                "file_pattern": "<feature>.md",
+            },
+            "priority": [
+                "override:<override_root>/<feature>.md (language-independent)",
+                "builtin:<current_lang>/<feature>.md",
+                "builtin:zh-Hans/<feature>.md (fallback)",
+            ],
+            "feature_name_pattern": prompt_loader._FEATURE_RE.pattern,
+            "fallback_language": prompt_loader.FALLBACK_LANG,
+            "language_source": "GATEWAY_LANG -> l10n.resolved_language -> zh-Hans",
+            "front_matter": {
+                "required": ["name", "group", "placeholders", "json_keys"],
+                "group_values": groups,
+                "name_must_equal_feature": True,
+                "placeholders_must_match_body": True,
+                "json_keys": "output keys checked by missing_json_keys",
+            },
+            "rendering": "one-shot placeholder replacement; unknown braces kept verbatim",
+            "invalid_override": "log error and fall back to builtin candidate",
+            "missing_all": "PromptLoadError",
+            "cache": {
+                "scope": "process-local dict keyed by feature",
+                "reload_endpoint": {
+                    "path": "/api/prompts/reload",
+                    "method": "POST",
+                    "response": {
+                        "ok": "boolean",
+                        "cleared": "integer",
+                    },
+                    "effect": "clear_cache() drops cached templates",
+                },
+            },
+            "conventions_ref": "conventions.json response_envelopes",
+        },
+        "llm": {
+            "module": "agent_gateway.llm.client",
+            "api_formats": [llm_client.API_OPENAI, llm_client.API_ANTHROPIC],
+            "anthropic_version": llm_client.ANTHROPIC_VERSION,
+            "default_target": {
+                "endpoint": "<SUMMARY_API_URL>/chat/completions",
+                "model": "<SUMMARY_MODEL>",
+                "api_key": "<AI_API_KEY>",
+                "api_format": llm_client.API_OPENAI,
+            },
+            "headers": {
+                "openai": {
+                    "authorization": "Bearer <api_key>",
+                    "content-type": "application/json",
+                },
+                "anthropic": {
+                    "x-api-key": "<api_key>",
+                    "anthropic-version": llm_client.ANTHROPIC_VERSION,
+                    "content-type": "application/json",
+                },
+            },
+            "system_prompt_folding": {
+                "system_prompts_delimiter": llm_client.SYSTEM_PROMPTS_DELIMITER,
+                "content_delimiter": llm_client.CONTENT_DELIMITER,
+                "format": (
+                    "---system_prompts\n{system}\n---system_prompts\n\n"
+                    "---content\n{content}\n---content"
+                ),
+                "system_empty": "content only",
+                "messages": [{"role": "user", "content": "composed prompt"}],
+            },
+            "request": {
+                "messages_role": "user",
+                "fields": [
+                    "model",
+                    "messages",
+                    "temperature",
+                    "max_tokens",
+                    "thinking",
+                    "reasoning_effort",
+                    "extra_body",
+                ],
+                "disable_thinking": {
+                    "thinking": {"type": "disabled"},
+                    "reasoning_effort": "none (openai only)",
+                },
+            },
+            "response": {
+                "anthropic": "content[0].text; stop_reason=length -> truncated",
+                "openai": "choices[0].message.content; finish_reason=length -> truncated",
+            },
+            "timeouts": {
+                "sync_default_seconds": llm_client.DEFAULT_SYNC_TIMEOUT,
+                "async_default_seconds": llm_client.DEFAULT_ASYNC_TIMEOUT,
+            },
+            "retry": {
+                "status": 503,
+                "max": llm_client.DEFAULT_RETRY_503_MAX,
+                "delay_seconds": llm_client.DEFAULT_RETRY_503_DELAY,
+            },
+            "failure_kinds": [
+                "unconfigured",
+                "http",
+                "network",
+                "no_choices",
+                "no_content",
+                "empty",
+                "truncated",
+            ],
+            "logs": {
+                "events": ["llm_call_failed", "llm_retry_503", "llm_not_configured"],
+                "fields": ["msg", "label", "error"],
+            },
+            "conventions_ref": "conventions.json",
+        },
+        "locales": {
+            "dir": "agent_gateway/locales/<lang>.json",
+            "format": "flat {key: text} JSON object",
+            "available_languages": list(AVAILABLE_LANGUAGES),
+            "baseline_language": LOCALE_BASELINE,
+            "normalization": [
+                "exact",
+                "zh-* family -> zh-Hans",
+                "en",
+                "baseline",
+            ],
+            "placeholder_grammar": "{name}, {name:d}, {name:.Nf}",
+        },
+        "conventions": {
+            "file": "conventions.json",
+            "trace_header": TRACE_ID_HEADER,
+            "response_envelopes": True,
+            "time_format": "UTC RFC3339 milliseconds",
+        },
+    }
+
+
+def manifest() -> dict:
+    return {
+        "package": "agent-gateway",
+        "contract_version": CONTRACT_VERSION,
+        "contracts": [
+            {"name": name, "file": filename, "contract_version": CONTRACT_VERSION}
+            for name, filename in CONTRACT_FILES
+        ],
+    }
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def export(dest: Path | None = None) -> Path:
@@ -135,39 +526,62 @@ def export(dest: Path | None = None) -> Path:
         raise SystemExit("entry contract broken:\n" + "\n".join(problems))
     target = dest or (Path.cwd() / "contracts")
     target.mkdir(parents=True, exist_ok=True)
-    env_path = target / "env.json"
-    env_path.write_text(
-        json.dumps(
-            {"package": "agent-gateway", "env": collect_env_names()},
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    entries_path = target / "entries.json"
-    entries_path.write_text(
-        json.dumps(
-            {"package": "agent-gateway", "entries": ENTRIES},
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    graph_path = target / "graph.json"
-    graph_path.write_text(
-        json.dumps(graph_contract(), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    data_path = target / "data.json"
-    data_path.write_text(
-        json.dumps(data_contract(), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    prompts_path = target / "prompts.json"
-    prompts_path.write_text(
-        json.dumps(prompts_contract(), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    payloads = {
+        "env": {
+            "package": "agent-gateway",
+            "contract_version": CONTRACT_VERSION,
+            "env": collect_env_names(),
+        },
+        "entries": {
+            "package": "agent-gateway",
+            "contract_version": CONTRACT_VERSION,
+            "entries": ENTRIES,
+        },
+        "graph": graph_contract(),
+        "data": data_contract(),
+        "prompts": prompts_contract(),
+        "conventions": conventions_contract(),
+        "config": config_schema_contract(),
+        "api": api_contract(),
+        "tools": tools_contract(),
+        "graph-protocol": graph_protocol_contract(),
+        "runtime": runtime_contract(),
+        "memory": memory_contract(),
+        "proxy": proxy_contract(),
+        "quality": quality_contract(),
+        "summarize": summarize_contract(),
+        "mesh": mesh_contract(),
+    }
+    for name, filename in CONTRACT_FILES:
+        _write_json(target / filename, payloads[name])
+    _write_json(target / "manifest.json", manifest())
     return target
+
+
+def check_contracts(contracts_dir: Path | None = None) -> list[str]:
+    """Compare committed contracts byte-for-byte with a fresh export.
+
+    Returns a list of human-readable differences; empty means in sync.
+    Never writes to `contracts_dir`.
+    """
+    committed = (
+        Path(contracts_dir) if contracts_dir is not None else REPO_ROOT / "contracts"
+    )
+    expected_names = [filename for _, filename in CONTRACT_FILES] + ["manifest.json"]
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh = export(Path(tmp))
+        differences: list[str] = []
+        for filename in expected_names:
+            expected_path = fresh / filename
+            actual_path = committed / filename
+            if not actual_path.is_file():
+                differences.append(f"missing: {filename}")
+            elif actual_path.read_bytes() != expected_path.read_bytes():
+                differences.append(f"differs: {filename}")
+        if committed.is_dir():
+            for path in sorted(committed.iterdir()):
+                if path.is_file() and path.name not in expected_names:
+                    differences.append(f"unexpected: {path.name}")
+        else:
+            differences.append(f"missing directory: {committed}")
+        return differences

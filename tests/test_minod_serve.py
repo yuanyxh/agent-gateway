@@ -52,15 +52,50 @@ class CheckTest(unittest.TestCase):
 
 
 class EnvBuilderTest(unittest.TestCase):
+    _P8_ENV_KEYS = (
+        "QDRANT_PATH",
+        "FASTEMBED_CACHE_PATH",
+        "EMBEDDER_MODEL",
+        "EMBEDDER_IDLE_UNLOAD_SECONDS",
+        "MCP_SYNONYMS",
+        "MCP_TOOL_DEFAULTS",
+        "MODEL_PROXY_URL",
+        "MODEL_PROXY_PROVIDERS",
+        "MODEL_PROXY_CLIENT_ACCEL",
+        "MODEL_PROXY_CLIENT_TEXT",
+        "MODEL_PROXY_OUTPUT_FILTER",
+        "MODEL_PROXY_CLASSIFIER_MODEL",
+        "MODEL_PROXY_RESPONSE_NOTE",
+        "MODEL_PROXY_CONTEXT_WARN",
+        "MODEL_PROXY_TOOL_OUTPUT_DEDUP",
+    )
+
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self._env = mock.patch.dict(os.environ, {"GATEWAY_HOME": str(self.root)})
+        self._saved_env = {
+            key: os.environ.get(key)
+            for key in (self._P8_ENV_KEYS + ("GATEWAY_HOME", "GATEWAY_CONFIG"))
+        }
+        self._env = mock.patch.dict(
+            os.environ,
+            {
+                "GATEWAY_HOME": str(self.root),
+                "GATEWAY_CONFIG": str(self.root / "agent-gateway.yaml"),
+            },
+        )
         self._env.start()
+        for key in self._P8_ENV_KEYS:
+            os.environ.pop(key, None)
         config_loader.reset_cache()
 
     def tearDown(self):
         self._env.stop()
+        for key, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         config_loader.reset_cache()
         self._tmp.cleanup()
 

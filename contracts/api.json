@@ -1,0 +1,2055 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions": {
+    "file": "conventions.json",
+    "error_namespaces": [
+      "graph",
+      "memory",
+      "mesh",
+      "protocol",
+      "proxy",
+      "quality",
+      "read",
+      "rest",
+      "summarize"
+    ],
+    "error_registry": "reuse conventions.json errors.namespaces",
+    "envelopes": {
+      "success": "success_envelope: {ok: true, ...fields}",
+      "error": "error_envelope: {ok: false, error_code: string, ...}",
+      "legacy_error": "some memory REST routes keep {error: string}"
+    },
+    "time_format": "UTC RFC3339 milliseconds",
+    "trace_header": "X-Trace-Id"
+  },
+  "route_count": 39,
+  "services": [
+    "mcp",
+    "mesh",
+    "proxy"
+  ],
+  "exception_routes": [
+    {
+      "path": "/",
+      "service": "mcp",
+      "reason": "streaming/SSE response stream"
+    },
+    {
+      "path": "/mcp",
+      "service": "mcp",
+      "reason": "streaming/SSE response stream"
+    },
+    {
+      "path": "/open/{path:.*}",
+      "service": "proxy",
+      "reason": "streaming/SSE response stream"
+    },
+    {
+      "path": "/raw/{path:.*}",
+      "service": "proxy",
+      "reason": "streaming/SSE response stream"
+    },
+    {
+      "path": "/v1/{path:.*}",
+      "service": "proxy",
+      "reason": "streaming/SSE response stream"
+    }
+  ],
+  "health_routes": [
+    {
+      "path": "/mesh/health",
+      "service": "mesh",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/health",
+      "service": "mcp",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "path": "/health",
+      "service": "proxy",
+      "methods": [
+        "*"
+      ]
+    }
+  ],
+  "routes": [
+    {
+      "path": "/api/prompts/reload",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_prompts_reload",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {},
+      "response": {
+        "format": "json",
+        "success_envelope": true,
+        "success_fields": {
+          "ok": "boolean",
+          "cleared": "integer"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error": "string"
+        }
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "clears in-process prompt template cache"
+    },
+    {
+      "path": "/api/summarize",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_summarize",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "text": {
+            "type": "string",
+            "required": true
+          },
+          "instruction": {
+            "type": "string",
+            "default": ""
+          },
+          "max_tokens": {
+            "type": "integer",
+            "default": 1024,
+            "min": 64,
+            "max": 4000
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "summary": "string",
+          "chars": "integer",
+          "input_truncated": "boolean",
+          "error": "string"
+        }
+      },
+      "error_codes": [
+        "llm_unavailable"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/read",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_read",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "url": {
+            "type": "string",
+            "required": true
+          },
+          "max_chars": {
+            "type": "integer",
+            "default": 0,
+            "min": 0,
+            "description": "0 = unlimited"
+          },
+          "use_proxy": {
+            "type": "boolean",
+            "default": false
+          },
+          "render": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "success_fields": {
+          "ok": "boolean",
+          "id": "string",
+          "requested_url": "string",
+          "url": "string",
+          "title": "string",
+          "markdown": "string",
+          "chars": "integer",
+          "truncated": "boolean",
+          "tier": "string",
+          "attempts": "array",
+          "warnings": "array"
+        },
+        "failure_fields": {
+          "ok": "boolean",
+          "requested_url": "string",
+          "error_code": "string",
+          "message": "string",
+          "attempts": "array",
+          "failure_kind": "string",
+          "hint": "string"
+        }
+      },
+      "error_codes": [
+        "all_tiers_failed",
+        "blocked",
+        "empty_content",
+        "fetch_failed",
+        "http_401",
+        "http_403",
+        "http_404",
+        "http_410",
+        "http_429",
+        "http_error",
+        "invalid_url",
+        "login_shell",
+        "network_error",
+        "network_ssl",
+        "paywall",
+        "render_failed",
+        "render_timeout",
+        "renderer_unavailable",
+        "unknown",
+        "unsupported_format",
+        "unsupported_site"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/llm/chat",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_llm_chat",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "prompt": {
+            "type": "string",
+            "required": true
+          },
+          "system": {
+            "type": "string",
+            "default": ""
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "default": 1024
+          },
+          "timeout": {
+            "type": "number",
+            "default": 120
+          },
+          "disable_thinking": {
+            "type": "boolean",
+            "default": false
+          },
+          "extra_body": {
+            "type": "object"
+          },
+          "label": {
+            "type": "string",
+            "default": "host_chat"
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "success_envelope": true,
+        "success_fields": {
+          "ok": "boolean",
+          "text": "string"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error": "string"
+        }
+      },
+      "error_codes": [
+        "llm_unavailable"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/quality/score",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_quality_score",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "text": {
+            "type": "string",
+            "required": true
+          },
+          "title": {
+            "type": "string",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "default": ""
+          },
+          "profile": {
+            "type": "string",
+            "default": "default"
+          },
+          "reason_language": {
+            "type": "string",
+            "default": ""
+          },
+          "max_chars": {
+            "type": "integer"
+          },
+          "timeout": {
+            "type": "number"
+          },
+          "filter_types": {
+            "type": "array<string>"
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "envelope": "legacy_quality_result",
+        "fields": {
+          "id": "string",
+          "ok": "boolean",
+          "score": "number|null",
+          "dimensions": "array",
+          "reasons": "array<string>",
+          "deduction": "string",
+          "signals": "array<string>",
+          "category": "string",
+          "kind": "string",
+          "form": "string",
+          "gates": "object",
+          "types": "array<string>",
+          "engine": "string",
+          "degraded": "boolean",
+          "truncated": "boolean",
+          "cached": "boolean",
+          "error_code": "string",
+          "chars": "integer",
+          "elapsed_ms": "integer",
+          "trace_id": "string"
+        },
+        "header": "X-Trace-Id",
+        "error_envelope_fields": {
+          "ok": "boolean",
+          "error_code": "string",
+          "error": "string"
+        }
+      },
+      "error_codes": [
+        "circuit_open",
+        "deadline_exceeded",
+        "disabled",
+        "empty_items",
+        "empty_text",
+        "internal_error",
+        "internal_error",
+        "invalid_request",
+        "invalid_response",
+        "llm_timeout",
+        "llm_unavailable",
+        "no_engine",
+        "too_many_chars",
+        "too_many_items",
+        "truncated_response",
+        "unknown_profile"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/quality/score_batch",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_quality_score_batch",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "items": {
+            "type": "array<object>",
+            "required": true
+          },
+          "profile": {
+            "type": "string",
+            "default": "default"
+          },
+          "reason_language": {
+            "type": "string",
+            "default": ""
+          },
+          "max_chars": {
+            "type": "integer"
+          },
+          "timeout": {
+            "type": "number"
+          },
+          "concurrency": {
+            "type": "integer"
+          },
+          "filter_types": {
+            "type": "array<string>"
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "trace_id": "string",
+          "results": "array",
+          "stats": {
+            "total": "integer",
+            "ok": "integer",
+            "failed": "integer",
+            "cached": "integer",
+            "degraded": "integer",
+            "elapsed_ms": "integer"
+          },
+          "error_code": "string"
+        },
+        "header": "X-Trace-Id"
+      },
+      "error_codes": [
+        "circuit_open",
+        "deadline_exceeded",
+        "disabled",
+        "empty_items",
+        "empty_text",
+        "internal_error",
+        "internal_error",
+        "invalid_request",
+        "invalid_response",
+        "llm_timeout",
+        "llm_unavailable",
+        "no_engine",
+        "too_many_chars",
+        "too_many_items",
+        "truncated_response",
+        "unknown_profile"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/quality/stats",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_quality_stats",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "query": {
+          "days": {
+            "type": "integer",
+            "default": 7,
+            "min": 1,
+            "max": 90
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "success_envelope": true,
+        "fields": {
+          "ok": "boolean",
+          "stats": {
+            "days": "integer",
+            "total": "integer",
+            "ok": "integer",
+            "failed": "integer",
+            "cached": "integer",
+            "degraded": "integer",
+            "avg_score": "number|null",
+            "score_buckets": "object",
+            "latency_ms": "object",
+            "error_codes": "object",
+            "by_profile": "object",
+            "dimensions": "object"
+          }
+        }
+      },
+      "error_codes": [
+        "internal_error"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/memory/add_knowledge",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memory_add_knowledge",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "content": {
+            "type": "string",
+            "required": true
+          },
+          "source_file": {
+            "type": "string",
+            "default": ""
+          },
+          "importance": {
+            "type": "integer",
+            "default": 5,
+            "min": 1,
+            "max": 10
+          },
+          "created_at": {
+            "type": "string",
+            "default": ""
+          },
+          "category": {
+            "type": "string",
+            "default": ""
+          },
+          "tags": {
+            "type": "array",
+            "default": []
+          },
+          "confidence": {
+            "type": "number",
+            "default": 1.0
+          },
+          "source_memory_ids": {
+            "type": "array"
+          },
+          "episode_id": {
+            "type": "string",
+            "default": ""
+          },
+          "importance_source": {
+            "type": "string"
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "success": "boolean",
+          "layer": "cold"
+        },
+        "error_field": "error"
+      },
+      "error_codes": [],
+      "status_codes": [
+        200,
+        500
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "legacy error string field; cold layer unavailable returns 500"
+    },
+    {
+      "path": "/api/memories/recent",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memories_recent",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "query": {
+          "since": {
+            "type": "string",
+            "default": ""
+          },
+          "limit": {
+            "type": "integer",
+            "default": 200,
+            "min": 1,
+            "max": 1000
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "min": 0
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "results": "array",
+          "count": "integer",
+          "total": "integer",
+          "offset": "integer",
+          "limit": "integer",
+          "truncated": "boolean",
+          "has_more": "boolean",
+          "truncated_by": "string|null",
+          "invalid_created_at": "integer",
+          "paging": "object",
+          "next_offset": "integer",
+          "next_cursor": "string",
+          "remaining": "integer"
+        },
+        "error_field": "error"
+      },
+      "error_codes": [],
+      "status_codes": [
+        200,
+        503,
+        500
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/memories/processed",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memories_processed",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "memory_ids": {
+            "type": "array<string>",
+            "required": true,
+            "description": "non-empty"
+          },
+          "bit": {
+            "type": "integer",
+            "default": 0,
+            "min": 0,
+            "max": 7
+          },
+          "value": {
+            "type": "integer",
+            "default": 1,
+            "enum": [
+              0,
+              1
+            ]
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "success": "boolean",
+          "bit": "integer",
+          "value": "integer",
+          "updated": "integer",
+          "failed": "integer",
+          "failed_ids": "array<string>"
+        },
+        "error_field": "error"
+      },
+      "error_codes": [],
+      "status_codes": [
+        200,
+        400,
+        503
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/memories/status",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memories_status",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "memory_ids": {
+            "type": "array<string>",
+            "required": true
+          },
+          "status": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "active",
+              "superseded",
+              "archived",
+              "deleted"
+            ]
+          },
+          "superseded_by": {
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "updated": "integer",
+          "failed": "integer",
+          "retired": "integer",
+          "failed_ids": "array<string>"
+        },
+        "error_field": "error"
+      },
+      "error_codes": [],
+      "status_codes": [
+        200,
+        400,
+        500,
+        503
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/memories/archive",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memories_archive",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "run",
+              "rollback"
+            ]
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "get_fields": {
+          "hot_archived": "integer",
+          "archive_points": "integer"
+        },
+        "post_fields": {
+          "action": "string",
+          "archived_hot": "integer",
+          "cold_archived": "integer",
+          "cold_decayed": "integer",
+          "hot_archived": "integer",
+          "archive_points": "integer"
+        },
+        "error_field": "error"
+      },
+      "error_codes": [],
+      "status_codes": [
+        200,
+        400,
+        500,
+        503
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/memory/schedules",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memory_schedules",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {},
+      "response": {
+        "format": "json",
+        "success_envelope": true,
+        "fields": {
+          "ok": "boolean",
+          "schedules": "object",
+          "conventions": "object"
+        },
+        "schedule_fields": {
+          "task": "string",
+          "status": "string",
+          "enabled": "boolean",
+          "last_started_at": "string|null",
+          "last_finished_at": "string|null",
+          "last_duration_ms": "integer|null",
+          "last_error": "string",
+          "last_trace_id": "string|null",
+          "last_result": "object",
+          "next_run_at": "string|null",
+          "interval_seconds": "number|null"
+        }
+      },
+      "error_codes": [
+        "internal_error"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "read-only archive/consolidation/replay/pending_reconcile status"
+    },
+    {
+      "path": "/api/memory/snapshot/export",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memory_snapshot_export",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "target_dir": {
+            "type": "string",
+            "required": true
+          },
+          "batch_size": {
+            "type": "integer",
+            "default": 256,
+            "min": 1,
+            "max": 10000
+          },
+          "max_points": {
+            "type": "integer",
+            "min": 0
+          },
+          "time_budget_seconds": {
+            "type": "number",
+            "min": 0
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "success_envelope": true,
+        "fields": {
+          "ok": "boolean",
+          "schema": "string",
+          "schema_version": "integer",
+          "status": "string",
+          "embedder": "object",
+          "collections": "array",
+          "collection_names": "array<string>",
+          "point_count": "integer",
+          "payload_count": "integer",
+          "shard_count": "integer",
+          "shards": "array",
+          "cursor": "object"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error_code": "string",
+          "detail": "string"
+        }
+      },
+      "error_codes": [
+        "internal_error",
+        "invalid_request",
+        "snapshot_embedder_mismatch",
+        "snapshot_invalid_manifest",
+        "snapshot_invalid_state",
+        "snapshot_locked",
+        "snapshot_missing_dir",
+        "snapshot_point_mismatch",
+        "snapshot_quota_exceeded",
+        "snapshot_timeout"
+      ],
+      "status_codes": [
+        200,
+        400,
+        404,
+        409,
+        413,
+        500,
+        504
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/memory/snapshot/restore",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memory_snapshot_restore",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "source_dir": {
+            "type": "string",
+            "required": true
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "success_envelope": true,
+        "fields": {
+          "ok": "boolean",
+          "status": "string",
+          "source_dir": "string",
+          "cold_path": "string",
+          "hot_path": "string",
+          "collections": "array<string>",
+          "cold_collections": "array<string>",
+          "hot_collections": "array<string>",
+          "point_count": "integer",
+          "payload_count": "integer",
+          "shard_count": "integer",
+          "backups": "array<string>"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error_code": "string",
+          "detail": "string"
+        }
+      },
+      "error_codes": [
+        "internal_error",
+        "invalid_request",
+        "snapshot_embedder_mismatch",
+        "snapshot_incomplete",
+        "snapshot_invalid_manifest",
+        "snapshot_invalid_state",
+        "snapshot_locked",
+        "snapshot_missing_dir",
+        "snapshot_point_mismatch",
+        "snapshot_quota_exceeded"
+      ],
+      "status_codes": [
+        200,
+        400,
+        404,
+        409,
+        413,
+        500
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/consolidation/run",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_consolidation_run",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "job": {
+            "type": "string",
+            "default": "daily",
+            "enum": [
+              "daily",
+              "weekly"
+            ]
+          },
+          "now": {
+            "type": "string",
+            "description": "ISO datetime"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "job": "string",
+          "now": "string"
+        },
+        "notes": "result fields of the selected consolidation job"
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/retrieval/stats",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_retrieval_stats",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "query": {
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "min": 1
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "stats": {
+            "samples": "integer",
+            "by_status": "object",
+            "by_tool": "object",
+            "latency_p50": "number|null",
+            "latency_p95": "number|null",
+            "write_errors": "integer"
+          },
+          "recent": "array"
+        }
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/retrieval/rebuild",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_retrieval_rebuild",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "target": {
+            "type": "string",
+            "default": "all"
+          },
+          "model": {
+            "type": "string",
+            "description": "default EMBEDDER_MODEL"
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "started": "boolean",
+          "status": "object"
+        }
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/retrieval/rebuild/status",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_retrieval_rebuild_status",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {},
+      "response": {
+        "format": "json",
+        "fields": {
+          "running": "boolean",
+          "target": "string",
+          "model": "string",
+          "done": "integer",
+          "total": "integer",
+          "error": "string",
+          "stage": "string"
+        }
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/retrieval/diagnose",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_retrieval_diagnose",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "query": {
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "query": "string",
+          "hot_ready": "boolean",
+          "collection": "string",
+          "points": "integer",
+          "embed_len": "integer|null",
+          "store_search": "object",
+          "keyword": "object",
+          "mem0_search": "integer",
+          "rows": "array",
+          "floors_path": "string",
+          "floors": "object"
+        }
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/retrieval/calibrate",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_retrieval_calibrate",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "tag": {
+            "type": "string",
+            "description": "default EMBEDDER_SPEC.tag"
+          },
+          "write": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "tag": "string",
+          "written": "string|null"
+        }
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/mesh/register",
+      "methods": [
+        "POST"
+      ],
+      "service": "mesh",
+      "kind": "mesh",
+      "handler": "register",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token; local source only",
+      "request": {
+        "body": {
+          "card": {
+            "type": "object",
+            "fields": {
+              "schema_version": "string",
+              "id": "string",
+              "name": "string",
+              "kind": "workspace|agent|gateway|custom",
+              "owner_gateway": "string",
+              "transport": "directory|http",
+              "endpoint": "string",
+              "capabilities": "array<string>",
+              "metadata": "object",
+              "status": "offline|starting|ready|pending|busy|blocked",
+              "start_command": "string|null",
+              "startable": "boolean",
+              "heartbeat_at": "string",
+              "ttl_seconds": "integer"
+            }
+          },
+          "fields": {
+            "schema_version": "string",
+            "id": "string",
+            "name": "string",
+            "kind": "workspace|agent|gateway|custom",
+            "owner_gateway": "string",
+            "transport": "directory|http",
+            "endpoint": "string",
+            "capabilities": "array<string>",
+            "metadata": "object",
+            "status": "offline|starting|ready|pending|busy|blocked",
+            "start_command": "string|null",
+            "startable": "boolean",
+            "heartbeat_at": "string",
+            "ttl_seconds": "integer"
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "card": "object"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error_code": "string",
+          "detail": "string"
+        }
+      },
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "remote clients rejected before parsing"
+    },
+    {
+      "path": "/mesh/deregister",
+      "methods": [
+        "POST"
+      ],
+      "service": "mesh",
+      "kind": "mesh",
+      "handler": "deregister",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token; local source only",
+      "request": {
+        "body": {
+          "service_id": {
+            "type": "string",
+            "required": true
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "service_id": "string"
+        }
+      },
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        404
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/mesh/send",
+      "methods": [
+        "POST"
+      ],
+      "service": "mesh",
+      "kind": "mesh",
+      "handler": "send",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token",
+      "request": {
+        "body": {
+          "message": {
+            "type": "object",
+            "fields": {
+              "id": "string",
+              "sender": "string",
+              "recipient": "string",
+              "kind": "notify|task|reply|control",
+              "payload": "object",
+              "reply_to": "string|null",
+              "sent_at": "string"
+            }
+          },
+          "sender_card": "object"
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "message_id": "string",
+          "error_code": "string",
+          "detail": "string",
+          "startable": "boolean"
+        }
+      },
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/mesh/heartbeat",
+      "methods": [
+        "POST"
+      ],
+      "service": "mesh",
+      "kind": "mesh",
+      "handler": "heartbeat",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token",
+      "request": {
+        "body": {
+          "service_id": {
+            "type": "string",
+            "required": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "starting",
+              "ready",
+              "pending",
+              "busy",
+              "blocked"
+            ]
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "error_code": "string"
+        }
+      },
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/mesh/services",
+      "methods": [
+        "GET"
+      ],
+      "service": "mesh",
+      "kind": "mesh",
+      "handler": "services",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token",
+      "request": {
+        "query": {
+          "remote": {
+            "type": "string",
+            "default": "1",
+            "enum": [
+              "0",
+              "1"
+            ]
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "services": "array<card>"
+        }
+      },
+      "error_codes": [
+        "invalid_host",
+        "invalid_origin",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/mesh/services/{service_id}",
+      "methods": [
+        "GET"
+      ],
+      "service": "mesh",
+      "kind": "mesh",
+      "handler": "service",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token",
+      "request": {
+        "path_params": {
+          "service_id": {
+            "type": "string",
+            "required": true
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "card": "object"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error_code": "string"
+        }
+      },
+      "error_codes": [
+        "invalid_host",
+        "invalid_origin",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/mesh/health",
+      "methods": [
+        "GET"
+      ],
+      "service": "mesh",
+      "kind": "health",
+      "handler": "health",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token",
+      "request": {},
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "gateway": "string"
+        }
+      },
+      "error_codes": [
+        "invalid_host",
+        "invalid_origin",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "gateway identity health, not the service status envelope"
+    },
+    {
+      "path": "/.well-known/agent-card.json",
+      "methods": [
+        "GET"
+      ],
+      "service": "mesh",
+      "kind": "mesh",
+      "handler": "agent_card",
+      "transport": "starlette",
+      "auth": "mesh guard: loopback or Bearer token",
+      "request": {},
+      "response": {
+        "format": "json",
+        "fields": {
+          "schema_version": "string",
+          "id": "string",
+          "name": "string",
+          "kind": "workspace|agent|gateway|custom",
+          "owner_gateway": "string",
+          "transport": "directory|http",
+          "endpoint": "string",
+          "capabilities": "array<string>",
+          "metadata": "object",
+          "status": "offline|starting|ready|pending|busy|blocked",
+          "start_command": "string|null",
+          "startable": "boolean",
+          "heartbeat_at": "string",
+          "ttl_seconds": "integer"
+        }
+      },
+      "error_codes": [
+        "invalid_host",
+        "invalid_origin",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "ServiceCard of the gateway endpoint"
+    },
+    {
+      "path": "/",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "service": "mcp",
+      "kind": "mcp",
+      "handler": "mcp.streamable_http_app",
+      "transport": "mcp-streamable-http",
+      "auth": "none",
+      "request": {
+        "body": {
+          "jsonrpc": "string",
+          "id": "string|integer",
+          "method": "string",
+          "params": "object"
+        }
+      },
+      "response": {
+        "format": "mcp-jsonrpc",
+        "streaming": "SSE response stream",
+        "notes": "notifications/progress requires SSE; JSON response mode disabled"
+      },
+      "error_codes": [
+        "contract_version_mismatch"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": true,
+      "sse": true,
+      "notes": "stateless HTTP transport, json_response=False"
+    },
+    {
+      "path": "/mcp",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "service": "mcp",
+      "kind": "mcp",
+      "handler": "mcp.streamable_http_app",
+      "transport": "mcp-streamable-http",
+      "auth": "none",
+      "request": {
+        "body": {
+          "jsonrpc": "string",
+          "id": "string|integer",
+          "method": "string",
+          "params": "object"
+        }
+      },
+      "response": {
+        "format": "mcp-jsonrpc",
+        "streaming": "SSE response stream"
+      },
+      "error_codes": [
+        "contract_version_mismatch"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": true,
+      "sse": true,
+      "notes": "alias mounted at /mcp alongside /"
+    },
+    {
+      "path": "/health",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "health",
+      "handler": "health_check",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {},
+      "response": {
+        "format": "json",
+        "fields": {
+          "status": "ok",
+          "service": "string",
+          "memory_network": "object|{error:string}",
+          "quality": {
+            "enabled": "boolean",
+            "profiles": "array<string>",
+            "llm_configured": "boolean",
+            "cache_enabled": "boolean",
+            "store_ok": "boolean",
+            "store_error": "string|null",
+            "circuit_open": "array<string>"
+          },
+          "error": "string"
+        },
+        "health_status_enum": [
+          "ok"
+        ],
+        "conventions_ref": "health"
+      },
+      "error_codes": [],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "health always answers 200 even when memory or quality is degraded"
+    },
+    {
+      "path": "/health",
+      "methods": [
+        "*"
+      ],
+      "service": "proxy",
+      "kind": "health",
+      "handler": "handle_health",
+      "transport": "aiohttp",
+      "auth": "local bind 127.0.0.1",
+      "request": {},
+      "response": {
+        "format": "json",
+        "fields": {
+          "status": "ok"
+        },
+        "conventions_ref": "health"
+      },
+      "error_codes": [
+        "proxy_not_configured",
+        "upstream_error"
+      ],
+      "status_codes": [
+        200,
+        400,
+        401,
+        402,
+        403,
+        404,
+        410,
+        429,
+        500,
+        502,
+        503
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "aiohttp proxy health"
+    },
+    {
+      "path": "/usage/summary",
+      "methods": [
+        "GET"
+      ],
+      "service": "proxy",
+      "kind": "usage",
+      "handler": "handle_usage_summary",
+      "transport": "aiohttp",
+      "auth": "local bind 127.0.0.1",
+      "request": {
+        "query": {
+          "days": {
+            "type": "integer",
+            "default": 7,
+            "min": 1,
+            "max": 90
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "input_tokens": "integer",
+          "output_tokens": "integer",
+          "cache_read_tokens": "integer",
+          "total_requests": "integer",
+          "invalid_requests": "integer"
+        }
+      },
+      "error_codes": [
+        "proxy_not_configured",
+        "upstream_error"
+      ],
+      "status_codes": [
+        200,
+        400,
+        401,
+        402,
+        403,
+        404,
+        410,
+        429,
+        500,
+        502,
+        503
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/usage/tools",
+      "methods": [
+        "GET"
+      ],
+      "service": "proxy",
+      "kind": "usage",
+      "handler": "handle_usage_tools",
+      "transport": "aiohttp",
+      "auth": "local bind 127.0.0.1",
+      "request": {
+        "query": {
+          "days": {
+            "type": "integer",
+            "default": 7,
+            "min": 1,
+            "max": 90
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "days": "integer",
+          "total_calls": "integer",
+          "legacy_calls": "integer",
+          "tools": "array"
+        }
+      },
+      "error_codes": [
+        "proxy_not_configured",
+        "upstream_error"
+      ],
+      "status_codes": [
+        200,
+        400,
+        401,
+        402,
+        403,
+        404,
+        410,
+        429,
+        500,
+        502,
+        503
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/usage/layers",
+      "methods": [
+        "GET"
+      ],
+      "service": "proxy",
+      "kind": "usage",
+      "handler": "handle_usage_layers",
+      "transport": "aiohttp",
+      "auth": "local bind 127.0.0.1",
+      "request": {
+        "query": {
+          "level": {
+            "type": "string",
+            "default": "core"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 50,
+            "min": 0
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "min": 0
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "items": "array"
+        }
+      },
+      "error_codes": [
+        "proxy_not_configured",
+        "upstream_error"
+      ],
+      "status_codes": [
+        200,
+        400,
+        401,
+        402,
+        403,
+        404,
+        410,
+        429,
+        500,
+        502,
+        503
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/open/{path:.*}",
+      "methods": [
+        "*"
+      ],
+      "service": "proxy",
+      "kind": "proxy",
+      "handler": "handle_proxy",
+      "transport": "aiohttp",
+      "auth": "local bind 127.0.0.1",
+      "request": {},
+      "response": {
+        "format": "anthropic|openai proxy pass-through",
+        "streaming": "upstream SSE when client requests stream"
+      },
+      "error_codes": [
+        "proxy_not_configured",
+        "upstream_error"
+      ],
+      "status_codes": [
+        200,
+        400,
+        401,
+        402,
+        403,
+        404,
+        410,
+        429,
+        500,
+        502,
+        503
+      ],
+      "streaming": true,
+      "sse": true,
+      "notes": "/v1 is native, /open legacy alias, /raw transparent no-rewrite; path normalized into upstream"
+    },
+    {
+      "path": "/raw/{path:.*}",
+      "methods": [
+        "*"
+      ],
+      "service": "proxy",
+      "kind": "proxy",
+      "handler": "handle_proxy",
+      "transport": "aiohttp",
+      "auth": "local bind 127.0.0.1",
+      "request": {},
+      "response": {
+        "format": "anthropic|openai proxy pass-through",
+        "streaming": "upstream SSE when client requests stream"
+      },
+      "error_codes": [
+        "proxy_not_configured",
+        "upstream_error"
+      ],
+      "status_codes": [
+        200,
+        400,
+        401,
+        402,
+        403,
+        404,
+        410,
+        429,
+        500,
+        502,
+        503
+      ],
+      "streaming": true,
+      "sse": true,
+      "notes": "/v1 is native, /open legacy alias, /raw transparent no-rewrite; path normalized into upstream"
+    },
+    {
+      "path": "/v1/{path:.*}",
+      "methods": [
+        "*"
+      ],
+      "service": "proxy",
+      "kind": "proxy",
+      "handler": "handle_proxy",
+      "transport": "aiohttp",
+      "auth": "local bind 127.0.0.1",
+      "request": {},
+      "response": {
+        "format": "anthropic|openai proxy pass-through",
+        "streaming": "upstream SSE when client requests stream"
+      },
+      "error_codes": [
+        "proxy_not_configured",
+        "upstream_error"
+      ],
+      "status_codes": [
+        200,
+        400,
+        401,
+        402,
+        403,
+        404,
+        410,
+        429,
+        500,
+        502,
+        503
+      ],
+      "streaming": true,
+      "sse": true,
+      "notes": "/v1 is native, /open legacy alias, /raw transparent no-rewrite; path normalized into upstream"
+    }
+  ]
+}

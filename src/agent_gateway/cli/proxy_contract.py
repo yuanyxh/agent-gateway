@@ -1,0 +1,410 @@
+"""Token proxy route, protocol, provider and usage contract."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_gateway.core import storage
+from agent_gateway.core.conventions import (
+    CONTRACT_VERSION,
+    ERROR_NAMESPACES,
+    TRACE_ID_HEADER,
+    TRACE_ID_PATTERN,
+)
+from agent_gateway.llm import client as llm_client
+from agent_gateway.services.proxy import proxy_config, proxy_provider
+from agent_gateway.services.proxy.proxy_routes_spec import PROXY_ROUTE_SPECS
+
+__all__ = ["proxy_contract"]
+
+_ROUTE_META: dict[str, dict[str, Any]] = {
+    "/health": {
+        "kind": "health",
+        "methods": ["*"],
+        "streaming": False,
+        "sse": False,
+        "response_fields": {"status": "ok"},
+    },
+    "/usage/summary": {
+        "kind": "usage",
+        "methods": ["GET"],
+        "streaming": False,
+        "sse": False,
+        "request_query": {
+            "days": {"type": "integer", "default": 7, "min": 1, "max": 90}
+        },
+        "response_fields": {
+            "input_tokens": "integer",
+            "output_tokens": "integer",
+            "cache_read_tokens": "integer",
+            "total_requests": "integer",
+            "invalid_requests": "integer",
+        },
+    },
+    "/usage/tools": {
+        "kind": "usage",
+        "methods": ["GET"],
+        "streaming": False,
+        "sse": False,
+        "request_query": {
+            "days": {"type": "integer", "default": 7, "min": 1, "max": 90}
+        },
+        "response_fields": {
+            "days": "integer",
+            "total_calls": "integer",
+            "legacy_calls": "integer",
+            "tools": "array<{name,calls,legacy_calls}>",
+        },
+    },
+    "/usage/layers": {
+        "kind": "usage",
+        "methods": ["GET"],
+        "streaming": False,
+        "sse": False,
+        "request_query": {
+            "level": {"type": "string", "default": "core"},
+            "limit": {"type": "integer", "default": 50, "min": 0},
+            "offset": {"type": "integer", "default": 0, "min": 0},
+        },
+        "response_fields": {
+            "core_item": [
+                "id",
+                "timestamp",
+                "user_input",
+                "output",
+                "input_tokens",
+                "output_tokens",
+                "stop_reason",
+                "latency_ms",
+                "model",
+            ],
+            "process_item": [
+                "id",
+                "timestamp",
+                "tool_name",
+                "tool_names",
+                "input_tokens",
+                "output_tokens",
+                "latency_ms",
+                "parent_id",
+            ],
+            "other_item": [
+                "id",
+                "timestamp",
+                "level",
+                "input",
+                "output",
+                "input_tokens",
+                "output_tokens",
+                "stop_reason",
+                "latency_ms",
+                "tool_name",
+                "tool_names",
+            ],
+        },
+    },
+    "/open/{path:.*}": {
+        "kind": "proxy",
+        "methods": ["*"],
+        "streaming": True,
+        "sse": True,
+        "entry": "open",
+        "rewrite": True,
+    },
+    "/raw/{path:.*}": {
+        "kind": "proxy",
+        "methods": ["*"],
+        "streaming": True,
+        "sse": True,
+        "entry": "raw",
+        "rewrite": False,
+    },
+    "/v1/{path:.*}": {
+        "kind": "proxy",
+        "methods": ["*"],
+        "streaming": True,
+        "sse": True,
+        "entry": "v1",
+        "rewrite": True,
+    },
+}
+
+
+def _config_ref(path: str) -> dict[str, Any]:
+    from agent_gateway.core.config_schema import CONFIG_KEYS
+
+    entry = CONFIG_KEYS.get(path)
+    if entry is None:
+        return {"path": path}
+    return {
+        "path": path,
+        "type": entry["type"],
+        "default": entry["default"],
+        "owner": entry["owner"],
+        "env": entry["env"],
+        "env_serialization": entry["env_serialization"],
+        "yaml_fallback": entry["yaml_fallback"],
+    }
+
+
+def proxy_contract() -> dict[str, Any]:
+    routes = []
+    for spec in PROXY_ROUTE_SPECS:
+        meta = _ROUTE_META.get(spec["path"], {})
+        method = spec["method"]
+        methods = ["*"] if method == "*" else [method]
+        route = {
+            "path": spec["path"],
+            "methods": methods,
+            "handler": spec["handler"],
+            "kind": meta.get("kind", "proxy"),
+            "streaming": bool(meta.get("streaming")),
+            "sse": bool(meta.get("sse")),
+        }
+        if meta.get("entry"):
+            route["entry"] = meta["entry"]
+            route["rewrite"] = meta["rewrite"]
+        if meta.get("request_query"):
+            route["request"] = {"query": meta["request_query"]}
+        if meta.get("response_fields"):
+            route["response"] = {"format": "json", "fields": meta["response_fields"]}
+        if route["kind"] == "proxy":
+            route["request"] = {
+                "method": "client method forwarded",
+                "path": "path normalized into upstream",
+                "headers": "client headers forwarded except host/content-length/transfer-encoding/accept-encoding",
+                "body": "anthropic|openai JSON; /raw bypasses content rewrites",
+            }
+            route["response"] = {
+                "format": "streaming pass-through or JSON",
+                "streaming": "SSE when client requests stream",
+                "sse": True,
+                "header": TRACE_ID_HEADER,
+            }
+        routes.append(route)
+    proxy_ns = sorted(ERROR_NAMESPACES["proxy"])
+    return {
+        "package": "agent-gateway",
+        "contract_version": CONTRACT_VERSION,
+        "conventions_file": "conventions.json",
+        "entry": {
+            "module": "agent_gateway.services.proxy.token_proxy",
+            "bootstrap": (
+                'python -c "import sys; from agent_gateway.services.proxy.token_proxy '
+                'import main; sys.exit(main())"'
+            ),
+            "bind_host": "127.0.0.1",
+            "port_config_key": "server.proxy.port",
+            "port_env": "MODEL_PROXY_PORT",
+            "port_env_runtime": True,
+            "module_default_port": 8080,
+            "max_request_body_bytes": 64 * 1024 * 1024,
+        },
+        "routes": routes,
+        "entry_paths": {
+            "/v1": {"mode": "native", "rewrite": True},
+            "/open": {"mode": "legacy_alias", "rewrite": True},
+            "/raw": {"mode": "transparent_no_rewrite", "rewrite": False},
+        },
+        "path_normalization": {
+            "strip_prefixes": ["/open/", "/raw/"],
+            "leading_slash_removed": True,
+            "anthropic_prefixes": list(proxy_config.ANTHROPIC_PATH_PREFIXES),
+            "openai_prefixes": list(proxy_config.OPENAI_PATH_PREFIXES),
+            "provider_path_map": {
+                f"{src}->{fmt}": dst
+                for (src, fmt), dst in proxy_config.PROVIDER_PATH_MAP.items()
+            },
+        },
+        "models_discovery": {
+            "path": "/v1/models",
+            "alias_path": "/open/v1/models",
+            "methods": ["GET"],
+            "schema_selection": {
+                "anthropic-version header": "anthropic",
+                "Authorization Bearer": "openai",
+                "fallback": "anthropic",
+            },
+            "responses": {
+                "anthropic": {
+                    "fields": ["data", "has_more", "first_id", "last_id"],
+                    "item_fields": ["type", "id", "display_name", "created_at"],
+                },
+                "openai": {
+                    "fields": ["object", "data"],
+                    "item_fields": ["id", "object", "created", "owned_by"],
+                },
+            },
+        },
+        "request": {
+            "protocols": ["anthropic", "openai"],
+            "body": "JSON object (anthropic messages or openai chat/completions)",
+            "streaming": {
+                "requested_by": "body.stream",
+                "response_content_type": "text/event-stream",
+                "format": "SSE",
+            },
+            "non_streaming": {"content_type": "application/json"},
+            "headers": {
+                "forwarded": "all client headers except host, content-length, transfer-encoding, accept-encoding",
+                "accept_encoding_injected": proxy_config.UPSTREAM_ACCEPT_ENCODING,
+                "anthropic_version_default": proxy_config.DEFAULT_ANTHROPIC_VERSION,
+                "provider_auth": {
+                    "openai": "Authorization: Bearer <provider api_key>",
+                    "anthropic": "x-api-key: <provider api_key>",
+                },
+                "trace_header": TRACE_ID_HEADER,
+            },
+            "upstream_timeout": {
+                "total": 300,
+                "sock_connect": 10,
+                "sock_read": 120,
+            },
+            "retry": {
+                "status": 503,
+                "max": llm_client.DEFAULT_RETRY_503_MAX,
+                "delay_seconds": llm_client.DEFAULT_RETRY_503_DELAY,
+            },
+            "rewrites": {
+                "enabled_prefixes": ["/v1/", "/open/"],
+                "disabled_prefixes": ["/raw/"],
+                "steps": [
+                    "tool_output_dedup",
+                    "output_filter",
+                    "note_strip",
+                    "protocol_conversion",
+                ],
+                "request_profiles": "proxy_request_profiles.PROFILES",
+            },
+        },
+        "response": {
+            "modes": {
+                "json": "application/json pass-through or protocol conversion",
+                "sse": "text/event-stream pass-through with optional note injection",
+            },
+            "headers": {
+                "trace": {
+                    "name": TRACE_ID_HEADER,
+                    "pattern": TRACE_ID_PATTERN,
+                    "always_set_by_middleware": True,
+                },
+            },
+            "status_codes": [200, 400, 401, 402, 403, 404, 410, 429, 500, 502, 503],
+            "errors": {
+                "proxy_not_configured": {
+                    "http_status": 503,
+                    "legacy_body": {
+                        "error": "MODEL_PROXY_URL / MODEL_PROXY_PROVIDERS not configured"
+                    },
+                },
+                "upstream_error": {
+                    "http_status": 502,
+                    "legacy_body": {"error": "upstream_error: <detail>"},
+                },
+                "legacy_error_shape": {"error": "string"},
+                "conventions_namespace": "proxy",
+                "registered_codes": proxy_ns,
+            },
+            "logging": {
+                "gateway_log_table": "gateway_log",
+                "fields": list(
+                    "timestamp method path content_length status_code error_type error_message upstream latency_ms trace_id".split()
+                ),
+                "slow_request_ms": 60_000,
+            },
+        },
+        "provider_schema": {
+            "config_contract": "config.json",
+            "routing": {
+                "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
+                "fallback": "providers[0] with its models[0]",
+                "legacy_single_upstream": "when providers empty use server.proxy.url and pass key",
+            },
+            "provider_fields": {
+                proxy_provider.KEY_NAME: {"type": "string", "required": True},
+                proxy_provider.KEY_URL: {"type": "string", "required": True},
+                proxy_provider.KEY_API_FORMAT: {
+                    "type": "string",
+                    "enum": ["anthropic", "openai"],
+                    "default": "anthropic",
+                    "aliases": ["apiFormat"],
+                },
+                proxy_provider.KEY_API_KEY: {
+                    "type": "string",
+                    "required": False,
+                    "aliases": ["apiKey"],
+                },
+                proxy_provider.KEY_MODELS: {"type": "array<string>", "required": True},
+            },
+            "required_keys": list(proxy_provider.REQUIRED_KEYS),
+            "yaml_shape": {
+                "location": "server.proxy.providers",
+                "field_style": "camelCase",
+                "fields": ["name", "url", "apiFormat", "apiKey", "models"],
+            },
+            "env_shape": {
+                "env": "MODEL_PROXY_PROVIDERS",
+                "serialization": "json",
+                "field_style": "snake_case",
+                "fields": ["name", "url", "api_format", "api_key", "models"],
+            },
+            "config_keys": {
+                path: _config_ref(path)
+                for path in (
+                    "server.proxy.url",
+                    "server.proxy.providers",
+                    "server.proxy.classifierModel",
+                    "server.proxy.clientAccel",
+                    "server.proxy.clientText",
+                    "server.proxy.outputFilter",
+                    "server.proxy.toolOutputDedup",
+                    "server.proxy.responseAnnotationEnabled",
+                    "server.proxy.contextWarnTokens",
+                )
+            },
+            "config_file": "config.json",
+            "client_accel": {
+                "env": "MODEL_PROXY_CLIENT_ACCEL",
+                "fields": ["enabled", "clients"],
+                "client_fields": ["name", "user_agent_contains", "header_present"],
+            },
+            "client_text": {
+                "env": "MODEL_PROXY_CLIENT_TEXT",
+                "fields": [
+                    "continuation_prefixes",
+                    "summary_prefixes",
+                    "injected_tags",
+                ],
+            },
+            "output_filter": {
+                "env": "MODEL_PROXY_OUTPUT_FILTER",
+                "fields": [
+                    "enabled",
+                    "max_bytes",
+                    "format_compress",
+                    "fold_repeated_lines",
+                    "bypass_tools",
+                    "shell_tools",
+                    "rules",
+                ],
+            },
+        },
+        "usage": {
+            "tables": {
+                "api_usage": storage.TOKEN_USAGE_DB,
+                "tool_output": storage.TOOL_OUTPUT_DB,
+            },
+            "retention_days": {"api_usage": 90, "tool_output": 5, "gateway_log": 90},
+            "layers_levels": ["core", "process", "other"],
+            "status_codes": [200, 500],
+        },
+        "conventions": {
+            "file": "conventions.json",
+            "error_namespace": "proxy",
+            "error_codes": proxy_ns,
+            "trace_header": TRACE_ID_HEADER,
+            "trace_id_pattern": TRACE_ID_PATTERN,
+            "time_format": "UTC RFC3339 milliseconds",
+            "domain_statuses_ref": "conventions.json domain_statuses",
+        },
+    }

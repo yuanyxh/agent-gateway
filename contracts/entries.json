@@ -1,9 +1,11 @@
 {
   "package": "agent-gateway",
+  "contract_version": 1,
   "entries": {
     "server": "agent_gateway.services.mcp.server",
     "tokenProxy": "agent_gateway.services.proxy.token_proxy",
     "summarize": "agent_gateway.services.summarize.summarize",
-    "graphIndexer": "agent_gateway.services.graph.indexer"
+    "graphIndexer": "agent_gateway.services.graph.indexer",
+    "memorySnapshot": "agent_gateway.services.memory.snapshot"
   }
 }

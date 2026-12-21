@@ -1,0 +1,389 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "transport": {
+    "kind": "jsonl-stdio",
+    "encoding": "utf-8",
+    "request_unit": "one JSON object per input line",
+    "response_unit": "one JSON object per output line",
+    "stdout": "protocol responses only",
+    "stderr": "diagnostics/logs",
+    "blank_lines": "ignored",
+    "trace_id": {
+      "field": "trace_id",
+      "pattern": "^[0-9a-f]{16}$",
+      "location": "log line only"
+    },
+    "log": {
+      "file": "graph.log",
+      "format": "jsonl",
+      "fields": [
+        "ts",
+        "trace_id",
+        "op",
+        "project",
+        "file",
+        "elapsed_ms",
+        "edge_count",
+        "unresolved_count"
+      ]
+    }
+  },
+  "engine": {
+    "version": "2",
+    "schema_version": "1",
+    "languages": [
+      "java",
+      "javascript",
+      "kotlin",
+      "objc",
+      "python",
+      "swift",
+      "typescript",
+      "vue"
+    ],
+    "extensions": {
+      ".py": "python",
+      ".swift": "swift",
+      ".js": "javascript",
+      ".jsx": "javascript",
+      ".mjs": "javascript",
+      ".cjs": "javascript",
+      ".ts": "typescript",
+      ".tsx": "typescript",
+      ".java": "java",
+      ".kt": "kotlin",
+      ".kts": "kotlin",
+      ".vue": "vue",
+      ".m": "objc",
+      ".h": "objc"
+    },
+    "max_file_bytes": 1048576,
+    "skip_dirs": {
+      "hidden_dirs": "any name starting with '.' is skipped",
+      "state_dir": ".agent-gateway",
+      "note": "legacy host directory skip removed; only .agent-gateway remains"
+    }
+  },
+  "ops": {
+    "ping": {
+      "request": {
+        "fields": {
+          "op": "ping"
+        }
+      },
+      "response": {
+        "fields": [
+          "ok",
+          "op",
+          "engine_version",
+          "schema_version",
+          "languages",
+          "pid"
+        ]
+      }
+    },
+    "index_file": {
+      "request": {
+        "fields": {
+          "op": "index_file",
+          "root": "string required",
+          "path": "string required relative or absolute inside root",
+          "lang": "string optional explicit parser language",
+          "content_hash": "string optional sha1 hex",
+          "force": "boolean optional; false skips unchanged hash"
+        }
+      },
+      "response": {
+        "variants": {
+          "indexed": [
+            "ok",
+            "path",
+            "lang",
+            "symbols",
+            "edges",
+            "unresolved"
+          ],
+          "unchanged": [
+            "ok",
+            "path",
+            "unchanged"
+          ],
+          "skipped": [
+            "ok",
+            "path",
+            "skipped",
+            "reason"
+          ],
+          "skipped_large": [
+            "ok",
+            "path",
+            "skipped",
+            "reason"
+          ]
+        },
+        "symbol_fields": [
+          "name",
+          "kind",
+          "signature",
+          "start_line",
+          "end_line"
+        ]
+      }
+    },
+    "index_batch": {
+      "request": {
+        "fields": {
+          "op": "index_batch",
+          "root": "string required",
+          "files": "array<{path,lang?,content_hash?}> required non-empty"
+        }
+      },
+      "response": {
+        "fields": [
+          "ok",
+          "op",
+          "results"
+        ],
+        "item_fields": [
+          "ok",
+          "path",
+          "lang",
+          "symbols",
+          "edges",
+          "unresolved",
+          "skipped",
+          "reason",
+          "error"
+        ]
+      }
+    },
+    "prepare": {
+      "request": {
+        "fields": {
+          "op": "prepare",
+          "root": "string required",
+          "paths": "array<string> required"
+        }
+      },
+      "response": {
+        "fields": [
+          "ok",
+          "op",
+          "count"
+        ]
+      }
+    },
+    "remove_file": {
+      "request": {
+        "fields": {
+          "op": "remove_file",
+          "root": "string required",
+          "path": "string required"
+        }
+      },
+      "response": {
+        "fields": [
+          "ok",
+          "op",
+          "path"
+        ]
+      }
+    },
+    "sync": {
+      "request": {
+        "fields": {
+          "op": "sync",
+          "root": "string required"
+        }
+      },
+      "response": {
+        "variants": {
+          "rebuilt": [
+            "ok",
+            "op",
+            "stats",
+            "db_path",
+            "elapsed_ms",
+            "failed_files",
+            "partial_parse_files"
+          ],
+          "unchanged": [
+            "ok",
+            "op",
+            "stats",
+            "db_path"
+          ]
+        }
+      }
+    },
+    "status": {
+      "request": {
+        "fields": {
+          "op": "status",
+          "root": "string required"
+        }
+      },
+      "response": {
+        "fields": [
+          "ok",
+          "op",
+          "up_to_date",
+          "db_path",
+          "stats",
+          "meta"
+        ],
+        "missing_db_stats_fields": [
+          "nodes",
+          "edges",
+          "stale",
+          "files",
+          "symbols",
+          "unresolved"
+        ]
+      }
+    }
+  },
+  "error_response": {
+    "fields": [
+      "ok",
+      "error",
+      "reason",
+      "op",
+      "path"
+    ],
+    "ok_value": false,
+    "error_field": "error is human-readable detail",
+    "reason_field": "reason is a registered code in conventions graph namespace"
+  },
+  "reason_codes": [
+    "bad_request",
+    "content_hash_mismatch",
+    "file_not_found",
+    "internal_error",
+    "parse_failed",
+    "path_outside_root",
+    "root_not_found",
+    "skipped_large",
+    "unknown_op",
+    "unsupported_language"
+  ],
+  "conventions_errors": {
+    "namespace": "graph",
+    "codes": [
+      "bad_request",
+      "content_hash_mismatch",
+      "file_not_found",
+      "internal_error",
+      "parse_failed",
+      "path_outside_root",
+      "root_not_found",
+      "skipped_large",
+      "unknown_op",
+      "unsupported_language"
+    ]
+  },
+  "project_config": {
+    "file": "config.json",
+    "location": "<project_state_dir>/config.json",
+    "encoding": "utf-8",
+    "missing_or_invalid": "treated as empty object",
+    "fields": {
+      "includes": {
+        "type": "array<string>",
+        "default": [],
+        "syntax": "gitwildmatch",
+        "semantics": "whitelist; empty = include all"
+      },
+      "excludes": {
+        "type": "array<string>",
+        "default": [],
+        "syntax": "gitwildmatch",
+        "semantics": "blacklist; empty = exclude none"
+      },
+      "languages": {
+        "type": "array<string>",
+        "default": [],
+        "fallback_config_key": "graph.languages",
+        "semantics": "case-insensitive language whitelist; empty = all"
+      }
+    },
+    "unknown_fields": "ignored"
+  },
+  "state_dir": {
+    "default": ".agent-gateway",
+    "config_key": "graph.stateDir",
+    "env_overrides": [
+      "GATEWAY_PROJECT_DIR"
+    ],
+    "resolution_order": [
+      "GATEWAY_PROJECT_DIR",
+      "graph.stateDir",
+      "default"
+    ],
+    "relative_path": "joined to absolute project root",
+    "absolute_path": "used as-is after expanduser",
+    "files": {
+      "graph_db": "graph.sqlite",
+      "project_config": "config.json",
+      "graph_log": "graph.log",
+      "indexer_marker": "indexer.json",
+      "indexer_lock": "indexer.lock"
+    },
+    "indexer_marker": {
+      "format": {
+        "indexers": [
+          {
+            "pid": "integer",
+            "started_at": "string",
+            "root": "string"
+          }
+        ]
+      },
+      "atomic_write": "temp file + os.replace",
+      "advisory": true
+    }
+  },
+  "database": {
+    "file": "graph.sqlite",
+    "meta_keys": [
+      "engine_version",
+      "schema_version",
+      "root",
+      "git_head",
+      "built_at",
+      "updated_at",
+      "full_build_elapsed_ms"
+    ],
+    "stats_fields": [
+      "nodes",
+      "edges",
+      "stale",
+      "files",
+      "symbols",
+      "unresolved",
+      "unresolved_external",
+      "unresolved_no_binding",
+      "unresolved_ambiguous"
+    ],
+    "diagnostics_fields": [
+      "engine_version",
+      "schema_version",
+      "last_full_elapsed_ms",
+      "failed_files",
+      "partial_parse_files",
+      "unresolved_top"
+    ],
+    "unresolved_reasons": [
+      "no_binding",
+      "ambiguous",
+      "external"
+    ]
+  },
+  "cli": {
+    "graph_index": "agent-gateway graph index --root <path> [--json]",
+    "graph_status": "agent-gateway graph status --root <path> [--json]",
+    "exit_code": "0 when ok true, 1 otherwise"
+  }
+}

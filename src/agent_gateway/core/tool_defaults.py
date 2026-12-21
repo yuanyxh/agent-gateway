@@ -16,8 +16,8 @@ change the config and it takes effect immediately, no code change.
 from __future__ import annotations
 
 import json
-import os
 
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 
 logger = setup_logging("tool_defaults")
@@ -47,7 +47,7 @@ def load_defaults() -> dict[str, dict[str, int]]:
         return _defaults
 
     merged = {tool: dict(args) for tool, args in TOOL_ARG_DEFAULTS.items()}
-    raw = os.environ.get(TOOL_DEFAULTS_ENV_KEY, "").strip()
+    raw = config.mcp_tool_defaults_text().strip()
     if raw:
         # A broken config must not fail silently: the symptom is "my configured defaults did not take effect", indistinguishable from "this arg was never configured"
         try:

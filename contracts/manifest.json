@@ -1,0 +1,86 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "contracts": [
+    {
+      "name": "env",
+      "file": "env.json",
+      "contract_version": 1
+    },
+    {
+      "name": "entries",
+      "file": "entries.json",
+      "contract_version": 1
+    },
+    {
+      "name": "graph",
+      "file": "graph.json",
+      "contract_version": 1
+    },
+    {
+      "name": "data",
+      "file": "data.json",
+      "contract_version": 1
+    },
+    {
+      "name": "prompts",
+      "file": "prompts.json",
+      "contract_version": 1
+    },
+    {
+      "name": "conventions",
+      "file": "conventions.json",
+      "contract_version": 1
+    },
+    {
+      "name": "config",
+      "file": "config.json",
+      "contract_version": 1
+    },
+    {
+      "name": "api",
+      "file": "api.json",
+      "contract_version": 1
+    },
+    {
+      "name": "tools",
+      "file": "tools.json",
+      "contract_version": 1
+    },
+    {
+      "name": "graph-protocol",
+      "file": "graph-protocol.json",
+      "contract_version": 1
+    },
+    {
+      "name": "runtime",
+      "file": "runtime.json",
+      "contract_version": 1
+    },
+    {
+      "name": "memory",
+      "file": "memory.json",
+      "contract_version": 1
+    },
+    {
+      "name": "proxy",
+      "file": "proxy.json",
+      "contract_version": 1
+    },
+    {
+      "name": "quality",
+      "file": "quality.json",
+      "contract_version": 1
+    },
+    {
+      "name": "summarize",
+      "file": "summarize.json",
+      "contract_version": 1
+    },
+    {
+      "name": "mesh",
+      "file": "mesh.json",
+      "contract_version": 1
+    }
+  ]
+}

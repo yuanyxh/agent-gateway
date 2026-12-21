@@ -16,9 +16,8 @@ Notes:
 - All returns are expanded strings (defaults run through expanduser); the
   caller decides whether to wrap them in Path (e.g. summarize.py wraps with
   Path(...)).
-- Script-specific env (MCP_PORT / MODEL_PROXY_* / QDRANT_PATH / EMBEDDER_MODEL
-  etc.) is not in this layer -- only common variables duplicated across files
-  are consolidated.
+- Config-surface env keys resolve with env -> YAML -> default priority here;
+  API keys (AI_API_KEY) and runtime host/port envs remain direct reads.
 - SUMMARY_MODEL / SUMMARY_API_URL defaults differ per script: server/summarize
   use the real defaults, token_proxy uses an empty string as a
   "unconfigured = disable LLM calls" guard (see token_proxy _ask_model), so the
@@ -38,7 +37,7 @@ _DEFAULT_SUMMARY_API_URL = ""
 _DEFAULT_NOTES_DIR = ""
 _DEFAULT_DATA_DIR = ""
 
-#: env name -> (config.yaml dotted path, serialization). Only read when Swift did not inject the env.
+#: env name -> (config.yaml dotted path, serialization); fallback when env is empty.
 _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "AI_API_KEY": ("llm.apiKey", "text"),
     "AI_LLM_TIMEOUT": ("llm.timeout", "text"),
@@ -122,6 +121,21 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "QUALITY_CACHE_TTL_DAYS": ("quality.cache.ttlDays", "text"),
     "QUALITY_CACHE_MAX_ENTRIES": ("quality.cache.maxEntries", "text"),
     "QUALITY_STATS_RETENTION_DAYS": ("quality.observe.statsRetentionDays", "text"),
+    "QDRANT_PATH": ("memory.qdrantPath", "text"),
+    "FASTEMBED_CACHE_PATH": ("memory.embedder.cacheDir", "text"),
+    "EMBEDDER_MODEL": ("memory.embedder.model", "text"),
+    "EMBEDDER_IDLE_UNLOAD_SECONDS": ("memory.embedder.idleUnloadSeconds", "text"),
+    "MCP_SYNONYMS": ("server.mcp.synonyms", "json"),
+    "MCP_TOOL_DEFAULTS": ("server.mcp.toolDefaults", "json"),
+    "MODEL_PROXY_URL": ("server.proxy.url", "text"),
+    "MODEL_PROXY_PROVIDERS": ("server.proxy.providers", "json"),
+    "MODEL_PROXY_CLIENT_ACCEL": ("server.proxy.clientAccel", "json"),
+    "MODEL_PROXY_CLIENT_TEXT": ("server.proxy.clientText", "json"),
+    "MODEL_PROXY_OUTPUT_FILTER": ("server.proxy.outputFilter", "json"),
+    "MODEL_PROXY_CLASSIFIER_MODEL": ("server.proxy.classifierModel", "text"),
+    "MODEL_PROXY_RESPONSE_NOTE": ("server.proxy.responseAnnotationEnabled", "text"),
+    "MODEL_PROXY_CONTEXT_WARN": ("server.proxy.contextWarnTokens", "text"),
+    "MODEL_PROXY_TOOL_OUTPUT_DEDUP": ("server.proxy.toolOutputDedup", "text"),
 }
 
 
@@ -261,6 +275,279 @@ def summary_exclude_tags() -> set[str]:
     """Read the excluded tag list (comma-separated) from env var SUMMARY_EXCLUDE_TAGS."""
     raw = get("SUMMARY_EXCLUDE_TAGS", "")
     return {t.strip() for t in raw.split(",") if t.strip()}
+
+
+def _env_nonempty(name: str) -> str | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    return raw
+
+
+def _yaml_text(path: str) -> str:
+    node = config_loader.value(path)
+    return node.strip() if isinstance(node, str) and node.strip() else ""
+
+
+def qdrant_path() -> str:
+    """Qdrant root: env QDRANT_PATH -> memory.qdrantPath -> GATEWAY_HOME/data/qdrant."""
+    raw = _env_nonempty("QDRANT_PATH") or _yaml_text("memory.qdrantPath")
+    if raw:
+        return os.path.expanduser(raw.strip())
+    return os.path.join(str(paths.gateway_home()), "data", "qdrant")
+
+
+def fastembed_cache_path() -> str:
+    """FastEmbed cache: env FASTEMBED_CACHE_PATH -> memory.embedder.cacheDir -> cache/fastembed."""
+    raw = _env_nonempty("FASTEMBED_CACHE_PATH") or _yaml_text(
+        "memory.embedder.cacheDir"
+    )
+    if raw:
+        return os.path.expanduser(raw.strip())
+    return os.path.join(str(paths.gateway_cache()), "fastembed")
+
+
+def embedder_model() -> str:
+    """Embedding model id: env EMBEDDER_MODEL -> memory.embedder.model -> built-in default."""
+    raw = _env_nonempty("EMBEDDER_MODEL") or _yaml_text("memory.embedder.model")
+    if raw:
+        return raw.strip()
+    from agent_gateway.core.models import DEFAULT_MODEL_ID
+
+    return DEFAULT_MODEL_ID
+
+
+def embedder_model_configured() -> bool:
+    return _env_nonempty("EMBEDDER_MODEL") is not None or bool(
+        _yaml_text("memory.embedder.model")
+    )
+
+
+def embedder_idle_unload_configured() -> bool:
+    if _env_nonempty("EMBEDDER_IDLE_UNLOAD_SECONDS") is not None:
+        return True
+    node = config_loader.value("memory.embedder.idleUnloadSeconds")
+    return (
+        not isinstance(node, bool)
+        and isinstance(node, (int, float, str))
+        and bool(str(node).strip())
+    )
+
+
+def embedder_idle_unload_seconds() -> int:
+    """Idle unload seconds: env -> memory.embedder.idleUnloadSeconds -> 0 (disabled)."""
+    raw = _env_nonempty("EMBEDDER_IDLE_UNLOAD_SECONDS")
+    if raw is not None:
+        try:
+            return max(0, int(float(raw.strip())))
+        except ValueError:
+            pass
+    node = config_loader.value("memory.embedder.idleUnloadSeconds")
+    if isinstance(node, bool):
+        return 0
+    if isinstance(node, (int, float)):
+        return max(0, int(node))
+    if isinstance(node, str):
+        try:
+            return max(0, int(float(node.strip())))
+        except ValueError:
+            return 0
+    return 0
+
+
+def _json_text(env_name: str, path: str) -> str:
+    raw = _env_nonempty(env_name)
+    if raw is not None:
+        return raw.strip()
+    node = config_loader.value(path)
+    if node in (None, "", [], {}):
+        return ""
+    if isinstance(node, str):
+        return node.strip()
+    return json.dumps(node, ensure_ascii=False)
+
+
+def mcp_synonyms_text() -> str:
+    return _json_text("MCP_SYNONYMS", "server.mcp.synonyms")
+
+
+def mcp_tool_defaults_text() -> str:
+    return _json_text("MCP_TOOL_DEFAULTS", "server.mcp.toolDefaults")
+
+
+def _providers_payload() -> list[dict]:
+    node = config_loader.value("server.proxy.providers")
+    payload = []
+    if not isinstance(node, list):
+        return payload
+    for item in node:
+        if not isinstance(item, dict):
+            continue
+        payload.append(
+            {
+                "name": item.get("name", ""),
+                "url": item.get("url", ""),
+                "api_format": item.get("apiFormat", item.get("api_format", "")),
+                "api_key": item.get("apiKey", item.get("api_key", "")),
+                "models": list(item.get("models") or []),
+            }
+        )
+    return payload
+
+
+def proxy_providers_text() -> str:
+    raw = _env_nonempty("MODEL_PROXY_PROVIDERS")
+    if raw is not None:
+        return raw.strip()
+    payload = _providers_payload()
+    return json.dumps(payload, ensure_ascii=False) if payload else ""
+
+
+def proxies_payload() -> list[dict]:
+    return _providers_payload()
+
+
+def proxy_url() -> str:
+    raw = _env_nonempty("MODEL_PROXY_URL")
+    if raw is not None:
+        return raw.strip()
+    return _yaml_text("server.proxy.url")
+
+
+def proxy_classifier_model() -> str:
+    raw = _env_nonempty("MODEL_PROXY_CLASSIFIER_MODEL")
+    if raw is not None:
+        return raw.strip()
+    return _yaml_text("server.proxy.classifierModel")
+
+
+def _object_bool(node: dict, *keys: str) -> bool:
+    for key in keys:
+        if key not in node or node[key] is None:
+            continue
+        value = node[key]
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in ("1", "true", "yes", "on")
+    return False
+
+
+def _client_accel_payload() -> dict | None:
+    node = config_loader.value("server.proxy.clientAccel")
+    if not isinstance(node, dict) or not node:
+        return None
+    clients = []
+    for item in node.get("clients") or []:
+        if not isinstance(item, dict):
+            continue
+        clients.append(
+            {
+                "name": item.get("name", ""),
+                "user_agent_contains": list(item.get("userAgentContains") or []),
+                "header_present": list(item.get("headerPresent") or []),
+            }
+        )
+    return {
+        "enabled": bool(node.get("enabled", True)),
+        "replace_defaults": _object_bool(node, "replaceDefaults", "replace_defaults"),
+        "clients": clients,
+    }
+
+
+def proxy_client_accel_text() -> str:
+    raw = _env_nonempty("MODEL_PROXY_CLIENT_ACCEL")
+    if raw is not None:
+        return raw.strip()
+    payload = _client_accel_payload()
+    return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
+
+
+def _client_text_payload() -> dict | None:
+    node = config_loader.value("server.proxy.clientText")
+    if not isinstance(node, dict) or not node:
+        return None
+    return {
+        "continuation_prefixes": list(node.get("continuationPrefixes") or []),
+        "summary_prefixes": list(node.get("summaryPrefixes") or []),
+        "injected_tags": list(node.get("injectedTags") or []),
+        "replace_defaults": _object_bool(node, "replaceDefaults", "replace_defaults"),
+    }
+
+
+def proxy_client_text_text() -> str:
+    raw = _env_nonempty("MODEL_PROXY_CLIENT_TEXT")
+    if raw is not None:
+        return raw.strip()
+    payload = _client_text_payload()
+    return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
+
+
+def _output_filter_payload() -> dict | None:
+    node = config_loader.value("server.proxy.outputFilter")
+    if not isinstance(node, dict) or not node:
+        return None
+    rules = []
+    for item in node.get("rules") or []:
+        if not isinstance(item, dict):
+            continue
+        rules.append(
+            {
+                "command": item.get("command", ""),
+                "subcommand": item.get("subcommand", ""),
+                "max_bytes": int(item.get("maxBytes", item.get("max_bytes", 0)) or 0),
+                "drop_lines": list(
+                    item.get("dropLines") or item.get("drop_lines") or []
+                ),
+                "keep_lines": list(
+                    item.get("keepLines") or item.get("keep_lines") or []
+                ),
+            }
+        )
+    return {
+        "enabled": bool(node.get("enabled", True)),
+        "max_bytes": int(node.get("maxBytes", node.get("max_bytes", 0)) or 0),
+        "format_compress": bool(
+            node.get("formatCompress", node.get("format_compress", True))
+        ),
+        "fold_repeated_lines": bool(
+            node.get("foldRepeatedLines", node.get("fold_repeated_lines", False))
+        ),
+        "bypass_tools": list(node.get("bypassTools") or node.get("bypass_tools") or []),
+        "shell_tools": list(node.get("shellTools") or node.get("shell_tools") or []),
+        "rules": rules,
+    }
+
+
+def proxy_output_filter_text() -> str:
+    raw = _env_nonempty("MODEL_PROXY_OUTPUT_FILTER")
+    if raw is not None:
+        return raw.strip()
+    payload = _output_filter_payload()
+    return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
+
+
+def proxy_tool_output_dedup() -> bool:
+    raw = _env_nonempty("MODEL_PROXY_TOOL_OUTPUT_DEDUP")
+    if raw is not None:
+        return _flag(raw, True)
+    return bool(yaml_value("server.proxy.toolOutputDedup", True))
+
+
+def proxy_response_annotation_enabled() -> bool:
+    raw = _env_nonempty("MODEL_PROXY_RESPONSE_NOTE")
+    if raw is not None:
+        return _flag(raw, True)
+    return bool(yaml_value("server.proxy.responseAnnotationEnabled", True))
+
+
+def proxy_context_warn_tokens() -> int:
+    raw = _env_nonempty("MODEL_PROXY_CONTEXT_WARN")
+    if raw is not None:
+        try:
+            return max(0, int(raw.strip()))
+        except ValueError:
+            pass
+    return max(0, _int(config_loader.value("server.proxy.contextWarnTokens"), 300_000))
 
 
 def memory_protect_importance() -> int | None:

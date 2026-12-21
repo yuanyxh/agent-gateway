@@ -8,12 +8,13 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agent_gateway.core.conventions import SERVICE_ID_PATTERN
 from agent_gateway.services.mesh.models import MeshErrorCode, ServiceCard
 
 SERVICES_DIR = "services"
 TRASH_DIR = ".trash"
 MAX_SERVICES = 500
-ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+ID_PATTERN = re.compile(SERVICE_ID_PATTERN)
 
 
 class RegistryError(Exception):

@@ -5,23 +5,25 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
+from agent_gateway.core.conventions import (
+    ERROR_CIRCUIT_OPEN as ERROR_CIRCUIT_OPEN,
+    ERROR_DEADLINE_EXCEEDED as ERROR_DEADLINE_EXCEEDED,
+    ERROR_DISABLED as ERROR_DISABLED,
+    ERROR_EMPTY_ITEMS as ERROR_EMPTY_ITEMS,
+    ERROR_EMPTY_TEXT as ERROR_EMPTY_TEXT,
+    ERROR_INTERNAL as ERROR_INTERNAL,
+    ERROR_INVALID_RESPONSE as ERROR_INVALID_RESPONSE,
+    ERROR_LLM_TIMEOUT as ERROR_LLM_TIMEOUT,
+    ERROR_LLM_UNAVAILABLE as ERROR_LLM_UNAVAILABLE,
+    ERROR_NO_ENGINE as ERROR_NO_ENGINE,
+    ERROR_TOO_MANY_CHARS as ERROR_TOO_MANY_CHARS,
+    ERROR_TOO_MANY_ITEMS as ERROR_TOO_MANY_ITEMS,
+    ERROR_TRUNCATED_RESPONSE as ERROR_TRUNCATED_RESPONSE,
+    ERROR_UNKNOWN_PROFILE as ERROR_UNKNOWN_PROFILE,
+)
+
 if TYPE_CHECKING:
     from agent_gateway.services.quality.config import QualityConfig
-
-ERROR_DISABLED = "disabled"
-ERROR_EMPTY_TEXT = "empty_text"
-ERROR_EMPTY_ITEMS = "empty_items"
-ERROR_UNKNOWN_PROFILE = "unknown_profile"
-ERROR_TOO_MANY_ITEMS = "too_many_items"
-ERROR_TOO_MANY_CHARS = "too_many_chars"
-ERROR_LLM_UNAVAILABLE = "llm_unavailable"
-ERROR_LLM_TIMEOUT = "llm_timeout"
-ERROR_INVALID_RESPONSE = "invalid_response"
-ERROR_TRUNCATED_RESPONSE = "truncated_response"
-ERROR_DEADLINE_EXCEEDED = "deadline_exceeded"
-ERROR_CIRCUIT_OPEN = "circuit_open"
-ERROR_NO_ENGINE = "no_engine"
-ERROR_INTERNAL = "internal_error"
 
 CONTENT_CATEGORIES = ("text", "media", "document", "other")
 

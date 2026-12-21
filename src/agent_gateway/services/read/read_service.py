@@ -21,6 +21,29 @@ import urllib.parse
 from dataclasses import dataclass
 
 from agent_gateway.core import config
+from agent_gateway.core.conventions import (
+    ERROR_ALL_TIERS_FAILED,
+    ERROR_BLOCKED,
+    ERROR_EMPTY_CONTENT,
+    ERROR_FETCH_FAILED,
+    ERROR_HTTP_401,
+    ERROR_HTTP_403,
+    ERROR_HTTP_404,
+    ERROR_HTTP_410,
+    ERROR_HTTP_429,
+    ERROR_HTTP_ERROR,
+    ERROR_INVALID_URL,
+    ERROR_LOGIN_SHELL,
+    ERROR_NETWORK_ERROR,
+    ERROR_NETWORK_SSL,
+    ERROR_PAYWALL,
+    ERROR_RENDERER_UNAVAILABLE,
+    ERROR_RENDER_FAILED,
+    ERROR_RENDER_TIMEOUT,
+    ERROR_UNKNOWN,
+    ERROR_UNSUPPORTED_FORMAT,
+    ERROR_UNSUPPORTED_SITE,
+)
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.url_identity import url_id
 from agent_gateway.services.fetch import http
@@ -54,7 +77,7 @@ def _assess(text: str) -> str:
     if not stripped:
         return "empty"
     if http.looks_like_paywall(stripped):
-        return "paywall"
+        return ERROR_PAYWALL
     shell_markers = config.yaml_value("read.shellMarkers", _DEFAULT_SHELL_MARKERS)
     short_markers = config.yaml_value(
         "read.shortLoginMarkers", _DEFAULT_SHORT_LOGIN_MARKERS
@@ -104,13 +127,13 @@ def _route(url: str) -> tuple[str, str | None]:
     """Return ``(fetch_url, error_code)``; error_code is set for unsupported input."""
     path = urllib.parse.urlparse(url).path.lower()
     if path.endswith(".pdf"):
-        return url, "unsupported_format"
+        return url, ERROR_UNSUPPORTED_FORMAT
     host = urllib.parse.urlparse(url).netloc.lower().split(":")[0]
     if any(
         host == name or host.endswith("." + name)
         for name in config.read_unsupported_hosts()
     ):
-        return url, "unsupported_site"
+        return url, ERROR_UNSUPPORTED_SITE
     return _apply_url_rewrites(url), None
 
 
@@ -172,50 +195,57 @@ def _exception_code(exc: Exception) -> tuple[str, bool]:
     SSL and generic network failures are retryable through the proxy cascade.
     """
     if isinstance(exc, http.Paywall):
-        return "paywall", True
+        return ERROR_PAYWALL, True
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code in (404, 410):
-            return f"http_{exc.code}", True
+            return (ERROR_HTTP_404 if exc.code == 404 else ERROR_HTTP_410), True
         if exc.code == 402:
-            return "paywall", True
+            return ERROR_PAYWALL, True
         if exc.code in (401, 403, 429):
-            return f"http_{exc.code}", False
-        return "http_error", False
+            return (
+                {
+                    401: ERROR_HTTP_401,
+                    403: ERROR_HTTP_403,
+                    429: ERROR_HTTP_429,
+                }[exc.code]
+            ), False
+        return ERROR_HTTP_ERROR, False
     text = f"{type(exc).__name__}: {exc}"
     reason = getattr(exc, "reason", None)
     if reason is not None:
         text = f"{text} | {type(reason).__name__}: {reason}"
     lowered = text.lower()
     if "ssl" in lowered or "certificate" in lowered:
-        return "network_ssl", False
+        return ERROR_NETWORK_SSL, False
     if "urlerror" in lowered or "timed out" in lowered:
-        return "network_error", False
+        return ERROR_NETWORK_ERROR, False
     if "pdf" in lowered:
-        return "unsupported_format", True
-    return "fetch_failed", False
+        return ERROR_UNSUPPORTED_FORMAT, True
+    return ERROR_FETCH_FAILED, False
 
 
 def _dominant_failure(attempts: list[dict]) -> str:
     if any(
-        a.get("error_code") == "paywall" or a.get("status") == "paywall"
+        a.get("error_code") == ERROR_PAYWALL or a.get("status") == ERROR_PAYWALL
         for a in attempts
     ):
-        return "paywall"
-    for code in ("network_ssl", "network_error", "fetch_failed"):
+        return ERROR_PAYWALL
+    for code in (ERROR_NETWORK_SSL, ERROR_NETWORK_ERROR, ERROR_FETCH_FAILED):
         if any(a.get("error_code") == code for a in attempts):
             return code
-    for code in ("renderer_unavailable", "render_timeout", "render_failed"):
+    for code in (ERROR_RENDERER_UNAVAILABLE, ERROR_RENDER_TIMEOUT, ERROR_RENDER_FAILED):
         if any(a.get("error_code") == code for a in attempts):
             return code
     if any(a.get("status") == "empty" for a in attempts):
-        return "empty_content"
+        return ERROR_EMPTY_CONTENT
     if any(a.get("status") == "shell" for a in attempts):
-        return "login_shell"
+        return ERROR_LOGIN_SHELL
     if any(
-        a.get("error_code") in ("http_401", "http_403", "http_429") for a in attempts
+        a.get("error_code") in (ERROR_HTTP_401, ERROR_HTTP_403, ERROR_HTTP_429)
+        for a in attempts
     ):
-        return "blocked"
-    return "unknown"
+        return ERROR_BLOCKED
+    return ERROR_UNKNOWN
 
 
 def normalize_max_chars(value: int) -> int:
@@ -296,7 +326,7 @@ def _fetch_rendered(url: str) -> tuple[str, str]:
     """Run the host renderer and convert its live DOM through extract_article."""
     spec = _renderer_spec()
     if spec is None:
-        raise RenderError("renderer_unavailable", "renderer is not configured")
+        raise RenderError(ERROR_RENDERER_UNAVAILABLE, "renderer is not configured")
     command = [
         part.replace("{url}", url).replace("{timeout}", str(spec.timeout))
         for part in spec.command
@@ -310,31 +340,31 @@ def _fetch_rendered(url: str) -> tuple[str, str]:
         )
     except subprocess.TimeoutExpired as exc:
         raise RenderError(
-            "render_timeout", f"renderer exceeded {spec.timeout}s"
+            ERROR_RENDER_TIMEOUT, f"renderer exceeded {spec.timeout}s"
         ) from exc
     except FileNotFoundError as exc:
-        raise RenderError("renderer_unavailable", str(exc)) from exc
+        raise RenderError(ERROR_RENDERER_UNAVAILABLE, str(exc)) from exc
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         raise RenderError(
-            "render_failed",
+            ERROR_RENDER_FAILED,
             f"renderer exit {proc.returncode}: {detail[-1] if detail else ''}",
         )
     lines = (proc.stdout or "").strip().splitlines()
     if not lines:
-        raise RenderError("render_failed", "renderer returned no output")
+        raise RenderError(ERROR_RENDER_FAILED, "renderer returned no output")
     try:
         payload = json.loads(lines[-1])
     except ValueError as exc:
-        raise RenderError("render_failed", "renderer output is not JSON") from exc
+        raise RenderError(ERROR_RENDER_FAILED, "renderer output is not JSON") from exc
     if not isinstance(payload, dict) or not payload.get("ok"):
         status = (
             payload.get("status", "failed") if isinstance(payload, dict) else "failed"
         )
-        raise RenderError("render_failed", f"renderer {status}")
+        raise RenderError(ERROR_RENDER_FAILED, f"renderer {status}")
     html = str(payload.get("html") or "")
     if not html.strip():
-        raise RenderError("render_failed", "renderer returned empty html")
+        raise RenderError(ERROR_RENDER_FAILED, "renderer returned empty html")
     final_url = str(payload.get("final_url") or url)
     return final_url, md_article.extract_article(html, base_url=final_url)
 
@@ -350,7 +380,7 @@ def read_url(
     if not requested:
         return _failure(
             requested=requested,
-            error_code="invalid_url",
+            error_code=ERROR_INVALID_URL,
             message="url is empty",
             attempts=[],
         )
@@ -358,24 +388,24 @@ def read_url(
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return _failure(
             requested=requested,
-            error_code="invalid_url",
+            error_code=ERROR_INVALID_URL,
             message="only absolute http/https URLs are supported",
             attempts=[],
         )
 
     fetch_url, route_error = _route(requested)
-    if route_error == "unsupported_format":
+    if route_error == ERROR_UNSUPPORTED_FORMAT:
         return _failure(
             requested=requested,
-            error_code="unsupported_format",
+            error_code=ERROR_UNSUPPORTED_FORMAT,
             message="PDF reading is not supported by the built-in reader",
             attempts=[],
             hint="open the PDF in a browser and copy the relevant text",
         )
-    if route_error == "unsupported_site":
+    if route_error == ERROR_UNSUPPORTED_SITE:
         return _failure(
             requested=requested,
-            error_code="unsupported_site",
+            error_code=ERROR_UNSUPPORTED_SITE,
             message="This host requires an API adapter and is not readable by the built-in reader",
             attempts=[],
             hint="export the document or use the browser",
@@ -401,7 +431,7 @@ def read_url(
         if terminal:
             hint = (
                 "content requires a subscription or login"
-                if code == "paywall"
+                if code == ERROR_PAYWALL
                 else "verify the URL; a 404/410 will not improve through proxy tiers"
             )
             return _failure(
@@ -491,7 +521,7 @@ def read_url(
                 {
                     "tier": "render",
                     "status": "failed",
-                    "error_code": "render_failed",
+                    "error_code": ERROR_RENDER_FAILED,
                     "reason": f"{type(exc).__name__}: {exc}",
                 }
             )
@@ -548,13 +578,17 @@ def read_url(
         )
 
     failure_kind = _dominant_failure(attempts)
-    if failure_kind == "paywall":
+    if failure_kind == ERROR_PAYWALL:
         hint = "content requires a subscription or login; it is behind a paywall"
-    elif failure_kind == "network_ssl":
+    elif failure_kind == ERROR_NETWORK_SSL:
         hint = "TLS certificate verification failed; verify the URL or its certificate"
-    elif failure_kind == "network_error":
+    elif failure_kind == ERROR_NETWORK_ERROR:
         hint = "the network request failed; check connectivity or retry later"
-    elif failure_kind in ("renderer_unavailable", "render_timeout", "render_failed"):
+    elif failure_kind in (
+        ERROR_RENDERER_UNAVAILABLE,
+        ERROR_RENDER_TIMEOUT,
+        ERROR_RENDER_FAILED,
+    ):
         hint = "the renderer could not produce content; verify the page or renderer command"
     elif not use_proxy:
         hint = (
@@ -565,7 +599,7 @@ def read_url(
         hint = "all tiers failed; open the URL in a browser to verify it is reachable"
     return _failure(
         requested=requested,
-        error_code="all_tiers_failed",
+        error_code=ERROR_ALL_TIERS_FAILED,
         message="no readable content was extracted",
         attempts=attempts,
         failure_kind=failure_kind,

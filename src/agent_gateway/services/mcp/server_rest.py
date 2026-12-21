@@ -13,6 +13,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from agent_gateway.core import prompt_loader
+from agent_gateway.core.conventions import (
+    ERROR_INTERNAL,
+    ERROR_INVALID_REQUEST,
+    ERROR_LLM_UNAVAILABLE,
+    error_envelope,
+    success_envelope,
+)
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_READ_MAX_CHARS,
@@ -77,8 +84,8 @@ async def api_llm_chat(request):
         label=str(body.get("label", "host_chat")),
     )
     if text is None:
-        return JSONResponse({"ok": False, "error": "llm_unavailable"})
-    return JSONResponse({"ok": True, "text": text})
+        return JSONResponse({"ok": False, "error": ERROR_LLM_UNAVAILABLE})
+    return JSONResponse(success_envelope(text=text))
 
 
 def _optional_int(body: dict, key: str) -> int | None:
@@ -126,15 +133,13 @@ def _filter_types(body: dict) -> list[str]:
 async def api_quality_score(request):
     body = await _json_body(request)
     if body is None:
-        return JSONResponse({"ok": False, "error_code": "invalid_request"})
+        return JSONResponse(error_envelope(ERROR_INVALID_REQUEST))
     try:
         result = await asyncio.to_thread(
             quality_service.score_text, **quality_score_args(body)
         )
     except Exception as e:  # noqa: BLE001 - endpoint must not return 500
-        return JSONResponse(
-            {"ok": False, "error_code": "internal_error", "error": str(e)}
-        )
+        return JSONResponse(error_envelope(ERROR_INTERNAL, error=str(e)))
     response = JSONResponse(result)
     trace_id = result.get("trace_id")
     if trace_id:
@@ -145,10 +150,10 @@ async def api_quality_score(request):
 async def api_quality_score_batch(request):
     body = await _json_body(request)
     if body is None:
-        return JSONResponse({"ok": False, "error_code": "invalid_request"})
+        return JSONResponse(error_envelope(ERROR_INVALID_REQUEST))
     items = body.get("items")
     if not isinstance(items, list):
-        return JSONResponse({"ok": False, "error_code": "invalid_request"})
+        return JSONResponse(error_envelope(ERROR_INVALID_REQUEST))
     try:
         result = await asyncio.to_thread(
             quality_service.score_batch,
@@ -161,9 +166,7 @@ async def api_quality_score_batch(request):
             filter_types=_filter_types(body),
         )
     except Exception as e:  # noqa: BLE001 - endpoint must not return 500
-        return JSONResponse(
-            {"ok": False, "error_code": "internal_error", "error": str(e)}
-        )
+        return JSONResponse(error_envelope(ERROR_INTERNAL, error=str(e)))
     response = JSONResponse(result)
     trace_id = result.get("trace_id")
     if trace_id:
@@ -180,10 +183,8 @@ async def api_quality_stats(request):
     try:
         payload = await asyncio.to_thread(quality_service.stats, days)
     except Exception as e:  # noqa: BLE001 - endpoint must not return 500
-        return JSONResponse(
-            {"ok": False, "error_code": "internal_error", "error": str(e)}
-        )
-    return JSONResponse({"ok": True, "stats": payload})
+        return JSONResponse(error_envelope(ERROR_INTERNAL, error=str(e)))
+    return JSONResponse(success_envelope(stats=payload))
 
 
 async def api_prompts_reload(request):
@@ -191,7 +192,7 @@ async def api_prompts_reload(request):
         cleared = prompt_loader.clear_cache()
     except Exception as e:  # noqa: BLE001 - endpoint must not return 500
         return JSONResponse({"ok": False, "error": str(e)})
-    return JSONResponse({"ok": True, "cleared": cleared})
+    return JSONResponse(success_envelope(cleared=cleared))
 
 
 REST_ROUTES = [

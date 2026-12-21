@@ -8,12 +8,13 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "agent_gateway"
 
-# Skip lists are the only place allowed to mention the legacy name.
-WHITELIST = {
-    "services/graph/analysis.py",
-}
-
 IMPORT_RE = re.compile(r"^\s*(?:from|import)\s+utility\b", re.MULTILINE)
+HOST_PATH_TOKENS = (
+    "UTILITY_",
+    ".utility",
+    "Sources/Gateway",
+    "../utility",
+)
 
 
 class HostCouplingTest(unittest.TestCase):
@@ -21,10 +22,8 @@ class HostCouplingTest(unittest.TestCase):
         hits: list[str] = []
         for path in sorted(SRC.rglob("*.py")):
             rel = path.relative_to(SRC).as_posix()
-            if rel in WHITELIST:
-                continue
             text = path.read_text(encoding="utf-8")
-            for token in ("UTILITY_", ".utility"):
+            for token in HOST_PATH_TOKENS:
                 if token in text:
                     hits.append(f"{rel}: {token}")
             if IMPORT_RE.search(text):

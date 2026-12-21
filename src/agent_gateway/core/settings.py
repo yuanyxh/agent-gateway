@@ -15,6 +15,7 @@ from agent_gateway.core.config import (
     note_exclude_dirs,
     note_extensions,
     notes_dir,
+    qdrant_path,
     summary_api_url,
     summary_model,
 )
@@ -46,11 +47,7 @@ COLD_COLLECTION = index_name("knowledge_base", MODEL_TAG)
 
 # Paths and note-scan settings shared by server.py (cold client, lock cleanup)
 # and server_memory.py (hot-layer config, notes search).
-QDRANT_PATH = os.environ.get("QDRANT_PATH", "").strip()
-if not QDRANT_PATH:
-    raise RuntimeError(
-        "QDRANT_PATH is required; Swift injects it for app-launched processes"
-    )
+QDRANT_PATH = qdrant_path()
 MEM0_QDRANT_PATH = os.path.join(QDRANT_PATH, index_name("mem0", MODEL_TAG))
 
 NOTES_DIR = notes_dir()

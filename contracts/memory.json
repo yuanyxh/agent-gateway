@@ -1,0 +1,886 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "schema_version": 1,
+  "memory_schema_version": 8,
+  "lifecycle": {
+    "statuses": [
+      "active",
+      "superseded",
+      "archived",
+      "deleted"
+    ],
+    "status_values": {
+      "active": "active",
+      "superseded": "superseded",
+      "archived": "archived",
+      "deleted": "deleted"
+    },
+    "hidden_statuses": [
+      "superseded",
+      "archived",
+      "deleted"
+    ],
+    "fields": {
+      "status": "status",
+      "superseded_by": "superseded_by",
+      "superseded_at": "superseded_at",
+      "supersedes": "supersedes",
+      "revision": "revision",
+      "archived_at": "archived_at",
+      "disputed_at": "disputed_at",
+      "deleted_at": "deleted_at",
+      "source_memory_ids": "source_memory_ids",
+      "stale": "stale",
+      "visibility": "visibility",
+      "owner_agent_id": "owner_agent_id"
+    },
+    "visibility_values": [
+      "all",
+      "agent-specific",
+      "user-only"
+    ],
+    "processed": {
+      "field": "processed",
+      "bits": {
+        "summarized": 0,
+        "retired": 1
+      },
+      "masks": {
+        "summarized": 1,
+        "retired": 2,
+        "consumed": 3
+      },
+      "max_bit": 7,
+      "api_endpoint": "/api/memories/processed",
+      "api_fields": [
+        "memory_ids",
+        "bit",
+        "value"
+      ]
+    },
+    "consolidate": {
+      "summary_level_max": 3,
+      "summary_level_max_config": {
+        "path": "memory.consolidate.summaryLevelMax",
+        "type": "integer",
+        "default": 3,
+        "owner": "gateway",
+        "env": null
+      },
+      "state_file": "consolidation_state.json",
+      "jobs": [
+        "daily",
+        "weekly"
+      ],
+      "run_endpoint": "/api/consolidation/run"
+    },
+    "rest_api": {
+      "recent": {
+        "path": "/api/memories/recent",
+        "pagination_fields": [
+          "limit",
+          "offset",
+          "count",
+          "total",
+          "has_more",
+          "next_offset",
+          "next_cursor",
+          "remaining",
+          "truncated",
+          "truncated_by"
+        ],
+        "pagination_conventions_ref": "pagination"
+      },
+      "status": {
+        "path": "/api/memories/status",
+        "statuses": [
+          "active",
+          "superseded",
+          "archived",
+          "deleted"
+        ]
+      },
+      "processed": {
+        "path": "/api/memories/processed",
+        "bits": [
+          0,
+          1
+        ],
+        "max_bit": 7
+      },
+      "archive": {
+        "path": "/api/memories/archive",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "actions": [
+          "run",
+          "rollback"
+        ],
+        "get_fields": [
+          "hot_archived",
+          "archive_points"
+        ],
+        "post_fields": [
+          "action",
+          "archived_hot",
+          "cold_archived",
+          "cold_decayed",
+          "hot_archived",
+          "archive_points"
+        ],
+        "error_shape": "legacy_error"
+      },
+      "conventions_ref": "conventions.json"
+    }
+  },
+  "collections": {
+    "cold": {
+      "root": "QDRANT_PATH",
+      "root_default": "<GATEWAY_HOME>/data/qdrant",
+      "collection_naming": "index_name('knowledge_base', tag)",
+      "legacy_name": "knowledge_base",
+      "tagged_name": "knowledge_base_<tag>",
+      "current_name": "knowledge_base",
+      "embedder": {
+        "model": "sentence-transformers/all-MiniLM-L6-v2",
+        "tag": "minilm384",
+        "dims": 384,
+        "identity": "minilm384:384",
+        "query_prefix": "",
+        "doc_prefix": "",
+        "max_tokens": 256
+      }
+    },
+    "hot": {
+      "root": "MEM0_QDRANT_PATH",
+      "root_derivation": "<QDRANT_PATH>/<index_name('mem0', tag)>",
+      "legacy_root": "<QDRANT_PATH>/mem0",
+      "tagged_root": "<QDRANT_PATH>/mem0_<tag>",
+      "current_root_name": "mem0",
+      "collection_name": "mem0",
+      "archive_collection_suffix": "_archive",
+      "archive_collection_name": "<hot>_archive",
+      "current_archive_collection": "mem0_archive"
+    },
+    "identities": {
+      "legacy_tag": "minilm384",
+      "legacy": {
+        "tag": "minilm384",
+        "cold_collection": "knowledge_base",
+        "hot_root": "mem0",
+        "hot_collection": "mem0",
+        "archive_collection": "mem0_archive"
+      },
+      "default": {
+        "tag": "minilm384",
+        "cold_collection": "knowledge_base",
+        "hot_root": "mem0",
+        "hot_collection": "mem0",
+        "archive_collection": "mem0_archive"
+      }
+    },
+    "archive_relocation": {
+      "policy": "copy to archive collection -> verify payload -> delete hot point",
+      "rollback": "copy archived point back to hot collection -> verify -> delete archive point",
+      "batch_size": 100,
+      "same_qdrant_client": true,
+      "archive_days_config": {
+        "path": "memory.archive.days",
+        "type": "integer",
+        "default": 90,
+        "owner": "gateway",
+        "env": null
+      },
+      "interval_hours_config": {
+        "path": "memory.archive.intervalHours",
+        "type": "integer",
+        "default": 24,
+        "owner": "gateway",
+        "env": null
+      }
+    }
+  },
+  "embedder": {
+    "fields": [
+      "model",
+      "tag",
+      "dims",
+      "identity",
+      "query_prefix",
+      "doc_prefix",
+      "max_tokens"
+    ],
+    "default": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "tag": "minilm384",
+      "dims": 384,
+      "identity": "minilm384:384",
+      "query_prefix": "",
+      "doc_prefix": "",
+      "max_tokens": 256
+    },
+    "configured": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "tag": "minilm384",
+      "dims": 384,
+      "identity": "minilm384:384",
+      "query_prefix": "",
+      "doc_prefix": "",
+      "max_tokens": 256
+    },
+    "identity_format": "<tag>:<dims>[:sha1(query_prefix\\0doc_prefix)[:8]]",
+    "identity_rule": "identity = tag + ':' + dims; append ':' + sha1(query_prefix + '\\0' + doc_prefix)[:8] only when query_prefix or doc_prefix is non-empty",
+    "hot_path_rule": "hot_root = <qdrant_path>/<hot_root_name>; hot_root_name = 'mem0' when tag is legacy minilm384 else 'mem0_' + tag; hot collection = 'mem0'; archive = 'mem0_archive'",
+    "legacy_tag": "minilm384",
+    "naming": {
+      "legacy": "<base>",
+      "other": "<base>_<tag>"
+    },
+    "known_models": [
+      {
+        "model": "jinaai/jina-embeddings-v2-base-zh",
+        "tag": "jinazh768",
+        "dims": 768,
+        "max_tokens": 8192,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "jinazh768:768",
+        "cold_collection": "knowledge_base_jinazh768",
+        "hot_root_name": "mem0_jinazh768",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": false
+      },
+      {
+        "model": "sentence-transformers/all-MiniLM-L6-v2",
+        "tag": "minilm384",
+        "dims": 384,
+        "max_tokens": 256,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "minilm384:384",
+        "cold_collection": "knowledge_base",
+        "hot_root_name": "mem0",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": true
+      }
+    ],
+    "catalog": [
+      {
+        "model": "jinaai/jina-embeddings-v2-base-zh",
+        "tag": "jinazh768",
+        "dims": 768,
+        "max_tokens": 8192,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "jinazh768:768",
+        "cold_collection": "knowledge_base_jinazh768",
+        "hot_root_name": "mem0_jinazh768",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": false
+      },
+      {
+        "model": "sentence-transformers/all-MiniLM-L6-v2",
+        "tag": "minilm384",
+        "dims": 384,
+        "max_tokens": 256,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "minilm384:384",
+        "cold_collection": "knowledge_base",
+        "hot_root_name": "mem0",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": true
+      }
+    ],
+    "models": [
+      {
+        "model": "jinaai/jina-embeddings-v2-base-zh",
+        "tag": "jinazh768",
+        "dims": 768,
+        "max_tokens": 8192,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "jinazh768:768",
+        "cold_collection": "knowledge_base_jinazh768",
+        "hot_root_name": "mem0_jinazh768",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": false
+      },
+      {
+        "model": "sentence-transformers/all-MiniLM-L6-v2",
+        "tag": "minilm384",
+        "dims": 384,
+        "max_tokens": 256,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "minilm384:384",
+        "cold_collection": "knowledge_base",
+        "hot_root_name": "mem0",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": true
+      }
+    ],
+    "max_tokens_fallback": 512,
+    "env": "EMBEDDER_MODEL",
+    "config_key": "memory.embedder.model",
+    "cache_dir_env": "FASTEMBED_CACHE_PATH",
+    "cache_dir_config_key": "memory.embedder.cacheDir",
+    "cache_dir_default": "<GATEWAY_CACHE>/fastembed",
+    "resolution": {
+      "priority": [
+        "env",
+        "yaml",
+        "default"
+      ],
+      "model": {
+        "path": "memory.embedder.model",
+        "type": "string",
+        "default": "sentence-transformers/all-MiniLM-L6-v2",
+        "owner": "shared",
+        "env": "EMBEDDER_MODEL"
+      },
+      "cache_dir": {
+        "path": "memory.embedder.cacheDir",
+        "type": "string",
+        "default": "<GATEWAY_CACHE>/fastembed",
+        "owner": "shared",
+        "env": "FASTEMBED_CACHE_PATH"
+      },
+      "idle_unload_seconds": {
+        "path": "memory.embedder.idleUnloadSeconds",
+        "type": "integer",
+        "default": 0,
+        "owner": "shared",
+        "env": "EMBEDDER_IDLE_UNLOAD_SECONDS"
+      },
+      "qdrant_path": {
+        "path": "memory.qdrantPath",
+        "type": "string",
+        "default": "<GATEWAY_HOME>/data/qdrant",
+        "owner": "shared",
+        "env": "QDRANT_PATH"
+      },
+      "env": {
+        "model": "EMBEDDER_MODEL",
+        "cache_dir": "FASTEMBED_CACHE_PATH",
+        "idle_unload_seconds": "EMBEDDER_IDLE_UNLOAD_SECONDS",
+        "qdrant_path": "QDRANT_PATH"
+      }
+    }
+  },
+  "retrieval": {
+    "floors": {
+      "keys": [
+        "hot",
+        "cold",
+        "expanded",
+        "notes_coverage",
+        "notes_semantic"
+      ],
+      "provisional": {
+        "hot": 0.55,
+        "cold": 0.5,
+        "expanded": 0.5,
+        "notes_coverage": 0.5,
+        "notes_semantic": 0.35
+      },
+      "override_file": "retrieval_thresholds.json",
+      "override_structure": "<embedder_tag>: {<floor_key>: number}",
+      "floors_path_field": "floors_path",
+      "verdict_statuses": [
+        "ok",
+        "weak_match",
+        "no_match",
+        "empty"
+      ],
+      "search_engine_statuses": [
+        "ok",
+        "failed",
+        "parse_failed",
+        "cooldown",
+        "skipped_budget",
+        "unknown_engine"
+      ],
+      "config_prefix": "retrieval."
+    },
+    "tuning_defaults": {
+      "pipeline.perArmLimit": 10,
+      "pipeline.termVariants": 3,
+      "pipeline.boost.enabled": true,
+      "pipeline.boost.step": 0.1,
+      "pipeline.boost.maxFields": 3,
+      "pipeline.rerankRescue.enabled": true,
+      "pipeline.rerankRescue.maxTokens": 3,
+      "pipeline.rerankRescue.stopwords": [
+        "the",
+        "a",
+        "an",
+        "of",
+        "to",
+        "in",
+        "on",
+        "at",
+        "by",
+        "for",
+        "is",
+        "and",
+        "or",
+        "with"
+      ],
+      "lexical.enabled": true,
+      "lexical.maxScore": 0.6,
+      "lexical.baseScore": 0.4,
+      "lexical.scoreSpan": 0.2,
+      "lexical.minDistinctiveDf": 30,
+      "lexical.maxDistinctiveDfRatio": 0.05,
+      "recall.floorFallbackRatio": 0.9,
+      "recall.floorFallback.enabled": true,
+      "recall.hotLiteralCoverage": 0.5,
+      "recall.notesSemanticCandidates": 6,
+      "recall.heatBase": 0.8,
+      "recall.heatWeight": 0.2,
+      "associative.hopDecay": 0.75,
+      "associative.neighborHeatFactor": 0.75,
+      "associative.maxVisitedNeurons": 50,
+      "associative.edgesPerNeuron": 8,
+      "associative.membersPerVisit": 5,
+      "associative.softSeedFloor": 0.4,
+      "associative.tierPenalty": {
+        "active": 1.0,
+        "warm": 0.85,
+        "archive": 0.6,
+        "trash": 0.0
+      },
+      "attractor.steps": 10,
+      "attractor.topK": 32,
+      "attractor.alpha": 0.35,
+      "attractor.beta": 0.55,
+      "attractor.gamma": 0.1,
+      "attractor.relative": 0.02,
+      "attractor.restart": 0.6,
+      "attractor.floor": 0.005,
+      "attractor.hubDegree": 8,
+      "attractor.edgesPerNeuron": 8,
+      "attractor.maxActive": 200,
+      "attractor.convergenceDelta": 0.01,
+      "network.pairFloor": 0.56,
+      "network.minSynapseWeight": 0.62,
+      "network.perAnchor": 5,
+      "network.pairLimit": 2000,
+      "network.memberMin": 2,
+      "network.memberMax": 8,
+      "search.candidateTarget": 15,
+      "search.minScore": 0.25,
+      "search.cjkMinScore": 0.15,
+      "search.snippetMinChars": 20,
+      "search.snippetPenalty": 0.15,
+      "search.exactInDocBoost": 1.0,
+      "search.exactInTitleBoost": 0.5,
+      "search.titleTokenBoost": 0.1,
+      "search.wikiMinChars": 600
+    },
+    "config_keys": {
+      "retrieval.pipeline.perArmLimit": 10,
+      "retrieval.pipeline.termVariants": 3,
+      "retrieval.pipeline.boost.enabled": true,
+      "retrieval.pipeline.boost.step": 0.1,
+      "retrieval.pipeline.boost.maxFields": 3,
+      "retrieval.pipeline.rerankRescue.enabled": true,
+      "retrieval.pipeline.rerankRescue.maxTokens": 3,
+      "retrieval.pipeline.rerankRescue.stopwords": [
+        "the",
+        "a",
+        "an",
+        "of",
+        "to",
+        "in",
+        "on",
+        "at",
+        "by",
+        "for",
+        "is",
+        "and",
+        "or",
+        "with"
+      ],
+      "retrieval.lexical.enabled": true,
+      "retrieval.lexical.maxScore": 0.6,
+      "retrieval.lexical.baseScore": 0.4,
+      "retrieval.lexical.scoreSpan": 0.2,
+      "retrieval.lexical.minDistinctiveDf": 30,
+      "retrieval.lexical.maxDistinctiveDfRatio": 0.05,
+      "retrieval.recall.floorFallbackRatio": 0.9,
+      "retrieval.recall.floorFallback.enabled": true,
+      "retrieval.recall.hotLiteralCoverage": 0.5,
+      "retrieval.recall.notesSemanticCandidates": 6,
+      "retrieval.recall.heatBase": 0.8,
+      "retrieval.recall.heatWeight": 0.2,
+      "retrieval.associative.hopDecay": 0.75,
+      "retrieval.associative.neighborHeatFactor": 0.75,
+      "retrieval.associative.maxVisitedNeurons": 50,
+      "retrieval.associative.edgesPerNeuron": 8,
+      "retrieval.associative.membersPerVisit": 5,
+      "retrieval.associative.softSeedFloor": 0.4,
+      "retrieval.associative.edgeExpandPerSeed": 5,
+      "retrieval.associative.tierPenalty": {
+        "active": 1.0,
+        "warm": 0.85,
+        "archive": 0.6,
+        "trash": 0.0
+      },
+      "retrieval.attractor.steps": 10,
+      "retrieval.attractor.topK": 32,
+      "retrieval.attractor.alpha": 0.35,
+      "retrieval.attractor.beta": 0.55,
+      "retrieval.attractor.gamma": 0.1,
+      "retrieval.attractor.relative": 0.02,
+      "retrieval.attractor.restart": 0.6,
+      "retrieval.attractor.floor": 0.005,
+      "retrieval.attractor.hubDegree": 8,
+      "retrieval.attractor.edgesPerNeuron": 8,
+      "retrieval.attractor.maxActive": 200,
+      "retrieval.attractor.convergenceDelta": 0.01,
+      "retrieval.network.pairFloor": 0.56,
+      "retrieval.network.minSynapseWeight": 0.62,
+      "retrieval.network.perAnchor": 5,
+      "retrieval.network.pairLimit": 2000,
+      "retrieval.network.memberMin": 2,
+      "retrieval.network.memberMax": 8,
+      "retrieval.search.candidateTarget": 15,
+      "retrieval.search.minScore": 0.25,
+      "retrieval.search.cjkMinScore": 0.15,
+      "retrieval.search.snippetMinChars": 20,
+      "retrieval.search.snippetPenalty": 0.15,
+      "retrieval.search.exactInDocBoost": 1.0,
+      "retrieval.search.exactInTitleBoost": 0.5,
+      "retrieval.search.titleTokenBoost": 0.1,
+      "retrieval.search.wikiMinChars": 600,
+      "retrieval.search.wikiGap": 1.2,
+      "retrieval.search.snippetMaxChars": 200,
+      "retrieval.search.timeout": 12,
+      "retrieval.search.failureThreshold": 2,
+      "retrieval.search.engineCooldown": 600.0,
+      "retrieval.search.wikiTitleOverlapChars": 4,
+      "retrieval.search.scoreGateMinTokens": 3,
+      "retrieval.search.scoreGateMinMatched": 2
+    },
+    "diagnose_endpoint": "/api/retrieval/diagnose",
+    "calibrate_endpoint": "/api/retrieval/calibrate",
+    "rebuild_endpoint": "/api/retrieval/rebuild",
+    "rebuild_status_endpoint": "/api/retrieval/rebuild/status"
+  },
+  "snapshot": {
+    "schema": "agent-gateway/memory-snapshot/v1",
+    "schema_version": 1,
+    "manifest_name": "manifest.json",
+    "shards_dir": "shards",
+    "archive_relative_dir": "snapshots/memory",
+    "archive_root": "GATEWAY_HOME",
+    "default_batch_size": 256,
+    "max_batch_size": 10000,
+    "status_values": [
+      "incomplete",
+      "complete",
+      "failed"
+    ],
+    "restore_status_values": [
+      "validated",
+      "restored"
+    ],
+    "stores": [
+      "cold",
+      "hot"
+    ],
+    "manifest_required_fields": [
+      "package",
+      "contract_version",
+      "schema",
+      "schema_version",
+      "created_at",
+      "updated_at",
+      "status",
+      "embedder",
+      "batch_size",
+      "max_points",
+      "time_budget_seconds",
+      "collections",
+      "collection_names",
+      "point_count",
+      "payload_count",
+      "expected_point_count",
+      "shard_count",
+      "shards",
+      "cursor"
+    ],
+    "manifest_fields": {
+      "schema": "agent-gateway/memory-snapshot/v1",
+      "schema_version": 1,
+      "status": "incomplete|complete|failed",
+      "embedder": {
+        "model": "string",
+        "tag": "string",
+        "dims": "integer",
+        "identity": "string tag:dims[:prefix_sha1_8]",
+        "query_prefix": "string",
+        "doc_prefix": "string",
+        "max_tokens": "integer"
+      },
+      "collections": {
+        "store": "cold|hot",
+        "name": "string",
+        "point_count": "integer",
+        "payload_count": "integer",
+        "expected_point_count": "integer",
+        "vector_config": "dense|named size/distance",
+        "sparse_vectors": "array<string>",
+        "status": "pending|incomplete|complete",
+        "cursor": "json nullable scroll offset",
+        "shards": "array<{file,point_count,payload_count,sha256}>"
+      },
+      "point_count": "integer",
+      "payload_count": "integer",
+      "expected_point_count": "integer",
+      "shard_count": "integer",
+      "shards": "array flattened shard entries",
+      "cursor": "object map <store>:<collection> -> offset"
+    },
+    "shard_layout": {
+      "pattern": "shards/<store>_<collection>_<seq:06d>.jsonl",
+      "format": "jsonl",
+      "encoding": "utf-8",
+      "point_record_fields": [
+        "id",
+        "vector",
+        "payload"
+      ]
+    },
+    "host_validation": {
+      "before_restore": [
+        "schema",
+        "schema_version",
+        "contract_version",
+        "status == complete",
+        "embedder.model",
+        "embedder.tag",
+        "embedder.dims",
+        "embedder.identity",
+        "collections[].store",
+        "collections[].name",
+        "collections[].vector_config size",
+        "collections[].point_count",
+        "point_count",
+        "shard_count"
+      ],
+      "fields": {
+        "collection_names": "collection list with store-qualified names",
+        "embedder_model": "embedder.model equals current EMBEDDER_MODEL",
+        "embedder_tag": "embedder.tag equals current model tag",
+        "embedder_dims": "embedder.dims equals current vector dims",
+        "point_count": "sum of collection points equals manifest point_count"
+      },
+      "errors": {
+        "snapshot_missing_dir": {
+          "meaning": "snapshot source directory or shard file missing",
+          "remedy": "export a snapshot via memorySnapshot export before restore"
+        },
+        "snapshot_invalid_manifest": {
+          "meaning": "manifest schema/version/fields/shards malformed",
+          "remedy": "re-export a valid snapshot"
+        },
+        "snapshot_incomplete": {
+          "meaning": "manifest status is incomplete or failed (partial export)",
+          "remedy": "resume memorySnapshot export with the same target_dir"
+        },
+        "snapshot_invalid_state": {
+          "meaning": "manifest status or target directory is not usable",
+          "remedy": "inspect manifest state and re-export a valid snapshot"
+        },
+        "snapshot_embedder_mismatch": {
+          "meaning": "embedder model/tag/dims/identity or vector dims differ",
+          "remedy": "use matching embedder config or re-export with current embedder"
+        },
+        "snapshot_point_mismatch": {
+          "meaning": "shard/collection/manifest point or payload counts differ",
+          "remedy": "re-export snapshot; do not import partial shards"
+        },
+        "snapshot_quota_exceeded": {
+          "meaning": "point count exceeds max_points quota",
+          "remedy": "raise max_points or reduce source data"
+        },
+        "snapshot_locked": {
+          "meaning": "local Qdrant storage lock held by another instance",
+          "remedy": "stop the holding process or use the running server endpoint"
+        },
+        "snapshot_timeout": {
+          "meaning": "export time budget reached with shards and cursor kept",
+          "remedy": "resume memorySnapshot export with the same target_dir"
+        }
+      },
+      "rebuild_entry": {
+        "entry": "memorySnapshot",
+        "module": "agent_gateway.services.memory.snapshot",
+        "commands": [
+          "validate",
+          "export",
+          "restore"
+        ],
+        "server_export_endpoint": "/api/memory/snapshot/export",
+        "server_restore_endpoint": "/api/memory/snapshot/restore"
+      }
+    },
+    "error_codes": [
+      "anchor_not_found",
+      "snapshot_embedder_mismatch",
+      "snapshot_incomplete",
+      "snapshot_invalid_manifest",
+      "snapshot_invalid_state",
+      "snapshot_locked",
+      "snapshot_missing_dir",
+      "snapshot_point_mismatch",
+      "snapshot_quota_exceeded",
+      "snapshot_timeout"
+    ],
+    "cli": {
+      "entry": "memorySnapshot",
+      "module": "agent_gateway.services.memory.snapshot",
+      "bootstrap": "python -c \"import sys; from agent_gateway.services.memory.snapshot import main; sys.exit(main())\"",
+      "commands": [
+        "export",
+        "restore",
+        "validate"
+      ],
+      "arguments": {
+        "export": [
+          "--target-dir",
+          "--qdrant-path",
+          "--hot-path",
+          "--batch-size",
+          "--max-points",
+          "--time-budget-seconds"
+        ],
+        "restore": [
+          "--source-dir",
+          "--qdrant-path",
+          "--hot-path",
+          "--batch-size"
+        ],
+        "validate": [
+          "--source-dir"
+        ]
+      },
+      "defaults": {
+        "qdrant_path": "<GATEWAY_HOME>/data/qdrant",
+        "hot_path": "<qdrant_path>/<index_name('mem0', tag)>",
+        "hot_path_derivation": "derived from final resolved cold_path when --hot-path is omitted"
+      },
+      "empty_dataset": {
+        "supported": true,
+        "zero_collections": "export writes complete manifest with collections=[] and point_count=0; validate accepts; restore creates empty cold/hot roots",
+        "zero_point_collection": "collection exported with point_count=0 and shards=[]; validate accepts"
+      },
+      "exit_codes": {
+        "ok": 0,
+        "operation_error": 1,
+        "invalid_request": 2
+      },
+      "output": {
+        "format": "json",
+        "success_stream": "stdout",
+        "error_stream": "stderr",
+        "success_fields": [
+          "ok",
+          "operation",
+          "entry"
+        ],
+        "error_fields": [
+          "ok",
+          "operation",
+          "entry",
+          "error_code",
+          "detail"
+        ]
+      },
+      "server_required": false,
+      "export_without_server": {
+        "supported": true,
+        "failure_error_code": "snapshot_locked",
+        "failure_semantics": "server or another Qdrant client holds the local storage lock; stop it or use the server endpoint"
+      },
+      "restore_without_server": {
+        "supported": true,
+        "note": "host Setup can validate/restore before starting the MCP service"
+      }
+    },
+    "schema_version_of_sqlite": 8
+  },
+  "schedules": {
+    "endpoint": "/api/memory/schedules",
+    "method": "GET",
+    "response_envelope": "success_envelope",
+    "fields": [
+      "ok",
+      "schedules",
+      "conventions"
+    ],
+    "tasks": [
+      "archive",
+      "consolidation",
+      "replay",
+      "pending_reconcile"
+    ],
+    "status_values": [
+      "idle",
+      "running",
+      "ok",
+      "timeout",
+      "error",
+      "skipped",
+      "disabled"
+    ],
+    "task_fields": [
+      "task",
+      "status",
+      "enabled",
+      "last_started_at",
+      "last_finished_at",
+      "last_duration_ms",
+      "last_error",
+      "last_trace_id",
+      "last_result",
+      "next_run_at",
+      "interval_seconds"
+    ],
+    "trace": {
+      "header": "X-Trace-Id",
+      "pattern": "^rt_[0-9]{8}_[0-9]{6}_[0-9a-f]{6}$",
+      "field": "last_trace_id"
+    },
+    "time": {
+      "format": "YYYY-MM-DDTHH:MM:SS.sssZ",
+      "timezone": "UTC",
+      "fields": [
+        "last_started_at",
+        "last_finished_at",
+        "next_run_at"
+      ]
+    },
+    "log_event": "schedule_run",
+    "log_fields": [
+      "msg",
+      "trace_id",
+      "task",
+      "status",
+      "started_at",
+      "ended_at",
+      "elapsed_ms",
+      "error"
+    ],
+    "conventions_ref": "conventions.json"
+  },
+  "archive_snapshot_relative_dir": "snapshots/memory",
+  "locales_baseline": "zh-Hans"
+}

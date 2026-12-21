@@ -1,5 +1,6 @@
 {
   "package": "agent-gateway",
+  "contract_version": 1,
   "engine_version": "2",
   "schema_version": "1",
   "state_dir": ".agent-gateway",

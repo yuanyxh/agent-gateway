@@ -24,7 +24,7 @@ from agent_gateway.core.paths import gateway_home
 logger = setup_logging("server")
 
 #: Bump whenever SCHEMA gains a table or index; `connect` only replays DDL below it.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = storage.MEMORY_SCHEMA_VERSION
 
 #: Controlled edge vocabulary; free-text predicates live in ``predicate``.
 CONTROLLED_EDGE_TYPES = (

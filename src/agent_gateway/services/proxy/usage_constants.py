@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from agent_gateway.core import storage
+from agent_gateway.core import config, storage
 from agent_gateway.core.config import data_dir
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_client import load_client_text
@@ -34,6 +34,6 @@ GATEWAY_LOG_RETENTION_DAYS = 90
 # values differ and change with versions, so they exist as a **configurable table**
 # (config.yaml modelProxy.clientText → MODEL_PROXY_CLIENT_TEXT); when absent the built-in
 # defaults of proxy_client are used (= behavior before the config surface, zero behavior change).
-CLIENT_TEXT = load_client_text(os.environ.get("MODEL_PROXY_CLIENT_TEXT", ""))
+CLIENT_TEXT = load_client_text(config.proxy_client_text_text())
 
 logger = setup_logging("token_proxy", json_format=True)

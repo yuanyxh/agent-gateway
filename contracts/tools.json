@@ -1,0 +1,2353 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "server": {
+    "name": "demo-mcp",
+    "version": "1.0.0",
+    "transport": "mcp-streamable-http",
+    "result_shape": {
+      "structured_output": false,
+      "content": [
+        {
+          "type": "text",
+          "text": "string"
+        }
+      ]
+    }
+  },
+  "tool_count": 24,
+  "tools": [
+    {
+      "name": "remember",
+      "description": "Trigger: the moment you learn a durable fact, fix a bug, make a decision, or discover a reusable convention — record it immediately, do not wait until the session ends. content holds only the fact; context holds the situation and background that make it understandable. Pass supersedes with the id of the memory this fact replaces; the old entry is retired, not deleted.",
+      "input_schema": {
+        "properties": {
+          "content": {
+            "description": "One fact, stated directly. Do not include background, scenario, or reasons; put those in context.",
+            "type": "string"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Background that makes the fact understandable: the situation, problem, or trigger that produced it; when and where it applies; which items it relates to. Do not put validation status, to-do notes, or 'why we keep this' remarks here."
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional memory type, e.g. decision, preference, bug, convention"
+          },
+          "source_files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional file paths this fact is about"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional URL this fact came from"
+          },
+          "agent_id": {
+            "default": "unknown",
+            "description": "Required when visibility=agent-specific.",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "all",
+            "enum": [
+              "all",
+              "agent-specific",
+              "user-only"
+            ],
+            "type": "string"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "confidence": {
+            "default": 1.0,
+            "type": "number"
+          },
+          "importance": {
+            "default": 5,
+            "description": "Optional 1-10 importance. Contradiction checks skip values at or above the configured protect threshold.",
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "protected": {
+            "default": false,
+            "description": "Optional flag; protected memories are never archived or retired by the weekly maintenance pass.",
+            "type": "boolean"
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "disputed_by": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "episode_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional group key; memories sharing it are recalled together."
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional project dimension, recorded for grouping."
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional task dimension, recorded for grouping."
+          },
+          "subsystem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional subsystem name declared by the project."
+          },
+          "task_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bug",
+                  "feature",
+                  "refactor",
+                  "maintenance",
+                  "review",
+                  "test",
+                  "deploy",
+                  "config",
+                  "research",
+                  "doc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional cross-project task classification. One of: bug, feature, refactor, maintenance, review, test, deploy, config, research, doc."
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional work-item id, e.g. a tracker key."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "mixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional language; detected from content when omitted."
+          },
+          "interaction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "instruction",
+                  "confirmation",
+                  "correction",
+                  "prohibition",
+                  "preference"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional user-interaction type."
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional session id."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "background",
+                  "fact",
+                  "requirement",
+                  "confirmation",
+                  "feedback",
+                  "verification",
+                  "root_cause",
+                  "conclusion",
+                  "progress",
+                  "decision"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional narrative role; stored as narrative_role. One of: background, fact, requirement, confirmation, feedback, verification, root_cause, conclusion, progress, decision."
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "content"
+      ],
+      "properties": [
+        "agent_id",
+        "confidence",
+        "content",
+        "context",
+        "disputed_by",
+        "episode_id",
+        "importance",
+        "interaction",
+        "language",
+        "project",
+        "protected",
+        "role",
+        "session_id",
+        "source_files",
+        "source_url",
+        "subsystem",
+        "supersedes",
+        "tags",
+        "task",
+        "task_type",
+        "ticket",
+        "type",
+        "visibility"
+      ],
+      "defaults": {
+        "context": null,
+        "type": null,
+        "source_files": null,
+        "source_url": null,
+        "agent_id": "unknown",
+        "visibility": "all",
+        "tags": null,
+        "confidence": 1.0,
+        "importance": 5,
+        "protected": false,
+        "supersedes": null,
+        "disputed_by": null,
+        "episode_id": null,
+        "project": null,
+        "task": null,
+        "subsystem": null,
+        "task_type": null,
+        "ticket": null,
+        "language": null,
+        "interaction": null,
+        "session_id": null,
+        "role": null
+      },
+      "category": "memory",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "remember_batch",
+      "description": "Batch version of remember; use it when several durable facts land at once. Same trigger as remember. Optional episode_id and dimensions apply to the whole batch.",
+      "input_schema": {
+        "properties": {
+          "memories": {
+            "description": "Facts to write; same semantics as remember's content and context.",
+            "items": {
+              "properties": {
+                "content": {
+                  "description": "One fact, stated directly. Do not include background, scenario, or reasons; put those in context.",
+                  "type": "string"
+                },
+                "context": {
+                  "description": "Background that makes the fact understandable: the situation, problem, or trigger that produced it; when and where it applies; which items it relates to. Do not put validation status, to-do notes, or 'why we keep this' remarks here.",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "Optional memory type, e.g. decision, preference, bug, convention",
+                  "type": "string"
+                },
+                "source_files": {
+                  "description": "Optional file paths this fact is about",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "source_url": {
+                  "description": "Optional URL this fact came from",
+                  "type": "string"
+                },
+                "agent_id": {
+                  "default": "unknown",
+                  "description": "Required when visibility=agent-specific.",
+                  "type": "string"
+                },
+                "visibility": {
+                  "default": "all",
+                  "enum": [
+                    "all",
+                    "agent-specific",
+                    "user-only"
+                  ],
+                  "type": "string"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "confidence": {
+                  "default": 1.0,
+                  "type": "number"
+                },
+                "importance": {
+                  "default": 5,
+                  "description": "Optional 1-10 importance. Contradiction checks skip values at or above the configured protect threshold.",
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "protected": {
+                  "default": false,
+                  "description": "Optional flag; protected memories are never archived or retired by the weekly maintenance pass.",
+                  "type": "boolean"
+                },
+                "supersedes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "episode_id": {
+                  "description": "Optional group key; memories sharing it are recalled together.",
+                  "type": "string"
+                },
+                "project": {
+                  "description": "Optional project dimension, recorded for grouping.",
+                  "type": "string"
+                },
+                "task": {
+                  "description": "Optional task dimension, recorded for grouping.",
+                  "type": "string"
+                },
+                "subsystem": {
+                  "description": "Optional subsystem name declared by the project.",
+                  "type": "string"
+                },
+                "task_type": {
+                  "description": "Optional cross-project task classification. One of: bug, feature, refactor, maintenance, review, test, deploy, config, research, doc.",
+                  "enum": [
+                    "bug",
+                    "feature",
+                    "refactor",
+                    "maintenance",
+                    "review",
+                    "test",
+                    "deploy",
+                    "config",
+                    "research",
+                    "doc"
+                  ],
+                  "type": "string"
+                },
+                "ticket": {
+                  "description": "Optional work-item id, e.g. a tracker key.",
+                  "type": "string"
+                },
+                "language": {
+                  "description": "Optional language; detected from content when omitted.",
+                  "enum": [
+                    "zh",
+                    "en",
+                    "mixed"
+                  ],
+                  "type": "string"
+                },
+                "interaction": {
+                  "description": "Optional user-interaction type.",
+                  "enum": [
+                    "instruction",
+                    "confirmation",
+                    "correction",
+                    "prohibition",
+                    "preference"
+                  ],
+                  "type": "string"
+                },
+                "session_id": {
+                  "description": "Optional session id.",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "Optional narrative role; stored as narrative_role. One of: background, fact, requirement, confirmation, feedback, verification, root_cause, conclusion, progress, decision.",
+                  "enum": [
+                    "background",
+                    "fact",
+                    "requirement",
+                    "confirmation",
+                    "feedback",
+                    "verification",
+                    "root_cause",
+                    "conclusion",
+                    "progress",
+                    "decision"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "episode_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional group key applied to every memory in the batch that does not set its own."
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional project dimension applied to every memory in the batch that does not set its own."
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional task dimension applied to every memory in the batch that does not set its own."
+          },
+          "subsystem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional subsystem name declared by the project."
+          },
+          "task_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bug",
+                  "feature",
+                  "refactor",
+                  "maintenance",
+                  "review",
+                  "test",
+                  "deploy",
+                  "config",
+                  "research",
+                  "doc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional cross-project task classification. One of: bug, feature, refactor, maintenance, review, test, deploy, config, research, doc."
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional work-item id, e.g. a tracker key."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "mixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional language; detected from content when omitted."
+          },
+          "interaction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "instruction",
+                  "confirmation",
+                  "correction",
+                  "prohibition",
+                  "preference"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional user-interaction type."
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional session id."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "background",
+                  "fact",
+                  "requirement",
+                  "confirmation",
+                  "feedback",
+                  "verification",
+                  "root_cause",
+                  "conclusion",
+                  "progress",
+                  "decision"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional narrative role; stored as narrative_role. One of: background, fact, requirement, confirmation, feedback, verification, root_cause, conclusion, progress, decision."
+          }
+        },
+        "required": [
+          "memories"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "memories"
+      ],
+      "properties": [
+        "episode_id",
+        "interaction",
+        "language",
+        "memories",
+        "project",
+        "role",
+        "session_id",
+        "subsystem",
+        "task",
+        "task_type",
+        "ticket"
+      ],
+      "defaults": {
+        "episode_id": null,
+        "project": null,
+        "task": null,
+        "subsystem": null,
+        "task_type": null,
+        "ticket": null,
+        "language": null,
+        "interaction": null,
+        "session_id": null,
+        "role": null
+      },
+      "category": "memory",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "recall",
+      "description": "Trigger: anytime you are unsure, blocked, debugging, about to change unfamiliar code, or the user refers to earlier work. Search shared memory, knowledge base, and notes first, before guessing or re-deriving. results are confirmed hits and may be empty; near misses promoted by the reranker carry promoted_candidate, and promoted or rerank_rescued rows only appear with status weak_match. candidates are unconfirmed entry points, each carrying a reason (below_floor / filter_miss); rows the reranker rejected are dropped. Short queries may return term-matched rejects flagged rerank_rescued. A short or empty result does not mean the store is empty; same-episode context is returned in related. Matched memory anchors are returned in anchors with a bounded profile.",
+      "input_schema": {
+        "properties": {
+          "keywords": {
+            "description": "Required. 2-5 keywords or short phrases; the main query. Chinese and English are supported",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. One sentence describing what you are looking for; searched in a second pass and merged with the keyword results"
+          },
+          "limit": {
+            "default": 6,
+            "description": "Max results",
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 24000,
+            "description": "Max JSON characters returned; default 24000, 0 = unlimited. Related rows are dropped when the primary results fill the budget",
+            "type": "integer"
+          },
+          "include_archived": {
+            "default": false,
+            "type": "boolean"
+          },
+          "include_superseded": {
+            "default": false,
+            "description": "Include memories retired by a newer revision (history); deleted memories are never returned",
+            "type": "boolean"
+          },
+          "layers": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "hot",
+                    "cold"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Layers to search: hot, cold, or both; default both"
+          },
+          "agent_id": {
+            "default": "unknown",
+            "description": "Required when visibility=agent-specific.",
+            "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Pass only when the user explicitly asks to scope results to this project; omit otherwise, since memory is shared across projects."
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Pass only when the user explicitly asks to scope results to this work item; omit otherwise."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "enum": [
+                  "zh",
+                  "en",
+                  "mixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Pass only when the user explicitly asks to filter memories by language; omit otherwise."
+          },
+          "subsystem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rank memories from this subsystem higher."
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rank memories recorded for this task higher."
+          },
+          "task_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "bug",
+                  "feature",
+                  "refactor",
+                  "maintenance",
+                  "review",
+                  "test",
+                  "deploy",
+                  "config",
+                  "research",
+                  "doc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rank memories of this task type higher. One of: bug, feature, refactor, maintenance, review, test, deploy, config, research, doc."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "background",
+                  "fact",
+                  "requirement",
+                  "confirmation",
+                  "feedback",
+                  "verification",
+                  "root_cause",
+                  "conclusion",
+                  "progress",
+                  "decision"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rank memories with this narrative_role higher. One of: background, fact, requirement, confirmation, feedback, verification, root_cause, conclusion, progress, decision."
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Rank memories from this session higher."
+          }
+        },
+        "required": [
+          "keywords"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "keywords"
+      ],
+      "properties": [
+        "agent_id",
+        "include_archived",
+        "include_superseded",
+        "keywords",
+        "language",
+        "layers",
+        "limit",
+        "max_chars",
+        "project",
+        "query",
+        "role",
+        "session_id",
+        "subsystem",
+        "task",
+        "task_type",
+        "ticket"
+      ],
+      "defaults": {
+        "query": null,
+        "limit": 6,
+        "max_chars": 24000,
+        "include_archived": false,
+        "include_superseded": false,
+        "layers": null,
+        "agent_id": "unknown",
+        "project": null,
+        "ticket": null,
+        "language": null,
+        "subsystem": null,
+        "task": null,
+        "task_type": null,
+        "role": null,
+        "session_id": null
+      },
+      "category": "memory",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "results",
+          "candidates",
+          "related",
+          "anchors",
+          "status",
+          "truncated",
+          "remaining",
+          "trace_id"
+        ],
+        "status_values": [
+          "ok",
+          "weak_match",
+          "no_match",
+          "empty"
+        ]
+      }
+    },
+    {
+      "name": "anchor_get",
+      "description": "Trigger: you need all active anchor-worthy facts and supporting memories for one memory anchor. Accepts an anchor entity ID, canonical name, or alias.",
+      "input_schema": {
+        "properties": {
+          "anchor": {
+            "description": "Anchor entity ID, canonical name, or alias.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "anchor"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "anchor"
+      ],
+      "properties": [
+        "anchor"
+      ],
+      "defaults": {},
+      "category": "memory_anchor",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [
+        "anchor_not_found"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "anchor",
+          "error_code"
+        ]
+      }
+    },
+    {
+      "name": "anchor_list",
+      "description": "Trigger: you need to inspect or search memory anchors. Lists active anchors; the implicit self anchor is hidden by default.",
+      "input_schema": {
+        "properties": {
+          "query": {
+            "default": "",
+            "description": "Optional substring to filter anchors by name or alias.",
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "description": "Max anchors returned; default 20, max 100",
+            "type": "integer"
+          },
+          "include_implicit": {
+            "default": false,
+            "description": "Include the default implicit self anchor; default false",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "required": [],
+      "properties": [
+        "include_implicit",
+        "limit",
+        "query"
+      ],
+      "defaults": {
+        "query": "",
+        "limit": 20,
+        "include_implicit": false
+      },
+      "category": "memory_anchor",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "catch_up",
+      "description": "Trigger: the user asks about recent work, current progress, or unresolved items. Do not substitute git log.",
+      "input_schema": {
+        "properties": {
+          "since_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Days back to look; default 3"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Max results",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Number of results to skip before returning; default 0",
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 24000,
+            "description": "Max JSON characters returned; default 24000, 0 = unlimited",
+            "type": "integer"
+          },
+          "include_superseded": {
+            "default": false,
+            "description": "Include memories retired by a newer revision (history); deleted memories are never returned",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "default": "unknown",
+            "description": "Required when visibility=agent-specific.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "required": [],
+      "properties": [
+        "agent_id",
+        "include_superseded",
+        "limit",
+        "max_chars",
+        "offset",
+        "since_days"
+      ],
+      "defaults": {
+        "since_days": null,
+        "limit": 50,
+        "offset": 0,
+        "max_chars": 24000,
+        "include_superseded": false,
+        "agent_id": "unknown"
+      },
+      "category": "memory",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "forget",
+      "description": "Trigger: the user asks to delete a memory, or a memory is wrong or outdated. Deletes it permanently.",
+      "input_schema": {
+        "properties": {
+          "memory_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Memory ID to delete"
+          },
+          "point_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional point ID"
+          },
+          "layer": {
+            "default": "hot",
+            "description": "Layer to delete from; default hot",
+            "enum": [
+              "hot",
+              "cold",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "required": [],
+      "properties": [
+        "layer",
+        "memory_id",
+        "point_id"
+      ],
+      "defaults": {
+        "memory_id": null,
+        "point_id": null,
+        "layer": "hot"
+      },
+      "category": "memory",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "set_memory_processed",
+      "description": "Set or reset the processed bit of memories. Idempotent.",
+      "input_schema": {
+        "properties": {
+          "memory_ids": {
+            "description": "Memory IDs",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bit": {
+            "default": 0,
+            "description": "Bit index; 0 = summarized, 1 = retired",
+            "type": "integer"
+          },
+          "value": {
+            "default": 1,
+            "description": "1 = set, 0 = reset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "memory_ids"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "memory_ids"
+      ],
+      "properties": [
+        "bit",
+        "memory_ids",
+        "value"
+      ],
+      "defaults": {
+        "bit": 0,
+        "value": 1
+      },
+      "category": "memory",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "memory_get",
+      "description": "Trigger: you have a memory id from recall or remember and need its full body, lifecycle status, or an archived entry.",
+      "input_schema": {
+        "properties": {
+          "node_id": {
+            "description": "A valid memory UUID returned by recall, remember, or memory_graph. Project names, file paths, and free text are not accepted. A cold point id is still accepted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "node_id"
+      ],
+      "properties": [
+        "node_id"
+      ],
+      "defaults": {},
+      "category": "memory_graph",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "memory_graph",
+      "description": "Trigger: you need the version chain, episode group, contradictions, source chain, synapses, or associative path around one memory id. Follows edges until the chain ends.",
+      "input_schema": {
+        "properties": {
+          "node_id": {
+            "description": "A valid memory UUID returned by recall, remember, or memory_graph. Project names, file paths, and free text are not accepted. A cold point id is still accepted",
+            "type": "string"
+          },
+          "edge": {
+            "default": "supersedes",
+            "description": "Edge to follow: supersedes (version chain), episode (same event), derived_from (cold sources), disputes, relates, mentions, synapse (neuron links), associative (multi-hop path)",
+            "enum": [
+              "supersedes",
+              "episode",
+              "derived_from",
+              "disputes",
+              "relates",
+              "mentions",
+              "fact",
+              "synapse",
+              "associative"
+            ],
+            "type": "string"
+          },
+          "direction": {
+            "default": "both",
+            "description": "up follows to_id -> from_id, down follows from_id -> to_id, both (default)",
+            "enum": [
+              "up",
+              "down",
+              "both"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Max results",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "node_id"
+      ],
+      "properties": [
+        "direction",
+        "edge",
+        "limit",
+        "node_id"
+      ],
+      "defaults": {
+        "edge": "supersedes",
+        "direction": "both",
+        "limit": 50
+      },
+      "category": "memory_graph",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "memory_expand",
+      "description": "Trigger: you already hold one memory id and want to jump along the neuron graph quickly. Walks the in-memory graph only: no SQL, no embedding, no LLM.",
+      "input_schema": {
+        "properties": {
+          "node_id": {
+            "description": "A valid memory UUID returned by recall, remember, or memory_graph. Project names, file paths, and free text are not accepted. A cold point id is still accepted",
+            "type": "string"
+          },
+          "hops": {
+            "default": 2,
+            "description": "Hops to walk from the start neuron; default 2, max 10",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 20,
+            "description": "Max results",
+            "type": "integer"
+          },
+          "budget": {
+            "default": 500,
+            "description": "Max neurons visited per call; defaults to 500 and truncates the result",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "node_id"
+      ],
+      "properties": [
+        "budget",
+        "hops",
+        "limit",
+        "node_id"
+      ],
+      "defaults": {
+        "hops": 2,
+        "limit": 20,
+        "budget": 500
+      },
+      "category": "memory_graph",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "project_lookup",
+      "description": "Locate a symbol or file and return its definition with one-hop caller context. Prefer over grep for definition lookup. Omit query for a graph overview (files, symbols, edges, languages), or omit query and set file_path to list files under that path.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "description": "Absolute path to the target project being queried or analyzed; not the current session's working directory",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Symbol name or file path to locate; omit with file_path to list files, otherwise returns a graph overview"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Restrict to a symbol kind (class/fun/val/...)"
+          },
+          "file_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Restrict to a file path (fuzzy match); lists files when query is omitted"
+          },
+          "limit": {
+            "default": 50,
+            "description": "Max results",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "path"
+      ],
+      "properties": [
+        "file_path",
+        "kind",
+        "limit",
+        "path",
+        "query"
+      ],
+      "defaults": {
+        "query": null,
+        "kind": null,
+        "file_path": null,
+        "limit": 50
+      },
+      "category": "project_graph",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "status_values": [
+          "ok",
+          "no_match",
+          "error"
+        ],
+        "status_field": "status",
+        "trace_id_field": "trace_id"
+      }
+    },
+    {
+      "name": "project_impact",
+      "description": "Find callers or callees of a symbol with multi-hop traversal. Prefer over grep to answer what a change affects.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "description": "Absolute path to the target project being queried or analyzed; not the current session's working directory",
+            "type": "string"
+          },
+          "target": {
+            "description": "Required. Symbol name, Class.method, file path, or file:<path> to analyze",
+            "type": "string"
+          },
+          "direction": {
+            "default": "callers",
+            "description": "callers, callees, or both; callers means incoming references",
+            "enum": [
+              "callers",
+              "callees",
+              "both"
+            ],
+            "type": "string"
+          },
+          "depth": {
+            "default": 2,
+            "description": "Max hops to traverse; default 2",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 30,
+            "description": "Max results",
+            "type": "integer"
+          },
+          "includeStale": {
+            "default": false,
+            "description": "Include edges marked stale after a file changed; default false",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "target"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "path",
+        "target"
+      ],
+      "properties": [
+        "depth",
+        "direction",
+        "includeStale",
+        "limit",
+        "path",
+        "target"
+      ],
+      "defaults": {
+        "direction": "callers",
+        "depth": 2,
+        "limit": 30,
+        "includeStale": false
+      },
+      "category": "project_graph",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "status_values": [
+          "ok",
+          "no_match",
+          "error"
+        ],
+        "status_field": "status",
+        "trace_id_field": "trace_id"
+      }
+    },
+    {
+      "name": "tool_resource",
+      "description": "Load a file under references or a script under scripts when instructed.",
+      "input_schema": {
+        "properties": {
+          "parentName": {
+            "description": "Registered tool name, e.g. check/write/think",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path relative to the tool directory, e.g. references/durable-context.md",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parentName",
+          "path"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "parentName",
+        "path"
+      ],
+      "properties": [
+        "parentName",
+        "path"
+      ],
+      "defaults": {},
+      "category": "resource",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "websearch_engine",
+      "description": "Trigger: the user needs current web information or asks to search online. Returns result links and, when fetch_top>0, Markdown text of top pages.",
+      "input_schema": {
+        "properties": {
+          "query": {
+            "description": "Search query; Chinese and English are supported",
+            "type": "string"
+          },
+          "limit": {
+            "default": 5,
+            "description": "Max results; default 5",
+            "type": "integer"
+          },
+          "fetch_top": {
+            "default": 0,
+            "description": "Read the top N result pages as Markdown; default 0, max 3",
+            "type": "integer"
+          },
+          "max_chars": {
+            "default": 6000,
+            "description": "Max Markdown chars per page; default 6000",
+            "type": "integer"
+          },
+          "engines": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional comma-separated engines; default is a language-aware cascade"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "query"
+      ],
+      "properties": [
+        "engines",
+        "fetch_top",
+        "limit",
+        "max_chars",
+        "query"
+      ],
+      "defaults": {
+        "limit": 5,
+        "fetch_top": 0,
+        "max_chars": 6000,
+        "engines": null
+      },
+      "category": "web",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
+      }
+    },
+    {
+      "name": "read_url",
+      "description": "Trigger: a link or URL needs to be read as page content. Returns the page as Markdown.",
+      "input_schema": {
+        "properties": {
+          "url": {
+            "description": "Absolute http/https URL to read",
+            "type": "string"
+          },
+          "max_chars": {
+            "default": 0,
+            "description": "Max Markdown chars to return; 0 = unlimited (default)",
+            "type": "integer"
+          },
+          "use_proxy": {
+            "default": false,
+            "description": "Allow third-party readers (defuddle.md, r.jina.ai) when local extraction fails or is a login shell; only for public, non-sensitive URLs",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "url"
+      ],
+      "properties": [
+        "max_chars",
+        "url",
+        "use_proxy"
+      ],
+      "defaults": {
+        "max_chars": 0,
+        "use_proxy": false
+      },
+      "category": "web",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [
+        "all_tiers_failed",
+        "blocked",
+        "empty_content",
+        "fetch_failed",
+        "http_401",
+        "http_403",
+        "http_404",
+        "http_410",
+        "http_429",
+        "http_error",
+        "invalid_url",
+        "login_shell",
+        "network_error",
+        "network_ssl",
+        "paywall",
+        "render_failed",
+        "render_timeout",
+        "renderer_unavailable",
+        "unknown",
+        "unsupported_format",
+        "unsupported_site"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "id",
+          "requested_url",
+          "url",
+          "title",
+          "markdown",
+          "chars",
+          "truncated",
+          "tier",
+          "attempts",
+          "error_code",
+          "message",
+          "failure_kind",
+          "hint"
+        ]
+      }
+    },
+    {
+      "name": "service_list",
+      "description": "List registered mesh services, local and peers.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "required": [],
+      "properties": [],
+      "defaults": {},
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    },
+    {
+      "name": "service_send",
+      "description": "Send a message to another mesh service. Fails immediately when the target is offline.",
+      "input_schema": {
+        "properties": {
+          "sender": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "string"
+          },
+          "kind": {
+            "default": "notify",
+            "type": "string"
+          },
+          "payload": {
+            "default": "",
+            "type": "string"
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "sender",
+          "recipient"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "sender",
+        "recipient"
+      ],
+      "properties": [
+        "kind",
+        "payload",
+        "recipient",
+        "reply_to",
+        "sender"
+      ],
+      "defaults": {
+        "kind": "notify",
+        "payload": "",
+        "reply_to": null
+      },
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    },
+    {
+      "name": "service_inbox",
+      "description": "Read messages delivered to a mesh service.",
+      "input_schema": {
+        "properties": {
+          "service_id": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "service_id"
+      ],
+      "properties": [
+        "limit",
+        "service_id"
+      ],
+      "defaults": {
+        "limit": 20
+      },
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    },
+    {
+      "name": "service_start",
+      "description": "Ask a registered service to start; only works when the card is startable.",
+      "input_schema": {
+        "properties": {
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "service_id"
+      ],
+      "properties": [
+        "service_id"
+      ],
+      "defaults": {},
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    },
+    {
+      "name": "service_heartbeat",
+      "description": "Refresh a service heartbeat and optionally its status.",
+      "input_schema": {
+        "properties": {
+          "service_id": {
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "service_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "service_id"
+      ],
+      "properties": [
+        "service_id",
+        "status"
+      ],
+      "defaults": {
+        "status": null
+      },
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    },
+    {
+      "name": "service_probe",
+      "description": "Check whether a mesh service is alive.",
+      "input_schema": {
+        "properties": {
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "service_id"
+      ],
+      "properties": [
+        "service_id"
+      ],
+      "defaults": {},
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    },
+    {
+      "name": "service_register",
+      "description": "Register or update a mesh service card.",
+      "input_schema": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "default": "agent",
+            "type": "string"
+          },
+          "transport": {
+            "default": "directory",
+            "type": "string"
+          },
+          "endpoint": {
+            "default": "",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": "",
+            "type": "string"
+          },
+          "metadata": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "name"
+      ],
+      "properties": [
+        "capabilities",
+        "endpoint",
+        "kind",
+        "metadata",
+        "name",
+        "transport"
+      ],
+      "defaults": {
+        "kind": "agent",
+        "transport": "directory",
+        "endpoint": "",
+        "capabilities": "",
+        "metadata": ""
+      },
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    },
+    {
+      "name": "service_deregister",
+      "description": "Remove a mesh service from the registry.",
+      "input_schema": {
+        "properties": {
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id"
+        ],
+        "type": "object"
+      },
+      "required": [
+        "service_id"
+      ],
+      "properties": [
+        "service_id"
+      ],
+      "defaults": {},
+      "category": "mesh",
+      "source": "services.mesh.tools.register_mesh_tools",
+      "error_codes": [
+        "delivery_failed",
+        "invalid_card",
+        "invalid_host",
+        "invalid_message",
+        "invalid_origin",
+        "mesh_disabled",
+        "payload_too_large",
+        "peer_unreachable",
+        "registry_full",
+        "target_offline",
+        "target_unknown",
+        "unauthorized"
+      ],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "error_code",
+          "detail"
+        ],
+        "disabled_shape": {
+          "ok": false,
+          "error_code": "mesh_disabled"
+        }
+      }
+    }
+  ],
+  "dynamic_tools": {
+    "skill_tools": {
+      "registered_by": "services.mcp.server_skills.register_skill_tools",
+      "source": "<notes.dir>/MCP/Skills/**/*.md or SKILL.md",
+      "name": "normalized skill name from frontmatter",
+      "description": "frontmatter description",
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "structured_output": false,
+      "enabled_flag": "frontmatter enable != false",
+      "contract_note": "user-installed skills are dynamic and excluded from static tools"
+    }
+  },
+  "arg_defaults": {
+    "source": "core.tool_defaults.arg_default",
+    "env": "MCP_TOOL_DEFAULTS",
+    "config_key": "server.mcp.toolDefaults",
+    "table": {
+      "recall": {
+        "limit": 6
+      },
+      "catch_up": {
+        "limit": 50,
+        "max_chars": 24000
+      },
+      "project_lookup": {
+        "limit": 50
+      },
+      "project_impact": {
+        "limit": 30,
+        "depth": 2
+      },
+      "websearch_engine": {
+        "limit": 5,
+        "fetch_top": 0,
+        "max_chars": 6000
+      },
+      "read_url": {
+        "max_chars": 0
+      }
+    }
+  }
+}

@@ -1,5 +1,8 @@
 {
   "package": "agent-gateway",
+  "contract_version": 1,
+  "schema_version": 8,
+  "data_contract_schema_version": 1,
   "files": [
     {
       "name": "memory_graph.sqlite",
@@ -72,6 +75,575 @@
       "owner": "runtime",
       "kind": "state",
       "archive": false
+    },
+    {
+      "name": "snapshots/memory",
+      "owner": "memory",
+      "kind": "dir",
+      "archive": true
     }
-  ]
+  ],
+  "migrations": [
+    {
+      "version": 1,
+      "kind": "base_schema",
+      "description": "initial memory graph tables and indexes"
+    },
+    {
+      "version": 3,
+      "kind": "columns",
+      "columns": {
+        "neurons": [
+          "kind",
+          "sparse_code",
+          "context_key",
+          "specificity"
+        ],
+        "synapses": [
+          "polarity",
+          "stability",
+          "kind",
+          "inferred"
+        ],
+        "memory_activation": [
+          "stability",
+          "difficulty",
+          "unstable_until"
+        ],
+        "memory_edges": [
+          "valid_from",
+          "valid_to",
+          "supports",
+          "contradicts",
+          "predicate"
+        ]
+      }
+    },
+    {
+      "version": 4,
+      "kind": "rebuild_table",
+      "table": "memory_edges",
+      "description": "move free-text edge predicates out of type; backup pre-v4"
+    },
+    {
+      "version": 5,
+      "kind": "tables_and_backfill",
+      "tables": [
+        "entities",
+        "entity_mentions",
+        "anchors",
+        "entity_aliases"
+      ],
+      "backfill": "seed entity_aliases from entities.name and entities.aliases",
+      "backup": "pre-v5"
+    },
+    {
+      "version": 6,
+      "kind": "columns",
+      "columns": {
+        "memory_edges": [
+          "category",
+          "slot",
+          "polarity",
+          "confidence"
+        ]
+      },
+      "backup": "pre-v6"
+    },
+    {
+      "version": 7,
+      "kind": "columns_and_backfill",
+      "columns": {
+        "memory_edges": [
+          "anchor_worthy",
+          "anchor_reason",
+          "functional"
+        ]
+      },
+      "backfill": "legacy non-single-value slots marked functional=0",
+      "backup": "pre-v7"
+    },
+    {
+      "version": 8,
+      "kind": "columns",
+      "columns": {
+        "anchors": [
+          "role"
+        ],
+        "entity_aliases": [
+          "role",
+          "source"
+        ]
+      },
+      "backup": "pre-v8"
+    }
+  ],
+  "migration_runtime": {
+    "memory_schema_version": 8,
+    "backup_method": "VACUUM INTO",
+    "backup_versions": [
+      "pre-v4",
+      "pre-v5",
+      "pre-v6",
+      "pre-v7",
+      "pre-v8"
+    ],
+    "sqlite_user_version": 8
+  },
+  "qdrant": {
+    "stores": {
+      "cold": {
+        "id": "cold",
+        "root_env": "QDRANT_PATH",
+        "root_config_key": "memory.qdrantPath",
+        "root_default": "<GATEWAY_HOME>/data/qdrant",
+        "client": "QdrantClient(path=QDRANT_PATH)",
+        "collections": [
+          {
+            "id": "knowledge_base",
+            "naming": "index_name('knowledge_base', tag)",
+            "legacy_tag_name": "knowledge_base",
+            "tagged_template": "knowledge_base_<tag>",
+            "default_name": "knowledge_base",
+            "patterns": [
+              "knowledge_base",
+              "knowledge_base_<tag>"
+            ]
+          }
+        ]
+      },
+      "hot": {
+        "id": "hot",
+        "root_env": "MEM0_QDRANT_PATH (derived)",
+        "root_derivation": "<QDRANT_PATH>/<index_name('mem0', tag)>",
+        "legacy_root": "<QDRANT_PATH>/mem0",
+        "tagged_root_template": "<QDRANT_PATH>/mem0_<tag>",
+        "client": "QdrantClient(path=MEM0_QDRANT_PATH)",
+        "collections": [
+          {
+            "id": "mem0",
+            "name": "mem0",
+            "naming": "mem0 (fixed hot collection)",
+            "patterns": [
+              "mem0"
+            ]
+          },
+          {
+            "id": "mem0_archive",
+            "name_template": "<hot>_archive",
+            "suffix": "_archive",
+            "default_name": "mem0_archive",
+            "naming": "archive_collection_name(hot) = hot.collection_name + '_archive'",
+            "same_root_as_hot": true,
+            "patterns": [
+              "mem0_archive"
+            ]
+          }
+        ]
+      }
+    },
+    "collection_identities": {
+      "legacy": {
+        "tag": "minilm384",
+        "cold": "knowledge_base",
+        "hot_root": "mem0",
+        "hot": "mem0",
+        "archive": "mem0_archive"
+      },
+      "tagged_template": {
+        "tag": "<tag>",
+        "cold": "knowledge_base_<tag>",
+        "hot_root": "mem0_<tag>",
+        "hot": "mem0",
+        "archive": "mem0_archive"
+      },
+      "default": {
+        "tag": "minilm384",
+        "cold": "knowledge_base",
+        "hot_root": "mem0",
+        "hot": "mem0",
+        "archive": "mem0_archive"
+      }
+    },
+    "observed_patterns": [
+      "knowledge_base*",
+      "mem0*",
+      "mem0_archive"
+    ],
+    "local_lock": {
+      "file": "<qdrant_root>/.lock",
+      "exclusive_per_root": true,
+      "nested_hot_root": "<QDrant root>/<mem0 root> is a separate lock"
+    }
+  },
+  "embedder": {
+    "fields": [
+      "model",
+      "tag",
+      "dims",
+      "identity",
+      "query_prefix",
+      "doc_prefix",
+      "max_tokens"
+    ],
+    "default": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "tag": "minilm384",
+      "dims": 384,
+      "identity": "minilm384:384",
+      "query_prefix": "",
+      "doc_prefix": "",
+      "max_tokens": 256
+    },
+    "configured": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "tag": "minilm384",
+      "dims": 384,
+      "identity": "minilm384:384",
+      "query_prefix": "",
+      "doc_prefix": "",
+      "max_tokens": 256
+    },
+    "identity_format": "<tag>:<dims>[:sha1(query_prefix\\0doc_prefix)[:8]]",
+    "identity_rule": "identity = tag + ':' + dims; append ':' + sha1(query_prefix + '\\0' + doc_prefix)[:8] only when query_prefix or doc_prefix is non-empty",
+    "hot_path_rule": "hot_root = <qdrant_path>/<hot_root_name>; hot_root_name = 'mem0' when tag is legacy minilm384 else 'mem0_' + tag; hot collection = 'mem0'; archive = 'mem0_archive'",
+    "legacy_tag": "minilm384",
+    "naming": {
+      "legacy": "<base>",
+      "other": "<base>_<tag>"
+    },
+    "known_models": [
+      {
+        "model": "jinaai/jina-embeddings-v2-base-zh",
+        "tag": "jinazh768",
+        "dims": 768,
+        "max_tokens": 8192,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "jinazh768:768",
+        "cold_collection": "knowledge_base_jinazh768",
+        "hot_root_name": "mem0_jinazh768",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": false
+      },
+      {
+        "model": "sentence-transformers/all-MiniLM-L6-v2",
+        "tag": "minilm384",
+        "dims": 384,
+        "max_tokens": 256,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "minilm384:384",
+        "cold_collection": "knowledge_base",
+        "hot_root_name": "mem0",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": true
+      }
+    ],
+    "catalog": [
+      {
+        "model": "jinaai/jina-embeddings-v2-base-zh",
+        "tag": "jinazh768",
+        "dims": 768,
+        "max_tokens": 8192,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "jinazh768:768",
+        "cold_collection": "knowledge_base_jinazh768",
+        "hot_root_name": "mem0_jinazh768",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": false
+      },
+      {
+        "model": "sentence-transformers/all-MiniLM-L6-v2",
+        "tag": "minilm384",
+        "dims": 384,
+        "max_tokens": 256,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "minilm384:384",
+        "cold_collection": "knowledge_base",
+        "hot_root_name": "mem0",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": true
+      }
+    ],
+    "models": [
+      {
+        "model": "jinaai/jina-embeddings-v2-base-zh",
+        "tag": "jinazh768",
+        "dims": 768,
+        "max_tokens": 8192,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "jinazh768:768",
+        "cold_collection": "knowledge_base_jinazh768",
+        "hot_root_name": "mem0_jinazh768",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": false
+      },
+      {
+        "model": "sentence-transformers/all-MiniLM-L6-v2",
+        "tag": "minilm384",
+        "dims": 384,
+        "max_tokens": 256,
+        "query_prefix": "",
+        "doc_prefix": "",
+        "identity": "minilm384:384",
+        "cold_collection": "knowledge_base",
+        "hot_root_name": "mem0",
+        "archive_collection": "mem0_archive",
+        "is_legacy_tag": true
+      }
+    ],
+    "max_tokens_fallback": 512,
+    "env": "EMBEDDER_MODEL",
+    "config_key": "memory.embedder.model",
+    "cache_dir_env": "FASTEMBED_CACHE_PATH",
+    "cache_dir_config_key": "memory.embedder.cacheDir",
+    "cache_dir_default": "<GATEWAY_CACHE>/fastembed",
+    "resolution": {
+      "priority": [
+        "env",
+        "yaml",
+        "default"
+      ],
+      "model": {
+        "path": "memory.embedder.model",
+        "type": "string",
+        "default": "sentence-transformers/all-MiniLM-L6-v2",
+        "owner": "shared",
+        "env": "EMBEDDER_MODEL"
+      },
+      "cache_dir": {
+        "path": "memory.embedder.cacheDir",
+        "type": "string",
+        "default": "<GATEWAY_CACHE>/fastembed",
+        "owner": "shared",
+        "env": "FASTEMBED_CACHE_PATH"
+      },
+      "idle_unload_seconds": {
+        "path": "memory.embedder.idleUnloadSeconds",
+        "type": "integer",
+        "default": 0,
+        "owner": "shared",
+        "env": "EMBEDDER_IDLE_UNLOAD_SECONDS"
+      },
+      "qdrant_path": {
+        "path": "memory.qdrantPath",
+        "type": "string",
+        "default": "<GATEWAY_HOME>/data/qdrant",
+        "owner": "shared",
+        "env": "QDRANT_PATH"
+      },
+      "env": {
+        "model": "EMBEDDER_MODEL",
+        "cache_dir": "FASTEMBED_CACHE_PATH",
+        "idle_unload_seconds": "EMBEDDER_IDLE_UNLOAD_SECONDS",
+        "qdrant_path": "QDRANT_PATH"
+      }
+    }
+  },
+  "snapshots": {
+    "relative_dir": "snapshots/memory",
+    "under": "GATEWAY_HOME",
+    "manifest_path": "snapshots/memory/manifest.json",
+    "shards_path": "snapshots/memory/shards",
+    "schema": "agent-gateway/memory-snapshot/v1",
+    "schema_version": 1,
+    "required_manifest_fields": [
+      "package",
+      "contract_version",
+      "schema",
+      "schema_version",
+      "created_at",
+      "updated_at",
+      "status",
+      "embedder",
+      "batch_size",
+      "max_points",
+      "time_budget_seconds",
+      "collections",
+      "collection_names",
+      "point_count",
+      "payload_count",
+      "expected_point_count",
+      "shard_count",
+      "shards",
+      "cursor"
+    ],
+    "collections_field_requirements": [
+      "store",
+      "name",
+      "vector_config",
+      "point_count",
+      "expected_point_count",
+      "shards"
+    ],
+    "host_validation_fields": {
+      "collection_names": "collection list with store-qualified names",
+      "embedder_model": "embedder.model equals current EMBEDDER_MODEL",
+      "embedder_tag": "embedder.tag equals current model tag",
+      "embedder_dims": "embedder.dims equals current vector dims",
+      "point_count": "sum of collection points equals manifest point_count"
+    },
+    "host_validation_errors": {
+      "snapshot_missing_dir": {
+        "meaning": "snapshot source directory or shard file missing",
+        "remedy": "export a snapshot via memorySnapshot export before restore"
+      },
+      "snapshot_invalid_manifest": {
+        "meaning": "manifest schema/version/fields/shards malformed",
+        "remedy": "re-export a valid snapshot"
+      },
+      "snapshot_incomplete": {
+        "meaning": "manifest status is incomplete or failed (partial export)",
+        "remedy": "resume memorySnapshot export with the same target_dir"
+      },
+      "snapshot_invalid_state": {
+        "meaning": "manifest status or target directory is not usable",
+        "remedy": "inspect manifest state and re-export a valid snapshot"
+      },
+      "snapshot_embedder_mismatch": {
+        "meaning": "embedder model/tag/dims/identity or vector dims differ",
+        "remedy": "use matching embedder config or re-export with current embedder"
+      },
+      "snapshot_point_mismatch": {
+        "meaning": "shard/collection/manifest point or payload counts differ",
+        "remedy": "re-export snapshot; do not import partial shards"
+      },
+      "snapshot_quota_exceeded": {
+        "meaning": "point count exceeds max_points quota",
+        "remedy": "raise max_points or reduce source data"
+      },
+      "snapshot_locked": {
+        "meaning": "local Qdrant storage lock held by another instance",
+        "remedy": "stop the holding process or use the running server endpoint"
+      },
+      "snapshot_timeout": {
+        "meaning": "export time budget reached with shards and cursor kept",
+        "remedy": "resume memorySnapshot export with the same target_dir"
+      }
+    },
+    "rebuild_entry": {
+      "entry": "memorySnapshot",
+      "module": "agent_gateway.services.memory.snapshot",
+      "commands": [
+        "validate",
+        "export",
+        "restore"
+      ],
+      "server_export_endpoint": "/api/memory/snapshot/export",
+      "server_restore_endpoint": "/api/memory/snapshot/restore"
+    },
+    "error_codes": [
+      "snapshot_embedder_mismatch",
+      "snapshot_incomplete",
+      "snapshot_invalid_manifest",
+      "snapshot_invalid_state",
+      "snapshot_locked",
+      "snapshot_missing_dir",
+      "snapshot_point_mismatch",
+      "snapshot_quota_exceeded",
+      "snapshot_timeout"
+    ],
+    "archive": true,
+    "offline_cli": {
+      "entry": "memorySnapshot",
+      "module": "agent_gateway.services.memory.snapshot",
+      "bootstrap": "python -c \"import sys; from agent_gateway.services.memory.snapshot import main; sys.exit(main())\"",
+      "commands": [
+        "export",
+        "restore",
+        "validate"
+      ],
+      "arguments": {
+        "export": [
+          "--target-dir",
+          "--qdrant-path",
+          "--hot-path",
+          "--batch-size",
+          "--max-points",
+          "--time-budget-seconds"
+        ],
+        "restore": [
+          "--source-dir",
+          "--qdrant-path",
+          "--hot-path",
+          "--batch-size"
+        ],
+        "validate": [
+          "--source-dir"
+        ]
+      },
+      "defaults": {
+        "qdrant_path": "<GATEWAY_HOME>/data/qdrant",
+        "hot_path": "<qdrant_path>/<index_name('mem0', tag)>",
+        "hot_path_derivation": "derived from final resolved cold_path when --hot-path is omitted"
+      },
+      "empty_dataset": {
+        "supported": true,
+        "zero_collections": "export writes complete manifest with collections=[] and point_count=0; validate accepts; restore creates empty cold/hot roots",
+        "zero_point_collection": "collection exported with point_count=0 and shards=[]; validate accepts"
+      },
+      "exit_codes": {
+        "ok": 0,
+        "operation_error": 1,
+        "invalid_request": 2
+      },
+      "output": {
+        "format": "json",
+        "success_stream": "stdout",
+        "error_stream": "stderr",
+        "success_fields": [
+          "ok",
+          "operation",
+          "entry"
+        ],
+        "error_fields": [
+          "ok",
+          "operation",
+          "entry",
+          "error_code",
+          "detail"
+        ]
+      },
+      "server_required": false,
+      "export_without_server": {
+        "supported": true,
+        "failure_error_code": "snapshot_locked",
+        "failure_semantics": "server or another Qdrant client holds the local storage lock; stop it or use the server endpoint"
+      },
+      "restore_without_server": {
+        "supported": true,
+        "note": "host Setup can validate/restore before starting the MCP service"
+      }
+    },
+    "server_endpoints": {
+      "export": "/api/memory/snapshot/export",
+      "restore": "/api/memory/snapshot/restore"
+    }
+  },
+  "conventions": {
+    "file": "conventions.json",
+    "time_format": "UTC RFC3339 milliseconds",
+    "error_namespace_memory": "memory",
+    "snapshot_error_codes": [
+      "snapshot_embedder_mismatch",
+      "snapshot_incomplete",
+      "snapshot_invalid_manifest",
+      "snapshot_invalid_state",
+      "snapshot_locked",
+      "snapshot_missing_dir",
+      "snapshot_point_mismatch",
+      "snapshot_quota_exceeded",
+      "snapshot_timeout"
+    ]
+  },
+  "referenced_files": {
+    "memory_graph": "memory_graph.sqlite",
+    "retrieval_thresholds": "retrieval_thresholds.json",
+    "token_usage": "token_usage.sqlite",
+    "tool_output": "tool_output.sqlite"
+  }
 }

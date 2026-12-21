@@ -1,0 +1,101 @@
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from agent_gateway.cli import contracts
+
+CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
+
+
+class ContractsSyncTest(unittest.TestCase):
+    def test_repository_contracts_match_fresh_export(self):
+        self.assertEqual(contracts.check_contracts(), [])
+
+    def test_manifest_covers_exactly_all_contract_files(self):
+        self.assertEqual(contracts.check_contracts(CONTRACTS_DIR), [])
+        manifest = json.loads((CONTRACTS_DIR / "manifest.json").read_text("utf-8"))
+        self.assertEqual(manifest["package"], "agent-gateway")
+        self.assertEqual(manifest["contract_version"], contracts.CONTRACT_VERSION)
+        self.assertEqual(
+            [name for name, _ in contracts.CONTRACT_FILES],
+            [
+                "env",
+                "entries",
+                "graph",
+                "data",
+                "prompts",
+                "conventions",
+                "config",
+                "api",
+                "tools",
+                "graph-protocol",
+                "runtime",
+                "memory",
+                "proxy",
+                "quality",
+                "summarize",
+                "mesh",
+            ],
+        )
+        expected = [
+            {"name": name, "file": filename, "contract_version": 1}
+            for name, filename in contracts.CONTRACT_FILES
+        ]
+        self.assertEqual(manifest["contracts"], expected)
+        on_disk = sorted(
+            path.name for path in CONTRACTS_DIR.iterdir() if path.is_file()
+        )
+        self.assertEqual(
+            on_disk,
+            sorted([f for _, f in contracts.CONTRACT_FILES] + ["manifest.json"]),
+        )
+
+    def test_env_contract_includes_standalone_config_surface_env(self):
+        env = set(json.loads((CONTRACTS_DIR / "env.json").read_text("utf-8"))["env"])
+        self.assertTrue(
+            {
+                "QDRANT_PATH",
+                "FASTEMBED_CACHE_PATH",
+                "EMBEDDER_MODEL",
+                "MODEL_PROXY_CLIENT_ACCEL",
+                "MODEL_PROXY_CLIENT_TEXT",
+            }
+            <= env
+        )
+
+    def test_every_contract_file_has_contract_version(self):
+        for _, filename in contracts.CONTRACT_FILES:
+            payload = json.loads((CONTRACTS_DIR / filename).read_text("utf-8"))
+            self.assertEqual(
+                payload.get("contract_version"),
+                contracts.CONTRACT_VERSION,
+                filename,
+            )
+        graph = json.loads((CONTRACTS_DIR / "graph.json").read_text("utf-8"))
+        self.assertEqual(graph["schema_version"], "1")
+
+    def test_contract_files_stay_under_size_limit(self):
+        limit = 256 * 1024
+        for _, filename in contracts.CONTRACT_FILES:
+            size = (CONTRACTS_DIR / filename).stat().st_size
+            self.assertLessEqual(size, limit, filename)
+
+    def test_check_contracts_reports_drift_without_modifying_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "contracts"
+            shutil.copytree(CONTRACTS_DIR, copy)
+            env_path = copy / "env.json"
+            original = env_path.read_bytes()
+            env_path.write_bytes(original + b"\n")
+            differences = contracts.check_contracts(copy)
+            self.assertIn("differs: env.json", differences)
+            self.assertEqual(env_path.read_bytes(), original + b"\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import contextvars
-import uuid
 from contextvars import Token
-from datetime import datetime
+
+from agent_gateway.core import conventions
 
 _current: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", default="")
 
 
 def new_id() -> str:
-    return f"rt_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}"
+    return conventions.new_trace_id()
 
 
 def bind(trace_id: str) -> Token[str]:
