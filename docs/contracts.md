@@ -1,0 +1,101 @@
+# 跨仓契约维护手册
+
+本文面向维护 `agent-gateway` 与消费跨仓契约的宿主/服务开发者，说明 `contracts/*.json` 的所有权、生成边界、同步清单与本地门禁。开始修改前，先确认目标仓为 `agent-gateway` 且已安装项目虚拟环境依赖；跨仓变更需同时通知消费方同步。
+
+## 契约所有权与依赖边界
+
+- `contracts/` 是 `agent-gateway` 拥有的生成产物。`src/agent_gateway/core/conventions.py` 只依赖标准库，持有全局协议、错误码与跨仓常量；`src/agent_gateway/cli/contracts.py` 持有契约清单、manifest、导出与逐字节校验入口。
+- 契约构建器只读取本仓真实实现、路由规格、注册表与提示词目录；服务层不得反向依赖契约构建器。依赖方向保持 `core/ ← services/* ← services/mcp/`，契约构建器位于 `cli/`，可由两者取数但不得被领域服务导入。
+- 消费方（宿主、workspace 服务端及任何外部集成方）只读 `contracts/*.json`，不扫描源码，也不把生成文件当作源码真源。`agent-gateway` 负责导出并提交契约；消费方按版本校验和分支处理。
+- 跨仓共享的单一来源常量：
+  - `core/conventions.py`：`CONTRACT_VERSION`、`CONFIG_FILE_NAME`、`CONFIG_FILE_ENV`、`GATEWAY_HOME_ENV`、`GATEWAY_CACHE_ENV`、错误码注册表与状态枚举。
+  - `core/storage.py`：`DATA_FILES`、`MEMORY_SCHEMA_VERSION`、`MEMORY_SCHEMA_MIGRATIONS`、`MEMORY_SNAPSHOT_DIR`；配置文件名复用 `CONFIG_FILE_NAME`。
+  - `core/config_schema.py`：全部配置键、owner、env 映射与默认值；`core/config_loader.py` 直接使用 `CONFIG_FILE_NAME` / `CONFIG_FILE_ENV`。
+  - `services/mcp/server_rest_spec.py`、`services/mesh/api.py`、`services/proxy/proxy_routes_spec.py`：HTTP 路由规格。
+  - `services/memory/snapshot.py`：快照 schema、分片与 CLI 常量（以 `memory_contract.py` 导出到 `memory.json` / `data.json` / `api.json`）。
+  - `core/prompt_catalog.py` 与 `src/agent_gateway/prompts/`：提示词清单、分组与文件指纹。
+- 源码中的配置文件名与环境变量名不得再散落独立字面量；测试夹具与说明文档可保留示例值。新增共享名称时先落到 `core/conventions.py`，再由实现与契约构建器引用。
+
+## 契约清单与 manifest 顺序
+
+`contracts/` 固定包含 16 个契约文件和 1 个 `manifest.json`。每个契约文件顶层带 `contract_version: 1`，单个契约文件不得超过 256 KB（262144 字节）。`manifest.json` 按以下固定顺序列出契约名、文件名与版本：
+
+| 顺序 | 契约名 | 文件 | 主要来源 |
+| --- | --- | --- | --- |
+| 1 | `env` | `env.json` | 源码环境变量扫描与 standalone `env_builder` |
+| 2 | `entries` | `entries.json` | `cli/contracts.py` 的 `ENTRIES` |
+| 3 | `graph` | `graph.json` | `services/graph/constants.py` |
+| 4 | `data` | `data.json` | `core/storage.py` 与 `cli/memory_contract.py` |
+| 5 | `prompts` | `prompts.json` | `core/prompt_catalog.py`、`prompt_loader.py`、`llm/client.py` |
+| 6 | `conventions` | `conventions.json` | `core/conventions.py` |
+| 7 | `config` | `config.json` | `core/config_schema.py` 与 `core/config.py` |
+| 8 | `api` | `api.json` | `cli/api_contract.py`、REST/mesh/proxy 路由规格 |
+| 9 | `tools` | `tools.json` | `cli/tools_contract.py` 与 MCP 注册 |
+| 10 | `graph-protocol` | `graph-protocol.json` | `cli/runtime_contracts.py` |
+| 11 | `runtime` | `runtime.json` | `cli/runtime_contracts.py` 与 `core/daemon.py` |
+| 12 | `memory` | `memory.json` | `cli/memory_contract.py` |
+| 13 | `proxy` | `proxy.json` | `cli/proxy_contract.py` 与 `proxy_routes_spec.py` |
+| 14 | `quality` | `quality.json` | `cli/quality_contract.py` |
+| 15 | `summarize` | `summarize.json` | `cli/summarize_contract.py` |
+| 16 | `mesh` | `mesh.json` | `cli/mesh_contract.py` 与 mesh 模型/路由 |
+
+`manifest.json` 本身不算契约文件，但随 `contracts/` 一并生成与校验。
+
+## 导出与校验命令
+
+在仓库根目录执行；`.venv/bin/python` 与 `PYTHONPATH=src` 确保使用工作区源码而不是旧安装副本。
+
+```bash
+PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --export-contracts --contracts-out contracts
+PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts
+PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
+```
+
+隔离配置文件与数据目录运行自检：
+
+```bash
+TMP=$(mktemp -d)
+env -u GATEWAY_CONFIG GATEWAY_HOME="$TMP/home" GATEWAY_CACHE="$TMP/cache" QDRANT_PATH="$TMP/qdrant" \
+  PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check
+```
+
+修改契约或代码后，运行完整门禁（首次运行 unittest 前可不需要创建目录，测试会自行隔离）：
+
+```bash
+.venv/bin/ruff format --check src tests scripts
+.venv/bin/ruff check src tests scripts
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .
+PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py
+PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts
+```
+
+`--export-contracts` 写入已生成文件；`--check-contracts` 只在临时目录重新导出并逐字节比较，不修改 `contracts/`，发现缺失、差异或多余文件时返回非零。
+
+## 变更同步清单与门禁
+
+先按变更类型定位必须同步的文件与契约，再执行统一门禁。
+
+| 变更类型 | 必须同步修改 | 导出/契约与门禁 |
+| --- | --- | --- |
+| 新增或修改配置键 | `core/config.py` 的 accessor 与 `_YAML_FALLBACKS`；`core/config_schema.py` 登记键、类型、owner、env 与默认值；如暴露给 utility 配置面，另同步宿主 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog`、表单、双语 i18n 与 README | 重导 `config.json`；`--check-config-schema`；`--check-contracts`；README 双语与 `CLAUDE.md`；utility 侧测试 |
+| 新增或修改 HTTP 路由 | 对应规格模块（`server_rest_spec.py` / `mesh/api.py` / `proxy_routes_spec.py`）与真实 handler；`cli/api_contract.py` 的路由元数据、错误码与状态码；新错误码先登记 `core/conventions.py` | 重导 `api.json`；错误码契约测试；路由规格/handler 一致性测试 |
+| 新增或修改 MCP 工具 | 服务端工具注册与 schema；`cli/tools_contract.py` 从真实注册内省；默认值同步 `core/tool_defaults.py`；错误码登记 conventions | 重导 `tools.json`；工具契约测试与默认值同源测试 |
+| 新增、重命名或删除错误码/状态枚举 | `core/conventions.py` 的 `ERROR_NAMESPACES`、`DOMAIN_STATUSES` 与导出常量；所有引用该码的契约构建器与端点 | 重导 `conventions.json` 以及受影响的 `api.json`/`memory.json`/`proxy.json`/`quality.json`/`summarize.json`/`mesh.json`；契约测试 |
+| 新增或修改持久化数据文件/迁移 | `core/storage.py` 的 `DATA_FILES` 与迁移注册表；真实读写路径；需要归档时同步快照目录常量与宿主备份约定 | 重导 `data.json`，涉及记忆时同步 `memory.json`；数据契约测试 |
+| 新增或修改记忆快照格式/目录/错误码 | `services/memory/snapshot.py` 的 schema、manifest 字段、分片、CLI 与错误码；`cli/memory_contract.py`、`cli/contracts.py` 的 data 段与 `services/mcp/server_rest_spec.py`；`core/conventions.py` | 重导 `memory.json`/`data.json`/`api.json`；快照往返、续跑、锁与错误码回归；`--check-contracts` |
+| 新增或修改提示词 | 包内 `src/agent_gateway/prompts/<lang>/` 文件及 front-matter `group`；`core/prompt_catalog.py` 校验；宿主 `Sources/Gateway/prompts/` 副本 | 重导 `prompts.json`（含真实 SHA-256 与语言集合）；提示词契约测试 |
+| 新增或删除宿主入口 | `cli/contracts.py` 的 `ENTRIES` 与目标模块同步 `main()`；确保入口可由 `sys.exit(main())` 返回退出码 | 重导 `entries.json`；`test_contracts_sync.py` 与入口契约检查 |
+| 修改记忆锚点判定或自动重判 | `services/memory/anchor_validation.py` 三态（显式 false/0 → 0，完整通过 → 1，缺失/None gate、空理由、缺来源、未得出结论 → NULL）；`services/memory/anchor_rejudge.py` 有界常量、重试元数据与 `consolidate.py` 小时 tick；启动/召回告警提示自动重判而非手动回填 | README 双语、`CLAUDE.md`、`memory.json`/`config.json` 相关导出检查；`--check-contracts`；锚点与自动重判回归 |
+| 修改质量评分响应校验或失败日志 | `services/quality/engines.py` 的 `invalid_response` 分支日志固定字段（`reason`、`attempt/attempts`、安全细节，不含正文/原始响应）；重试、返回与错误码保持不变 | `quality.json`/`contracts` 检查（如字段变化）、README 双语与 `CLAUDE.md`；质量引擎与日志防泄漏测试 |
+| 调整打包 extras 或依赖 | `pyproject.toml` 的 extras（`memory` 使用 `mem0ai[nlp]>=2.2,<3.0` 带入 spaCy）、`requirements.lock` 与 `tests/test_packaging_deps.py`；不另发 `requirements.txt` | 重新冻结锁文件、wheel METADATA 检查、`pip check`、完整门禁与 README 双语/`CLAUDE.md` 同步 |
+
+通用门禁：改变对外契约、配置键、失败分类、提示词或错误码时，同一次改动更新 README 双语、`CLAUDE.md`、受影响的 `contracts/*.json` 与本文件；提交前必须通过 ruff format/check、全量 unittest、`check_overfitting.py`、`--check-contracts`、`--check-config-schema` 与隔离 `--check`。不要提交生成物之外的临时环境、日志或未登记数据文件。
+
+## 消费方约定
+
+消费方只读取契约文件并按版本协商，不扫描源码。
+
+- 消费方只读取 `contracts/*.json` 并按顶层 `contract_version` 协商；不要在运行时扫描 `src/` 推断路由、工具、配置键或数据文件。
+- 消费方更新前先比对 `contracts/manifest.json` 的顺序与版本；发现 `--check-contracts` 差异时由 `agent-gateway` 侧重导，不允许手工编辑生成文件。
+- 契约 JSON 使用 UTF-8、2 空格缩进、末尾换行；错误码必须能在 `conventions.json` 中找到命名空间与 HTTP 状态映射。
+- 宿主归档、配置写入与提示词副本同步以 `contracts/data.json`、`contracts/config.json` 与 `contracts/prompts.json` 为唯一输入；跨仓契约变更完成后由宿主侧重新运行其契约校验与测试。

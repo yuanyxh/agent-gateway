@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from agent_gateway.core import config
 from mcp.types import TextContent
 
+from agent_gateway.core.conventions import ERROR_ANCHOR_NOT_FOUND
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import (
     visible_to,
@@ -545,7 +546,7 @@ async def _handle_anchor_get(arguments: dict) -> list[TextContent]:
         return [
             TextContent(
                 type="text",
-                text=dumps({"ok": False, "error_code": "anchor_not_found"}),
+                text=dumps({"ok": False, "error_code": ERROR_ANCHOR_NOT_FOUND}),
             )
         ]
     await asyncio.to_thread(memory_anchors.ensure_default_anchors, DEFAULT_USER_ID)
@@ -559,7 +560,7 @@ async def _handle_anchor_get(arguments: dict) -> list[TextContent]:
         return [
             TextContent(
                 type="text",
-                text=dumps({"ok": False, "error_code": "anchor_not_found"}),
+                text=dumps({"ok": False, "error_code": ERROR_ANCHOR_NOT_FOUND}),
             )
         ]
     return [TextContent(type="text", text=dumps({"ok": True, "anchor": profile}))]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from agent_gateway.core.prompt_template import (
@@ -77,6 +78,12 @@ def collect_prompts(root: Path | None = None) -> list[dict]:
         present = [
             lang for lang, templates in languages.items() if feature in templates
         ]
+        hashes = {
+            lang: hashlib.sha256(
+                (base / lang / f"{feature}.md").read_bytes()
+            ).hexdigest()
+            for lang in present
+        }
         entries.append(
             {
                 "key": feature,
@@ -84,6 +91,7 @@ def collect_prompts(root: Path | None = None) -> list[dict]:
                 "placeholders": list(tpl.placeholders),
                 "json_keys": list(tpl.json_keys),
                 "languages": present,
+                "file_sha256": hashes,
             }
         )
     return entries

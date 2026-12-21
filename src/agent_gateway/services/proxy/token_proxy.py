@@ -16,6 +16,7 @@ from agent_gateway.services.proxy.proxy_usage import (
 )
 
 
+from agent_gateway.services.proxy.proxy_routes_spec import PROXY_ROUTE_SPECS
 from agent_gateway.services.proxy.proxy_config import (
     GATEWAY_ERROR_KEY,
     PORT,
@@ -115,19 +116,15 @@ def create_app() -> web.Application:
     app.middlewares.append(gateway_log_middleware)
     # The upstream pool is process-wide, so it is closed once here, not per request.
     app.on_cleanup.append(_close_session)
-    app.router.add_route("*", "/health", handle_health)
-    app.router.add_route("GET", "/usage/summary", handle_usage_summary)
-    app.router.add_route("GET", "/usage/tools", handle_usage_tools)
-    app.router.add_route("GET", "/usage/layers", handle_usage_layers)
-    # Three entries coexist: `/v1/*` is the protocol-native entry (the client need not configure
-    # base_url to an unconventional prefix), `/open/*` is the legacy compatibility alias (users
-    # who already configured ANTHROPIC_BASE_URL=.../open/v1 are unaffected), `/raw/*` is the
-    # transparent entry (same routing, no content rewrites — for clean agent sessions). Registered
-    # after /usage/* and /health so they are not shadowed; all routes share the same handler and
-    # the path is normalized in _upstream_path.
-    app.router.add_route("*", "/open/{path:.*}", handle_proxy)
-    app.router.add_route("*", "/raw/{path:.*}", handle_proxy)
-    app.router.add_route("*", "/v1/{path:.*}", handle_proxy)
+    handlers = {
+        "handle_health": handle_health,
+        "handle_usage_summary": handle_usage_summary,
+        "handle_usage_tools": handle_usage_tools,
+        "handle_usage_layers": handle_usage_layers,
+        "handle_proxy": handle_proxy,
+    }
+    for spec in PROXY_ROUTE_SPECS:
+        app.router.add_route(spec["method"], spec["path"], handlers[spec["handler"]])
     return app
 
 

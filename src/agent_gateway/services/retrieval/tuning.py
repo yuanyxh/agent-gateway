@@ -1,6 +1,6 @@
 """Config-driven retrieval tuning.
 
-Values live under the `retrieval` section of `agent-gateway.yaml`. Each signal has its
+Values live under the `retrieval` section of the gateway YAML config. Each signal has its
 own enable switch so it can be evaluated and disabled independently; absent keys fall
 back to the baseline values below.
 """

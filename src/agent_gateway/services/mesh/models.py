@@ -10,6 +10,18 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from agent_gateway.core.conventions import (
+    ERROR_DELIVERY_FAILED,
+    ERROR_INVALID_CARD,
+    ERROR_INVALID_MESSAGE,
+    ERROR_PAYLOAD_TOO_LARGE,
+    ERROR_PEER_UNREACHABLE,
+    ERROR_REGISTRY_FULL,
+    ERROR_TARGET_OFFLINE,
+    ERROR_TARGET_UNKNOWN,
+    ERROR_UNAUTHORIZED,
+)
+
 SCHEMA_VERSION = "utility.mesh/service-card/v1"
 MAX_PAYLOAD_BYTES = 65_536
 DEFAULT_TTL_SECONDS = 120
@@ -28,15 +40,15 @@ def _now() -> datetime:
 
 
 class MeshErrorCode(StrEnum):
-    INVALID_CARD = "invalid_card"
-    INVALID_MESSAGE = "invalid_message"
-    PAYLOAD_TOO_LARGE = "payload_too_large"
-    TARGET_UNKNOWN = "target_unknown"
-    TARGET_OFFLINE = "target_offline"
-    PEER_UNREACHABLE = "peer_unreachable"
-    DELIVERY_FAILED = "delivery_failed"
-    REGISTRY_FULL = "registry_full"
-    UNAUTHORIZED = "unauthorized"
+    INVALID_CARD = ERROR_INVALID_CARD
+    INVALID_MESSAGE = ERROR_INVALID_MESSAGE
+    PAYLOAD_TOO_LARGE = ERROR_PAYLOAD_TOO_LARGE
+    TARGET_UNKNOWN = ERROR_TARGET_UNKNOWN
+    TARGET_OFFLINE = ERROR_TARGET_OFFLINE
+    PEER_UNREACHABLE = ERROR_PEER_UNREACHABLE
+    DELIVERY_FAILED = ERROR_DELIVERY_FAILED
+    REGISTRY_FULL = ERROR_REGISTRY_FULL
+    UNAUTHORIZED = ERROR_UNAUTHORIZED
 
 
 class ServiceCard(BaseModel):

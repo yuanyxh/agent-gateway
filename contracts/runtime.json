@@ -1,0 +1,232 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "paths": {
+    "gateway_home": {
+      "env": "GATEWAY_HOME",
+      "default": "~/.config/agent-gateway"
+    },
+    "gateway_cache": {
+      "env": "GATEWAY_CACHE",
+      "default": "~/.cache/agent-gateway"
+    },
+    "config_file": {
+      "env": "GATEWAY_CONFIG",
+      "default": "<GATEWAY_HOME>/agent-gateway.yaml"
+    },
+    "runtime_dir": "<GATEWAY_HOME>/runtime"
+  },
+  "services": {
+    "mcp": {
+      "name": "mcp",
+      "module": "agent_gateway.services.mcp.server",
+      "bootstrap": "python -c \"import sys; from agent_gateway.services.mcp.server import main; sys.exit(main())\"",
+      "state_file": "runtime/mcp.json",
+      "state_path_under_home": "runtime/mcp.json",
+      "port": {
+        "config_key": "server.mcp.port",
+        "launcher_base_port": 9001,
+        "env": "MCP_PORT",
+        "module_default": 9001
+      },
+      "bind": {
+        "config_key": "server.mcp.bind",
+        "default": "127.0.0.1"
+      },
+      "health_path": "/health",
+      "health_url_template": "http://127.0.0.1:{port}/health",
+      "health_methods": [
+        "GET"
+      ],
+      "health_response_fields": {
+        "status": "ok",
+        "service": "string",
+        "memory_network": "object|{error:string}",
+        "quality": "object|{error:string}"
+      },
+      "health_response_expected": {
+        "status": "ok",
+        "service": "demo-mcp"
+      },
+      "ready_signals": {
+        "values": [
+          "Application startup complete",
+          "Uvicorn running on"
+        ],
+        "match": "stderr line contains any value",
+        "contract_note": "uvicorn standard log output; host startup detection convention, not emitted by gateway code"
+      }
+    },
+    "proxy": {
+      "name": "proxy",
+      "module": "agent_gateway.services.proxy.token_proxy",
+      "bootstrap": "python -c \"import sys; from agent_gateway.services.proxy.token_proxy import main; sys.exit(main())\"",
+      "state_file": "runtime/proxy.json",
+      "state_path_under_home": "runtime/proxy.json",
+      "port": {
+        "config_key": "server.proxy.port",
+        "launcher_base_port": 8613,
+        "env": "MODEL_PROXY_PORT",
+        "module_default": 8080
+      },
+      "bind": {
+        "default": "127.0.0.1"
+      },
+      "health_path": "/health",
+      "health_url_template": "http://127.0.0.1:{port}/health",
+      "health_methods": [
+        "*"
+      ],
+      "health_response_fields": {
+        "status": "ok"
+      },
+      "health_response_expected": {
+        "status": "ok"
+      }
+    }
+  },
+  "runtime_state": {
+    "dir": "runtime",
+    "path_template": "<GATEWAY_HOME>/runtime/{service}.json",
+    "files": {
+      "mcp": "runtime/mcp.json",
+      "proxy": "runtime/proxy.json"
+    },
+    "service_names": [
+      "mcp",
+      "proxy"
+    ],
+    "fields": {
+      "service": {
+        "type": "string",
+        "required": true,
+        "values": [
+          "mcp",
+          "proxy"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "required": true,
+        "min": 1
+      },
+      "pid": {
+        "type": "integer",
+        "required": true,
+        "min": 1
+      },
+      "startedAt": {
+        "type": "number",
+        "required": true,
+        "unit": "unix_epoch_seconds"
+      }
+    },
+    "extra_fields": "allowed via write_state(..., **extra)",
+    "write": {
+      "encoding": "utf-8",
+      "json_ensure_ascii": false,
+      "temp_suffix": ".tmp",
+      "atomic_replace": "os.replace"
+    },
+    "read": {
+      "missing_or_invalid": "returns None",
+      "non_object": "returns None"
+    },
+    "clear": "unlink(missing_ok=True) on service shutdown"
+  },
+  "ports": {
+    "resolution_order": [
+      "explicit positive integer config key",
+      "recorded runtime state with live pid and healthy /health",
+      "first available port at or above launcher base port"
+    ],
+    "state_check": {
+      "pid_alive": "os.kill(pid, 0) success or PermissionError",
+      "health_timeout_seconds": 0.5,
+      "health_url_template": "http://127.0.0.1:{port}/health"
+    }
+  },
+  "fixed_identifiers": {
+    "mcp_service": "demo-mcp",
+    "mesh_gateway_name": "agent-gateway",
+    "mesh_gateway_capabilities": [
+      "mesh"
+    ],
+    "mesh_gateway_health_response": {
+      "ok": true,
+      "gateway": "gateway_id"
+    },
+    "proxy_health_has_no_service_field": true
+  },
+  "health": {
+    "status_enum": [
+      "ok"
+    ],
+    "status_ok": "ok",
+    "conventions_ref": "health",
+    "probe": {
+      "url_template": "http://127.0.0.1:{port}/health",
+      "success": "HTTP 2xx",
+      "default_timeout_seconds": 1.5,
+      "transport_error": "unhealthy"
+    },
+    "endpoints": {
+      "mcp": {
+        "path": "/health",
+        "methods": [
+          "GET"
+        ],
+        "fields": [
+          "status",
+          "service",
+          "memory_network",
+          "quality"
+        ],
+        "expected_service": "demo-mcp",
+        "degraded_fields": [
+          "memory_network.error",
+          "quality.error"
+        ]
+      },
+      "proxy": {
+        "path": "/health",
+        "methods": [
+          "*"
+        ],
+        "fields": [
+          "status"
+        ]
+      },
+      "mesh": {
+        "path": "/mesh/health",
+        "methods": [
+          "GET"
+        ],
+        "fields": [
+          "ok",
+          "gateway"
+        ],
+        "expected_ok": true,
+        "expected_gateway_name": "agent-gateway",
+        "guarded": true
+      }
+    }
+  },
+  "polling": {
+    "launcher_health_timeout_seconds": 90.0,
+    "wait_interval_seconds": 0.2,
+    "state_fields_polled": [
+      "port",
+      "pid"
+    ],
+    "health_url_template": "http://127.0.0.1:{port}/health",
+    "service_exit": "launcher shuts down remaining services and clears state files",
+    "signal_handlers": [
+      "SIGTERM",
+      "SIGINT",
+      "SIGHUP"
+    ],
+    "trace_header": "X-Trace-Id"
+  }
+}

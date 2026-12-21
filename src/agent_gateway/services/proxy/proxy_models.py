@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from aiohttp import web
+from agent_gateway.core.conventions import HEALTH_STATUS_OK
 from agent_gateway.core.db import conn as dbconn
 from agent_gateway.services.proxy.proxy_usage import (
     DB_PATH,
@@ -106,7 +107,7 @@ async def _handle_models(request: web.Request) -> web.Response:
 
 async def handle_health(request: web.Request) -> web.Response:
     """Health check endpoint."""
-    return web.json_response({"status": "ok"})
+    return web.json_response({"status": HEALTH_STATUS_OK})
 
 
 async def handle_usage_summary(request: web.Request) -> web.Response:

@@ -10,7 +10,9 @@ DEFAULT_MODEL_ID = "sentence-transformers/all-MiniLM-L6-v2"
 
 
 def configured_model_id() -> str:
-    return os.environ.get("EMBEDDER_MODEL", DEFAULT_MODEL_ID)
+    from agent_gateway.core.config import embedder_model
+
+    return embedder_model()
 
 
 @dataclass(frozen=True)

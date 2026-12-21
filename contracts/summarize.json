@@ -1,0 +1,621 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "entry": {
+    "name": "summarize",
+    "module": "agent_gateway.services.summarize.summarize",
+    "bootstrap": "python -c \"import sys; from agent_gateway.services.summarize.summarize import main; sys.exit(main())\"",
+    "main_signature": "main() -> None",
+    "cli": {
+      "args": [],
+      "command": "python -c \"from agent_gateway.services.summarize.summarize import main; main()\"",
+      "exit_codes": {
+        "ok": 0,
+        "early_return": 0,
+        "uncaught_exception": "nonzero (Python default)"
+      },
+      "early_return_conditions": [
+        "single-instance lock busy",
+        "AI_API_KEY missing",
+        "throttle window active",
+        "fetch_memories failed",
+        "no new memories in lookback window",
+        "no processable memories after filters",
+        "aggregation failed or empty groups",
+        "all article groups failed or too short"
+      ]
+    },
+    "runtime_env": {
+      "memory_server_url": "MEMORY_SERVER_URL",
+      "gateway_home": "GATEWAY_HOME",
+      "gateway_cache": "GATEWAY_CACHE"
+    }
+  },
+  "lock_and_idempotency": {
+    "single_instance": {
+      "file": "summarize.lock",
+      "path": "<GATEWAY_HOME>/summarize.lock",
+      "mechanism": "fcntl.flock",
+      "mode": "LOCK_EX|LOCK_NB",
+      "busy_behavior": "returns early with skip message"
+    },
+    "throttle": {
+      "file": "summarize_last_run",
+      "path": "<GATEWAY_HOME>/summarize_last_run",
+      "format": "unix epoch seconds string",
+      "min_interval_seconds": 21600,
+      "write_when": "only after full successful article write and git commit",
+      "busy_behavior": "returns early without writing"
+    },
+    "processed_bit": {
+      "field": "processed",
+      "bit": 0,
+      "mask": 1,
+      "endpoint": "/api/memories/processed",
+      "condition": "all groups have explicit outcome, no cold-sync pending blocks"
+    },
+    "cold_sync_dedupe": {
+      "file": "cold_sync.sqlite",
+      "table": "synced",
+      "fields": [
+        "hash",
+        "at"
+      ],
+      "hash": "sha256(source_file|content)"
+    }
+  },
+  "paths": {
+    "notes_dir": {
+      "config_key": "notes.dir",
+      "env": "NOTES_DIR",
+      "default": "<GATEWAY_HOME>/notes"
+    },
+    "extracts_dir": "<notes_dir>/Extracts",
+    "error_log": "<notes_dir>/流水线错误日志.jsonl",
+    "error_log_ref": "流水线错误日志.jsonl",
+    "cold_sync_db": "cold_sync.sqlite",
+    "last_run": "summarize_last_run",
+    "lock": "summarize.lock",
+    "data_files_contract": "data.json"
+  },
+  "pipeline": {
+    "steps": [
+      "acquire_single_instance",
+      "config_guard",
+      "throttle_guard",
+      "retry_pending_cold_syncs",
+      "warn_dead_letters",
+      "fetch_memories",
+      "filter_processed_tags_quality",
+      "scan_notes_structure",
+      "aggregate_memories",
+      "refine_groups",
+      "write_articles",
+      "mark_processed",
+      "phase3_rule_extraction",
+      "git_commit",
+      "mark_run_success",
+      "print_report"
+    ],
+    "fetch": {
+      "endpoint": "/api/memories/recent",
+      "query_defaults": {
+        "limit": 200,
+        "lookback_days": 3
+      },
+      "response_pagination": [
+        "truncated",
+        "remaining",
+        "next_cursor"
+      ]
+    },
+    "aggregate": {
+      "max_rounds": 3,
+      "batch_threshold": 60,
+      "batch_size": 60,
+      "temperature": 0.2,
+      "group_fields": [
+        "topic",
+        "tags",
+        "facts",
+        "retain"
+      ]
+    },
+    "refine": {
+      "stats_fields": [
+        "ok",
+        "kw_fail",
+        "kw_empty",
+        "kw_dead_letter",
+        "gen_fail",
+        "too_short",
+        "too_low_quality",
+        "dup_skip",
+        "new",
+        "merge",
+        "topic_merged",
+        "topic_blocked",
+        "fallback_merge",
+        "fallback_dropped",
+        "hit_files",
+        "groups_total",
+        "skipped_groups",
+        "completed",
+        "failed_groups",
+        "retryable_groups"
+      ],
+      "terminal_skip_keys": [
+        "dup_skip",
+        "too_short",
+        "too_low_quality",
+        "kw_empty",
+        "kw_dead_letter"
+      ],
+      "status_values": [
+        "ok",
+        "kw_fail",
+        "kw_empty",
+        "kw_dead_letter",
+        "gen_fail",
+        "too_short",
+        "too_low_quality",
+        "dup_skip",
+        "new",
+        "merge",
+        "topic_merged",
+        "topic_blocked",
+        "fallback_merge",
+        "fallback_dropped"
+      ],
+      "hit_files_serialized": "sorted array"
+    },
+    "article_write": {
+      "root": "<notes_dir>/Extracts",
+      "file_naming": "<slug>.md",
+      "action": "new|append",
+      "result_fields": [
+        "written",
+        "cold_synced"
+      ]
+    }
+  },
+  "ledgers": {
+    "cold_sync": {
+      "file": "cold_sync.sqlite",
+      "tables": {
+        "synced": {
+          "primary": "hash",
+          "columns": [
+            "hash",
+            "at"
+          ]
+        },
+        "cold_sync_pending": {
+          "primary": "hash",
+          "columns": [
+            "hash",
+            "payload",
+            "attempts",
+            "updated_at"
+          ],
+          "payload_fields": [
+            "content",
+            "source_file",
+            "category",
+            "tags",
+            "confidence",
+            "source_memory_ids"
+          ]
+        },
+        "cold_sync_dead_letter": {
+          "primary": "hash",
+          "columns": [
+            "hash",
+            "payload",
+            "attempts",
+            "dead_at"
+          ]
+        }
+      },
+      "max_attempts": 5,
+      "retry_result_fields": [
+        "pending",
+        "retried",
+        "succeeded",
+        "failed",
+        "dead_lettered",
+        "remaining"
+      ],
+      "dead_letter_fields": [
+        "hash",
+        "payload",
+        "attempts",
+        "dead_at",
+        "attempts"
+      ],
+      "target_endpoint": "/api/memory/add_knowledge"
+    },
+    "keyword_failure": {
+      "file": "cold_sync.sqlite",
+      "tables": {
+        "kw_fail_ledger": {
+          "primary": "topic",
+          "columns": [
+            "topic",
+            "attempts",
+            "updated_at"
+          ]
+        },
+        "kw_fail_dead_letter": {
+          "primary": "topic",
+          "columns": [
+            "topic",
+            "attempts",
+            "dead_at"
+          ]
+        }
+      },
+      "max_attempts": 3,
+      "dead_letter_fields": [
+        "topic",
+        "attempts",
+        "dead_at"
+      ]
+    },
+    "dead_letter_counts": {
+      "fields": [
+        "cold_sync",
+        "kw_fail"
+      ],
+      "warn_log_fields": [
+        "context",
+        "cold_sync",
+        "kw_fail"
+      ]
+    }
+  },
+  "outputs": {
+    "stdout": {
+      "refine_stats_prefix": "REFINE_STATS=",
+      "refine_stats_format": "json",
+      "status_messages": [
+        "A summarize instance is already running, skipping this run",
+        "AI_API_KEY not set",
+        "No new memories in the lookback window, skipping summary",
+        "No processable new memories (all processed or failing quality), skipping summary",
+        "Memory aggregation failed, skipping this summary",
+        "All article generation failed or content was too short, skipping summary"
+      ],
+      "report": "localized terminal report lines"
+    },
+    "error_log": {
+      "file": "<notes_dir>/流水线错误日志.jsonl",
+      "format": "jsonl",
+      "encoding": "utf-8",
+      "fields": [
+        "code",
+        "message",
+        "timestamp"
+      ],
+      "timestamp": {
+        "format": "YYYY-MM-DDTHH:MM:SS.sssZ",
+        "timezone": "UTC",
+        "conventions_ref": "conventions.json time"
+      },
+      "legacy_codes": [
+        "AGGREGATE_JSON",
+        "COLD_SYNC",
+        "COLD_SYNC_DEAD_LETTER",
+        "CONFIG",
+        "FETCH_MEMORY",
+        "GIT_ADD",
+        "GIT_COMMIT",
+        "GIT_ERROR",
+        "GIT_TIMEOUT",
+        "PROMPT_JSON_MISS",
+        "PROMPT_JSON_PARSE",
+        "REFINE_FALLBACK",
+        "REFINE_GEN",
+        "REFINE_JUDGE",
+        "REFINE_JUDGE_JSON",
+        "REFINE_KEYWORD",
+        "REFINE_KEYWORD_DEAD_LETTER",
+        "RULES_JSON",
+        "RULES_LLM",
+        "UNKNOWN",
+        "WRITE"
+      ],
+      "conventions_namespace": "summarize",
+      "conventions_error_codes": [
+        "aggregate_json",
+        "cold_sync",
+        "cold_sync_dead_letter",
+        "config",
+        "fetch_memory",
+        "git_add",
+        "git_commit",
+        "git_error",
+        "git_timeout",
+        "prompt_json_miss",
+        "prompt_json_parse",
+        "refine_fallback",
+        "refine_gen",
+        "refine_judge",
+        "refine_judge_json",
+        "refine_keyword",
+        "refine_keyword_dead_letter",
+        "rules_json",
+        "rules_llm",
+        "unknown",
+        "write"
+      ],
+      "code_map": {
+        "CONFIG": "config",
+        "FETCH_MEMORY": "fetch_memory",
+        "WRITE": "write",
+        "COLD_SYNC": "cold_sync",
+        "COLD_SYNC_DEAD_LETTER": "cold_sync_dead_letter",
+        "AGGREGATE_JSON": "aggregate_json",
+        "PROMPT_JSON_PARSE": "prompt_json_parse",
+        "PROMPT_JSON_MISS": "prompt_json_miss",
+        "RULES_JSON": "rules_json",
+        "RULES_LLM": "rules_llm",
+        "REFINE_FALLBACK": "refine_fallback",
+        "REFINE_GEN": "refine_gen",
+        "REFINE_JUDGE": "refine_judge",
+        "REFINE_JUDGE_JSON": "refine_judge_json",
+        "REFINE_KEYWORD": "refine_keyword",
+        "REFINE_KEYWORD_DEAD_LETTER": "refine_keyword_dead_letter",
+        "GIT_ADD": "git_add",
+        "GIT_COMMIT": "git_commit",
+        "GIT_TIMEOUT": "git_timeout",
+        "GIT_ERROR": "git_error",
+        "UNKNOWN": "unknown"
+      }
+    },
+    "git": {
+      "timeout_seconds": 30,
+      "stages": [
+        "rules",
+        "after write"
+      ],
+      "error_codes": [
+        "git_add",
+        "git_commit",
+        "git_timeout",
+        "git_error"
+      ]
+    }
+  },
+  "config": {
+    "prefix": "summary.",
+    "keys": {
+      "summary.memoryDays": {
+        "path": "summary.memoryDays",
+        "type": "integer",
+        "default": 3,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.memoryLimit": {
+        "path": "summary.memoryLimit",
+        "type": "integer",
+        "default": 200,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.minContentLen": {
+        "path": "summary.minContentLen",
+        "type": "integer",
+        "default": 150,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.gitTimeout": {
+        "path": "summary.gitTimeout",
+        "type": "integer",
+        "default": 30,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.aggregateBatchThreshold": {
+        "path": "summary.aggregateBatchThreshold",
+        "type": "integer",
+        "default": 60,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.aggregateBatchSize": {
+        "path": "summary.aggregateBatchSize",
+        "type": "integer",
+        "default": 60,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.aggregateLlmTemperature": {
+        "path": "summary.aggregateLlmTemperature",
+        "type": "number",
+        "default": 0.2,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.aggregateMaxRounds": {
+        "path": "summary.aggregateMaxRounds",
+        "type": "integer",
+        "default": 3,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.keywordMaxTokens": {
+        "path": "summary.keywordMaxTokens",
+        "type": "integer",
+        "default": 8192,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.judgeMaxTokens": {
+        "path": "summary.judgeMaxTokens",
+        "type": "integer",
+        "default": 8192,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.genMaxTokens": {
+        "path": "summary.genMaxTokens",
+        "type": "integer",
+        "default": 16384,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.searchLimit": {
+        "path": "summary.searchLimit",
+        "type": "integer",
+        "default": 5,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.searchMinTokenLen": {
+        "path": "summary.searchMinTokenLen",
+        "type": "integer",
+        "default": 2,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.keywordCount": {
+        "path": "summary.keywordCount",
+        "type": "integer",
+        "default": 8,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.mergeLookbackChars": {
+        "path": "summary.mergeLookbackChars",
+        "type": "integer",
+        "default": 8000,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.factsMaxChars": {
+        "path": "summary.factsMaxChars",
+        "type": "integer",
+        "default": 20000,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.ruleSummaryMaxChars": {
+        "path": "summary.ruleSummaryMaxChars",
+        "type": "integer",
+        "default": 2000,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.dupSimThreshold": {
+        "path": "summary.dupSimThreshold",
+        "type": "number",
+        "default": 0.7,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.topicJaccard": {
+        "path": "summary.topicJaccard",
+        "type": "number",
+        "default": 0.05,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.fragmentLineMin": {
+        "path": "summary.fragmentLineMin",
+        "type": "integer",
+        "default": 10,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.memoryQuality.minLen": {
+        "path": "summary.memoryQuality.minLen",
+        "type": "integer",
+        "default": 15,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.memoryQuality.residualMin": {
+        "path": "summary.memoryQuality.residualMin",
+        "type": "integer",
+        "default": 12,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.memoryQuality.halfMax": {
+        "path": "summary.memoryQuality.halfMax",
+        "type": "integer",
+        "default": 60,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.memoryQuality.cnShortMax": {
+        "path": "summary.memoryQuality.cnShortMax",
+        "type": "integer",
+        "default": 50,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.memoryQuality.reviewVotes": {
+        "path": "summary.memoryQuality.reviewVotes",
+        "type": "integer",
+        "default": 3,
+        "owner": "gateway",
+        "env": null
+      },
+      "summary.memoryQuality.llmThreads": {
+        "path": "summary.memoryQuality.llmThreads",
+        "type": "integer",
+        "default": 4,
+        "owner": "gateway",
+        "env": null
+      }
+    },
+    "http_timeout_seconds": 10,
+    "llm_fields": {
+      "temperature": 0.2,
+      "keyword_max_tokens": 8192,
+      "judge_max_tokens": 8192,
+      "gen_max_tokens": 16384,
+      "search_limit": 5,
+      "keyword_count": 8,
+      "merge_lookback_chars": 8000,
+      "facts_max_chars": 20000,
+      "rule_summary_max_chars": 2000,
+      "dup_sim_threshold": 0.7,
+      "topic_jaccard": 0.05,
+      "fragment_line_min": 10
+    }
+  },
+  "conventions": {
+    "file": "conventions.json",
+    "time_format": "YYYY-MM-DDTHH:MM:SS.sssZ",
+    "error_namespace": "summarize",
+    "error_codes": [
+      "aggregate_json",
+      "cold_sync",
+      "cold_sync_dead_letter",
+      "config",
+      "fetch_memory",
+      "git_add",
+      "git_commit",
+      "git_error",
+      "git_timeout",
+      "prompt_json_miss",
+      "prompt_json_parse",
+      "refine_fallback",
+      "refine_gen",
+      "refine_judge",
+      "refine_judge_json",
+      "refine_keyword",
+      "refine_keyword_dead_letter",
+      "rules_json",
+      "rules_llm",
+      "unknown",
+      "write"
+    ]
+  }
+}

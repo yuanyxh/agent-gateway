@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import anyio
 from pydantic import ValidationError
 
+from agent_gateway.core.conventions import ERROR_MESH_DISABLED
 from agent_gateway.services.mesh.models import (
     SERVICE_STATUSES,
     MeshErrorCode,
@@ -20,7 +21,7 @@ from agent_gateway.services.mesh.models import (
 from agent_gateway.services.mesh.router import Router
 from agent_gateway.services.mesh.transport import TransportError
 
-DISABLED = {"ok": False, "error_code": "mesh_disabled"}
+DISABLED = {"ok": False, "error_code": ERROR_MESH_DISABLED}
 
 
 def _payload(raw: str | dict | None) -> dict:

@@ -5,18 +5,13 @@ import os
 
 import aiohttp
 from aiohttp import web
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_client import (
     load_client_accel,
 )
-from agent_gateway.services.proxy.proxy_output_filter import (
-    OUTPUT_FILTER_ENV_KEY,
-)
 from agent_gateway.services.proxy.proxy_provider import (
     missing_keys,
-)
-from agent_gateway.services.proxy.proxy_response_note import (
-    RESPONSE_NOTE_ENV_KEY,
 )
 
 # ---------------------------------------------------------------------------
@@ -24,29 +19,28 @@ from agent_gateway.services.proxy.proxy_response_note import (
 # ---------------------------------------------------------------------------
 
 PORT = int(os.environ.get("MODEL_PROXY_PORT", "8080"))
-UPSTREAM_URL = os.environ.get(
-    "MODEL_PROXY_URL", ""
+UPSTREAM_URL = (
+    config.proxy_url()
 )  # compatibility: single upstream when providers is empty
 # providers routing table (JSON env, serialized on the Swift side from config.yaml):
 #   [{"name","url","apiFormat":"anthropic|openai","apiKey","models":[".."]}, ...]
 # Routing rule: body.model exactly matches some provider.models → that provider (upstream
 # model uses the original value); no match → providers[0] as fallback, upstream model uses
 # its models[0].
-PROVIDERS_JSON = os.environ.get("MODEL_PROXY_PROVIDERS", "")
+PROVIDERS_JSON = config.proxy_providers_text()
 # classifier acceleration's client allowlist (JSON env, serialized on the Swift side from
 # config.yaml modelProxy.clientAccel; empty string by default → proxy_client uses the
 # built-in default allowlist, i.e. historical behavior)
-CLIENT_ACCEL_JSON = os.environ.get("MODEL_PROXY_CLIENT_ACCEL", "")
+CLIENT_ACCEL_JSON = config.proxy_client_accel_text()
 # Byte-identical tool_result dedup switch (server.proxy.toolOutputDedup → env). On by
 # default: repeated identical tool output is collapsed to a short note after the first copy.
-_DEDUP_RAW = os.environ.get("MODEL_PROXY_TOOL_OUTPUT_DEDUP")
-TOOL_OUTPUT_DEDUP_ENABLED = True if _DEDUP_RAW is None else _DEDUP_RAW.strip() != "0"
+TOOL_OUTPUT_DEDUP_ENABLED = config.proxy_tool_output_dedup()
 # Tool-output slimming config (server.proxy.outputFilter → env, JSON string).
 # Empty string by default means the Python-side built-in default (on, max_bytes 8000),
 # isomorphic with tool-output dedup.
-OUTPUT_FILTER_JSON = os.environ.get(OUTPUT_FILTER_ENV_KEY, "")
+OUTPUT_FILTER_JSON = config.proxy_output_filter_text()
 # Response-side append of "what was rewritten this turn" (config.yaml modelProxy.responseAnnotation → env).
-RESPONSE_NOTE_ENABLED = os.environ.get(RESPONSE_NOTE_ENV_KEY, "1") != "0"
+RESPONSE_NOTE_ENABLED = config.proxy_response_annotation_enabled()
 
 #: The response compression encoding whitelist **declared by ourselves** when forwarding to
 #: the upstream (not passing through the client's Accept-Encoding).
@@ -157,7 +151,7 @@ def _load_providers() -> list[dict]:
 PROVIDERS = _load_providers()
 
 #: Model override for the safety-classifier request profile (empty = keep the requested model).
-CLASSIFIER_MODEL = os.environ.get("MODEL_PROXY_CLASSIFIER_MODEL", "").strip()
+CLASSIFIER_MODEL = config.proxy_classifier_model()
 
 #: classifier acceleration allowlist (the sole source of client identity; the criterion comes from a configurable allowlist rather than a hard-coded client fingerprint)
 CLIENT_ACCEL = load_client_accel(CLIENT_ACCEL_JSON)

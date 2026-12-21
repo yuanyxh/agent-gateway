@@ -11,6 +11,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from agent_gateway.core.conventions import (
+    ERROR_INVALID_HOST,
+    ERROR_INVALID_ORIGIN,
+    ERROR_UNAUTHORIZED,
+    MESH_ERROR_HTTP_STATUS,
+    MESH_GATEWAY_NAME,
+    error_envelope,
+    error_http_status,
+)
 from agent_gateway.services.mesh.models import (
     SERVICE_STATUSES,
     ServiceCard,
@@ -20,24 +29,14 @@ from agent_gateway.services.mesh.models import (
 from agent_gateway.services.mesh.router import Router
 
 LOCAL_HOSTS = {"127.0.0.1", "::1"}
-STATUS_BY_ERROR = {
-    MeshErrorCode.INVALID_CARD: 400,
-    MeshErrorCode.INVALID_MESSAGE: 400,
-    MeshErrorCode.PAYLOAD_TOO_LARGE: 413,
-    MeshErrorCode.UNAUTHORIZED: 401,
-    MeshErrorCode.TARGET_UNKNOWN: 404,
-    MeshErrorCode.TARGET_OFFLINE: 409,
-    MeshErrorCode.REGISTRY_FULL: 409,
-    MeshErrorCode.PEER_UNREACHABLE: 502,
-    MeshErrorCode.DELIVERY_FAILED: 500,
-}
+STATUS_BY_ERROR = {code: MESH_ERROR_HTTP_STATUS[code.value] for code in MeshErrorCode}
 
 
 def error_response(code: MeshErrorCode, detail: str = "") -> JSONResponse:
-    content = {"ok": False, "error_code": code.value}
-    if detail:
-        content["detail"] = detail
-    return JSONResponse(content, status_code=STATUS_BY_ERROR.get(code, 400))
+    return JSONResponse(
+        error_envelope(code.value, detail=detail),
+        status_code=STATUS_BY_ERROR.get(code, 400),
+    )
 
 
 def _is_local(request: Request) -> bool:
@@ -106,6 +105,26 @@ async def _body(request: Request) -> dict:
     except Exception:
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+MESH_ROUTE_SPECS: tuple[dict, ...] = (
+    {"path": "/mesh/register", "methods": ("POST",), "handler": "register"},
+    {"path": "/mesh/deregister", "methods": ("POST",), "handler": "deregister"},
+    {"path": "/mesh/send", "methods": ("POST",), "handler": "send"},
+    {"path": "/mesh/heartbeat", "methods": ("POST",), "handler": "heartbeat"},
+    {"path": "/mesh/services", "methods": ("GET",), "handler": "services"},
+    {
+        "path": "/mesh/services/{service_id}",
+        "methods": ("GET",),
+        "handler": "service",
+    },
+    {"path": "/mesh/health", "methods": ("GET",), "handler": "health"},
+    {
+        "path": "/.well-known/agent-card.json",
+        "methods": ("GET",),
+        "handler": "agent_card",
+    },
+)
 
 
 def build_mesh_routes(
@@ -197,7 +216,7 @@ def build_mesh_routes(
     async def agent_card(request: Request) -> JSONResponse:
         card = ServiceCard(
             id=gateway_id,
-            name="agent-gateway",
+            name=MESH_GATEWAY_NAME,
             kind="gateway",
             owner_gateway=gateway_id,
             transport="http",
@@ -207,49 +226,24 @@ def build_mesh_routes(
         )
         return JSONResponse(card.model_dump(mode="json"))
 
-    routes = [
+    handlers = {
+        "register": register,
+        "deregister": deregister,
+        "send": send,
+        "heartbeat": heartbeat,
+        "services": services,
+        "service": service,
+        "health": health,
+        "agent_card": agent_card,
+    }
+    return [
         Route(
-            "/mesh/register",
-            _guard(register, token, trusted_hosts, trusted_origins),
-            methods=["POST"],
-        ),
-        Route(
-            "/mesh/deregister",
-            _guard(deregister, token, trusted_hosts, trusted_origins),
-            methods=["POST"],
-        ),
-        Route(
-            "/mesh/send",
-            _guard(send, token, trusted_hosts, trusted_origins),
-            methods=["POST"],
-        ),
-        Route(
-            "/mesh/heartbeat",
-            _guard(heartbeat, token, trusted_hosts, trusted_origins),
-            methods=["POST"],
-        ),
-        Route(
-            "/mesh/services",
-            _guard(services, token, trusted_hosts, trusted_origins),
-            methods=["GET"],
-        ),
-        Route(
-            "/mesh/services/{service_id}",
-            _guard(service, token, trusted_hosts, trusted_origins),
-            methods=["GET"],
-        ),
-        Route(
-            "/mesh/health",
-            _guard(health, token, trusted_hosts, trusted_origins),
-            methods=["GET"],
-        ),
-        Route(
-            "/.well-known/agent-card.json",
-            _guard(agent_card, token, trusted_hosts, trusted_origins),
-            methods=["GET"],
-        ),
+            spec["path"],
+            _guard(handlers[spec["handler"]], token, trusted_hosts, trusted_origins),
+            methods=list(spec["methods"]),
+        )
+        for spec in MESH_ROUTE_SPECS
     ]
-    return routes
 
 
 def remote_token_middleware(
@@ -268,27 +262,27 @@ def remote_token_middleware(
         host = headers.get(b"host", b"").decode("latin-1")
         origin = headers.get(b"origin", b"").decode("latin-1")
 
-        async def deny(code: str, status: int):
+        async def deny(code: str):
             response = JSONResponse(
-                {"ok": False, "error_code": code}, status_code=status
+                error_envelope(code), status_code=error_http_status(code, "mesh")
             )
             return await response(scope, receive, send)
 
         if allowed_origins is not None and not _origin_matches(origin, allowed_origins):
-            return await deny("invalid_origin", 403)
+            return await deny(ERROR_INVALID_ORIGIN)
         expected = f"Bearer {token}".encode()
         token_ok = bool(token) and hmac.compare_digest(
             headers.get(b"authorization", b""), expected
         )
         if token_ok:
             if not _valid_host_header(host):
-                return await deny("invalid_host", 421)
+                return await deny(ERROR_INVALID_HOST)
             return await app(scope, receive, send)
         if allowed_hosts is not None and not _host_matches(host, allowed_hosts):
-            return await deny("invalid_host", 421)
+            return await deny(ERROR_INVALID_HOST)
         local = client[0] in LOCAL_HOSTS
         if local:
             return await app(scope, receive, send)
-        return await deny("unauthorized", 401)
+        return await deny(ERROR_UNAUTHORIZED)
 
     return wrapped

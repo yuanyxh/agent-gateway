@@ -9,8 +9,8 @@ import json
 import logging
 import logging.handlers
 import os
-from datetime import datetime, timezone
 
+from agent_gateway.core.conventions import format_utc_timestamp
 from agent_gateway.core.config import log_backup_count, log_max_size
 from agent_gateway.core.paths import gateway_cache
 
@@ -49,7 +49,7 @@ def setup_logging(name: str, level=logging.INFO, json_format=False, path=None):
 
 
 def write_error_log(log_path: str, entry: dict):
-    entry["timestamp"] = datetime.now(timezone.utc).isoformat()
+    entry["timestamp"] = format_utc_timestamp()
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     with open(log_path, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")

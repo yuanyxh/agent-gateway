@@ -234,6 +234,16 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="output directory for --export-contracts (default: ./contracts)",
     )
+    parser.add_argument(
+        "--check-contracts",
+        action="store_true",
+        help="verify contracts/ matches a fresh export",
+    )
+    parser.add_argument(
+        "--check-config-schema",
+        action="store_true",
+        help="report config keys read in source but missing from schema",
+    )
     parser.add_argument("--service", choices=("mcp", "proxy", "all"), default="all")
     args = parser.parse_args(argv)
 
@@ -246,6 +256,28 @@ def main(argv: list[str] | None = None) -> int:
 
         dest = Path(args.contracts_out) if args.contracts_out else None
         print(f"[agent-gateway] contracts written: {contracts.export(dest)}")
+        return 0
+    if args.check_config_schema:
+        from agent_gateway.core import config_schema
+
+        missing = config_schema.unregistered_config_keys()
+        if missing:
+            print("[agent-gateway] unregistered config keys:")
+            for key in missing:
+                print(f"  {key}")
+            return 1
+        print("[agent-gateway] config schema ok")
+        return 0
+    if args.check_contracts:
+        from agent_gateway.cli import contracts
+
+        differences = contracts.check_contracts()
+        if differences:
+            print("[agent-gateway] contracts out of sync:")
+            for difference in differences:
+                print(f"  {difference}")
+            return 1
+        print("[agent-gateway] contracts ok")
         return 0
     if not args.serve:
         parser.print_help()

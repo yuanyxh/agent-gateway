@@ -39,6 +39,7 @@ from agent_gateway.core.settings import (
 from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import link as memory_link
 from agent_gateway.services.memory import retention
+from agent_gateway.services.memory import schedule_status
 from agent_gateway.services.memory import store as memory_store
 
 logger = setup_logging("server")
@@ -795,20 +796,45 @@ async def run_archive_sync(
 
 
 async def archive_scheduler(get_state, ensure_hot_memory):
+    interval = ARCHIVE_INTERVAL_HOURS * 3600
+    if ARCHIVE_INTERVAL_HOURS <= 0:
+        schedule_status.configure("archive", enabled=False, interval_seconds=0)
+        schedule_status.finish(
+            "archive", "disabled", result={"reason": "interval_disabled"}
+        )
+        return
+    schedule_status.configure(
+        "archive",
+        enabled=True,
+        interval_seconds=interval,
+        next_run_in_seconds=300,
+    )
     await asyncio.sleep(300)
     while True:
         hot_memory, qdrant = get_state()
+        trace_id = schedule_status.start("archive")
         logger.info("=== Archive check started ===")
         try:
             archived_hot, archived_count, decayed_count = await asyncio.wait_for(
                 run_archive_sync(hot_memory, qdrant, ensure_hot_memory), timeout=300
             )
+            result = {
+                "hot_archived": archived_hot,
+                "cold_archived": archived_count,
+                "cold_decayed": decayed_count,
+            }
+            schedule_status.finish("archive", "ok", result=result, trace_id=trace_id)
             logger.info(
                 f"=== Archive check finished: hot_archived={archived_hot}, "
                 f"cold_archived={archived_count}, cold_decayed={decayed_count} ==="
             )
         except asyncio.TimeoutError:
+            schedule_status.finish(
+                "archive", "timeout", error="archive check timed out", trace_id=trace_id
+            )
             logger.warning("Archive check timed out")
         except Exception as e:
+            schedule_status.finish("archive", "error", error=str(e), trace_id=trace_id)
             logger.warning(f"Archive check failed: {e}")
-        await asyncio.sleep(ARCHIVE_INTERVAL_HOURS * 3600)
+        schedule_status.configure("archive", next_run_in_seconds=interval)
+        await asyncio.sleep(interval)

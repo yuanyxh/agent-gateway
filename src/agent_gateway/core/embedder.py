@@ -22,6 +22,7 @@ from contextlib import contextmanager
 import numpy as np
 from fastembed import TextEmbedding
 
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.models import configured_model_id, model_spec
 
@@ -30,10 +31,7 @@ from agent_gateway.core.models import configured_model_id, model_spec
 # ---------------------------------------------------------------------------
 
 EMBEDDER_MODEL = configured_model_id()
-FASTEMBED_CACHE_DIR = os.environ.get(
-    "FASTEMBED_CACHE_PATH", os.path.expanduser("~/.cache/fastembed_cache")
-)
-os.environ.setdefault("FASTEMBED_CACHE_PATH", FASTEMBED_CACHE_DIR)
+FASTEMBED_CACHE_DIR = config.fastembed_cache_path()
 
 logger = setup_logging("server")
 
@@ -130,7 +128,7 @@ def _int_env(name: str, default: int) -> int:
 
 
 #: Seconds without an active session before the model is released; 0 = keep resident.
-IDLE_UNLOAD_SECONDS = _int_env("EMBEDDER_IDLE_UNLOAD_SECONDS", 0)
+IDLE_UNLOAD_SECONDS = config.embedder_idle_unload_seconds()
 
 _shared_embedder = None
 _embedder_users = 0

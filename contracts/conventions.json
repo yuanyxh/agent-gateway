@@ -1,0 +1,798 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "naming": {
+    "package": "agent-gateway",
+    "field_style": "snake_case",
+    "encoding": "utf-8",
+    "json": {
+      "ensure_ascii": false,
+      "tool_output": "json.dumps(obj, ensure_ascii=False)",
+      "contract_file": {
+        "indent": 2,
+        "ensure_ascii": false,
+        "trailing_newline": true
+      }
+    }
+  },
+  "version_negotiation": {
+    "contract_version": 1,
+    "mismatch": {
+      "reject": true,
+      "error_code": "contract_version_mismatch"
+    }
+  },
+  "time": {
+    "standard": "RFC3339",
+    "timezone": "UTC",
+    "precision": "milliseconds",
+    "output_format": "YYYY-MM-DDTHH:MM:SS.sssZ",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+    "parse_pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$",
+    "example": "2026-12-21T09:00:00.000Z"
+  },
+  "ids": {
+    "trace_id": {
+      "prefix": "rt_",
+      "pattern": "^rt_[0-9]{8}_[0-9]{6}_[0-9a-f]{6}$",
+      "header": "X-Trace-Id",
+      "generation": "rt_{YYYYMMDD}_{HHMMSS}_{uuid4_hex_6}"
+    },
+    "graph_tool_trace_id": {
+      "pattern": "^(?:gl|gi)_[0-9]{8}_[0-9a-f]{8}$"
+    },
+    "graph_indexer_trace_id": {
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "episode_id": {
+      "pattern": "^ep_[0-9]{8}_[0-9a-f]{8}$"
+    },
+    "message_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "generation": "uuid4 hex"
+    },
+    "service_id": {
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "default_gateway_prefix": "gw-"
+    },
+    "url_id": {
+      "pattern": "^[0-9a-f]{16}$",
+      "generation": "sha1 prefix 16"
+    }
+  },
+  "errors": {
+    "namespaces": {
+      "rest": {
+        "contract_version_mismatch": {
+          "http_status": 400
+        },
+        "internal_error": {
+          "http_status": 200
+        },
+        "invalid_request": {
+          "http_status": 200
+        },
+        "llm_unavailable": {
+          "http_status": 200
+        }
+      },
+      "mesh": {
+        "delivery_failed": {
+          "http_status": 500
+        },
+        "invalid_card": {
+          "http_status": 400
+        },
+        "invalid_host": {
+          "http_status": 421
+        },
+        "invalid_message": {
+          "http_status": 400
+        },
+        "invalid_origin": {
+          "http_status": 403
+        },
+        "mesh_disabled": {
+          "http_status": null
+        },
+        "payload_too_large": {
+          "http_status": 413
+        },
+        "peer_unreachable": {
+          "http_status": 502
+        },
+        "registry_full": {
+          "http_status": 409
+        },
+        "target_offline": {
+          "http_status": 409
+        },
+        "target_unknown": {
+          "http_status": 404
+        },
+        "unauthorized": {
+          "http_status": 401
+        }
+      },
+      "quality": {
+        "circuit_open": {
+          "http_status": 200
+        },
+        "deadline_exceeded": {
+          "http_status": 200
+        },
+        "disabled": {
+          "http_status": 200
+        },
+        "empty_items": {
+          "http_status": 200
+        },
+        "empty_text": {
+          "http_status": 200
+        },
+        "internal_error": {
+          "http_status": 200
+        },
+        "invalid_response": {
+          "http_status": 200
+        },
+        "llm_timeout": {
+          "http_status": 200
+        },
+        "llm_unavailable": {
+          "http_status": 200
+        },
+        "no_engine": {
+          "http_status": 200
+        },
+        "too_many_chars": {
+          "http_status": 200
+        },
+        "too_many_items": {
+          "http_status": 200
+        },
+        "truncated_response": {
+          "http_status": 200
+        },
+        "unknown_profile": {
+          "http_status": 200
+        }
+      },
+      "read": {
+        "all_tiers_failed": {
+          "http_status": 200
+        },
+        "blocked": {
+          "http_status": 200
+        },
+        "empty_content": {
+          "http_status": 200
+        },
+        "fetch_failed": {
+          "http_status": 200
+        },
+        "http_401": {
+          "http_status": 200
+        },
+        "http_403": {
+          "http_status": 200
+        },
+        "http_404": {
+          "http_status": 200
+        },
+        "http_410": {
+          "http_status": 200
+        },
+        "http_429": {
+          "http_status": 200
+        },
+        "http_error": {
+          "http_status": 200
+        },
+        "invalid_url": {
+          "http_status": 200
+        },
+        "login_shell": {
+          "http_status": 200
+        },
+        "network_error": {
+          "http_status": 200
+        },
+        "network_ssl": {
+          "http_status": 200
+        },
+        "paywall": {
+          "http_status": 200
+        },
+        "render_failed": {
+          "http_status": 200
+        },
+        "render_timeout": {
+          "http_status": 200
+        },
+        "renderer_unavailable": {
+          "http_status": 200
+        },
+        "unknown": {
+          "http_status": 200
+        },
+        "unsupported_format": {
+          "http_status": 200
+        },
+        "unsupported_site": {
+          "http_status": 200
+        }
+      },
+      "graph": {
+        "bad_request": {
+          "http_status": null
+        },
+        "content_hash_mismatch": {
+          "http_status": null
+        },
+        "file_not_found": {
+          "http_status": null
+        },
+        "internal_error": {
+          "http_status": null
+        },
+        "parse_failed": {
+          "http_status": null
+        },
+        "path_outside_root": {
+          "http_status": null
+        },
+        "root_not_found": {
+          "http_status": null
+        },
+        "skipped_large": {
+          "http_status": null
+        },
+        "unknown_op": {
+          "http_status": null
+        },
+        "unsupported_language": {
+          "http_status": null
+        }
+      },
+      "memory": {
+        "anchor_not_found": {
+          "http_status": null
+        },
+        "snapshot_embedder_mismatch": {
+          "http_status": 409
+        },
+        "snapshot_incomplete": {
+          "http_status": 409
+        },
+        "snapshot_invalid_manifest": {
+          "http_status": 400
+        },
+        "snapshot_invalid_state": {
+          "http_status": 409
+        },
+        "snapshot_locked": {
+          "http_status": 409
+        },
+        "snapshot_missing_dir": {
+          "http_status": 404
+        },
+        "snapshot_point_mismatch": {
+          "http_status": 409
+        },
+        "snapshot_quota_exceeded": {
+          "http_status": 413
+        },
+        "snapshot_timeout": {
+          "http_status": 504
+        }
+      },
+      "proxy": {
+        "proxy_not_configured": {
+          "http_status": 503
+        },
+        "upstream_error": {
+          "http_status": 502
+        }
+      },
+      "summarize": {
+        "aggregate_json": {
+          "http_status": null
+        },
+        "cold_sync": {
+          "http_status": null
+        },
+        "cold_sync_dead_letter": {
+          "http_status": null
+        },
+        "config": {
+          "http_status": null
+        },
+        "fetch_memory": {
+          "http_status": null
+        },
+        "git_add": {
+          "http_status": null
+        },
+        "git_commit": {
+          "http_status": null
+        },
+        "git_error": {
+          "http_status": null
+        },
+        "git_timeout": {
+          "http_status": null
+        },
+        "prompt_json_miss": {
+          "http_status": null
+        },
+        "prompt_json_parse": {
+          "http_status": null
+        },
+        "refine_fallback": {
+          "http_status": null
+        },
+        "refine_gen": {
+          "http_status": null
+        },
+        "refine_judge": {
+          "http_status": null
+        },
+        "refine_judge_json": {
+          "http_status": null
+        },
+        "refine_keyword": {
+          "http_status": null
+        },
+        "refine_keyword_dead_letter": {
+          "http_status": null
+        },
+        "rules_json": {
+          "http_status": null
+        },
+        "rules_llm": {
+          "http_status": null
+        },
+        "unknown": {
+          "http_status": null
+        },
+        "write": {
+          "http_status": null
+        }
+      },
+      "protocol": {
+        "contract_version_mismatch": {
+          "http_status": 400
+        }
+      }
+    },
+    "http_status_semantics": "status emitted when the code is carried in an HTTP response; null means non-HTTP payload or stdio"
+  },
+  "response_envelopes": {
+    "success": {
+      "shape": {
+        "ok": true
+      },
+      "extra_fields": "caller-specific"
+    },
+    "error": {
+      "shape": {
+        "ok": false,
+        "error_code": "<code>"
+      },
+      "optional_fields": [
+        "detail"
+      ],
+      "extra_fields": "caller-specific"
+    },
+    "legacy_error": {
+      "shape": {
+        "error": "<message>"
+      },
+      "note": "used by memory REST, proxy and some MCP tool replies"
+    }
+  },
+  "pagination": {
+    "fields": {
+      "limit": "integer >= 1",
+      "offset": "integer >= 0",
+      "count": "returned rows",
+      "total": "matched rows before window",
+      "returned": "rows after char budget",
+      "has_more": "boolean",
+      "next_offset": "integer",
+      "next_cursor": "string decimal offset",
+      "remaining": "integer rows after next cursor"
+    },
+    "truncation": {
+      "field": "truncated",
+      "reason_field": "truncated_by",
+      "values": [
+        "chars",
+        "limit",
+        "scan",
+        "has_more"
+      ]
+    },
+    "validation": {
+      "min_limit": 1,
+      "min_offset": 0
+    }
+  },
+  "config": {
+    "priority": [
+      "env",
+      "yaml",
+      "default"
+    ],
+    "file": {
+      "override_env": "GATEWAY_CONFIG",
+      "default": "<GATEWAY_HOME>/agent-gateway.yaml"
+    },
+    "roots": {
+      "GATEWAY_HOME": {
+        "env": "GATEWAY_HOME",
+        "default": "~/.config/agent-gateway"
+      },
+      "GATEWAY_CACHE": {
+        "env": "GATEWAY_CACHE",
+        "default": "~/.cache/agent-gateway"
+      }
+    },
+    "empty_semantics": {
+      "env_present": "wins as-is, including empty string",
+      "yaml_null_or_empty_string": "falls back to default",
+      "yaml_empty_list_or_dict": "falls back to default in config.get",
+      "loader_value_missing_or_null": "returns default",
+      "missing_or_invalid_file": "empty mapping; all keys use defaults",
+      "cache": "keyed by path, mtime_ns and size"
+    }
+  },
+  "persistence": {
+    "atomic_write": {
+      "method": "temp file in target directory + os.replace",
+      "fsync": [
+        "services/mesh/registry.py::FileRegistry._write",
+        "services/mesh/transport.py::DirectoryTransport._write"
+      ]
+    },
+    "locks": [
+      {
+        "name": "summarize_single_instance",
+        "file": "<GATEWAY_HOME>/summarize.lock",
+        "mechanism": "fcntl.flock",
+        "mode": "LOCK_EX|LOCK_NB"
+      },
+      {
+        "name": "graph_indexer_marker",
+        "file": "<project>/.agent-gateway/indexer.lock",
+        "mechanism": "fcntl.flock",
+        "mode": "LOCK_EX"
+      },
+      {
+        "name": "graph_refresh",
+        "file": "<project>/.agent-gateway/refresh.lock",
+        "mechanism": "fcntl.flock",
+        "mode": "LOCK_EX|LOCK_NB"
+      },
+      {
+        "name": "qdrant_stale_lock_cleanup",
+        "file": "<qdrant-root>/.lock",
+        "mechanism": "portalocker",
+        "mode": "EXCLUSIVE|NON_BLOCKING"
+      }
+    ],
+    "sqlite": [
+      {
+        "service": "memory",
+        "file": "memory_graph.sqlite",
+        "journal_mode": "WAL",
+        "busy_timeout_ms": 5000,
+        "upgrade_backup": "VACUUM INTO"
+      },
+      {
+        "service": "graph",
+        "file": "<project>/.agent-gateway/graph.sqlite",
+        "journal_mode": "WAL",
+        "busy_timeout_ms": 5000
+      },
+      {
+        "service": "quality",
+        "file": "quality.sqlite",
+        "journal_mode": "WAL",
+        "busy_timeout_ms": 1000
+      },
+      {
+        "service": "proxy",
+        "files": [
+          "token_usage.sqlite",
+          "tool_output.sqlite"
+        ],
+        "journal_mode": "default",
+        "busy_timeout_ms": 5000
+      }
+    ],
+    "recoverable_delete": "mesh deregister/stale cards and stale qdrant locks move via os.replace into .trash or .stale-* backups"
+  },
+  "logging": {
+    "text_format": "%(asctime)s [%(levelname)s] %(message)s",
+    "jsonl": "one JSON object per line with ensure_ascii=false",
+    "fields": {
+      "tool_call": [
+        "name",
+        "ok",
+        "elapsed_ms",
+        "trace_id"
+      ],
+      "quality_score": [
+        "msg",
+        "trace_id",
+        "profile",
+        "status",
+        "ok",
+        "score",
+        "category",
+        "types",
+        "engine",
+        "cached",
+        "truncated",
+        "error_code",
+        "elapsed_ms"
+      ],
+      "quality_batch": [
+        "msg",
+        "trace_id",
+        "profile",
+        "caller",
+        "total",
+        "ok",
+        "failed",
+        "elapsed_ms"
+      ],
+      "graph_indexer": [
+        "ts",
+        "trace_id",
+        "op",
+        "project",
+        "file",
+        "elapsed_ms",
+        "edge_count",
+        "unresolved_count"
+      ],
+      "graph_partial_parse": [
+        "ts",
+        "op",
+        "file",
+        "error"
+      ],
+      "gateway_log": [
+        "timestamp",
+        "method",
+        "path",
+        "content_length",
+        "status_code",
+        "error_type",
+        "error_message",
+        "upstream",
+        "latency_ms",
+        "trace_id"
+      ],
+      "error_log": [
+        "timestamp"
+      ],
+      "retrieval_trace": [
+        "trace_id",
+        "tool",
+        "profile",
+        "query",
+        "status",
+        "count",
+        "related_count"
+      ],
+      "snapshot": [
+        "msg",
+        "trace_id",
+        "operation",
+        "status",
+        "collections",
+        "point_count",
+        "payload_count",
+        "shard_count",
+        "elapsed_ms",
+        "error_code"
+      ],
+      "schedule_run": [
+        "msg",
+        "trace_id",
+        "task",
+        "status",
+        "started_at",
+        "ended_at",
+        "elapsed_ms",
+        "error"
+      ]
+    }
+  },
+  "health": {
+    "statuses": [
+      "ok"
+    ],
+    "status_field": "status",
+    "error_field": "error",
+    "endpoints": {
+      "mcp": {
+        "path": "/health",
+        "method": "GET",
+        "http_status": 200,
+        "fields": [
+          "status",
+          "service",
+          "memory_network",
+          "quality"
+        ],
+        "status": "ok"
+      },
+      "proxy": {
+        "path": "/health",
+        "route": "ANY",
+        "http_status": 200,
+        "fields": [
+          "status"
+        ],
+        "status": "ok"
+      },
+      "mesh": {
+        "path": "/mesh/health",
+        "method": "GET",
+        "http_status": 200,
+        "fields": [
+          "ok",
+          "gateway"
+        ]
+      }
+    },
+    "quality_fields": [
+      "enabled",
+      "profiles",
+      "llm_configured",
+      "cache_enabled",
+      "store_ok",
+      "store_error",
+      "circuit_open"
+    ]
+  },
+  "security": {
+    "loopback_hosts": [
+      "127.0.0.1",
+      "::1"
+    ],
+    "default_bind": {
+      "mcp_config_key": "server.mcp.bind",
+      "default": "127.0.0.1",
+      "proxy_host": "127.0.0.1"
+    },
+    "non_loopback_requires_token": {
+      "config_key": "server.mesh.token",
+      "startup_fails": true
+    },
+    "auth": {
+      "scheme": "Bearer",
+      "header": "Authorization",
+      "comparison": "hmac.compare_digest",
+      "middleware": "remote_token_middleware",
+      "rejections": {
+        "invalid_origin": 403,
+        "invalid_host": 421,
+        "unauthorized": 401
+      }
+    },
+    "mesh_local_only_routes": [
+      "/mesh/register",
+      "/mesh/deregister"
+    ],
+    "mesh_transport": "peer HTTP calls carry Bearer peer.token",
+    "proxy": {
+      "bind_host": "127.0.0.1",
+      "auth": "none; local-only entry, upstream credentials in config"
+    }
+  },
+  "domain_statuses": {
+    "memory_lifecycle": [
+      "active",
+      "superseded",
+      "archived",
+      "deleted"
+    ],
+    "mesh_service": [
+      "offline",
+      "starting",
+      "ready",
+      "pending",
+      "busy",
+      "blocked"
+    ],
+    "mesh_message_kind": [
+      "notify",
+      "task",
+      "reply",
+      "control"
+    ],
+    "quality_log": [
+      "cached",
+      "error",
+      "short_circuit",
+      "degraded",
+      "ok"
+    ],
+    "retrieval_verdict": [
+      "ok",
+      "weak_match",
+      "no_match",
+      "empty"
+    ],
+    "search_engine": [
+      "ok",
+      "failed",
+      "parse_failed",
+      "cooldown",
+      "skipped_budget",
+      "unknown_engine"
+    ],
+    "graph_tool": [
+      "ok",
+      "no_match",
+      "error"
+    ],
+    "read_attempt": [
+      "ok",
+      "thin",
+      "shell",
+      "empty",
+      "paywall",
+      "failed",
+      "truncated"
+    ],
+    "snapshot_status": [
+      "incomplete",
+      "complete",
+      "failed"
+    ],
+    "snapshot_restore_status": [
+      "validated",
+      "restored"
+    ],
+    "schedule_run_status": [
+      "idle",
+      "running",
+      "ok",
+      "timeout",
+      "error",
+      "skipped",
+      "disabled"
+    ],
+    "replay_stopped": [
+      "done",
+      "budget",
+      "time",
+      "disabled",
+      "no_llm",
+      "daily_budget"
+    ],
+    "summarize_refine_status": [
+      "ok",
+      "kw_fail",
+      "kw_empty",
+      "kw_dead_letter",
+      "gen_fail",
+      "too_short",
+      "too_low_quality",
+      "dup_skip",
+      "new",
+      "merge",
+      "topic_merged",
+      "topic_blocked",
+      "fallback_merge",
+      "fallback_dropped"
+    ]
+  }
+}

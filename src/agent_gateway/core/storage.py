@@ -6,17 +6,84 @@ the exported `contracts/data.json` stays aligned with what is actually written.
 
 from __future__ import annotations
 
+from agent_gateway.core.conventions import CONFIG_FILE_NAME
+
 MEMORY_GRAPH_DB = "memory_graph.sqlite"
 CONSOLIDATION_STATE_FILE = "consolidation_state.json"
 COLD_SYNC_DB_FILE = "cold_sync.sqlite"
 TOKEN_USAGE_DB = "token_usage.sqlite"
 TOOL_OUTPUT_DB = "tool_output.sqlite"
 RETRIEVAL_THRESHOLDS_FILE = "retrieval_thresholds.json"
-AGENT_GATEWAY_CONFIG_FILE = "agent-gateway.yaml"
 MESH_DIR = "mesh"
 SUMMARIZE_LAST_RUN_FILE = "summarize_last_run"
 SUMMARIZE_LOCK_FILE = "summarize.lock"
 RUNTIME_DIR = "runtime"
+MEMORY_SNAPSHOT_DIR = "snapshots/memory"
+MEMORY_SCHEMA_VERSION = 8
+DATA_CONTRACT_SCHEMA_VERSION = 1
+
+MEMORY_SCHEMA_MIGRATIONS: tuple[dict, ...] = (
+    {
+        "version": 1,
+        "kind": "base_schema",
+        "description": "initial memory graph tables and indexes",
+    },
+    {
+        "version": 3,
+        "kind": "columns",
+        "columns": {
+            "neurons": ["kind", "sparse_code", "context_key", "specificity"],
+            "synapses": ["polarity", "stability", "kind", "inferred"],
+            "memory_activation": ["stability", "difficulty", "unstable_until"],
+            "memory_edges": [
+                "valid_from",
+                "valid_to",
+                "supports",
+                "contradicts",
+                "predicate",
+            ],
+        },
+    },
+    {
+        "version": 4,
+        "kind": "rebuild_table",
+        "table": "memory_edges",
+        "description": "move free-text edge predicates out of type; backup pre-v4",
+    },
+    {
+        "version": 5,
+        "kind": "tables_and_backfill",
+        "tables": ["entities", "entity_mentions", "anchors", "entity_aliases"],
+        "backfill": "seed entity_aliases from entities.name and entities.aliases",
+        "backup": "pre-v5",
+    },
+    {
+        "version": 6,
+        "kind": "columns",
+        "columns": {
+            "memory_edges": ["category", "slot", "polarity", "confidence"],
+        },
+        "backup": "pre-v6",
+    },
+    {
+        "version": 7,
+        "kind": "columns_and_backfill",
+        "columns": {
+            "memory_edges": ["anchor_worthy", "anchor_reason", "functional"],
+        },
+        "backfill": "legacy non-single-value slots marked functional=0",
+        "backup": "pre-v7",
+    },
+    {
+        "version": 8,
+        "kind": "columns",
+        "columns": {
+            "anchors": ["role"],
+            "entity_aliases": ["role", "source"],
+        },
+        "backup": "pre-v8",
+    },
+)
 
 #: Files/directories under GATEWAY_HOME that carry user data the host must back up/migrate.
 DATA_FILES: tuple[dict, ...] = (
@@ -48,7 +115,7 @@ DATA_FILES: tuple[dict, ...] = (
         "archive": True,
     },
     {
-        "name": AGENT_GATEWAY_CONFIG_FILE,
+        "name": CONFIG_FILE_NAME,
         "owner": "host+gateway",
         "kind": "yaml",
         "archive": True,
@@ -66,5 +133,11 @@ DATA_FILES: tuple[dict, ...] = (
         "owner": "runtime",
         "kind": "state",
         "archive": False,
+    },
+    {
+        "name": MEMORY_SNAPSHOT_DIR,
+        "owner": "memory",
+        "kind": "dir",
+        "archive": True,
     },
 )

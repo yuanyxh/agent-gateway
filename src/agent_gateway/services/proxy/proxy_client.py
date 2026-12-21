@@ -114,6 +114,7 @@ class ClientAccel:
 
     enabled: bool = True
     clients: tuple[ClientMatcher, ...] = field(default_factory=tuple)
+    replace_defaults: bool = False
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ class ClientText:
     continuation_prefixes: tuple[str, ...] = DEFAULT_CONTINUATION_PREFIXES
     summary_prefixes: tuple[str, ...] = DEFAULT_SUMMARY_PREFIXES
     injected_tags: tuple[str, ...] = DEFAULT_INJECTED_TAGS
+    replace_defaults: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +205,9 @@ def load_client_accel(raw: str) -> ClientAccel:
     # The only off switch is enabled; clients only grow and never shrink, so there is no
     # path that "mistakenly clears the allowlist"
     return ClientAccel(
-        enabled=bool(parsed.get("enabled", True)), clients=tuple(matchers)
+        enabled=bool(parsed.get("enabled", True)),
+        clients=tuple(matchers),
+        replace_defaults=replace_defaults,
     )
 
 
@@ -251,6 +255,7 @@ def load_client_text(raw: str) -> ClientText:
         ),
         summary_prefixes=_strs("summary_prefixes", DEFAULT_SUMMARY_PREFIXES),
         injected_tags=_strs("injected_tags", DEFAULT_INJECTED_TAGS),
+        replace_defaults=replace_defaults,
     )
 
 

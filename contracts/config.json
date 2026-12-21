@@ -1,0 +1,7472 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "config_file": "agent-gateway.yaml",
+  "env_file": "GATEWAY_CONFIG",
+  "priority": [
+    "env",
+    "yaml",
+    "default"
+  ],
+  "owners": {
+    "gateway": {
+      "description": "gateway internal tuning; host does not configure it",
+      "writable_by": [
+        "gateway"
+      ]
+    },
+    "host": {
+      "description": "host-facing config section; gateway reads it",
+      "writable_by": [
+        "host"
+      ]
+    },
+    "shared": {
+      "description": "host injects env or YAML and gateway also reads it",
+      "writable_by": [
+        "host",
+        "gateway"
+      ]
+    }
+  },
+  "key_count": 361,
+  "keys": {
+    "llm.apiKey": {
+      "path": "llm.apiKey",
+      "type": "string",
+      "default": "",
+      "env": "AI_API_KEY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "llm.timeout": {
+      "path": "llm.timeout",
+      "type": "number",
+      "default": 120.0,
+      "env": "AI_LLM_TIMEOUT",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "positive": true
+      },
+      "description": "positive seconds; missing or <= 0 uses 120"
+    },
+    "language": {
+      "path": "language",
+      "type": "string",
+      "default": "",
+      "env": "GATEWAY_LANG",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "llm.model": {
+      "path": "llm.model",
+      "type": "string",
+      "default": "",
+      "env": "SUMMARY_MODEL",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "llm.baseURL": {
+      "path": "llm.baseURL",
+      "type": "string",
+      "default": "",
+      "env": "SUMMARY_API_URL",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "notes.dir": {
+      "path": "notes.dir",
+      "type": "string",
+      "default": "",
+      "env": "NOTES_DIR",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "empty derives from GATEWAY_HOME/notes"
+    },
+    "notes.excludeTags": {
+      "path": "notes.excludeTags",
+      "type": "array",
+      "default": [],
+      "env": "SUMMARY_EXCLUDE_TAGS",
+      "env_serialization": "csv",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "type": "string"
+        },
+        "accepts": [
+          "array<string>",
+          "csv_string"
+        ],
+        "env_csv": "comma-separated tag list"
+      },
+      "description": "host writes string array; env SUMMARY_EXCLUDE_TAGS is csv; gateway accepts array or string"
+    },
+    "logging.maxSize": {
+      "path": "logging.maxSize",
+      "type": "integer",
+      "default": 10485760,
+      "env": "GATEWAY_LOG_MAX_SIZE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "logging.backupCount": {
+      "path": "logging.backupCount",
+      "type": "integer",
+      "default": 3,
+      "env": "GATEWAY_LOG_BACKUP_COUNT",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "notes.excludeDirs": {
+      "path": "notes.excludeDirs",
+      "type": "array",
+      "default": [],
+      "env": "NOTE_EXCLUDE_DIRS",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "notes.extensions": {
+      "path": "notes.extensions",
+      "type": "array",
+      "default": [],
+      "env": "NOTE_EXTENSIONS",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.projects": {
+      "path": "memory.projects",
+      "type": "array",
+      "default": [],
+      "env": "MEMORY_PROJECTS",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "read.unsupportedHosts": {
+      "path": "read.unsupportedHosts",
+      "type": "array",
+      "default": [],
+      "env": "READ_UNSUPPORTED_HOSTS",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.protectImportance": {
+      "path": "memory.protectImportance",
+      "type": "integer",
+      "default": null,
+      "env": "MEMORY_PROTECT_IMPORTANCE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": true,
+      "constraints": {
+        "zero_disables": true,
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.maxContentChars": {
+      "path": "memory.maxContentChars",
+      "type": "integer",
+      "default": null,
+      "env": "MEMORY_MAX_CONTENT_CHARS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": true,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.maxSummaries": {
+      "path": "memory.maxSummaries",
+      "type": "integer",
+      "default": null,
+      "env": "MEMORY_MAX_SUMMARIES",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": true,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.maxSummariesPerEpisode": {
+      "path": "memory.maxSummariesPerEpisode",
+      "type": "integer",
+      "default": null,
+      "env": "MEMORY_MAX_SUMMARIES_PER_EPISODE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": true,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.enabled": {
+      "path": "memory.neuron.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_NEURON_ENABLED",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.build": {
+      "path": "memory.neuron.build",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_NEURON_BUILD",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.maintenance": {
+      "path": "memory.neuron.maintenance",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_NEURON_MAINTENANCE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.maxDepth": {
+      "path": "memory.neuron.maxDepth",
+      "type": "integer",
+      "default": 3,
+      "env": "MEMORY_NEURON_MAX_DEPTH",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 5
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.beam": {
+      "path": "memory.neuron.beam",
+      "type": "integer",
+      "default": 5,
+      "env": "MEMORY_NEURON_BEAM",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 20
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.activationFloor": {
+      "path": "memory.neuron.activationFloor",
+      "type": "number",
+      "default": 0.15,
+      "env": "MEMORY_NEURON_ACTIVATION_FLOOR",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.archiveDays": {
+      "path": "memory.neuron.archiveDays",
+      "type": "integer",
+      "default": 180,
+      "env": "MEMORY_NEURON_ARCHIVE_DAYS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.trashDays": {
+      "path": "memory.neuron.trashDays",
+      "type": "integer",
+      "default": 30,
+      "env": "MEMORY_NEURON_TRASH_DAYS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.llmPairs": {
+      "path": "memory.neuron.llmPairs",
+      "type": "integer",
+      "default": 100,
+      "env": "MEMORY_NEURON_LLM_PAIRS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.orphanSweep": {
+      "path": "memory.neuron.orphanSweep",
+      "type": "integer",
+      "default": 200,
+      "env": "MEMORY_NEURON_ORPHAN_SWEEP",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.orphanLlmPairs": {
+      "path": "memory.neuron.orphanLlmPairs",
+      "type": "integer",
+      "default": 40,
+      "env": "MEMORY_NEURON_ORPHAN_LLM_PAIRS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.reviewConcurrency": {
+      "path": "memory.neuron.reviewConcurrency",
+      "type": "integer",
+      "default": 1,
+      "env": "MEMORY_NEURON_REVIEW_CONCURRENCY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 32
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.neuron.evalFreeze": {
+      "path": "memory.neuron.evalFreeze",
+      "type": "boolean",
+      "default": false,
+      "env": "MEMORY_NEURON_EVAL_FREEZE",
+      "env_serialization": "text",
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.brain.pairMode": {
+      "path": "memory.brain.pairMode",
+      "type": "string",
+      "default": "v3",
+      "env": "MEMORY_BRAIN_PAIR_MODE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": [
+        "v2",
+        "v3"
+      ],
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.brain.sparseFloor": {
+      "path": "memory.brain.sparseFloor",
+      "type": "number",
+      "default": 0.0,
+      "env": "MEMORY_BRAIN_SPARSE_FLOOR",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.brain.attractor": {
+      "path": "memory.brain.attractor",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_BRAIN_ATTRACTOR",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.brain.forgetting": {
+      "path": "memory.brain.forgetting",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_BRAIN_FORGETTING",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.brain.buffer": {
+      "path": "memory.brain.buffer",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_BRAIN_BUFFER",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.brain.replay": {
+      "path": "memory.brain.replay",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_BRAIN_REPLAY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.brain.semantic": {
+      "path": "memory.brain.semantic",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_BRAIN_SEMANTIC",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.enabled": {
+      "path": "memory.anchors.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_ANCHORS_ENABLED",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.autoPromote": {
+      "path": "memory.anchors.autoPromote",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_ANCHORS_AUTO_PROMOTE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.minMentions": {
+      "path": "memory.anchors.minMentions",
+      "type": "integer",
+      "default": 3,
+      "env": "MEMORY_ANCHORS_MIN_MENTIONS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.minFactDegree": {
+      "path": "memory.anchors.minFactDegree",
+      "type": "integer",
+      "default": 2,
+      "env": "MEMORY_ANCHORS_MIN_FACT_DEGREE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.minImportance": {
+      "path": "memory.anchors.minImportance",
+      "type": "integer",
+      "default": 7,
+      "env": "MEMORY_ANCHORS_MIN_IMPORTANCE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 10
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.autoMax": {
+      "path": "memory.anchors.autoMax",
+      "type": "integer",
+      "default": 200,
+      "env": "MEMORY_ANCHORS_AUTO_MAX",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.fuzzyMatch": {
+      "path": "memory.anchors.fuzzyMatch",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_ANCHORS_FUZZY_MATCH",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.fuzzyFloor": {
+      "path": "memory.anchors.fuzzyFloor",
+      "type": "number",
+      "default": 0.55,
+      "env": "MEMORY_ANCHORS_FUZZY_FLOOR",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.recall.maxAnchors": {
+      "path": "memory.anchors.recall.maxAnchors",
+      "type": "integer",
+      "default": 3,
+      "env": "MEMORY_ANCHORS_RECALL_MAX_ANCHORS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 20
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.recall.maxRelated": {
+      "path": "memory.anchors.recall.maxRelated",
+      "type": "integer",
+      "default": 3,
+      "env": "MEMORY_ANCHORS_RECALL_MAX_RELATED",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0,
+        "max": 20
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.recall.maxChars": {
+      "path": "memory.anchors.recall.maxChars",
+      "type": "integer",
+      "default": 2000,
+      "env": "MEMORY_ANCHORS_RECALL_MAX_CHARS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.recall.relevance": {
+      "path": "memory.anchors.recall.relevance",
+      "type": "boolean",
+      "default": true,
+      "env": "MEMORY_ANCHORS_RECALL_RELEVANCE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.recall.maxFacts": {
+      "path": "memory.anchors.recall.maxFacts",
+      "type": "integer",
+      "default": 8,
+      "env": "MEMORY_ANCHORS_RECALL_MAX_FACTS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 20
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.anchors.aliasScanLimit": {
+      "path": "memory.anchors.aliasScanLimit",
+      "type": "integer",
+      "default": 2000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.anchors.fuzzyCandidateLimit": {
+      "path": "memory.anchors.fuzzyCandidateLimit",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.anchors.score.mentionsWeight": {
+      "path": "memory.anchors.score.mentionsWeight",
+      "type": "number",
+      "default": 1.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.anchors.score.degreeWeight": {
+      "path": "memory.anchors.score.degreeWeight",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.anchors.score.importanceWeight": {
+      "path": "memory.anchors.score.importanceWeight",
+      "type": "number",
+      "default": 0.1,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.anchors.relevance.timeoutSeconds": {
+      "path": "memory.anchors.relevance.timeoutSeconds",
+      "type": "number",
+      "default": 2.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.1
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.maxCandidates": {
+      "path": "memory.anchors.relevance.maxCandidates",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.cacheSize": {
+      "path": "memory.anchors.relevance.cacheSize",
+      "type": "integer",
+      "default": 128,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.cacheTtlSeconds": {
+      "path": "memory.anchors.relevance.cacheTtlSeconds",
+      "type": "integer",
+      "default": 600,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.rankSignal.recency": {
+      "path": "memory.rankSignal.recency",
+      "type": "number",
+      "default": 0.0,
+      "env": "RANK_SIGNAL_RECENCY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.rankSignal.access": {
+      "path": "memory.rankSignal.access",
+      "type": "number",
+      "default": 0.0,
+      "env": "RANK_SIGNAL_ACCESS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.rankSignal.quality": {
+      "path": "memory.rankSignal.quality",
+      "type": "number",
+      "default": 0.0,
+      "env": "RANK_SIGNAL_QUALITY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.enabled": {
+      "path": "quality.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "QUALITY_ENABLED",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.pipeline": {
+      "path": "quality.pipeline",
+      "type": "array",
+      "default": [
+        "rules",
+        "llm"
+      ],
+      "env": "QUALITY_PIPELINE",
+      "env_serialization": "csv",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "enum": [
+            "rules",
+            "llm"
+          ]
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.profiles": {
+      "path": "quality.profiles",
+      "type": "object",
+      "default": {},
+      "env": "QUALITY_PROFILES",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.dbPath": {
+      "path": "quality.dbPath",
+      "type": "string",
+      "default": "",
+      "env": "QUALITY_DB_PATH",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "empty derives from GATEWAY_CACHE/quality.sqlite"
+    },
+    "quality.llm.timeout": {
+      "path": "quality.llm.timeout",
+      "type": "number",
+      "default": 60.0,
+      "env": "QUALITY_LLM_TIMEOUT",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 5.0,
+        "max": 180.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.llm.maxTokens": {
+      "path": "quality.llm.maxTokens",
+      "type": "integer",
+      "default": 1024,
+      "env": "QUALITY_LLM_MAX_TOKENS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 128,
+        "max": 2048
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.llm.concurrency": {
+      "path": "quality.llm.concurrency",
+      "type": "integer",
+      "default": 4,
+      "env": "QUALITY_LLM_CONCURRENCY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 16
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.llm.maxAttempts": {
+      "path": "quality.llm.maxAttempts",
+      "type": "integer",
+      "default": 2,
+      "env": "QUALITY_LLM_MAX_ATTEMPTS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 5
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.llm.circuitThreshold": {
+      "path": "quality.llm.circuitThreshold",
+      "type": "integer",
+      "default": 5,
+      "env": "QUALITY_LLM_CIRCUIT_THRESHOLD",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.llm.circuitCooldown": {
+      "path": "quality.llm.circuitCooldown",
+      "type": "number",
+      "default": 30.0,
+      "env": "QUALITY_LLM_CIRCUIT_COOLDOWN",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1.0,
+        "max": 600.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.rules.minChars": {
+      "path": "quality.rules.minChars",
+      "type": "integer",
+      "default": 200,
+      "env": "QUALITY_RULES_MIN_CHARS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0,
+        "max": 10000
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.rules.minProseChars": {
+      "path": "quality.rules.minProseChars",
+      "type": "integer",
+      "default": 400,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0,
+        "max": 100000
+      },
+      "description": ""
+    },
+    "quality.rules.minProseRatio": {
+      "path": "quality.rules.minProseRatio",
+      "type": "number",
+      "default": 0.3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "quality.rules.referenceRatio": {
+      "path": "quality.rules.referenceRatio",
+      "type": "number",
+      "default": 0.45,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "quality.rules.referenceProseCeiling": {
+      "path": "quality.rules.referenceProseCeiling",
+      "type": "number",
+      "default": 0.3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "quality.rules.nonArticleCap": {
+      "path": "quality.rules.nonArticleCap",
+      "type": "number",
+      "default": 45.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 100.0
+      },
+      "description": ""
+    },
+    "quality.rules.gateDeficientCap": {
+      "path": "quality.rules.gateDeficientCap",
+      "type": "number",
+      "default": 55.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 100.0
+      },
+      "description": ""
+    },
+    "quality.rules.linkHeavyRatio": {
+      "path": "quality.rules.linkHeavyRatio",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "quality.rules.lowVarietyMinLines": {
+      "path": "quality.rules.lowVarietyMinLines",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 1000
+      },
+      "description": ""
+    },
+    "quality.rules.lowVarietyRatio": {
+      "path": "quality.rules.lowVarietyRatio",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "quality.cache.enabled": {
+      "path": "quality.cache.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "QUALITY_CACHE_ENABLED",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.cache.ttlDays": {
+      "path": "quality.cache.ttlDays",
+      "type": "integer",
+      "default": 30,
+      "env": "QUALITY_CACHE_TTL_DAYS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 365
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.cache.maxEntries": {
+      "path": "quality.cache.maxEntries",
+      "type": "integer",
+      "default": 20000,
+      "env": "QUALITY_CACHE_MAX_ENTRIES",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 100,
+        "max": 1000000
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "quality.observe.statsRetentionDays": {
+      "path": "quality.observe.statsRetentionDays",
+      "type": "integer",
+      "default": 30,
+      "env": "QUALITY_STATS_RETENTION_DAYS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 365
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "memory.summary.llmTemperature": {
+      "path": "memory.summary.llmTemperature",
+      "type": "number",
+      "default": 0.1,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.hotInit.maxRetries": {
+      "path": "memory.hotInit.maxRetries",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.hotInit.retryBase": {
+      "path": "memory.hotInit.retryBase",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.hotInit.retryMax": {
+      "path": "memory.hotInit.retryMax",
+      "type": "number",
+      "default": 8.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.hotInit.runtimeCooldownSeconds": {
+      "path": "memory.hotInit.runtimeCooldownSeconds",
+      "type": "integer",
+      "default": 60,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.hotInit.maxRuntimeFailures": {
+      "path": "memory.hotInit.maxRuntimeFailures",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.heat.defaultScore": {
+      "path": "memory.heat.defaultScore",
+      "type": "number",
+      "default": 1.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.heat.increment": {
+      "path": "memory.heat.increment",
+      "type": "number",
+      "default": 0.1,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.heat.max": {
+      "path": "memory.heat.max",
+      "type": "number",
+      "default": 1.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.heat.decayPerDay": {
+      "path": "memory.heat.decayPerDay",
+      "type": "number",
+      "default": 0.01,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.dedupe.topK": {
+      "path": "memory.dedupe.topK",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.dedupe.exactSimilarity": {
+      "path": "memory.dedupe.exactSimilarity",
+      "type": "number",
+      "default": 0.97,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.dedupe.noticeSimilarity": {
+      "path": "memory.dedupe.noticeSimilarity",
+      "type": "number",
+      "default": 0.9,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.episode.inheritSimilarity": {
+      "path": "memory.episode.inheritSimilarity",
+      "type": "number",
+      "default": 0.65,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.episode.expandTopN": {
+      "path": "memory.episode.expandTopN",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.episode.expandPerGroup": {
+      "path": "memory.episode.expandPerGroup",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.episode.expandDecay": {
+      "path": "memory.episode.expandDecay",
+      "type": "number",
+      "default": 0.98,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.episode.maxGroupSize": {
+      "path": "memory.episode.maxGroupSize",
+      "type": "integer",
+      "default": 8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.episode.coldLookupLimit": {
+      "path": "memory.episode.coldLookupLimit",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.episode.coldMinSimilarity": {
+      "path": "memory.episode.coldMinSimilarity",
+      "type": "number",
+      "default": 0.45,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.archive.days": {
+      "path": "memory.archive.days",
+      "type": "integer",
+      "default": 90,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.archive.intervalHours": {
+      "path": "memory.archive.intervalHours",
+      "type": "integer",
+      "default": 24,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.contradiction.similarityMin": {
+      "path": "memory.contradiction.similarityMin",
+      "type": "number",
+      "default": 0.4,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.contradiction.similarityMax": {
+      "path": "memory.contradiction.similarityMax",
+      "type": "number",
+      "default": 0.75,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.contradiction.topK": {
+      "path": "memory.contradiction.topK",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.strength.halfLifeDays": {
+      "path": "memory.strength.halfLifeDays",
+      "type": "number",
+      "default": 30.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.synapseHalfLifeDays": {
+      "path": "memory.strength.synapseHalfLifeDays",
+      "type": "number",
+      "default": 90.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.accessReinforce": {
+      "path": "memory.strength.accessReinforce",
+      "type": "number",
+      "default": 0.15,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.pathReinforce": {
+      "path": "memory.strength.pathReinforce",
+      "type": "number",
+      "default": 0.1,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.coactivateReinforce": {
+      "path": "memory.strength.coactivateReinforce",
+      "type": "number",
+      "default": 0.2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.unbindWeight": {
+      "path": "memory.strength.unbindWeight",
+      "type": "number",
+      "default": 0.15,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.coactivateInitialFactor": {
+      "path": "memory.strength.coactivateInitialFactor",
+      "type": "number",
+      "default": 0.3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.ltdDelta": {
+      "path": "memory.strength.ltdDelta",
+      "type": "number",
+      "default": 0.05,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.stabilityFloor": {
+      "path": "memory.strength.stabilityFloor",
+      "type": "number",
+      "default": 1.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.stabilityFallback": {
+      "path": "memory.strength.stabilityFallback",
+      "type": "number",
+      "default": 30.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.decayBase": {
+      "path": "memory.forgetting.decayBase",
+      "type": "number",
+      "default": 0.9,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.gain": {
+      "path": "memory.forgetting.gain",
+      "type": "number",
+      "default": 0.8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.minStability": {
+      "path": "memory.forgetting.minStability",
+      "type": "number",
+      "default": 1.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.maxStability": {
+      "path": "memory.forgetting.maxStability",
+      "type": "number",
+      "default": 3650.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.defaultStability": {
+      "path": "memory.forgetting.defaultStability",
+      "type": "number",
+      "default": 30.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.defaultDifficulty": {
+      "path": "memory.forgetting.defaultDifficulty",
+      "type": "number",
+      "default": 5.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.initialBase": {
+      "path": "memory.forgetting.initialBase",
+      "type": "number",
+      "default": 3.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.forgetting.initialSpan": {
+      "path": "memory.forgetting.initialSpan",
+      "type": "number",
+      "default": 12.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.strength.unbindDays": {
+      "path": "memory.strength.unbindDays",
+      "type": "integer",
+      "default": 60,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.buffer.ttlMinutes": {
+      "path": "memory.buffer.ttlMinutes",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.buffer.decayPer5Min": {
+      "path": "memory.buffer.decayPer5Min",
+      "type": "number",
+      "default": 0.9,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.buffer.maxRows": {
+      "path": "memory.buffer.maxRows",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.buffer.keep": {
+      "path": "memory.buffer.keep",
+      "type": "number",
+      "default": 0.01,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.consolidate.relationPairSample": {
+      "path": "memory.consolidate.relationPairSample",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.consolidate.contradictionJudgeBudget": {
+      "path": "memory.consolidate.contradictionJudgeBudget",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.consolidate.contradictionConcurrency": {
+      "path": "memory.consolidate.contradictionConcurrency",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.consolidate.loadBatch": {
+      "path": "memory.consolidate.loadBatch",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.consolidate.nodeScanLimit": {
+      "path": "memory.consolidate.nodeScanLimit",
+      "type": "integer",
+      "default": 5000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.consolidate.clusterSizeCap": {
+      "path": "memory.consolidate.clusterSizeCap",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.consolidate.compressMinMembers": {
+      "path": "memory.consolidate.compressMinMembers",
+      "type": "integer",
+      "default": 2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.consolidate.summaryLevelMax": {
+      "path": "memory.consolidate.summaryLevelMax",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.entityMerge.maxEvidence": {
+      "path": "memory.entityMerge.maxEvidence",
+      "type": "integer",
+      "default": 50,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.entityMerge.similarityMode": {
+      "path": "memory.entityMerge.similarityMode",
+      "type": "string",
+      "default": "containment",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": [
+        "containment",
+        "jaccard",
+        "dice"
+      ],
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.entityMerge.prefixChars": {
+      "path": "memory.entityMerge.prefixChars",
+      "type": "integer",
+      "default": 2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.entityMerge.candidateScanLimit": {
+      "path": "memory.entityMerge.candidateScanLimit",
+      "type": "integer",
+      "default": 500,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.entityMerge.candidateFloor": {
+      "path": "memory.entityMerge.candidateFloor",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.entityMerge.maxCandidates": {
+      "path": "memory.entityMerge.maxCandidates",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.entityMerge.llmTimeoutSeconds": {
+      "path": "memory.entityMerge.llmTimeoutSeconds",
+      "type": "number",
+      "default": 8.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.1
+      },
+      "description": ""
+    },
+    "memory.entityMerge.autoConfidence": {
+      "path": "memory.entityMerge.autoConfidence",
+      "type": "number",
+      "default": 0.8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.lifecycle.activeMinStrength": {
+      "path": "memory.lifecycle.activeMinStrength",
+      "type": "number",
+      "default": 0.45,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.lifecycle.warmMinStrength": {
+      "path": "memory.lifecycle.warmMinStrength",
+      "type": "number",
+      "default": 0.2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.lifecycle.weakIdleDays": {
+      "path": "memory.lifecycle.weakIdleDays",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.lifecycle.weakImportanceMax": {
+      "path": "memory.lifecycle.weakImportanceMax",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 10
+      },
+      "description": ""
+    },
+    "memory.lifecycle.archiveIdleDays": {
+      "path": "memory.lifecycle.archiveIdleDays",
+      "type": "integer",
+      "default": 90,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.network.pageSize": {
+      "path": "memory.network.pageSize",
+      "type": "integer",
+      "default": 2000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.network.llmPairs": {
+      "path": "memory.network.llmPairs",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.network.llmBatch": {
+      "path": "memory.network.llmBatch",
+      "type": "integer",
+      "default": 10,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.network.llmMaxCalls": {
+      "path": "memory.network.llmMaxCalls",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.network.maxSynapseDegree": {
+      "path": "memory.network.maxSynapseDegree",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.network.promptPairChars": {
+      "path": "memory.network.promptPairChars",
+      "type": "integer",
+      "default": 120000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.network.bridgeMaxMain": {
+      "path": "memory.network.bridgeMaxMain",
+      "type": "integer",
+      "default": 4000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.network.vectorChunk": {
+      "path": "memory.network.vectorChunk",
+      "type": "integer",
+      "default": 500,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.replay.defaultCalls": {
+      "path": "memory.replay.defaultCalls",
+      "type": "integer",
+      "default": 40,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.replay.defaultSeconds": {
+      "path": "memory.replay.defaultSeconds",
+      "type": "number",
+      "default": 1200.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.replay.width": {
+      "path": "memory.replay.width",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.replay.hops": {
+      "path": "memory.replay.hops",
+      "type": "integer",
+      "default": 4,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.replay.reinforceDelta": {
+      "path": "memory.replay.reinforceDelta",
+      "type": "number",
+      "default": 0.05,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.replay.seedScanLimit": {
+      "path": "memory.replay.seedScanLimit",
+      "type": "integer",
+      "default": 500,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.replay.inferWeight": {
+      "path": "memory.replay.inferWeight",
+      "type": "number",
+      "default": 0.35,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.replay.inferAcceptWeight": {
+      "path": "memory.replay.inferAcceptWeight",
+      "type": "number",
+      "default": 0.6,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.replay.inferDays": {
+      "path": "memory.replay.inferDays",
+      "type": "integer",
+      "default": 14,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.retention.accessCountCap": {
+      "path": "memory.retention.accessCountCap",
+      "type": "integer",
+      "default": 10,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.retention.recencyWindowDays": {
+      "path": "memory.retention.recencyWindowDays",
+      "type": "integer",
+      "default": 365,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.retention.highDays": {
+      "path": "memory.retention.highDays",
+      "type": "integer",
+      "default": 365,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.retention.midDays": {
+      "path": "memory.retention.midDays",
+      "type": "integer",
+      "default": 180,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.retention.lowMinDays": {
+      "path": "memory.retention.lowMinDays",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.retention.lowMaxDays": {
+      "path": "memory.retention.lowMaxDays",
+      "type": "integer",
+      "default": 90,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.retention.highQuality": {
+      "path": "memory.retention.highQuality",
+      "type": "number",
+      "default": 0.7,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.retention.midQuality": {
+      "path": "memory.retention.midQuality",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "summary.memoryDays": {
+      "path": "summary.memoryDays",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.memoryLimit": {
+      "path": "summary.memoryLimit",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.minContentLen": {
+      "path": "summary.minContentLen",
+      "type": "integer",
+      "default": 150,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.gitTimeout": {
+      "path": "summary.gitTimeout",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.aggregateBatchThreshold": {
+      "path": "summary.aggregateBatchThreshold",
+      "type": "integer",
+      "default": 60,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.aggregateBatchSize": {
+      "path": "summary.aggregateBatchSize",
+      "type": "integer",
+      "default": 60,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.aggregateLlmTemperature": {
+      "path": "summary.aggregateLlmTemperature",
+      "type": "number",
+      "default": 0.2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "summary.aggregateMaxRounds": {
+      "path": "summary.aggregateMaxRounds",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.keywordMaxTokens": {
+      "path": "summary.keywordMaxTokens",
+      "type": "integer",
+      "default": 8192,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.judgeMaxTokens": {
+      "path": "summary.judgeMaxTokens",
+      "type": "integer",
+      "default": 8192,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.genMaxTokens": {
+      "path": "summary.genMaxTokens",
+      "type": "integer",
+      "default": 16384,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.searchLimit": {
+      "path": "summary.searchLimit",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.searchMinTokenLen": {
+      "path": "summary.searchMinTokenLen",
+      "type": "integer",
+      "default": 2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.keywordCount": {
+      "path": "summary.keywordCount",
+      "type": "integer",
+      "default": 8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.mergeLookbackChars": {
+      "path": "summary.mergeLookbackChars",
+      "type": "integer",
+      "default": 8000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.factsMaxChars": {
+      "path": "summary.factsMaxChars",
+      "type": "integer",
+      "default": 20000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.ruleSummaryMaxChars": {
+      "path": "summary.ruleSummaryMaxChars",
+      "type": "integer",
+      "default": 2000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.dupSimThreshold": {
+      "path": "summary.dupSimThreshold",
+      "type": "number",
+      "default": 0.7,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "summary.topicJaccard": {
+      "path": "summary.topicJaccard",
+      "type": "number",
+      "default": 0.05,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
+      },
+      "description": ""
+    },
+    "summary.fragmentLineMin": {
+      "path": "summary.fragmentLineMin",
+      "type": "integer",
+      "default": 10,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.memoryQuality.minLen": {
+      "path": "summary.memoryQuality.minLen",
+      "type": "integer",
+      "default": 15,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.memoryQuality.residualMin": {
+      "path": "summary.memoryQuality.residualMin",
+      "type": "integer",
+      "default": 12,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.memoryQuality.halfMax": {
+      "path": "summary.memoryQuality.halfMax",
+      "type": "integer",
+      "default": 60,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.memoryQuality.cnShortMax": {
+      "path": "summary.memoryQuality.cnShortMax",
+      "type": "integer",
+      "default": 50,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "summary.memoryQuality.reviewVotes": {
+      "path": "summary.memoryQuality.reviewVotes",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "summary.memoryQuality.llmThreads": {
+      "path": "summary.memoryQuality.llmThreads",
+      "type": "integer",
+      "default": 4,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "read.shellMarkers": {
+      "path": "read.shellMarkers",
+      "type": "array",
+      "default": [
+        "sign in to continue",
+        "please sign in",
+        "log in to continue",
+        "请登录",
+        "登录后查看",
+        "just a moment...",
+        "checking your browser",
+        "enable javascript",
+        "verify you are human",
+        "访问验证"
+      ],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "read.shortLoginMarkers": {
+      "path": "read.shortLoginMarkers",
+      "type": "array",
+      "default": [
+        "登录",
+        "注册",
+        "log in",
+        "sign up"
+      ],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "read.paywallStrongMarkers": {
+      "path": "read.paywallStrongMarkers",
+      "type": "array",
+      "default": [
+        "subscription required",
+        "subscribers only",
+        "subscribe to continue",
+        "subscribe to keep reading",
+        "this article is for subscribers",
+        "付费阅读",
+        "订阅后查看",
+        "仅限订阅者"
+      ],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "read.paywallWeakMarkers": {
+      "path": "read.paywallWeakMarkers",
+      "type": "array",
+      "default": [
+        "subscribe to read",
+        "become a subscriber",
+        "already a subscriber",
+        "behind a paywall",
+        "premium content",
+        "付费墙",
+        "订阅会员"
+      ],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "read.challengeMarkers": {
+      "path": "read.challengeMarkers",
+      "type": "array",
+      "default": [
+        "verify you are human",
+        "unusual traffic",
+        "are you a robot",
+        "enable javascript",
+        "security check",
+        "captcha",
+        "访问验证",
+        "请输入验证码",
+        "滑动验证"
+      ],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "read.urlRewrites": {
+      "path": "read.urlRewrites",
+      "type": "array",
+      "default": [],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "read.shortPageChars": {
+      "path": "read.shortPageChars",
+      "type": "integer",
+      "default": 1500,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "read.headChars": {
+      "path": "read.headChars",
+      "type": "integer",
+      "default": 8000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "read.minChars": {
+      "path": "read.minChars",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "read.minLines": {
+      "path": "read.minLines",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "graph.stateDir": {
+      "path": "graph.stateDir",
+      "type": "string",
+      "default": ".agent-gateway",
+      "env": "GATEWAY_PROJECT_DIR",
+      "env_serialization": "text",
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "graph.languages": {
+      "path": "graph.languages",
+      "type": "array",
+      "default": [],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "enum": [
+            "python",
+            "swift",
+            "javascript",
+            "typescript",
+            "java",
+            "kotlin",
+            "vue",
+            "objc"
+          ]
+        }
+      },
+      "description": ""
+    },
+    "server.mcp.enabled": {
+      "path": "server.mcp.enabled",
+      "type": "boolean",
+      "default": false,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.mcp.port": {
+      "path": "server.mcp.port",
+      "type": "integer",
+      "default": 9001,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 65535
+      },
+      "description": ""
+    },
+    "server.mcp.bind": {
+      "path": "server.mcp.bind",
+      "type": "string",
+      "default": "127.0.0.1",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.mcp.synonyms": {
+      "path": "server.mcp.synonyms",
+      "type": "object",
+      "default": {},
+      "env": "MCP_SYNONYMS",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.mcp.toolDefaults": {
+      "path": "server.mcp.toolDefaults",
+      "type": "object",
+      "default": {},
+      "env": "MCP_TOOL_DEFAULTS",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.enabled": {
+      "path": "server.proxy.enabled",
+      "type": "boolean",
+      "default": false,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.proxy.port": {
+      "path": "server.proxy.port",
+      "type": "integer",
+      "default": 8613,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 65535
+      },
+      "description": ""
+    },
+    "server.proxy.url": {
+      "path": "server.proxy.url",
+      "type": "string",
+      "default": "",
+      "env": "MODEL_PROXY_URL",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.classifierModel": {
+      "path": "server.proxy.classifierModel",
+      "type": "string",
+      "default": "",
+      "env": "MODEL_PROXY_CLASSIFIER_MODEL",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.providers": {
+      "path": "server.proxy.providers",
+      "type": "array",
+      "default": [],
+      "env": "MODEL_PROXY_PROVIDERS",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "type": "object",
+          "fields": {
+            "name": "string",
+            "url": "string",
+            "apiFormat": "string",
+            "apiKey": "string",
+            "models": "array"
+          }
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.clientAccel": {
+      "path": "server.proxy.clientAccel",
+      "type": "object",
+      "default": {},
+      "env": "MODEL_PROXY_CLIENT_ACCEL",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "fields": {
+          "enabled": "boolean",
+          "replaceDefaults": "boolean",
+          "replace_defaults": "boolean",
+          "clients": "array"
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.clientText": {
+      "path": "server.proxy.clientText",
+      "type": "object",
+      "default": {},
+      "env": "MODEL_PROXY_CLIENT_TEXT",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "fields": {
+          "continuationPrefixes": "array",
+          "summaryPrefixes": "array",
+          "injectedTags": "array",
+          "replaceDefaults": "boolean",
+          "replace_defaults": "boolean"
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.outputFilter": {
+      "path": "server.proxy.outputFilter",
+      "type": "object",
+      "default": {},
+      "env": "MODEL_PROXY_OUTPUT_FILTER",
+      "env_serialization": "json",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "fields": {
+          "enabled": "boolean",
+          "maxBytes": "integer",
+          "formatCompress": "boolean",
+          "foldRepeatedLines": "boolean",
+          "bypassTools": "array",
+          "shellTools": "array",
+          "rules": "array"
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.toolOutputDedup": {
+      "path": "server.proxy.toolOutputDedup",
+      "type": "boolean",
+      "default": true,
+      "env": "MODEL_PROXY_TOOL_OUTPUT_DEDUP",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.responseAnnotationEnabled": {
+      "path": "server.proxy.responseAnnotationEnabled",
+      "type": "boolean",
+      "default": true,
+      "env": "MODEL_PROXY_RESPONSE_NOTE",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.contextWarnTokens": {
+      "path": "server.proxy.contextWarnTokens",
+      "type": "integer",
+      "default": 300000,
+      "env": "MODEL_PROXY_CONTEXT_WARN",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.mesh.enabled": {
+      "path": "server.mesh.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.mesh.gatewayId": {
+      "path": "server.mesh.gatewayId",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.mesh.dataDir": {
+      "path": "server.mesh.dataDir",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.mesh.token": {
+      "path": "server.mesh.token",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.mesh.heartbeatTtlSeconds": {
+      "path": "server.mesh.heartbeatTtlSeconds",
+      "type": "integer",
+      "default": 120,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "server.mesh.peers": {
+      "path": "server.mesh.peers",
+      "type": "array",
+      "default": [],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.mesh.advertiseUrl": {
+      "path": "server.mesh.advertiseUrl",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "memory.qdrantPath": {
+      "path": "memory.qdrantPath",
+      "type": "string",
+      "default": "<GATEWAY_HOME>/data/qdrant",
+      "env": "QDRANT_PATH",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "empty derives <GATEWAY_HOME>/data/qdrant; env QDRANT_PATH overrides"
+    },
+    "memory.embedder.cacheDir": {
+      "path": "memory.embedder.cacheDir",
+      "type": "string",
+      "default": "<GATEWAY_CACHE>/fastembed",
+      "env": "FASTEMBED_CACHE_PATH",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "empty derives <GATEWAY_CACHE>/fastembed; env FASTEMBED_CACHE_PATH overrides"
+    },
+    "memory.embedder.model": {
+      "path": "memory.embedder.model",
+      "type": "string",
+      "default": "sentence-transformers/all-MiniLM-L6-v2",
+      "env": "EMBEDDER_MODEL",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "empty uses built-in default; env EMBEDDER_MODEL overrides"
+    },
+    "memory.embedder.idleUnloadSeconds": {
+      "path": "memory.embedder.idleUnloadSeconds",
+      "type": "integer",
+      "default": 0,
+      "env": "EMBEDDER_IDLE_UNLOAD_SECONDS",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "0 keeps the embedder resident; env EMBEDDER_IDLE_UNLOAD_SECONDS overrides"
+    },
+    "retrieval": {
+      "path": "retrieval",
+      "type": "object",
+      "default": {},
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.perArmLimit": {
+      "path": "retrieval.pipeline.perArmLimit",
+      "type": "integer",
+      "default": 10,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.termVariants": {
+      "path": "retrieval.pipeline.termVariants",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.boost.enabled": {
+      "path": "retrieval.pipeline.boost.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.boost.step": {
+      "path": "retrieval.pipeline.boost.step",
+      "type": "number",
+      "default": 0.1,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.boost.maxFields": {
+      "path": "retrieval.pipeline.boost.maxFields",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.rerankRescue.enabled": {
+      "path": "retrieval.pipeline.rerankRescue.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.rerankRescue.maxTokens": {
+      "path": "retrieval.pipeline.rerankRescue.maxTokens",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.pipeline.rerankRescue.stopwords": {
+      "path": "retrieval.pipeline.rerankRescue.stopwords",
+      "type": "array",
+      "default": [
+        "the",
+        "a",
+        "an",
+        "of",
+        "to",
+        "in",
+        "on",
+        "at",
+        "by",
+        "for",
+        "is",
+        "and",
+        "or",
+        "with"
+      ],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.lexical.enabled": {
+      "path": "retrieval.lexical.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.lexical.maxScore": {
+      "path": "retrieval.lexical.maxScore",
+      "type": "number",
+      "default": 0.6,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.lexical.baseScore": {
+      "path": "retrieval.lexical.baseScore",
+      "type": "number",
+      "default": 0.4,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.lexical.scoreSpan": {
+      "path": "retrieval.lexical.scoreSpan",
+      "type": "number",
+      "default": 0.2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.lexical.minDistinctiveDf": {
+      "path": "retrieval.lexical.minDistinctiveDf",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.lexical.maxDistinctiveDfRatio": {
+      "path": "retrieval.lexical.maxDistinctiveDfRatio",
+      "type": "number",
+      "default": 0.05,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.recall.floorFallbackRatio": {
+      "path": "retrieval.recall.floorFallbackRatio",
+      "type": "number",
+      "default": 0.9,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.recall.floorFallback.enabled": {
+      "path": "retrieval.recall.floorFallback.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.recall.hotLiteralCoverage": {
+      "path": "retrieval.recall.hotLiteralCoverage",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.recall.notesSemanticCandidates": {
+      "path": "retrieval.recall.notesSemanticCandidates",
+      "type": "integer",
+      "default": 6,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.recall.heatBase": {
+      "path": "retrieval.recall.heatBase",
+      "type": "number",
+      "default": 0.8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.recall.heatWeight": {
+      "path": "retrieval.recall.heatWeight",
+      "type": "number",
+      "default": 0.2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.hopDecay": {
+      "path": "retrieval.associative.hopDecay",
+      "type": "number",
+      "default": 0.75,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.neighborHeatFactor": {
+      "path": "retrieval.associative.neighborHeatFactor",
+      "type": "number",
+      "default": 0.75,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.maxVisitedNeurons": {
+      "path": "retrieval.associative.maxVisitedNeurons",
+      "type": "integer",
+      "default": 50,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.edgesPerNeuron": {
+      "path": "retrieval.associative.edgesPerNeuron",
+      "type": "integer",
+      "default": 8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.membersPerVisit": {
+      "path": "retrieval.associative.membersPerVisit",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.softSeedFloor": {
+      "path": "retrieval.associative.softSeedFloor",
+      "type": "number",
+      "default": 0.4,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.edgeExpandPerSeed": {
+      "path": "retrieval.associative.edgeExpandPerSeed",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.associative.tierPenalty": {
+      "path": "retrieval.associative.tierPenalty",
+      "type": "object",
+      "default": {
+        "active": 1.0,
+        "warm": 0.85,
+        "archive": 0.6,
+        "trash": 0.0
+      },
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.steps": {
+      "path": "retrieval.attractor.steps",
+      "type": "integer",
+      "default": 10,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.topK": {
+      "path": "retrieval.attractor.topK",
+      "type": "integer",
+      "default": 32,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.alpha": {
+      "path": "retrieval.attractor.alpha",
+      "type": "number",
+      "default": 0.35,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.beta": {
+      "path": "retrieval.attractor.beta",
+      "type": "number",
+      "default": 0.55,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.gamma": {
+      "path": "retrieval.attractor.gamma",
+      "type": "number",
+      "default": 0.1,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.relative": {
+      "path": "retrieval.attractor.relative",
+      "type": "number",
+      "default": 0.02,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.restart": {
+      "path": "retrieval.attractor.restart",
+      "type": "number",
+      "default": 0.6,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.floor": {
+      "path": "retrieval.attractor.floor",
+      "type": "number",
+      "default": 0.005,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.hubDegree": {
+      "path": "retrieval.attractor.hubDegree",
+      "type": "integer",
+      "default": 8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.edgesPerNeuron": {
+      "path": "retrieval.attractor.edgesPerNeuron",
+      "type": "integer",
+      "default": 8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.maxActive": {
+      "path": "retrieval.attractor.maxActive",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.attractor.convergenceDelta": {
+      "path": "retrieval.attractor.convergenceDelta",
+      "type": "number",
+      "default": 0.01,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.network.pairFloor": {
+      "path": "retrieval.network.pairFloor",
+      "type": "number",
+      "default": 0.56,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.network.minSynapseWeight": {
+      "path": "retrieval.network.minSynapseWeight",
+      "type": "number",
+      "default": 0.62,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.network.perAnchor": {
+      "path": "retrieval.network.perAnchor",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.network.pairLimit": {
+      "path": "retrieval.network.pairLimit",
+      "type": "integer",
+      "default": 2000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.network.memberMin": {
+      "path": "retrieval.network.memberMin",
+      "type": "integer",
+      "default": 2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.network.memberMax": {
+      "path": "retrieval.network.memberMax",
+      "type": "integer",
+      "default": 8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.candidateTarget": {
+      "path": "retrieval.search.candidateTarget",
+      "type": "integer",
+      "default": 15,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.minScore": {
+      "path": "retrieval.search.minScore",
+      "type": "number",
+      "default": 0.25,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.cjkMinScore": {
+      "path": "retrieval.search.cjkMinScore",
+      "type": "number",
+      "default": 0.15,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.snippetMinChars": {
+      "path": "retrieval.search.snippetMinChars",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.snippetPenalty": {
+      "path": "retrieval.search.snippetPenalty",
+      "type": "number",
+      "default": 0.15,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.exactInDocBoost": {
+      "path": "retrieval.search.exactInDocBoost",
+      "type": "number",
+      "default": 1.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.exactInTitleBoost": {
+      "path": "retrieval.search.exactInTitleBoost",
+      "type": "number",
+      "default": 0.5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.titleTokenBoost": {
+      "path": "retrieval.search.titleTokenBoost",
+      "type": "number",
+      "default": 0.1,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.wikiMinChars": {
+      "path": "retrieval.search.wikiMinChars",
+      "type": "integer",
+      "default": 600,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.wikiGap": {
+      "path": "retrieval.search.wikiGap",
+      "type": "number",
+      "default": 1.2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.snippetMaxChars": {
+      "path": "retrieval.search.snippetMaxChars",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.timeout": {
+      "path": "retrieval.search.timeout",
+      "type": "integer",
+      "default": 12,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.failureThreshold": {
+      "path": "retrieval.search.failureThreshold",
+      "type": "integer",
+      "default": 2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.engineCooldown": {
+      "path": "retrieval.search.engineCooldown",
+      "type": "number",
+      "default": 600.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.wikiTitleOverlapChars": {
+      "path": "retrieval.search.wikiTitleOverlapChars",
+      "type": "integer",
+      "default": 4,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.scoreGateMinTokens": {
+      "path": "retrieval.search.scoreGateMinTokens",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.search.scoreGateMinMatched": {
+      "path": "retrieval.search.scoreGateMinMatched",
+      "type": "integer",
+      "default": 2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "search": {
+      "path": "search",
+      "type": "object",
+      "default": {
+        "order": {
+          "cjk": [
+            "sogou",
+            "google",
+            "so360",
+            "baidu",
+            "bing",
+            "marginalia",
+            "brave",
+            "duckduckgo"
+          ],
+          "latin": [
+            "bing",
+            "google",
+            "marginalia",
+            "brave",
+            "duckduckgo",
+            "sogou",
+            "so360",
+            "baidu"
+          ]
+        },
+        "engines": {
+          "bing": {
+            "enabled": true,
+            "endpoint": "https://www.bing.com/search?q={q}&count=10",
+            "home": "https://www.bing.com/",
+            "parser": "bing",
+            "min_interval": 1.2,
+            "warmup": false
+          },
+          "duckduckgo": {
+            "enabled": true,
+            "endpoint": "https://html.duckduckgo.com/html/?q={q}",
+            "home": "https://html.duckduckgo.com/html/",
+            "parser": "duckduckgo",
+            "min_interval": 2.5,
+            "warmup": false
+          },
+          "brave": {
+            "enabled": true,
+            "endpoint": "https://search.brave.com/search?q={q}",
+            "home": "https://search.brave.com/",
+            "parser": "brave",
+            "min_interval": 2.5,
+            "warmup": false
+          },
+          "sogou": {
+            "enabled": true,
+            "endpoint": "https://www.sogou.com/web?query={q}",
+            "home": "https://www.sogou.com/",
+            "parser": "sogou",
+            "min_interval": 2.0,
+            "warmup": false
+          },
+          "so360": {
+            "enabled": true,
+            "endpoint": "https://www.so.com/s?q={q}",
+            "home": "https://www.so.com/",
+            "parser": "so360",
+            "min_interval": 1.5,
+            "warmup": false
+          },
+          "baidu": {
+            "enabled": true,
+            "endpoint": "https://www.baidu.com/s?wd={q}&rn=10",
+            "home": "https://www.baidu.com/",
+            "parser": "baidu",
+            "min_interval": 2.0,
+            "warmup": true
+          },
+          "marginalia": {
+            "enabled": true,
+            "endpoint": "https://old-search.marginalia.nu/search?query={q}",
+            "home": "https://old-search.marginalia.nu/",
+            "parser": "marginalia",
+            "min_interval": 1.5,
+            "warmup": false
+          }
+        },
+        "providers": {},
+        "runtime": {
+          "timeoutSeconds": 25.0,
+          "parallel": false,
+          "concurrency": 4
+        }
+      },
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.order": {
+      "path": "search.order",
+      "type": "object",
+      "default": {
+        "cjk": [
+          "sogou",
+          "google",
+          "so360",
+          "baidu",
+          "bing",
+          "marginalia",
+          "brave",
+          "duckduckgo"
+        ],
+        "latin": [
+          "bing",
+          "google",
+          "marginalia",
+          "brave",
+          "duckduckgo",
+          "sogou",
+          "so360",
+          "baidu"
+        ]
+      },
+      "env": "GATEWAY_SEARCH_ORDER",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.order.cjk": {
+      "path": "search.order.cjk",
+      "type": "array",
+      "default": [
+        "sogou",
+        "google",
+        "so360",
+        "baidu",
+        "bing",
+        "marginalia",
+        "brave",
+        "duckduckgo"
+      ],
+      "env": "GATEWAY_SEARCH_ORDER",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.order.latin": {
+      "path": "search.order.latin",
+      "type": "array",
+      "default": [
+        "bing",
+        "google",
+        "marginalia",
+        "brave",
+        "duckduckgo",
+        "sogou",
+        "so360",
+        "baidu"
+      ],
+      "env": "GATEWAY_SEARCH_ORDER",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines": {
+      "path": "search.engines",
+      "type": "object",
+      "default": {
+        "bing": {
+          "enabled": true,
+          "endpoint": "https://www.bing.com/search?q={q}&count=10",
+          "home": "https://www.bing.com/",
+          "parser": "bing",
+          "min_interval": 1.2,
+          "warmup": false
+        },
+        "duckduckgo": {
+          "enabled": true,
+          "endpoint": "https://html.duckduckgo.com/html/?q={q}",
+          "home": "https://html.duckduckgo.com/html/",
+          "parser": "duckduckgo",
+          "min_interval": 2.5,
+          "warmup": false
+        },
+        "brave": {
+          "enabled": true,
+          "endpoint": "https://search.brave.com/search?q={q}",
+          "home": "https://search.brave.com/",
+          "parser": "brave",
+          "min_interval": 2.5,
+          "warmup": false
+        },
+        "sogou": {
+          "enabled": true,
+          "endpoint": "https://www.sogou.com/web?query={q}",
+          "home": "https://www.sogou.com/",
+          "parser": "sogou",
+          "min_interval": 2.0,
+          "warmup": false
+        },
+        "so360": {
+          "enabled": true,
+          "endpoint": "https://www.so.com/s?q={q}",
+          "home": "https://www.so.com/",
+          "parser": "so360",
+          "min_interval": 1.5,
+          "warmup": false
+        },
+        "baidu": {
+          "enabled": true,
+          "endpoint": "https://www.baidu.com/s?wd={q}&rn=10",
+          "home": "https://www.baidu.com/",
+          "parser": "baidu",
+          "min_interval": 2.0,
+          "warmup": true
+        },
+        "marginalia": {
+          "enabled": true,
+          "endpoint": "https://old-search.marginalia.nu/search?query={q}",
+          "home": "https://old-search.marginalia.nu/",
+          "parser": "marginalia",
+          "min_interval": 1.5,
+          "warmup": false
+        }
+      },
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "additional_properties": "engine"
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.bing.enabled": {
+      "path": "search.engines.bing.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "disable_removes_engine": true
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.bing.endpoint": {
+      "path": "search.engines.bing.endpoint",
+      "type": "string",
+      "default": "https://www.bing.com/search?q={q}&count=10",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.bing.home": {
+      "path": "search.engines.bing.home",
+      "type": "string",
+      "default": "https://www.bing.com/",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.bing.parser": {
+      "path": "search.engines.bing.parser",
+      "type": "string",
+      "default": "bing",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.bing.min_interval": {
+      "path": "search.engines.bing.min_interval",
+      "type": "number",
+      "default": 1.2,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.bing.warmup": {
+      "path": "search.engines.bing.warmup",
+      "type": "boolean",
+      "default": false,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.duckduckgo.enabled": {
+      "path": "search.engines.duckduckgo.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "disable_removes_engine": true
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.duckduckgo.endpoint": {
+      "path": "search.engines.duckduckgo.endpoint",
+      "type": "string",
+      "default": "https://html.duckduckgo.com/html/?q={q}",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.duckduckgo.home": {
+      "path": "search.engines.duckduckgo.home",
+      "type": "string",
+      "default": "https://html.duckduckgo.com/html/",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.duckduckgo.parser": {
+      "path": "search.engines.duckduckgo.parser",
+      "type": "string",
+      "default": "duckduckgo",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.duckduckgo.min_interval": {
+      "path": "search.engines.duckduckgo.min_interval",
+      "type": "number",
+      "default": 2.5,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.duckduckgo.warmup": {
+      "path": "search.engines.duckduckgo.warmup",
+      "type": "boolean",
+      "default": false,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.brave.enabled": {
+      "path": "search.engines.brave.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "disable_removes_engine": true
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.brave.endpoint": {
+      "path": "search.engines.brave.endpoint",
+      "type": "string",
+      "default": "https://search.brave.com/search?q={q}",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.brave.home": {
+      "path": "search.engines.brave.home",
+      "type": "string",
+      "default": "https://search.brave.com/",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.brave.parser": {
+      "path": "search.engines.brave.parser",
+      "type": "string",
+      "default": "brave",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.brave.min_interval": {
+      "path": "search.engines.brave.min_interval",
+      "type": "number",
+      "default": 2.5,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.brave.warmup": {
+      "path": "search.engines.brave.warmup",
+      "type": "boolean",
+      "default": false,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.sogou.enabled": {
+      "path": "search.engines.sogou.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "disable_removes_engine": true
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.sogou.endpoint": {
+      "path": "search.engines.sogou.endpoint",
+      "type": "string",
+      "default": "https://www.sogou.com/web?query={q}",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.sogou.home": {
+      "path": "search.engines.sogou.home",
+      "type": "string",
+      "default": "https://www.sogou.com/",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.sogou.parser": {
+      "path": "search.engines.sogou.parser",
+      "type": "string",
+      "default": "sogou",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.sogou.min_interval": {
+      "path": "search.engines.sogou.min_interval",
+      "type": "number",
+      "default": 2.0,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.sogou.warmup": {
+      "path": "search.engines.sogou.warmup",
+      "type": "boolean",
+      "default": false,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.so360.enabled": {
+      "path": "search.engines.so360.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "disable_removes_engine": true
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.so360.endpoint": {
+      "path": "search.engines.so360.endpoint",
+      "type": "string",
+      "default": "https://www.so.com/s?q={q}",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.so360.home": {
+      "path": "search.engines.so360.home",
+      "type": "string",
+      "default": "https://www.so.com/",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.so360.parser": {
+      "path": "search.engines.so360.parser",
+      "type": "string",
+      "default": "so360",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.so360.min_interval": {
+      "path": "search.engines.so360.min_interval",
+      "type": "number",
+      "default": 1.5,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.so360.warmup": {
+      "path": "search.engines.so360.warmup",
+      "type": "boolean",
+      "default": false,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.baidu.enabled": {
+      "path": "search.engines.baidu.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "disable_removes_engine": true
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.baidu.endpoint": {
+      "path": "search.engines.baidu.endpoint",
+      "type": "string",
+      "default": "https://www.baidu.com/s?wd={q}&rn=10",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.baidu.home": {
+      "path": "search.engines.baidu.home",
+      "type": "string",
+      "default": "https://www.baidu.com/",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.baidu.parser": {
+      "path": "search.engines.baidu.parser",
+      "type": "string",
+      "default": "baidu",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.baidu.min_interval": {
+      "path": "search.engines.baidu.min_interval",
+      "type": "number",
+      "default": 2.0,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.baidu.warmup": {
+      "path": "search.engines.baidu.warmup",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.marginalia.enabled": {
+      "path": "search.engines.marginalia.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "disable_removes_engine": true
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.marginalia.endpoint": {
+      "path": "search.engines.marginalia.endpoint",
+      "type": "string",
+      "default": "https://old-search.marginalia.nu/search?query={q}",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.marginalia.home": {
+      "path": "search.engines.marginalia.home",
+      "type": "string",
+      "default": "https://old-search.marginalia.nu/",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.marginalia.parser": {
+      "path": "search.engines.marginalia.parser",
+      "type": "string",
+      "default": "marginalia",
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.marginalia.min_interval": {
+      "path": "search.engines.marginalia.min_interval",
+      "type": "number",
+      "default": 1.5,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.marginalia.warmup": {
+      "path": "search.engines.marginalia.warmup",
+      "type": "boolean",
+      "default": false,
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.providers": {
+      "path": "search.providers",
+      "type": "object",
+      "default": {},
+      "env": "GATEWAY_SEARCH_PROVIDERS",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "additional_properties": {
+          "command": "array|string",
+          "timeout": "integer"
+        }
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.runtime": {
+      "path": "search.runtime",
+      "type": "object",
+      "default": {
+        "timeoutSeconds": 25.0,
+        "parallel": false,
+        "concurrency": 4
+      },
+      "env": "GATEWAY_SEARCH_RUNTIME",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.runtime.timeoutSeconds": {
+      "path": "search.runtime.timeoutSeconds",
+      "type": "number",
+      "default": 25.0,
+      "env": "GATEWAY_SEARCH_RUNTIME",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.runtime.parallel": {
+      "path": "search.runtime.parallel",
+      "type": "boolean",
+      "default": false,
+      "env": "GATEWAY_SEARCH_RUNTIME",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.runtime.concurrency": {
+      "path": "search.runtime.concurrency",
+      "type": "integer",
+      "default": 4,
+      "env": "GATEWAY_SEARCH_RUNTIME",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 8
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    }
+  },
+  "owner_summary": {
+    "gateway": {
+      "count": 203,
+      "keys": [
+        "memory.anchors.aliasScanLimit",
+        "memory.anchors.fuzzyCandidateLimit",
+        "memory.anchors.relevance.cacheSize",
+        "memory.anchors.relevance.cacheTtlSeconds",
+        "memory.anchors.relevance.maxCandidates",
+        "memory.anchors.relevance.timeoutSeconds",
+        "memory.anchors.score.degreeWeight",
+        "memory.anchors.score.importanceWeight",
+        "memory.anchors.score.mentionsWeight",
+        "memory.archive.days",
+        "memory.archive.intervalHours",
+        "memory.buffer.decayPer5Min",
+        "memory.buffer.keep",
+        "memory.buffer.maxRows",
+        "memory.buffer.ttlMinutes",
+        "memory.consolidate.clusterSizeCap",
+        "memory.consolidate.compressMinMembers",
+        "memory.consolidate.contradictionConcurrency",
+        "memory.consolidate.contradictionJudgeBudget",
+        "memory.consolidate.loadBatch",
+        "memory.consolidate.nodeScanLimit",
+        "memory.consolidate.relationPairSample",
+        "memory.consolidate.summaryLevelMax",
+        "memory.contradiction.similarityMax",
+        "memory.contradiction.similarityMin",
+        "memory.contradiction.topK",
+        "memory.dedupe.exactSimilarity",
+        "memory.dedupe.noticeSimilarity",
+        "memory.dedupe.topK",
+        "memory.entityMerge.autoConfidence",
+        "memory.entityMerge.candidateFloor",
+        "memory.entityMerge.candidateScanLimit",
+        "memory.entityMerge.llmTimeoutSeconds",
+        "memory.entityMerge.maxCandidates",
+        "memory.entityMerge.maxEvidence",
+        "memory.entityMerge.prefixChars",
+        "memory.entityMerge.similarityMode",
+        "memory.episode.coldLookupLimit",
+        "memory.episode.coldMinSimilarity",
+        "memory.episode.expandDecay",
+        "memory.episode.expandPerGroup",
+        "memory.episode.expandTopN",
+        "memory.episode.inheritSimilarity",
+        "memory.episode.maxGroupSize",
+        "memory.forgetting.decayBase",
+        "memory.forgetting.defaultDifficulty",
+        "memory.forgetting.defaultStability",
+        "memory.forgetting.gain",
+        "memory.forgetting.initialBase",
+        "memory.forgetting.initialSpan",
+        "memory.forgetting.maxStability",
+        "memory.forgetting.minStability",
+        "memory.heat.decayPerDay",
+        "memory.heat.defaultScore",
+        "memory.heat.increment",
+        "memory.heat.max",
+        "memory.hotInit.maxRetries",
+        "memory.hotInit.maxRuntimeFailures",
+        "memory.hotInit.retryBase",
+        "memory.hotInit.retryMax",
+        "memory.hotInit.runtimeCooldownSeconds",
+        "memory.lifecycle.activeMinStrength",
+        "memory.lifecycle.archiveIdleDays",
+        "memory.lifecycle.warmMinStrength",
+        "memory.lifecycle.weakIdleDays",
+        "memory.lifecycle.weakImportanceMax",
+        "memory.network.bridgeMaxMain",
+        "memory.network.llmBatch",
+        "memory.network.llmMaxCalls",
+        "memory.network.llmPairs",
+        "memory.network.maxSynapseDegree",
+        "memory.network.pageSize",
+        "memory.network.promptPairChars",
+        "memory.network.vectorChunk",
+        "memory.neuron.evalFreeze",
+        "memory.replay.defaultCalls",
+        "memory.replay.defaultSeconds",
+        "memory.replay.hops",
+        "memory.replay.inferAcceptWeight",
+        "memory.replay.inferDays",
+        "memory.replay.inferWeight",
+        "memory.replay.reinforceDelta",
+        "memory.replay.seedScanLimit",
+        "memory.replay.width",
+        "memory.retention.accessCountCap",
+        "memory.retention.highDays",
+        "memory.retention.highQuality",
+        "memory.retention.lowMaxDays",
+        "memory.retention.lowMinDays",
+        "memory.retention.midDays",
+        "memory.retention.midQuality",
+        "memory.retention.recencyWindowDays",
+        "memory.strength.accessReinforce",
+        "memory.strength.coactivateInitialFactor",
+        "memory.strength.coactivateReinforce",
+        "memory.strength.halfLifeDays",
+        "memory.strength.ltdDelta",
+        "memory.strength.pathReinforce",
+        "memory.strength.stabilityFallback",
+        "memory.strength.stabilityFloor",
+        "memory.strength.synapseHalfLifeDays",
+        "memory.strength.unbindDays",
+        "memory.strength.unbindWeight",
+        "memory.summary.llmTemperature",
+        "quality.rules.gateDeficientCap",
+        "quality.rules.linkHeavyRatio",
+        "quality.rules.lowVarietyMinLines",
+        "quality.rules.lowVarietyRatio",
+        "quality.rules.minProseChars",
+        "quality.rules.minProseRatio",
+        "quality.rules.nonArticleCap",
+        "quality.rules.referenceProseCeiling",
+        "quality.rules.referenceRatio",
+        "retrieval",
+        "retrieval.associative.edgeExpandPerSeed",
+        "retrieval.associative.edgesPerNeuron",
+        "retrieval.associative.hopDecay",
+        "retrieval.associative.maxVisitedNeurons",
+        "retrieval.associative.membersPerVisit",
+        "retrieval.associative.neighborHeatFactor",
+        "retrieval.associative.softSeedFloor",
+        "retrieval.associative.tierPenalty",
+        "retrieval.attractor.alpha",
+        "retrieval.attractor.beta",
+        "retrieval.attractor.convergenceDelta",
+        "retrieval.attractor.edgesPerNeuron",
+        "retrieval.attractor.floor",
+        "retrieval.attractor.gamma",
+        "retrieval.attractor.hubDegree",
+        "retrieval.attractor.maxActive",
+        "retrieval.attractor.relative",
+        "retrieval.attractor.restart",
+        "retrieval.attractor.steps",
+        "retrieval.attractor.topK",
+        "retrieval.lexical.baseScore",
+        "retrieval.lexical.enabled",
+        "retrieval.lexical.maxDistinctiveDfRatio",
+        "retrieval.lexical.maxScore",
+        "retrieval.lexical.minDistinctiveDf",
+        "retrieval.lexical.scoreSpan",
+        "retrieval.network.memberMax",
+        "retrieval.network.memberMin",
+        "retrieval.network.minSynapseWeight",
+        "retrieval.network.pairFloor",
+        "retrieval.network.pairLimit",
+        "retrieval.network.perAnchor",
+        "retrieval.pipeline.boost.enabled",
+        "retrieval.pipeline.boost.maxFields",
+        "retrieval.pipeline.boost.step",
+        "retrieval.pipeline.perArmLimit",
+        "retrieval.pipeline.rerankRescue.enabled",
+        "retrieval.pipeline.rerankRescue.maxTokens",
+        "retrieval.pipeline.rerankRescue.stopwords",
+        "retrieval.pipeline.termVariants",
+        "retrieval.recall.floorFallback.enabled",
+        "retrieval.recall.floorFallbackRatio",
+        "retrieval.recall.heatBase",
+        "retrieval.recall.heatWeight",
+        "retrieval.recall.hotLiteralCoverage",
+        "retrieval.recall.notesSemanticCandidates",
+        "retrieval.search.candidateTarget",
+        "retrieval.search.cjkMinScore",
+        "retrieval.search.engineCooldown",
+        "retrieval.search.exactInDocBoost",
+        "retrieval.search.exactInTitleBoost",
+        "retrieval.search.failureThreshold",
+        "retrieval.search.minScore",
+        "retrieval.search.scoreGateMinMatched",
+        "retrieval.search.scoreGateMinTokens",
+        "retrieval.search.snippetMaxChars",
+        "retrieval.search.snippetMinChars",
+        "retrieval.search.snippetPenalty",
+        "retrieval.search.timeout",
+        "retrieval.search.titleTokenBoost",
+        "retrieval.search.wikiGap",
+        "retrieval.search.wikiMinChars",
+        "retrieval.search.wikiTitleOverlapChars",
+        "summary.aggregateBatchSize",
+        "summary.aggregateBatchThreshold",
+        "summary.aggregateLlmTemperature",
+        "summary.aggregateMaxRounds",
+        "summary.dupSimThreshold",
+        "summary.factsMaxChars",
+        "summary.fragmentLineMin",
+        "summary.genMaxTokens",
+        "summary.gitTimeout",
+        "summary.judgeMaxTokens",
+        "summary.keywordCount",
+        "summary.keywordMaxTokens",
+        "summary.memoryDays",
+        "summary.memoryLimit",
+        "summary.memoryQuality.cnShortMax",
+        "summary.memoryQuality.halfMax",
+        "summary.memoryQuality.llmThreads",
+        "summary.memoryQuality.minLen",
+        "summary.memoryQuality.residualMin",
+        "summary.memoryQuality.reviewVotes",
+        "summary.mergeLookbackChars",
+        "summary.minContentLen",
+        "summary.ruleSummaryMaxChars",
+        "summary.searchLimit",
+        "summary.searchMinTokenLen",
+        "summary.topicJaccard"
+      ]
+    },
+    "host": {
+      "count": 24,
+      "keys": [
+        "graph.languages",
+        "graph.stateDir",
+        "read.challengeMarkers",
+        "read.headChars",
+        "read.minChars",
+        "read.minLines",
+        "read.paywallStrongMarkers",
+        "read.paywallWeakMarkers",
+        "read.shellMarkers",
+        "read.shortLoginMarkers",
+        "read.shortPageChars",
+        "read.urlRewrites",
+        "server.mcp.bind",
+        "server.mcp.enabled",
+        "server.mcp.port",
+        "server.mesh.advertiseUrl",
+        "server.mesh.dataDir",
+        "server.mesh.enabled",
+        "server.mesh.gatewayId",
+        "server.mesh.heartbeatTtlSeconds",
+        "server.mesh.peers",
+        "server.mesh.token",
+        "server.proxy.enabled",
+        "server.proxy.port"
+      ]
+    },
+    "shared": {
+      "count": 134,
+      "keys": [
+        "language",
+        "llm.apiKey",
+        "llm.baseURL",
+        "llm.model",
+        "llm.timeout",
+        "logging.backupCount",
+        "logging.maxSize",
+        "memory.anchors.autoMax",
+        "memory.anchors.autoPromote",
+        "memory.anchors.enabled",
+        "memory.anchors.fuzzyFloor",
+        "memory.anchors.fuzzyMatch",
+        "memory.anchors.minFactDegree",
+        "memory.anchors.minImportance",
+        "memory.anchors.minMentions",
+        "memory.anchors.recall.maxAnchors",
+        "memory.anchors.recall.maxChars",
+        "memory.anchors.recall.maxFacts",
+        "memory.anchors.recall.maxRelated",
+        "memory.anchors.recall.relevance",
+        "memory.brain.attractor",
+        "memory.brain.buffer",
+        "memory.brain.forgetting",
+        "memory.brain.pairMode",
+        "memory.brain.replay",
+        "memory.brain.semantic",
+        "memory.brain.sparseFloor",
+        "memory.embedder.cacheDir",
+        "memory.embedder.idleUnloadSeconds",
+        "memory.embedder.model",
+        "memory.maxContentChars",
+        "memory.maxSummaries",
+        "memory.maxSummariesPerEpisode",
+        "memory.neuron.activationFloor",
+        "memory.neuron.archiveDays",
+        "memory.neuron.beam",
+        "memory.neuron.build",
+        "memory.neuron.enabled",
+        "memory.neuron.llmPairs",
+        "memory.neuron.maintenance",
+        "memory.neuron.maxDepth",
+        "memory.neuron.orphanLlmPairs",
+        "memory.neuron.orphanSweep",
+        "memory.neuron.reviewConcurrency",
+        "memory.neuron.trashDays",
+        "memory.projects",
+        "memory.protectImportance",
+        "memory.qdrantPath",
+        "memory.rankSignal.access",
+        "memory.rankSignal.quality",
+        "memory.rankSignal.recency",
+        "notes.dir",
+        "notes.excludeDirs",
+        "notes.excludeTags",
+        "notes.extensions",
+        "quality.cache.enabled",
+        "quality.cache.maxEntries",
+        "quality.cache.ttlDays",
+        "quality.dbPath",
+        "quality.enabled",
+        "quality.llm.circuitCooldown",
+        "quality.llm.circuitThreshold",
+        "quality.llm.concurrency",
+        "quality.llm.maxAttempts",
+        "quality.llm.maxTokens",
+        "quality.llm.timeout",
+        "quality.observe.statsRetentionDays",
+        "quality.pipeline",
+        "quality.profiles",
+        "quality.rules.minChars",
+        "read.unsupportedHosts",
+        "search",
+        "search.engines",
+        "search.engines.baidu.enabled",
+        "search.engines.baidu.endpoint",
+        "search.engines.baidu.home",
+        "search.engines.baidu.min_interval",
+        "search.engines.baidu.parser",
+        "search.engines.baidu.warmup",
+        "search.engines.bing.enabled",
+        "search.engines.bing.endpoint",
+        "search.engines.bing.home",
+        "search.engines.bing.min_interval",
+        "search.engines.bing.parser",
+        "search.engines.bing.warmup",
+        "search.engines.brave.enabled",
+        "search.engines.brave.endpoint",
+        "search.engines.brave.home",
+        "search.engines.brave.min_interval",
+        "search.engines.brave.parser",
+        "search.engines.brave.warmup",
+        "search.engines.duckduckgo.enabled",
+        "search.engines.duckduckgo.endpoint",
+        "search.engines.duckduckgo.home",
+        "search.engines.duckduckgo.min_interval",
+        "search.engines.duckduckgo.parser",
+        "search.engines.duckduckgo.warmup",
+        "search.engines.marginalia.enabled",
+        "search.engines.marginalia.endpoint",
+        "search.engines.marginalia.home",
+        "search.engines.marginalia.min_interval",
+        "search.engines.marginalia.parser",
+        "search.engines.marginalia.warmup",
+        "search.engines.so360.enabled",
+        "search.engines.so360.endpoint",
+        "search.engines.so360.home",
+        "search.engines.so360.min_interval",
+        "search.engines.so360.parser",
+        "search.engines.so360.warmup",
+        "search.engines.sogou.enabled",
+        "search.engines.sogou.endpoint",
+        "search.engines.sogou.home",
+        "search.engines.sogou.min_interval",
+        "search.engines.sogou.parser",
+        "search.engines.sogou.warmup",
+        "search.order",
+        "search.order.cjk",
+        "search.order.latin",
+        "search.providers",
+        "search.runtime",
+        "search.runtime.concurrency",
+        "search.runtime.parallel",
+        "search.runtime.timeoutSeconds",
+        "server.mcp.synonyms",
+        "server.mcp.toolDefaults",
+        "server.proxy.classifierModel",
+        "server.proxy.clientAccel",
+        "server.proxy.clientText",
+        "server.proxy.contextWarnTokens",
+        "server.proxy.outputFilter",
+        "server.proxy.providers",
+        "server.proxy.responseAnnotationEnabled",
+        "server.proxy.toolOutputDedup",
+        "server.proxy.url"
+      ]
+    }
+  },
+  "search_keys": [
+    "search",
+    "search.engines",
+    "search.engines.baidu.enabled",
+    "search.engines.baidu.endpoint",
+    "search.engines.baidu.home",
+    "search.engines.baidu.min_interval",
+    "search.engines.baidu.parser",
+    "search.engines.baidu.warmup",
+    "search.engines.bing.enabled",
+    "search.engines.bing.endpoint",
+    "search.engines.bing.home",
+    "search.engines.bing.min_interval",
+    "search.engines.bing.parser",
+    "search.engines.bing.warmup",
+    "search.engines.brave.enabled",
+    "search.engines.brave.endpoint",
+    "search.engines.brave.home",
+    "search.engines.brave.min_interval",
+    "search.engines.brave.parser",
+    "search.engines.brave.warmup",
+    "search.engines.duckduckgo.enabled",
+    "search.engines.duckduckgo.endpoint",
+    "search.engines.duckduckgo.home",
+    "search.engines.duckduckgo.min_interval",
+    "search.engines.duckduckgo.parser",
+    "search.engines.duckduckgo.warmup",
+    "search.engines.marginalia.enabled",
+    "search.engines.marginalia.endpoint",
+    "search.engines.marginalia.home",
+    "search.engines.marginalia.min_interval",
+    "search.engines.marginalia.parser",
+    "search.engines.marginalia.warmup",
+    "search.engines.so360.enabled",
+    "search.engines.so360.endpoint",
+    "search.engines.so360.home",
+    "search.engines.so360.min_interval",
+    "search.engines.so360.parser",
+    "search.engines.so360.warmup",
+    "search.engines.sogou.enabled",
+    "search.engines.sogou.endpoint",
+    "search.engines.sogou.home",
+    "search.engines.sogou.min_interval",
+    "search.engines.sogou.parser",
+    "search.engines.sogou.warmup",
+    "search.order",
+    "search.order.cjk",
+    "search.order.latin",
+    "search.providers",
+    "search.runtime",
+    "search.runtime.concurrency",
+    "search.runtime.parallel",
+    "search.runtime.timeoutSeconds"
+  ]
+}

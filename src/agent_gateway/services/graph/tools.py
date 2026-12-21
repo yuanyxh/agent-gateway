@@ -14,6 +14,11 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.conventions import (
+    TOOL_STATUS_ERROR,
+    TOOL_STATUS_NO_MATCH,
+    TOOL_STATUS_OK,
+)
 from agent_gateway.core.tool_defaults import arg_default
 from agent_gateway.services.graph.constants import EXTENSIONS, TYPE_KINDS
 
@@ -173,7 +178,7 @@ def _no_match_payload(
     db_path: str, query: str, searched: list[str], trace_id: str
 ) -> dict:
     payload = {
-        "status": "no_match",
+        "status": TOOL_STATUS_NO_MATCH,
         "query": query,
         "results": [],
         "searched": searched,
@@ -249,7 +254,7 @@ def tool_project_lookup(
     query = (query or "").strip()
     if not os.path.isdir(project_path):
         return {
-            "status": "error",
+            "status": TOOL_STATUS_ERROR,
             "query": query,
             "error": f"project directory not found: {project_path}",
             "trace_id": trace_id,
@@ -257,7 +262,7 @@ def tool_project_lookup(
     db_path = _graph_db_path(project_path)
     if not os.path.isfile(db_path):
         return {
-            "status": "error",
+            "status": TOOL_STATUS_ERROR,
             "query": query,
             "error": f"graph database not found: {db_path}",
             "trace_id": trace_id,
@@ -274,7 +279,7 @@ def tool_project_lookup(
                     if not file_results:
                         return _no_match_payload(db_path, "", ["files"], trace_id)
                     return {
-                        "status": "ok",
+                        "status": TOOL_STATUS_OK,
                         "query": "",
                         "results": file_results[:limit],
                         "trace_id": trace_id,
@@ -282,13 +287,13 @@ def tool_project_lookup(
                 overview = _overview(connection)
         except sqlite3.Error as exc:
             return {
-                "status": "error",
+                "status": TOOL_STATUS_ERROR,
                 "query": "",
                 "error": str(exc),
                 "trace_id": trace_id,
             }
         return {
-            "status": "ok",
+            "status": TOOL_STATUS_OK,
             "query": "",
             "overview": overview,
             "trace_id": trace_id,
@@ -319,7 +324,7 @@ def tool_project_lookup(
                 results = [_file_result(connection, row["path"]) for row in file_rows]
     except sqlite3.Error as exc:
         return {
-            "status": "error",
+            "status": TOOL_STATUS_ERROR,
             "query": query,
             "error": str(exc),
             "trace_id": trace_id,
@@ -328,7 +333,7 @@ def tool_project_lookup(
     if not results:
         return _no_match_payload(db_path, query, ["symbols", "files"], trace_id)
     return {
-        "status": "ok",
+        "status": TOOL_STATUS_OK,
         "query": query,
         "results": results[:limit],
         "trace_id": trace_id,
@@ -614,7 +619,7 @@ def tool_project_impact(
     empty_target = {"name": target, "file": ""}
     if not target:
         return {
-            "status": "error",
+            "status": TOOL_STATUS_ERROR,
             "target": empty_target,
             "direction": direction,
             "error": "target must not be empty",
@@ -622,7 +627,7 @@ def tool_project_impact(
         }
     if not os.path.isdir(project_path):
         return {
-            "status": "error",
+            "status": TOOL_STATUS_ERROR,
             "target": empty_target,
             "direction": direction,
             "error": f"project directory not found: {project_path}",
@@ -631,7 +636,7 @@ def tool_project_impact(
     db_path = _graph_db_path(project_path)
     if not os.path.isfile(db_path):
         return {
-            "status": "error",
+            "status": TOOL_STATUS_ERROR,
             "target": empty_target,
             "direction": direction,
             "error": f"graph database not found: {db_path}",
@@ -643,7 +648,7 @@ def tool_project_impact(
             resolved = _resolve_target(connection, target)
             if resolved is None:
                 return {
-                    "status": "no_match",
+                    "status": TOOL_STATUS_NO_MATCH,
                     "target": empty_target,
                     "direction": direction,
                     "groups": [],
@@ -683,7 +688,7 @@ def tool_project_impact(
             groups, truncated, total = _entries_to_groups(entries, limit)
     except sqlite3.Error as exc:
         return {
-            "status": "error",
+            "status": TOOL_STATUS_ERROR,
             "target": empty_target,
             "direction": direction,
             "error": str(exc),
@@ -691,7 +696,7 @@ def tool_project_impact(
         }
 
     payload = {
-        "status": "ok",
+        "status": TOOL_STATUS_OK,
         "target": {"name": name, "file": path},
         "direction": direction,
         "groups": groups,

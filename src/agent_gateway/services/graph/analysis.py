@@ -23,7 +23,6 @@ SKIP_DIRS = frozenset(
         ".next",
         ".nuxt",
         ".agent-gateway",
-        ".utility",
         ".venv",
         "DerivedData",
         "Pods",

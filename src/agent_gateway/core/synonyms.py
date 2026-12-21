@@ -8,8 +8,8 @@ table is provided.
 from __future__ import annotations
 
 import json
-import os
 
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 
 logger = setup_logging("synonyms")
@@ -29,7 +29,7 @@ def load_synonyms() -> dict[str, str]:
         return _merged
 
     merged: dict[str, str] = {}
-    raw = os.environ.get(SYNONYMS_ENV_KEY, "").strip()
+    raw = config.mcp_synonyms_text().strip()
     if raw:
         try:
             user = json.loads(raw)

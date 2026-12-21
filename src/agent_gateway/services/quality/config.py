@@ -1,4 +1,4 @@
-"""Quality scorer configuration from agent-gateway.yaml with env overrides."""
+"""Quality scorer configuration from the gateway YAML config with env overrides."""
 
 from __future__ import annotations
 

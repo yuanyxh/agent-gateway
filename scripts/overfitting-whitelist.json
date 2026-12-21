@@ -1,6 +1,9 @@
 {
   "paths": {
     "src/agent_gateway/core/models.py": "model registry defaults and legacy index-name compatibility",
-    "src/agent_gateway/services/retrieval/rerank.py": "optional cross-encoder default model"
+    "src/agent_gateway/services/retrieval/rerank.py": "optional cross-encoder default model",
+    "contracts/config.json": "generated config schema defaults including embedder model id",
+    "contracts/data.json": "generated data contract embedder model catalog",
+    "contracts/memory.json": "generated memory contract embedder model catalog"
   }
 }

@@ -117,15 +117,12 @@ class ScanReport:
 
 
 def load_private_terms() -> list[str]:
-    path = os.environ.get(
-        "GATEWAY_OVERFITTING_DENYLIST",
-        os.path.expanduser("~/.config/utility/overfitting-denylist.txt"),
-    )
+    path = os.environ.get("GATEWAY_OVERFITTING_DENYLIST", "")
     terms: list[str] = []
     env_terms = os.environ.get("GATEWAY_OVERFITTING_TERMS", "")
     if env_terms:
         terms.extend(t.strip() for t in env_terms.split(",") if t.strip())
-    if os.path.isfile(path):
+    if path and os.path.isfile(path):
         with open(path, encoding="utf-8") as handle:
             for raw in handle:
                 term = raw.strip()

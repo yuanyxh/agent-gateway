@@ -1,0 +1,579 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "error_codes": [
+    "circuit_open",
+    "deadline_exceeded",
+    "disabled",
+    "empty_items",
+    "empty_text",
+    "internal_error",
+    "invalid_response",
+    "llm_timeout",
+    "llm_unavailable",
+    "no_engine",
+    "too_many_chars",
+    "too_many_items",
+    "truncated_response",
+    "unknown_profile"
+  ],
+  "error_namespace": "quality",
+  "filter_types": [],
+  "filter_types_info": {
+    "values": [],
+    "source": "request-provided filter_types; no built-in labels",
+    "accepted": "any non-empty string list (request-defined)",
+    "normalization": "collapse whitespace, deduplicate preserving order",
+    "default": [],
+    "response_fields": [
+      "type_checks",
+      "type_hits"
+    ]
+  },
+  "categories": {
+    "contents": [
+      "text",
+      "media",
+      "document",
+      "other"
+    ],
+    "forms": [
+      "article",
+      "announcement",
+      "reference",
+      "news_brief",
+      "aggregation",
+      "other"
+    ],
+    "kinds": [
+      "article",
+      "digest"
+    ],
+    "gates": [
+      "analysis",
+      "mechanism",
+      "evidence",
+      "value"
+    ],
+    "filter_types": []
+  },
+  "engines": {
+    "registered": [
+      "llm",
+      "rules"
+    ],
+    "default_pipeline": [
+      "rules",
+      "llm"
+    ],
+    "rules_short_circuit_signals": [
+      "too_short",
+      "reference_like",
+      "little_prose"
+    ],
+    "rules_signals": [
+      "too_short",
+      "link_heavy",
+      "low_line_variety",
+      "reference_like",
+      "little_prose"
+    ],
+    "llm_response_required_keys": [
+      "kind",
+      "category",
+      "form",
+      "gates",
+      "evidence",
+      "type_checks",
+      "type_hits",
+      "dimensions",
+      "reasons",
+      "deduction"
+    ],
+    "score_caps": {
+      "non_article_cap": 45.0,
+      "gate_deficient_cap": 55.0,
+      "non_article_below_3_gates_signal": "gate_incomplete"
+    }
+  },
+  "request": {
+    "score": {
+      "endpoint": "/api/quality/score",
+      "method": "POST",
+      "body": {
+        "text": {
+          "type": "string",
+          "required": true
+        },
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "source": {
+          "type": "string",
+          "default": ""
+        },
+        "profile": {
+          "type": "string",
+          "default": "default"
+        },
+        "reason_language": {
+          "type": "string",
+          "default": ""
+        },
+        "max_chars": {
+          "type": "integer",
+          "min": 500,
+          "max": 60000
+        },
+        "timeout": {
+          "type": "number"
+        },
+        "filter_types": {
+          "type": "array<string>"
+        }
+      }
+    },
+    "score_batch": {
+      "endpoint": "/api/quality/score_batch",
+      "method": "POST",
+      "body": {
+        "items": {
+          "type": "array<object>",
+          "required": true
+        },
+        "profile": {
+          "type": "string",
+          "default": "default"
+        },
+        "reason_language": {
+          "type": "string",
+          "default": ""
+        },
+        "max_chars": {
+          "type": "integer"
+        },
+        "timeout": {
+          "type": "number",
+          "min": 10.0,
+          "max": 900.0
+        },
+        "concurrency": {
+          "type": "integer",
+          "min": 1,
+          "max": 16
+        },
+        "filter_types": {
+          "type": "array<string>"
+        }
+      },
+      "limits": {
+        "max_items": 50,
+        "max_total_chars": 600000,
+        "default_timeout": 180.0
+      }
+    },
+    "stats": {
+      "endpoint": "/api/quality/stats",
+      "method": "GET",
+      "query": {
+        "days": {
+          "type": "integer",
+          "default": 7,
+          "min": 1,
+          "max": 90
+        }
+      }
+    }
+  },
+  "response": {
+    "score": {
+      "format": "json",
+      "envelope": "legacy_quality_result",
+      "header": "X-Trace-Id",
+      "fields": {
+        "id": "string",
+        "ok": "boolean",
+        "score": "number|null",
+        "dimensions": "array<{name,score,weight}>",
+        "reasons": "array<string>",
+        "deduction": "string",
+        "signals": "array<string>",
+        "category": "string",
+        "kind": "string",
+        "form": "string",
+        "gates": "object<gate,bool>",
+        "types": "array<string>",
+        "engine": "string",
+        "degraded": "boolean",
+        "truncated": "boolean",
+        "cached": "boolean",
+        "error_code": "string",
+        "chars": "integer",
+        "elapsed_ms": "integer",
+        "trace_id": "string"
+      }
+    },
+    "score_batch": {
+      "format": "json",
+      "header": "X-Trace-Id",
+      "fields": {
+        "ok": "boolean",
+        "trace_id": "string",
+        "results": "array<quality_result>",
+        "stats": {
+          "total": "integer",
+          "ok": "integer",
+          "failed": "integer",
+          "cached": "integer",
+          "degraded": "integer",
+          "elapsed_ms": "integer"
+        },
+        "error_code": "string"
+      }
+    },
+    "stats": {
+      "format": "json",
+      "success_envelope": true,
+      "fields": {
+        "ok": "boolean",
+        "stats": {
+          "days": "integer",
+          "total": "integer",
+          "ok": "integer",
+          "failed": "integer",
+          "cached": "integer",
+          "degraded": "integer",
+          "avg_score": "number|null",
+          "score_buckets": [
+            "0-19",
+            "20-39",
+            "40-59",
+            "60-79",
+            "80-100"
+          ],
+          "latency_ms": "object",
+          "error_codes": "object",
+          "by_profile": "object",
+          "dimensions": "object"
+        }
+      }
+    }
+  },
+  "error_shapes": {
+    "score": {
+      "shape": "quality_result with ok=false and error_code",
+      "fields": [
+        "id",
+        "ok",
+        "error_code",
+        "degraded",
+        "trace_id"
+      ]
+    },
+    "score_batch": {
+      "shape": {
+        "ok": false,
+        "trace_id": "string",
+        "results": [],
+        "stats": "object",
+        "error_code": "string"
+      }
+    },
+    "conventions_ref": "conventions.json"
+  },
+  "config": {
+    "prefix": "quality.",
+    "keys": {
+      "quality.enabled": {
+        "path": "quality.enabled",
+        "type": "boolean",
+        "default": true,
+        "owner": "shared",
+        "env": "QUALITY_ENABLED",
+        "env_serialization": "text"
+      },
+      "quality.pipeline": {
+        "path": "quality.pipeline",
+        "type": "array",
+        "default": [
+          "rules",
+          "llm"
+        ],
+        "owner": "shared",
+        "env": "QUALITY_PIPELINE",
+        "env_serialization": "csv"
+      },
+      "quality.profiles": {
+        "path": "quality.profiles",
+        "type": "object",
+        "default": {},
+        "owner": "shared",
+        "env": "QUALITY_PROFILES",
+        "env_serialization": "json"
+      },
+      "quality.dbPath": {
+        "path": "quality.dbPath",
+        "type": "string",
+        "default": "",
+        "owner": "shared",
+        "env": "QUALITY_DB_PATH",
+        "env_serialization": "text"
+      },
+      "quality.llm.timeout": {
+        "path": "quality.llm.timeout",
+        "type": "number",
+        "default": 60.0,
+        "owner": "shared",
+        "env": "QUALITY_LLM_TIMEOUT",
+        "env_serialization": "text"
+      },
+      "quality.llm.maxTokens": {
+        "path": "quality.llm.maxTokens",
+        "type": "integer",
+        "default": 1024,
+        "owner": "shared",
+        "env": "QUALITY_LLM_MAX_TOKENS",
+        "env_serialization": "text"
+      },
+      "quality.llm.concurrency": {
+        "path": "quality.llm.concurrency",
+        "type": "integer",
+        "default": 4,
+        "owner": "shared",
+        "env": "QUALITY_LLM_CONCURRENCY",
+        "env_serialization": "text"
+      },
+      "quality.llm.maxAttempts": {
+        "path": "quality.llm.maxAttempts",
+        "type": "integer",
+        "default": 2,
+        "owner": "shared",
+        "env": "QUALITY_LLM_MAX_ATTEMPTS",
+        "env_serialization": "text"
+      },
+      "quality.llm.circuitThreshold": {
+        "path": "quality.llm.circuitThreshold",
+        "type": "integer",
+        "default": 5,
+        "owner": "shared",
+        "env": "QUALITY_LLM_CIRCUIT_THRESHOLD",
+        "env_serialization": "text"
+      },
+      "quality.llm.circuitCooldown": {
+        "path": "quality.llm.circuitCooldown",
+        "type": "number",
+        "default": 30.0,
+        "owner": "shared",
+        "env": "QUALITY_LLM_CIRCUIT_COOLDOWN",
+        "env_serialization": "text"
+      },
+      "quality.rules.minChars": {
+        "path": "quality.rules.minChars",
+        "type": "integer",
+        "default": 200,
+        "owner": "shared",
+        "env": "QUALITY_RULES_MIN_CHARS",
+        "env_serialization": "text"
+      },
+      "quality.rules.minProseChars": {
+        "path": "quality.rules.minProseChars",
+        "type": "integer",
+        "default": 400,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.minProseRatio": {
+        "path": "quality.rules.minProseRatio",
+        "type": "number",
+        "default": 0.3,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.referenceRatio": {
+        "path": "quality.rules.referenceRatio",
+        "type": "number",
+        "default": 0.45,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.referenceProseCeiling": {
+        "path": "quality.rules.referenceProseCeiling",
+        "type": "number",
+        "default": 0.3,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.nonArticleCap": {
+        "path": "quality.rules.nonArticleCap",
+        "type": "number",
+        "default": 45.0,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.gateDeficientCap": {
+        "path": "quality.rules.gateDeficientCap",
+        "type": "number",
+        "default": 55.0,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.linkHeavyRatio": {
+        "path": "quality.rules.linkHeavyRatio",
+        "type": "number",
+        "default": 0.5,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.lowVarietyMinLines": {
+        "path": "quality.rules.lowVarietyMinLines",
+        "type": "integer",
+        "default": 5,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.rules.lowVarietyRatio": {
+        "path": "quality.rules.lowVarietyRatio",
+        "type": "number",
+        "default": 0.5,
+        "owner": "gateway",
+        "env": null,
+        "env_serialization": null
+      },
+      "quality.cache.enabled": {
+        "path": "quality.cache.enabled",
+        "type": "boolean",
+        "default": true,
+        "owner": "shared",
+        "env": "QUALITY_CACHE_ENABLED",
+        "env_serialization": "text"
+      },
+      "quality.cache.ttlDays": {
+        "path": "quality.cache.ttlDays",
+        "type": "integer",
+        "default": 30,
+        "owner": "shared",
+        "env": "QUALITY_CACHE_TTL_DAYS",
+        "env_serialization": "text"
+      },
+      "quality.cache.maxEntries": {
+        "path": "quality.cache.maxEntries",
+        "type": "integer",
+        "default": 20000,
+        "owner": "shared",
+        "env": "QUALITY_CACHE_MAX_ENTRIES",
+        "env_serialization": "text"
+      },
+      "quality.observe.statsRetentionDays": {
+        "path": "quality.observe.statsRetentionDays",
+        "type": "integer",
+        "default": 30,
+        "owner": "shared",
+        "env": "QUALITY_STATS_RETENTION_DAYS",
+        "env_serialization": "text"
+      }
+    },
+    "defaults": {
+      "profile": "default",
+      "max_chars": 12000,
+      "dimensions": [
+        {
+          "name": "depth",
+          "weight": 0.25,
+          "description": "Technical depth and implementation detail"
+        },
+        {
+          "name": "originality",
+          "weight": 0.2,
+          "description": "Original insight and analysis"
+        },
+        {
+          "name": "evidence",
+          "weight": 0.2,
+          "description": "Concrete facts, data, examples, or code"
+        },
+        {
+          "name": "density",
+          "weight": 0.2,
+          "description": "Information density without filler"
+        },
+        {
+          "name": "actionability",
+          "weight": 0.15,
+          "description": "Usable methods or conclusions"
+        }
+      ]
+    },
+    "db_path": {
+      "config_key": "quality.dbPath",
+      "default": "<GATEWAY_CACHE>/quality.sqlite",
+      "env": "QUALITY_DB_PATH"
+    }
+  },
+  "logs": {
+    "status_values": [
+      "cached",
+      "error",
+      "short_circuit",
+      "degraded",
+      "ok"
+    ],
+    "events": {
+      "quality_score": {
+        "fields": [
+          "msg",
+          "trace_id",
+          "profile",
+          "status",
+          "ok",
+          "score",
+          "category",
+          "types",
+          "engine",
+          "cached",
+          "truncated",
+          "error_code",
+          "elapsed_ms"
+        ]
+      },
+      "quality_batch": {
+        "fields": [
+          "msg",
+          "trace_id",
+          "profile",
+          "caller",
+          "total",
+          "ok",
+          "failed",
+          "elapsed_ms"
+        ]
+      }
+    },
+    "trace": {
+      "header": "X-Trace-Id",
+      "pattern": "^rt_[0-9]{8}_[0-9]{6}_[0-9a-f]{6}$"
+    }
+  },
+  "health": {
+    "path": "/health",
+    "quality_fields": [
+      "enabled",
+      "profiles",
+      "llm_configured",
+      "cache_enabled",
+      "store_ok",
+      "store_error",
+      "circuit_open"
+    ],
+    "conventions_ref": "health"
+  }
+}

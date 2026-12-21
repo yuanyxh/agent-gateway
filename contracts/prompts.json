@@ -1,5 +1,15 @@
 {
   "package": "agent-gateway",
+  "contract_version": 1,
+  "conventions_file": "conventions.json",
+  "baseline_language": "zh-Hans",
+  "groups": [
+    "translation",
+    "rss",
+    "memory_summary",
+    "memory_brain",
+    "quality"
+  ],
   "prompts": [
     {
       "key": "translate",
@@ -12,7 +22,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "deee22c0e22ee4ab7c45e288d9c7430912e1b4322ec43c188511f7a69804bb62",
+        "en": "638a39c303f04c0cc7beb5bd2c6bbb621d94f4905500446c341657f290db011b"
+      }
     },
     {
       "key": "translate_auto",
@@ -25,7 +39,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "fb0bb556e26a2cedc5aac0dde362e339684680744f83aaf6eeca4ca81e941710",
+        "en": "5b8b1570f3a78ca79a4743c478ccfbf370a96dbf234078636fb435d6920a746e"
+      }
     },
     {
       "key": "rss_digest",
@@ -40,7 +58,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "676b7c3887b0064dfce996e3f78331385509b53e828d9e8864a83dd0f6f3d4d1",
+        "en": "133ed875e8c6230bd32d002a1b8dbadadae5b12f22ad6000decc6f796bd1f9c1"
+      }
     },
     {
       "key": "rss_summary",
@@ -56,7 +78,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "618355af81d0653a3e79ca0ca72a2ba2d940c66f099333214b8041aa0101558a",
+        "en": "b59077e3ea0feb56a29ce7328eb4dd83da3aea7f0dfb25b80bdc44781fd98475"
+      }
     },
     {
       "key": "rss_titles",
@@ -72,7 +98,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "6bcced80151c933b7d91735e0b29474533a2934d1b00df4212142434291ed6e1",
+        "en": "4ae6e7bcfe8e4fa978235535928a7e3f31d4cae80af3a543c46e4b3ad089f92a"
+      }
     },
     {
       "key": "aggregate",
@@ -87,7 +117,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "49d281ce906eebd2e0e15aaca51fc51d5459ebcfecf1b4ac854dfdc2c9650e3d",
+        "en": "367a911d38537b66e07de5b83dca168d3b4ebe131e029a4b36680953a802ee18"
+      }
     },
     {
       "key": "decide_merge",
@@ -103,7 +137,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "0a23c5bf7151b3c2fbd527638131b9ab32981b4b1818b456403eb0ded5de1a41",
+        "en": "bd83634a858331bc938e467c1614e209541ac3d3245617fdaeb54dd5b7c2ac23"
+      }
     },
     {
       "key": "extract_keywords",
@@ -118,7 +156,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "2eb0fbcb007a8fb3d6961b7e05c46c61ab8b28460ea1621fc8cb4a8230d1e888",
+        "en": "b49407121b59f037f2832c9545a3533c11b1f2db062805d8f935e320f8d0e94a"
+      }
     },
     {
       "key": "extract_rules",
@@ -135,7 +177,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "494ae707fc521e61519a95fb26e96bcd910da43202a175073dc8d6cd98adecfb",
+        "en": "2de7312393b84d11f2e6bb5efff7d4602e0404f4701c76a95aa6320588e2ed20"
+      }
     },
     {
       "key": "gen_merge",
@@ -152,7 +198,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "f8a4d3157ee2784167217be2d80f39c431b459ba3b82a89cd7d5865bd1025c95",
+        "en": "9b3005bdcdb06b674d8cd8bf70d1014f909ac2e338e476dac17ddd0f222fd3ed"
+      }
     },
     {
       "key": "gen_new",
@@ -172,7 +222,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "073b132c59540d415260d7fe11d9c45c9a905bc6feadd069496522d6ee83e89d",
+        "en": "0dcd76f7b78838e55216d047ed99d74d786b17be8624beaf196d13ac1f6a0e26"
+      }
     },
     {
       "key": "merge_cross_batch",
@@ -186,7 +240,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "df2066c839ef02913ee0fd00f2f7a64b3605c8bca9f98f966826c87ebbd8aa99",
+        "en": "2496c0647880052a33e5cda76f6fd1efef26b528277492729f35b0c3d61c4ec7"
+      }
     },
     {
       "key": "prune_rules",
@@ -202,7 +260,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "013d5c63f4ced4400c665cfa1a426846b7818932e6b28cf8904a7f3d7d3e88ec",
+        "en": "db4789d410c88488a5e0ac14490aaededac886e23cccc5f5f02df0463cc70eab"
+      }
     },
     {
       "key": "quality_judge",
@@ -216,7 +278,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "5afb5cb7dc6431a53d4540a328cb347a60baab1b0ff98605c2a1fca964998c31",
+        "en": "9e94847096cda1ef17f253bc65518ff8d3790a9e44a75506989abe6d7cfeb5d1"
+      }
     },
     {
       "key": "quality_judge_user",
@@ -228,7 +294,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "3d22906f24427ae4296b1a43ceeeeb6f99f466b5f40a9181646838bec97b1056",
+        "en": "87e14d4c60419336bedd8fad1377a619e4ae96863ad28a7372444815878c4927"
+      }
     },
     {
       "key": "anchor_relevance",
@@ -243,7 +313,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "55b320d4e01e5c9fb93253b11ecda2190c2a95c03b93967add321ccf26ad4617",
+        "en": "b6b607e1b1bdb024ea045b93502d1f651839dab1d8365508be24a748c3b0ff94"
+      }
     },
     {
       "key": "anchor_validate",
@@ -257,7 +331,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "71839a8557c162786713e8c35fabdc6c5bdadd79941f4c7701d7c81433901d4e",
+        "en": "e4d1d86b061f8ce373de1a22b7d0a92d3075dab9bfb5ba78669bb776c920a4cd"
+      }
     },
     {
       "key": "consolidate",
@@ -271,7 +349,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "aef99ad2fe335650400826bad573caf7e3ac562c1168150441bd3df23f55ca0d",
+        "en": "1ae48458c30ddb4201fc094b5e1b3c8467b28e0c43d1f595e76b7a69fae3c129"
+      }
     },
     {
       "key": "contradiction",
@@ -287,7 +369,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "8c40d0d23b2fe4337248253e361e52e62ed26791f7ed5ea0bdc23a9ab75b9fa9",
+        "en": "dfd83a9c16f7e98985bc75a67d1f63e2349cb6177580690e785047ab6c407b37"
+      }
     },
     {
       "key": "entity_extract",
@@ -302,7 +388,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "7ecab9e02299a86da72f22e24169f63243012a5e65dfbaced129c0916f758691",
+        "en": "8429f922743f47cb8ac6ac93a6472d6782b991d1d96da6f2f8b245336492f9ff"
+      }
     },
     {
       "key": "entity_merge",
@@ -320,7 +410,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "2c7d087a54334884485aba57791164d9fdd93e2e676cfff9a1a85be51a925d89",
+        "en": "b7abe7119457e800eca8cb9c1b487423f28ee018476e3a92662f5cc1d27bd964"
+      }
     },
     {
       "key": "fact_classify",
@@ -335,7 +429,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "227b65632fcb877884dd6e59a1fbe7a223ed6bd366fbc9c954872123697c776f",
+        "en": "d405031d50312a21a519f772e64a0178f321a116fe09e152aeec2de0f7926278"
+      }
     },
     {
       "key": "neuron_link",
@@ -349,7 +447,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "fc7dcd671926673b849a2f99131fc214c181156d84750548cd493501adf41d24",
+        "en": "10b128855bf5303b34e801335837871ce3ab79ed2ee1104fb44e974332298a5a"
+      }
     },
     {
       "key": "replay_sequence",
@@ -364,7 +466,11 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "940fba0f9a393b520bb9ee2c409d59d65a7ec38640c4cd7817e02c7cd82ef8d6",
+        "en": "5ba20829b9c11f6b5dce67366ce6d893f110aba85bf53aa32fdce9e27d91ba00"
+      }
     },
     {
       "key": "quality_score",
@@ -393,7 +499,433 @@
       "languages": [
         "zh-Hans",
         "en"
-      ]
+      ],
+      "file_sha256": {
+        "zh-Hans": "3a7d52c4c3a13c0e4c297f4f15b064ba7acaac141c02b854a649e4bd4c0a98c8",
+        "en": "04f1bca51c60c8f8c8f58d608dcac0917d5b23e094ae96380ee73061db02091d"
+      }
     }
-  ]
+  ],
+  "files": [
+    {
+      "key": "translate",
+      "language": "en",
+      "sha256": "638a39c303f04c0cc7beb5bd2c6bbb621d94f4905500446c341657f290db011b"
+    },
+    {
+      "key": "translate",
+      "language": "zh-Hans",
+      "sha256": "deee22c0e22ee4ab7c45e288d9c7430912e1b4322ec43c188511f7a69804bb62"
+    },
+    {
+      "key": "translate_auto",
+      "language": "en",
+      "sha256": "5b8b1570f3a78ca79a4743c478ccfbf370a96dbf234078636fb435d6920a746e"
+    },
+    {
+      "key": "translate_auto",
+      "language": "zh-Hans",
+      "sha256": "fb0bb556e26a2cedc5aac0dde362e339684680744f83aaf6eeca4ca81e941710"
+    },
+    {
+      "key": "rss_digest",
+      "language": "en",
+      "sha256": "133ed875e8c6230bd32d002a1b8dbadadae5b12f22ad6000decc6f796bd1f9c1"
+    },
+    {
+      "key": "rss_digest",
+      "language": "zh-Hans",
+      "sha256": "676b7c3887b0064dfce996e3f78331385509b53e828d9e8864a83dd0f6f3d4d1"
+    },
+    {
+      "key": "rss_summary",
+      "language": "en",
+      "sha256": "b59077e3ea0feb56a29ce7328eb4dd83da3aea7f0dfb25b80bdc44781fd98475"
+    },
+    {
+      "key": "rss_summary",
+      "language": "zh-Hans",
+      "sha256": "618355af81d0653a3e79ca0ca72a2ba2d940c66f099333214b8041aa0101558a"
+    },
+    {
+      "key": "rss_titles",
+      "language": "en",
+      "sha256": "4ae6e7bcfe8e4fa978235535928a7e3f31d4cae80af3a543c46e4b3ad089f92a"
+    },
+    {
+      "key": "rss_titles",
+      "language": "zh-Hans",
+      "sha256": "6bcced80151c933b7d91735e0b29474533a2934d1b00df4212142434291ed6e1"
+    },
+    {
+      "key": "aggregate",
+      "language": "en",
+      "sha256": "367a911d38537b66e07de5b83dca168d3b4ebe131e029a4b36680953a802ee18"
+    },
+    {
+      "key": "aggregate",
+      "language": "zh-Hans",
+      "sha256": "49d281ce906eebd2e0e15aaca51fc51d5459ebcfecf1b4ac854dfdc2c9650e3d"
+    },
+    {
+      "key": "decide_merge",
+      "language": "en",
+      "sha256": "bd83634a858331bc938e467c1614e209541ac3d3245617fdaeb54dd5b7c2ac23"
+    },
+    {
+      "key": "decide_merge",
+      "language": "zh-Hans",
+      "sha256": "0a23c5bf7151b3c2fbd527638131b9ab32981b4b1818b456403eb0ded5de1a41"
+    },
+    {
+      "key": "extract_keywords",
+      "language": "en",
+      "sha256": "b49407121b59f037f2832c9545a3533c11b1f2db062805d8f935e320f8d0e94a"
+    },
+    {
+      "key": "extract_keywords",
+      "language": "zh-Hans",
+      "sha256": "2eb0fbcb007a8fb3d6961b7e05c46c61ab8b28460ea1621fc8cb4a8230d1e888"
+    },
+    {
+      "key": "extract_rules",
+      "language": "en",
+      "sha256": "2de7312393b84d11f2e6bb5efff7d4602e0404f4701c76a95aa6320588e2ed20"
+    },
+    {
+      "key": "extract_rules",
+      "language": "zh-Hans",
+      "sha256": "494ae707fc521e61519a95fb26e96bcd910da43202a175073dc8d6cd98adecfb"
+    },
+    {
+      "key": "gen_merge",
+      "language": "en",
+      "sha256": "9b3005bdcdb06b674d8cd8bf70d1014f909ac2e338e476dac17ddd0f222fd3ed"
+    },
+    {
+      "key": "gen_merge",
+      "language": "zh-Hans",
+      "sha256": "f8a4d3157ee2784167217be2d80f39c431b459ba3b82a89cd7d5865bd1025c95"
+    },
+    {
+      "key": "gen_new",
+      "language": "en",
+      "sha256": "0dcd76f7b78838e55216d047ed99d74d786b17be8624beaf196d13ac1f6a0e26"
+    },
+    {
+      "key": "gen_new",
+      "language": "zh-Hans",
+      "sha256": "073b132c59540d415260d7fe11d9c45c9a905bc6feadd069496522d6ee83e89d"
+    },
+    {
+      "key": "merge_cross_batch",
+      "language": "en",
+      "sha256": "2496c0647880052a33e5cda76f6fd1efef26b528277492729f35b0c3d61c4ec7"
+    },
+    {
+      "key": "merge_cross_batch",
+      "language": "zh-Hans",
+      "sha256": "df2066c839ef02913ee0fd00f2f7a64b3605c8bca9f98f966826c87ebbd8aa99"
+    },
+    {
+      "key": "prune_rules",
+      "language": "en",
+      "sha256": "db4789d410c88488a5e0ac14490aaededac886e23cccc5f5f02df0463cc70eab"
+    },
+    {
+      "key": "prune_rules",
+      "language": "zh-Hans",
+      "sha256": "013d5c63f4ced4400c665cfa1a426846b7818932e6b28cf8904a7f3d7d3e88ec"
+    },
+    {
+      "key": "quality_judge",
+      "language": "en",
+      "sha256": "9e94847096cda1ef17f253bc65518ff8d3790a9e44a75506989abe6d7cfeb5d1"
+    },
+    {
+      "key": "quality_judge",
+      "language": "zh-Hans",
+      "sha256": "5afb5cb7dc6431a53d4540a328cb347a60baab1b0ff98605c2a1fca964998c31"
+    },
+    {
+      "key": "quality_judge_user",
+      "language": "en",
+      "sha256": "87e14d4c60419336bedd8fad1377a619e4ae96863ad28a7372444815878c4927"
+    },
+    {
+      "key": "quality_judge_user",
+      "language": "zh-Hans",
+      "sha256": "3d22906f24427ae4296b1a43ceeeeb6f99f466b5f40a9181646838bec97b1056"
+    },
+    {
+      "key": "anchor_relevance",
+      "language": "en",
+      "sha256": "b6b607e1b1bdb024ea045b93502d1f651839dab1d8365508be24a748c3b0ff94"
+    },
+    {
+      "key": "anchor_relevance",
+      "language": "zh-Hans",
+      "sha256": "55b320d4e01e5c9fb93253b11ecda2190c2a95c03b93967add321ccf26ad4617"
+    },
+    {
+      "key": "anchor_validate",
+      "language": "en",
+      "sha256": "e4d1d86b061f8ce373de1a22b7d0a92d3075dab9bfb5ba78669bb776c920a4cd"
+    },
+    {
+      "key": "anchor_validate",
+      "language": "zh-Hans",
+      "sha256": "71839a8557c162786713e8c35fabdc6c5bdadd79941f4c7701d7c81433901d4e"
+    },
+    {
+      "key": "consolidate",
+      "language": "en",
+      "sha256": "1ae48458c30ddb4201fc094b5e1b3c8467b28e0c43d1f595e76b7a69fae3c129"
+    },
+    {
+      "key": "consolidate",
+      "language": "zh-Hans",
+      "sha256": "aef99ad2fe335650400826bad573caf7e3ac562c1168150441bd3df23f55ca0d"
+    },
+    {
+      "key": "contradiction",
+      "language": "en",
+      "sha256": "dfd83a9c16f7e98985bc75a67d1f63e2349cb6177580690e785047ab6c407b37"
+    },
+    {
+      "key": "contradiction",
+      "language": "zh-Hans",
+      "sha256": "8c40d0d23b2fe4337248253e361e52e62ed26791f7ed5ea0bdc23a9ab75b9fa9"
+    },
+    {
+      "key": "entity_extract",
+      "language": "en",
+      "sha256": "8429f922743f47cb8ac6ac93a6472d6782b991d1d96da6f2f8b245336492f9ff"
+    },
+    {
+      "key": "entity_extract",
+      "language": "zh-Hans",
+      "sha256": "7ecab9e02299a86da72f22e24169f63243012a5e65dfbaced129c0916f758691"
+    },
+    {
+      "key": "entity_merge",
+      "language": "en",
+      "sha256": "b7abe7119457e800eca8cb9c1b487423f28ee018476e3a92662f5cc1d27bd964"
+    },
+    {
+      "key": "entity_merge",
+      "language": "zh-Hans",
+      "sha256": "2c7d087a54334884485aba57791164d9fdd93e2e676cfff9a1a85be51a925d89"
+    },
+    {
+      "key": "fact_classify",
+      "language": "en",
+      "sha256": "d405031d50312a21a519f772e64a0178f321a116fe09e152aeec2de0f7926278"
+    },
+    {
+      "key": "fact_classify",
+      "language": "zh-Hans",
+      "sha256": "227b65632fcb877884dd6e59a1fbe7a223ed6bd366fbc9c954872123697c776f"
+    },
+    {
+      "key": "neuron_link",
+      "language": "en",
+      "sha256": "10b128855bf5303b34e801335837871ce3ab79ed2ee1104fb44e974332298a5a"
+    },
+    {
+      "key": "neuron_link",
+      "language": "zh-Hans",
+      "sha256": "fc7dcd671926673b849a2f99131fc214c181156d84750548cd493501adf41d24"
+    },
+    {
+      "key": "replay_sequence",
+      "language": "en",
+      "sha256": "5ba20829b9c11f6b5dce67366ce6d893f110aba85bf53aa32fdce9e27d91ba00"
+    },
+    {
+      "key": "replay_sequence",
+      "language": "zh-Hans",
+      "sha256": "940fba0f9a393b520bb9ee2c409d59d65a7ec38640c4cd7817e02c7cd82ef8d6"
+    },
+    {
+      "key": "quality_score",
+      "language": "en",
+      "sha256": "04f1bca51c60c8f8c8f58d608dcac0917d5b23e094ae96380ee73061db02091d"
+    },
+    {
+      "key": "quality_score",
+      "language": "zh-Hans",
+      "sha256": "3a7d52c4c3a13c0e4c297f4f15b064ba7acaac141c02b854a649e4bd4c0a98c8"
+    }
+  ],
+  "loader": {
+    "builtin_root": "agent_gateway/prompts/<lang>/<feature>.md",
+    "builtin_languages": [
+      "en",
+      "zh-Hans"
+    ],
+    "override_dir": "<GATEWAY_HOME>/prompts",
+    "host_override_dir": "$GATEWAY_HOME/prompts/ (host config root)",
+    "override_root": {
+      "resolution": "data_dir()/prompts = GATEWAY_HOME/prompts",
+      "host_example": "$GATEWAY_HOME/prompts/ (host config root)",
+      "standalone_default": "~/.config/agent-gateway/prompts",
+      "language_independent": true,
+      "file_pattern": "<feature>.md"
+    },
+    "priority": [
+      "override:<override_root>/<feature>.md (language-independent)",
+      "builtin:<current_lang>/<feature>.md",
+      "builtin:zh-Hans/<feature>.md (fallback)"
+    ],
+    "feature_name_pattern": "^[a-z][a-z0-9_]*$",
+    "fallback_language": "zh-Hans",
+    "language_source": "GATEWAY_LANG -> l10n.resolved_language -> zh-Hans",
+    "front_matter": {
+      "required": [
+        "name",
+        "group",
+        "placeholders",
+        "json_keys"
+      ],
+      "group_values": [
+        "translation",
+        "rss",
+        "memory_summary",
+        "memory_brain",
+        "quality"
+      ],
+      "name_must_equal_feature": true,
+      "placeholders_must_match_body": true,
+      "json_keys": "output keys checked by missing_json_keys"
+    },
+    "rendering": "one-shot placeholder replacement; unknown braces kept verbatim",
+    "invalid_override": "log error and fall back to builtin candidate",
+    "missing_all": "PromptLoadError",
+    "cache": {
+      "scope": "process-local dict keyed by feature",
+      "reload_endpoint": {
+        "path": "/api/prompts/reload",
+        "method": "POST",
+        "response": {
+          "ok": "boolean",
+          "cleared": "integer"
+        },
+        "effect": "clear_cache() drops cached templates"
+      }
+    },
+    "conventions_ref": "conventions.json response_envelopes"
+  },
+  "llm": {
+    "module": "agent_gateway.llm.client",
+    "api_formats": [
+      "openai",
+      "anthropic"
+    ],
+    "anthropic_version": "2023-06-01",
+    "default_target": {
+      "endpoint": "<SUMMARY_API_URL>/chat/completions",
+      "model": "<SUMMARY_MODEL>",
+      "api_key": "<AI_API_KEY>",
+      "api_format": "openai"
+    },
+    "headers": {
+      "openai": {
+        "authorization": "Bearer <api_key>",
+        "content-type": "application/json"
+      },
+      "anthropic": {
+        "x-api-key": "<api_key>",
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json"
+      }
+    },
+    "system_prompt_folding": {
+      "system_prompts_delimiter": "---system_prompts",
+      "content_delimiter": "---content",
+      "format": "---system_prompts\n{system}\n---system_prompts\n\n---content\n{content}\n---content",
+      "system_empty": "content only",
+      "messages": [
+        {
+          "role": "user",
+          "content": "composed prompt"
+        }
+      ]
+    },
+    "request": {
+      "messages_role": "user",
+      "fields": [
+        "model",
+        "messages",
+        "temperature",
+        "max_tokens",
+        "thinking",
+        "reasoning_effort",
+        "extra_body"
+      ],
+      "disable_thinking": {
+        "thinking": {
+          "type": "disabled"
+        },
+        "reasoning_effort": "none (openai only)"
+      }
+    },
+    "response": {
+      "anthropic": "content[0].text; stop_reason=length -> truncated",
+      "openai": "choices[0].message.content; finish_reason=length -> truncated"
+    },
+    "timeouts": {
+      "sync_default_seconds": 120.0,
+      "async_default_seconds": 15.0
+    },
+    "retry": {
+      "status": 503,
+      "max": 2,
+      "delay_seconds": 0.5
+    },
+    "failure_kinds": [
+      "unconfigured",
+      "http",
+      "network",
+      "no_choices",
+      "no_content",
+      "empty",
+      "truncated"
+    ],
+    "logs": {
+      "events": [
+        "llm_call_failed",
+        "llm_retry_503",
+        "llm_not_configured"
+      ],
+      "fields": [
+        "msg",
+        "label",
+        "error"
+      ]
+    },
+    "conventions_ref": "conventions.json"
+  },
+  "locales": {
+    "dir": "agent_gateway/locales/<lang>.json",
+    "format": "flat {key: text} JSON object",
+    "available_languages": [
+      "en",
+      "zh-Hans"
+    ],
+    "baseline_language": "zh-Hans",
+    "normalization": [
+      "exact",
+      "zh-* family -> zh-Hans",
+      "en",
+      "baseline"
+    ],
+    "placeholder_grammar": "{name}, {name:d}, {name:.Nf}"
+  },
+  "conventions": {
+    "file": "conventions.json",
+    "trace_header": "X-Trace-Id",
+    "response_envelopes": true,
+    "time_format": "UTC RFC3339 milliseconds"
+  }
 }

@@ -31,9 +31,9 @@ from __future__ import annotations
 
 import codecs
 import json
-import os
 import re
 
+from agent_gateway.core import config
 from agent_gateway.core.l10n import all_templates, compact_number, t
 
 #: The line is built by joining these segments.
@@ -46,31 +46,17 @@ _PART_KEYS: dict[str, str] = {
 }
 
 #: Above this many context tokens the line suggests starting a new session; 0 disables the hint.
-#: Config surface `modelProxy.contextWarnTokens` -> this env (injected by Swift
-#: `TokenProxyManager.contextWarnEnvKey`); like the response-note switch it does not go through
-#: `config.py`, so the contract script asserts the two sides' names separately. Read once at
-#: import: the env is fixed when the process starts, and re-reading per response would only add a
-#: syscall per turn.
+#: Config surface `server.proxy.contextWarnTokens` resolves via core.config at import.
 CONTEXT_WARN_ENV_KEY = "MODEL_PROXY_CONTEXT_WARN"
 DEFAULT_CONTEXT_WARN_TOKENS = 300_000
 
 
-def _load_warn_tokens() -> int:
-    raw = os.environ.get(CONTEXT_WARN_ENV_KEY, "")
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return DEFAULT_CONTEXT_WARN_TOKENS
-
-
-CONTEXT_WARN_TOKENS = _load_warn_tokens()
+CONTEXT_WARN_TOKENS = config.proxy_context_warn_tokens()
 
 #: The gap between the appended line and the body
 NOTE_SEPARATOR = "\n\n"
 
-#: The switch env name (injected by Swift `TokenProxyManager.responseNoteEnvKey`). This
-#: env does not go through `config.py`, so contract group 3 cannot cover it; the two
-#: sides' identical value is therefore asserted separately by the contract script.
+#: Config surface `server.proxy.responseAnnotationEnabled` resolves via core.config.
 RESPONSE_NOTE_ENV_KEY = "MODEL_PROXY_RESPONSE_NOTE"
 
 
