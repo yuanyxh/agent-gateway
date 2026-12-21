@@ -5,7 +5,7 @@
 **架构：** 全部验证在隔离副本或只读连接上完成；唯一改代码的是 T2 的建边增量逻辑与 T4 的评测脚本增量落盘；不触碰生产热层数据。
 **技术栈：** Python 3.12、SQLite、Qdrant、mem0、现有 `llm/client.achat`；复用 `scripts/memory_network_e2e.py`、`scripts/memory_brain_eval.py`、`scripts/group_governance_eval.py`。
 **计划状态：** 待批准
-**依据：** 用户 2026-11-28 选择「按依赖全排 1→4→5→3→2」「归档只做评估与阈值」「检查点 B 由 Agent 初判、用户复核」；`utility/.claude/plans/memory-system.md` 待办章与第二轮改进章；`agent-gateway/.agent/plans/2026-11-08-group-governance.md`（已批准 2026-11-08 18:00）检查点 B。
+**依据：** 用户 2026-11-28 选择「按依赖全排 1→4→5→3→2」「归档只做评估与阈值」「检查点 B 由 Agent 初判、用户复核」；`utility/.claude/plans/memory-system.md` 待办章与第二轮改进章；`agent-gateway/.agent/plans/archive/2026-11-08-group-governance.md`（已批准 2026-11-08 18:00）检查点 B。
 
 ## 非目标
 
