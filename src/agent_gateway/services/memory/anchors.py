@@ -47,9 +47,11 @@ RELEVANCE_MAX_CANDIDATES = 20
 RELEVANCE_TIMEOUT = 2.5
 RELEVANCE_CACHE_SIZE = 128
 RELEVANCE_CACHE_TTL = 600
+RELEVANCE_FAILURE_COOLDOWN = 30.0
 _RELEVANCE_CACHE: "OrderedDict[tuple[Any, ...], tuple[float, list[int]]]" = (
     OrderedDict()
 )
+_RELEVANCE_COOLDOWN_UNTIL = 0.0
 _UNJUDGED_WARNED: set[str] = set()
 SQLITE_CHUNK = 500
 
@@ -1169,9 +1171,21 @@ def _relevance_cache_key(
     return (str(query_text or "").strip(), signature)
 
 
+def _mark_relevance_failure() -> None:
+    global _RELEVANCE_COOLDOWN_UNTIL
+    cooldown = float(
+        config.yaml_value(
+            "memory.anchors.relevance.failureCooldownSeconds",
+            RELEVANCE_FAILURE_COOLDOWN,
+        )
+    )
+    _RELEVANCE_COOLDOWN_UNTIL = time.monotonic() + max(0.0, cooldown)
+
+
 def _judge_relevant_facts(
     query_text: str, candidates: list[dict[str, Any]]
 ) -> list[int] | None:
+    global _RELEVANCE_COOLDOWN_UNTIL
     key = _relevance_cache_key(query_text, candidates)
     now = time.monotonic()
     cached = _RELEVANCE_CACHE.get(key)
@@ -1185,6 +1199,8 @@ def _judge_relevant_facts(
             return list(ids)
         _RELEVANCE_CACHE.pop(key, None)
     if not llm_client.is_configured():
+        return None
+    if now < _RELEVANCE_COOLDOWN_UNTIL:
         return None
     facts_text = "\n".join(_fact_line(fact) for fact in candidates)
     try:
@@ -1203,15 +1219,18 @@ def _judge_relevant_facts(
         )
     except Exception as e:  # noqa: BLE001 - relevance is an enhancement
         logger.warning(f"[anchors] relevance judge failed: {e}")
+        _mark_relevance_failure()
+        return None
+    if raw is None:
+        _mark_relevance_failure()
         return None
     parsed = llm_client.parse_json(raw)
-    if not isinstance(parsed, dict):
-        logger.warning("[anchors] relevance judge returned invalid JSON")
-        return None
-    relevant = parsed.get("relevant")
+    relevant = parsed.get("relevant") if isinstance(parsed, dict) else None
     if not isinstance(relevant, list):
         logger.warning("[anchors] relevance judge returned invalid JSON")
+        _mark_relevance_failure()
         return None
+    _RELEVANCE_COOLDOWN_UNTIL = 0.0
     allowed = {int(fact["edge_id"]) for fact in candidates}
     matched: list[int] = []
     for value in relevant:

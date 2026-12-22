@@ -3,6 +3,7 @@
 from typing import Any
 
 from agent_gateway.core import prompt_loader
+from agent_gateway.llm import client as llm_client
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
 from agent_gateway.services.summarize.summary_llm import (
@@ -174,6 +175,7 @@ def _merge_cross_batch_groups(
         timeout=AGGREGATE_LLM_TIMEOUT,
         max_tokens=16384,
         disable_thinking=True,
+        retry=llm_client.BACKGROUND_RETRY,
     )
     if not raw:
         logger.warning(

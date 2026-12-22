@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from collections.abc import Awaitable
 from pathlib import Path
@@ -295,6 +296,7 @@ class AnchorRecallTest(unittest.TestCase):
 class RelevanceSelectionTest(unittest.TestCase):
     def setUp(self) -> None:
         anchors._RELEVANCE_CACHE.clear()
+        anchors._RELEVANCE_COOLDOWN_UNTIL = 0.0
         self.facts = [
             {
                 "edge_id": index,
@@ -339,6 +341,42 @@ class RelevanceSelectionTest(unittest.TestCase):
             )
         self.assertTrue(degraded)
         self.assertEqual([item["edge_id"] for item in selected], [1, 2, 3, 4])
+
+    def test_failure_cooldown_skips_followup_calls(self) -> None:
+        clock = {"now": 100.0}
+        with (
+            mock.patch.object(time, "monotonic", side_effect=lambda: clock["now"]),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                llm_client, "chat", side_effect=TimeoutError("slow")
+            ) as chat,
+        ):
+            _selected, degraded = anchors.select_relevant_facts(
+                self.facts, "查询A", limit=2
+            )
+            self.assertTrue(degraded)
+            clock["now"] += 1.0
+            _selected2, degraded2 = anchors.select_relevant_facts(
+                self.facts, "查询B", limit=2
+            )
+        self.assertTrue(degraded2)
+        self.assertEqual(chat.call_count, 1)
+        clock["now"] += 31.0
+        with (
+            mock.patch.object(time, "monotonic", side_effect=lambda: clock["now"]),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                llm_client,
+                "chat",
+                return_value=json.dumps({"relevant": ["1"]}),
+            ) as chat_after,
+        ):
+            selected_after, degraded_after = anchors.select_relevant_facts(
+                self.facts, "查询C", limit=2
+            )
+        self.assertFalse(degraded_after)
+        self.assertEqual(chat_after.call_count, 1)
+        self.assertEqual([item["edge_id"] for item in selected_after], [1])
 
     def test_same_query_hits_lru_cache(self) -> None:
         with (

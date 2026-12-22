@@ -787,9 +787,8 @@ async def review_pairs(
                 raw = await llm(
                     prompt,
                     temperature=0.1,
-                    timeout=60,
                     disable_thinking=True,
-                    retry_503=1,
+                    retry=llm_client.BACKGROUND_RETRY,
                 )
             except Exception as e:  # noqa: BLE001 - one failed batch must not stop review
                 logger.warning(f"[memory-network] LLM review failed: {e}")

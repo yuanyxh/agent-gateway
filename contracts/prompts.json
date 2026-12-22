@@ -875,33 +875,63 @@
       "openai": "choices[0].message.content; finish_reason=length -> truncated"
     },
     "timeouts": {
-      "sync_default_seconds": 120.0,
-      "async_default_seconds": 15.0
+      "default_seconds": 120.0,
+      "connect_seconds": 2.0
     },
     "retry": {
-      "status": 503,
-      "max": 2,
-      "delay_seconds": 0.5
+      "max_attempts": 2,
+      "base_delay_seconds": 0.5,
+      "scope": "background callers only",
+      "retryable_kinds": [
+        "connection",
+        "http_rate_limit",
+        "http_server",
+        "protocol",
+        "timeout_connect",
+        "timeout_pool",
+        "timeout_read",
+        "timeout_write"
+      ]
     },
     "failure_kinds": [
       "unconfigured",
-      "http",
-      "network",
+      "timeout_read",
+      "timeout_connect",
+      "timeout_write",
+      "timeout_pool",
+      "connection",
+      "protocol",
+      "http_auth",
+      "http_quota",
+      "http_rate_limit",
+      "http_client",
+      "http_server",
+      "invalid_response",
       "no_choices",
       "no_content",
       "empty",
-      "truncated"
+      "truncated",
+      "unknown"
     ],
     "logs": {
       "events": [
+        "llm_call_ok",
+        "llm_call_retry",
         "llm_call_failed",
-        "llm_retry_503",
         "llm_not_configured"
       ],
       "fields": [
+        "timestamp",
         "msg",
         "label",
-        "error"
+        "kind",
+        "status",
+        "error",
+        "attempt",
+        "attempts",
+        "duration_ms",
+        "delay_ms",
+        "retryable"
       ]
     },
     "conventions_ref": "conventions.json"

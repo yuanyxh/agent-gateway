@@ -28,10 +28,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 
 import httpx
 
@@ -41,6 +43,7 @@ from agent_gateway.core.config import (
     summary_api_url,
     summary_model,
 )
+from agent_gateway.core.conventions import format_utc_timestamp
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.types import JsonValue, require_object
 
@@ -56,51 +59,164 @@ API_ANTHROPIC = "anthropic"
 #: Anthropic protocol version header (single source: shared by the classifier and any anthropic target)
 ANTHROPIC_VERSION = "2023-06-01"
 
-#: Default timeout for the synchronous path (seconds). **Single authority =
-#: `config.llm_timeout()`** (env `AI_LLM_TIMEOUT` <- `config.yaml ai.llmTimeout`).
-#: The three summarize-side call sites originally hardcoded 90 / 120 / 120:
-#: scattered values mean "switching to a slower model" requires editing three
-#: places, and missing one times out on long context, with nobody knowing which
-#: value is actually in effect. When the caller passes `timeout=` explicitly,
-#: the caller wins (e.g. the classifier passes remaining time per its own total
-#: budget, resolver uses a shorter probe timeout).
+#: Default timeout (seconds) comes from config `llm.timeout` via `llm_timeout()`
+#: on every call; `DEFAULT_SYNC_TIMEOUT` is the import-time snapshot kept for
+#: contract export and summarize constants. Callers that pass `timeout=` own
+#: the bound explicitly (e.g. recall relevance caps latency).
 DEFAULT_SYNC_TIMEOUT = llm_timeout()
-#: Default timeout for the async path (= `proxy_usage`'s 15s before the migration)
-DEFAULT_ASYNC_TIMEOUT = 15.0
+#: Connect phase is bounded separately so a short read cap does not make
+#: connect+read total roughly twice the configured value.
+DEFAULT_CONNECT_TIMEOUT = 2.0
+DEFAULT_RETRY_DELAY = 0.5
+MAX_RETRY_ATTEMPTS = 2
 
-#: 503 transient retry policy -- **single authority**. The proxy's main
-#: forwarding path (`token_proxy.py`) imports these two values as well: the same
-#: class of failure (occasional upstream 503) must be handled in both forwarding
-#: and LLM calls, and writing the values separately is bound to drift.
-#:
-#: The default `retry_503=0` means no retry -- most call sites had no retry
-#: before the migration, preserving zero behavior change.
-#: **Callers that already have their own retry loop must keep it 0** (the
-#: classifier retries per `classifier.maxRetries` + total budget): stacking two
-#: retry layers amplifies a "bounce-type" upstream into N×M calls and distorts
-#: the budget accounting.
+#: Token proxy 503 retry -- **single authority** consumed by proxy_rewrite.py.
+#: `retry_max` is the retry count (total attempts = retry_max + 1); tests may
+#: override both attributes. LLM calls use `RetryPolicy` below.
 DEFAULT_RETRY_503_MAX = 2
-DEFAULT_RETRY_503_DELAY = 0.5
+DEFAULT_RETRY_503_DELAY = DEFAULT_RETRY_DELAY
+
+
+class FailureKind(StrEnum):
+    """Protocol-agnostic failure taxonomy shared by logs, errors and callers."""
+
+    UNCONFIGURED = "unconfigured"
+    TIMEOUT_READ = "timeout_read"
+    TIMEOUT_CONNECT = "timeout_connect"
+    TIMEOUT_WRITE = "timeout_write"
+    TIMEOUT_POOL = "timeout_pool"
+    CONNECTION = "connection"
+    PROTOCOL = "protocol"
+    HTTP_AUTH = "http_auth"
+    HTTP_QUOTA = "http_quota"
+    HTTP_RATE_LIMIT = "http_rate_limit"
+    HTTP_CLIENT = "http_client"
+    HTTP_SERVER = "http_server"
+    INVALID_RESPONSE = "invalid_response"
+    NO_CHOICES = "no_choices"
+    NO_CONTENT = "no_content"
+    EMPTY = "empty"
+    TRUNCATED = "truncated"
+    UNKNOWN = "unknown"
+
+
+RETRYABLE_FAILURE_KINDS: frozenset[str] = frozenset(
+    {
+        FailureKind.TIMEOUT_READ,
+        FailureKind.TIMEOUT_CONNECT,
+        FailureKind.TIMEOUT_WRITE,
+        FailureKind.TIMEOUT_POOL,
+        FailureKind.CONNECTION,
+        FailureKind.PROTOCOL,
+        FailureKind.HTTP_RATE_LIMIT,
+        FailureKind.HTTP_SERVER,
+    }
+)
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """Bounded transient retry. `max_attempts` is clamped to 1..2 by design."""
+
+    max_attempts: int = 1
+    base_delay: float = DEFAULT_RETRY_DELAY
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "max_attempts",
+            max(1, min(int(self.max_attempts), MAX_RETRY_ATTEMPTS)),
+        )
+        object.__setattr__(self, "base_delay", max(0.0, float(self.base_delay)))
+
+    def delay_after(self, attempt: int) -> float:
+        return float(self.base_delay) * (2.0 ** max(0, attempt - 1))
+
+
+SINGLE_ATTEMPT = RetryPolicy()
+BACKGROUND_RETRY = RetryPolicy(max_attempts=MAX_RETRY_ATTEMPTS)
+
+
+def is_retryable_kind(kind: str) -> bool:
+    return kind in RETRYABLE_FAILURE_KINDS
+
+
+def failure_kind_for_status(status: int) -> FailureKind:
+    if status in (401, 403):
+        return FailureKind.HTTP_AUTH
+    if status == 402:
+        return FailureKind.HTTP_QUOTA
+    if status == 429:
+        return FailureKind.HTTP_RATE_LIMIT
+    if 500 <= status < 600:
+        return FailureKind.HTTP_SERVER
+    return FailureKind.HTTP_CLIENT
+
+
+def failure_kind_for_exception(exc: BaseException) -> FailureKind:
+    if isinstance(exc, httpx.ConnectTimeout):
+        return FailureKind.TIMEOUT_CONNECT
+    if isinstance(exc, httpx.ReadTimeout):
+        return FailureKind.TIMEOUT_READ
+    if isinstance(exc, httpx.WriteTimeout):
+        return FailureKind.TIMEOUT_WRITE
+    if isinstance(exc, httpx.PoolTimeout):
+        return FailureKind.TIMEOUT_POOL
+    if isinstance(exc, httpx.RemoteProtocolError):
+        return FailureKind.PROTOCOL
+    if isinstance(exc, httpx.TransportError):
+        return FailureKind.CONNECTION
+    return FailureKind.UNKNOWN
 
 
 class LLMClientError(RuntimeError):
-    """Typed sync-call failure. `kind` is the branch surface; consumers must not match `str(exc)`."""
+    """Typed call failure. `kind` is the branch surface; consumers must not match `str(exc)`."""
 
     def __init__(
         self,
         message: str,
         *,
-        kind: str = "error",
+        kind: str = FailureKind.UNKNOWN,
         finish_reason: str | None = None,
         status: int | None = None,
         content: str | None = None,
+        retryable: bool | None = None,
     ):
         super().__init__(message)
-        self.kind = kind
+        self.kind = str(kind)
         self.finish_reason = finish_reason
         self.status = status
         # Truncated output still carries usable leading fields.
         self.content = content
+        self.retryable = (
+            is_retryable_kind(self.kind) if retryable is None else retryable
+        )
+
+    @property
+    def is_retryable(self) -> bool:
+        return self.retryable
+
+
+@dataclass(frozen=True)
+class _Failure:
+    kind: FailureKind
+    message: str
+    status: int | None = None
+    detail: str = ""
+    finish_reason: str | None = None
+    content: str | None = None
+
+    @property
+    def retryable(self) -> bool:
+        return is_retryable_kind(self.kind)
+
+
+@dataclass(frozen=True)
+class LLMCallResult:
+    """Text plus failure kind using the legacy content extraction semantics."""
+
+    text: str | None
+    kind: FailureKind | None = None
 
 
 @dataclass(frozen=True)
@@ -228,31 +344,32 @@ def _body(
     return body
 
 
-def _extract_text(data: Mapping[str, JsonValue], api_format: str) -> str | None:
-    """Extract text from the response body, following each protocol's path.
-
-    Return-value semantics align item-by-item with the old implementation:
-    - anthropic: a missing `content` is treated as an **empty answer**, not a
-      failure (the classifier's existing semantics, returns "");
-    - openai: a missing `choices` is treated as a **failure** (the old
-      implementation raised KeyError/IndexError here -> returned None).
-    Treating the latter as an empty string would hand the caller what looks like
-    a successful answer with no content at all.
-    """
+def _extract_text_result(
+    data: Mapping[str, JsonValue], api_format: str
+) -> tuple[str | None, FailureKind | None]:
+    """Extract text and, when extraction fails, the classified failure kind."""
     if api_format == API_ANTHROPIC:
         block = _first_object(data.get("content"))
         if block is None:
-            return ""
+            return "", None
         text = block.get("text")
-        return text if isinstance(text, str) else ""
+        return (text if isinstance(text, str) else ""), None
     choice = _first_object(data.get("choices"))
     if choice is None:
-        return None
+        return None, FailureKind.NO_CHOICES
     message = choice.get("message")
     if not isinstance(message, dict):
-        return None
+        return None, FailureKind.NO_CONTENT
     content = message.get("content")
-    return content if isinstance(content, str) else None
+    if not isinstance(content, str):
+        return None, FailureKind.NO_CONTENT
+    return content, None
+
+
+def _extract_text(data: Mapping[str, JsonValue], api_format: str) -> str | None:
+    """Extract text following each protocol's path (anthropic missing content -> "")."""
+    text, _kind = _extract_text_result(data, api_format)
+    return text
 
 
 def _first_object(value: JsonValue | None) -> dict[str, JsonValue] | None:
@@ -271,38 +388,157 @@ def _extract_required(data: Mapping[str, JsonValue], api_format: str) -> str:
     else:
         choice = _first_object(data.get("choices"))
         if choice is None:
-            raise LLMClientError("response has no choices", kind="no_choices")
+            raise LLMClientError("response has no choices", kind=FailureKind.NO_CHOICES)
         message = choice.get("message")
         content = message.get("content") if isinstance(message, dict) else None
         finish_value = choice.get("finish_reason")
     finish = finish_value if isinstance(finish_value, str) else None
     if not isinstance(content, str):
-        raise LLMClientError("response content is not text", kind="no_content")
+        raise LLMClientError(
+            "response content is not text", kind=FailureKind.NO_CONTENT
+        )
     if not content.strip():
         raise LLMClientError(
             f"empty content (finish_reason={finish})",
-            kind="empty",
+            kind=FailureKind.EMPTY,
             finish_reason=finish,
         )
     if finish in ("length", "max_tokens"):
         raise LLMClientError(
             "truncated content (finish_reason=length)",
-            kind="truncated",
+            kind=FailureKind.TRUNCATED,
             finish_reason=finish,
             content=content,
         )
     return content
 
 
-def _log_failure(label: str, error: str, **extra: object) -> None:
-    """Unified failure log.
+def _resolve_timeout(timeout: float | None) -> float:
+    if timeout is not None and timeout > 0:
+        return float(timeout)
+    configured = llm_timeout()
+    return configured if configured > 0 else DEFAULT_SYNC_TIMEOUT
 
-    `label` preserves each call site's original decision semantics (e.g.
-    `usage_resolver_ask_failed`), so "unifying the log name" does not come at
-    the cost of losing attributability -- grepping by the old name still works.
-    """
-    logger.warning(
-        json.dumps({"msg": "llm_call_failed", "label": label, "error": error, **extra})
+
+def _httpx_timeout(read_seconds: float) -> httpx.Timeout:
+    connect = min(read_seconds, DEFAULT_CONNECT_TIMEOUT)
+    return httpx.Timeout(
+        connect=connect, read=read_seconds, write=read_seconds, pool=connect
+    )
+
+
+def _emit_log(event: str, *, level: int = logging.INFO, **fields: object) -> None:
+    payload: dict[str, object] = {
+        "timestamp": format_utc_timestamp(),
+        "msg": event,
+    }
+    for key, value in fields.items():
+        if value is not None:
+            payload[key] = value
+    logger.log(level, json.dumps(payload, ensure_ascii=False))
+
+
+def _as_failure_kind(kind: str) -> FailureKind:
+    try:
+        return FailureKind(kind)
+    except ValueError:
+        return FailureKind.UNKNOWN
+
+
+def _failure_from_exception(exc: BaseException) -> _Failure:
+    return _Failure(
+        kind=failure_kind_for_exception(exc),
+        message=f"{type(exc).__name__}: {exc}",
+    )
+
+
+def _failure_from_client_error(exc: LLMClientError) -> _Failure:
+    return _Failure(
+        kind=_as_failure_kind(exc.kind),
+        message=str(exc),
+        status=exc.status,
+        finish_reason=exc.finish_reason,
+        content=exc.content,
+    )
+
+
+def _parse_response_payload(resp: httpx.Response) -> Mapping[str, JsonValue]:
+    try:
+        return require_object(resp.json(), "llm.response")
+    except LLMClientError:
+        raise
+    except Exception as e:
+        raise LLMClientError(
+            f"{type(e).__name__}: {e}", kind=FailureKind.INVALID_RESPONSE
+        ) from e
+
+
+def _interpret_response(
+    resp: httpx.Response, tgt: LLMTarget, *, raise_on_error: bool
+) -> tuple[str | None, _Failure | None]:
+    if resp.status_code >= 400:
+        detail = str(getattr(resp, "text", ""))[:500]
+        return None, _Failure(
+            kind=failure_kind_for_status(resp.status_code),
+            message=f"HTTP {resp.status_code}",
+            status=resp.status_code,
+            detail=detail,
+        )
+    try:
+        data = _parse_response_payload(resp)
+    except LLMClientError as exc:
+        return None, _failure_from_client_error(exc)
+    if raise_on_error:
+        try:
+            return _extract_required(data, tgt.api_format), None
+        except LLMClientError as exc:
+            return None, _failure_from_client_error(exc)
+    text, kind = _extract_text_result(data, tgt.api_format)
+    if kind is not None:
+        message = (
+            "response has no choices"
+            if kind == FailureKind.NO_CHOICES
+            else "response content is not text"
+        )
+        return None, _Failure(kind=kind, message=message)
+    return text, None
+
+
+def _raise_failure(failure: _Failure) -> None:
+    message = failure.message
+    if failure.status is not None and failure.detail:
+        message = f"HTTP {failure.status}: {failure.detail}"
+    raise LLMClientError(
+        message,
+        kind=failure.kind,
+        status=failure.status,
+        finish_reason=failure.finish_reason,
+        content=failure.content,
+    )
+
+
+def _log_attempt_failure(
+    label: str,
+    failure: _Failure,
+    *,
+    attempt: int,
+    attempts: int,
+    started: float,
+    event: str,
+    delay_ms: int | None = None,
+) -> None:
+    _emit_log(
+        event,
+        level=logging.WARNING,
+        label=label,
+        kind=failure.kind.value,
+        status=failure.status,
+        error=failure.message,
+        attempt=attempt,
+        attempts=attempts,
+        duration_ms=int((time.monotonic() - started) * 1000),
+        delay_ms=delay_ms,
+        retryable=failure.retryable,
     )
 
 
@@ -312,6 +548,92 @@ def _log_failure(label: str, error: str, **extra: object) -> None:
 
 #: Shared client for the synchronous path (connection reuse; the async side creates one per call -- see the `achat` docstring)
 _SYNC_CLIENT = httpx.Client()
+
+
+def _run_sync_chat(
+    prompt: str,
+    *,
+    system: str | None,
+    temperature: float | None,
+    max_tokens: int | None,
+    timeout: float | None,
+    disable_thinking: bool,
+    extra_body: Mapping[str, JsonValue] | None,
+    target: LLMTarget | None,
+    label: str,
+    retry: RetryPolicy | None,
+    strict: bool,
+) -> tuple[str | None, _Failure | None]:
+    policy = retry or SINGLE_ATTEMPT
+    tgt = target or default_target()
+    if not tgt.ready:
+        _emit_log(
+            "llm_not_configured",
+            level=logging.DEBUG,
+            label=label,
+            kind=FailureKind.UNCONFIGURED.value,
+        )
+        return None, _Failure(
+            kind=FailureKind.UNCONFIGURED,
+            message="LLM target is not configured",
+        )
+    body = _body(
+        prompt,
+        tgt,
+        system=system,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        disable_thinking=disable_thinking,
+        extra_body=extra_body,
+    )
+    http_timeout = _httpx_timeout(_resolve_timeout(timeout))
+    started = time.monotonic()
+    for attempt in range(1, policy.max_attempts + 1):
+        try:
+            resp = _SYNC_CLIENT.post(
+                tgt.endpoint,
+                json=body,
+                headers=_headers(tgt),
+                timeout=http_timeout,
+            )
+        except Exception as exc:
+            text: str | None = None
+            failure: _Failure | None = _failure_from_exception(exc)
+        else:
+            text, failure = _interpret_response(resp, tgt, raise_on_error=strict)
+        if failure is None:
+            _emit_log(
+                "llm_call_ok",
+                label=label,
+                attempt=attempt,
+                attempts=policy.max_attempts,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return text, None
+        if attempt < policy.max_attempts and failure.retryable:
+            delay = policy.delay_after(attempt)
+            _log_attempt_failure(
+                label,
+                failure,
+                attempt=attempt,
+                attempts=policy.max_attempts,
+                started=started,
+                event="llm_call_retry",
+                delay_ms=int(delay * 1000),
+            )
+            if delay > 0:
+                time.sleep(delay)
+            continue
+        _log_attempt_failure(
+            label,
+            failure,
+            attempt=attempt,
+            attempts=policy.max_attempts,
+            started=started,
+            event="llm_call_failed",
+        )
+        return None, failure
+    return None, None
 
 
 def chat(
@@ -325,72 +647,85 @@ def chat(
     extra_body: Mapping[str, JsonValue] | None = None,
     target: LLMTarget | None = None,
     label: str = "llm_chat",
-    retry_503: int = 0,
-    retry_delay: float = DEFAULT_RETRY_503_DELAY,
+    retry: RetryPolicy | None = None,
     raise_on_error: bool = False,
 ) -> str | None:
     """Synchronous LLM call (httpx).
 
-    Default: returns None on failure/unconfigured; does not raise.
-    `raise_on_error=True`: raises `LLMClientError` with a stable `kind`
-    (`unconfigured` / `http` / `network` / `no_choices` / `no_content` /
-    `empty` / `truncated`) so callers branch on the type, not the message.
+    Default: returns None on failure/unconfigured; does not raise. Transient
+    failures retry only when the caller passes a `RetryPolicy` (background
+    tasks use `BACKGROUND_RETRY`, capped at 2 attempts). `raise_on_error=True`
+    raises `LLMClientError` with a classified `kind`.
     """
-    tgt = target or default_target()
-    if not tgt.ready:
-        logger.debug(json.dumps({"msg": "llm_not_configured", "label": label}))
-        if raise_on_error:
-            raise LLMClientError("LLM target is not configured", kind="unconfigured")
-        return None
-
-    body = _body(
+    text, failure = _run_sync_chat(
         prompt,
-        tgt,
         system=system,
         temperature=temperature,
         max_tokens=max_tokens,
+        timeout=timeout,
         disable_thinking=disable_thinking,
         extra_body=extra_body,
+        target=target,
+        label=label,
+        retry=retry,
+        strict=raise_on_error,
     )
-    attempt_limit = max(0, retry_503) + 1
-    for attempt in range(attempt_limit):
-        try:
-            resp = _SYNC_CLIENT.post(
+    if failure is None:
+        return text
+    if raise_on_error:
+        _raise_failure(failure)
+    return None
+
+
+def chat_result(
+    prompt: str,
+    *,
+    system: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    timeout: float | None = None,
+    disable_thinking: bool = False,
+    extra_body: Mapping[str, JsonValue] | None = None,
+    target: LLMTarget | None = None,
+    label: str = "llm_chat",
+    retry: RetryPolicy | None = None,
+) -> LLMCallResult:
+    """Synchronous call with legacy content extraction plus failure kind."""
+    text, failure = _run_sync_chat(
+        prompt,
+        system=system,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        timeout=timeout,
+        disable_thinking=disable_thinking,
+        extra_body=extra_body,
+        target=target,
+        label=label,
+        retry=retry,
+        strict=False,
+    )
+    return LLMCallResult(
+        text=text,
+        kind=None if failure is None else failure.kind,
+    )
+
+
+async def _async_attempt(
+    body: Mapping[str, JsonValue],
+    tgt: LLMTarget,
+    http_timeout: httpx.Timeout,
+) -> tuple[str | None, _Failure | None]:
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
                 tgt.endpoint,
                 json=body,
                 headers=_headers(tgt),
-                timeout=timeout or DEFAULT_SYNC_TIMEOUT,
+                timeout=http_timeout,
             )
-            if resp.status_code == 503 and attempt < attempt_limit - 1:
-                logger.warning(
-                    json.dumps(
-                        {"msg": "llm_retry_503", "label": label, "attempt": attempt + 1}
-                    )
-                )
-                time.sleep(retry_delay)
-                continue
-            if resp.status_code >= 400:
-                if raise_on_error:
-                    detail = resp.text[:500]
-                    raise LLMClientError(
-                        f"HTTP {resp.status_code}: {detail}",
-                        kind="http",
-                        status=resp.status_code,
-                    )
-                _log_failure(label, f"HTTP {resp.status_code}", status=resp.status_code)
-                return None
-            data = require_object(resp.json(), "llm.response")
-            if raise_on_error:
-                return _extract_required(data, tgt.api_format)
-            return _extract_text(data, tgt.api_format)
-        except LLMClientError:
-            raise
-        except Exception as e:
-            if raise_on_error:
-                raise LLMClientError(f"{type(e).__name__}: {e}", kind="network") from e
-            _log_failure(label, f"{type(e).__name__}: {e}")
-            return None
-    return None
+    except Exception as exc:
+        return None, _failure_from_exception(exc)
+    return _interpret_response(resp, tgt, raise_on_error=False)
 
 
 async def achat(
@@ -404,22 +739,22 @@ async def achat(
     extra_body: Mapping[str, JsonValue] | None = None,
     target: LLMTarget | None = None,
     label: str = "llm_achat",
-    retry_503: int = 0,
-    retry_delay: float = DEFAULT_RETRY_503_DELAY,
+    retry: RetryPolicy | None = None,
 ) -> str | None:
     """Asynchronous LLM call (httpx.AsyncClient, created per call).
 
-    Created per call rather than shared at module level: an `AsyncClient`'s
-    connection pool binds to the event loop in use at first access, and this
-    module is imported by two different processes (MCP server / token proxy) and
-    their respective test scripts; a shared instance would fall into the class of
-    intermittent failures known as "cross-loop reuse". The old implementation
-    (aiohttp creating a session per call) behaved the same way, so this is
-    unchanged.
+    Created per call because an `AsyncClient` connection pool binds to the
+    event loop of first use, and this module is imported by multiple processes.
     """
+    policy = retry or SINGLE_ATTEMPT
     tgt = target or default_target()
     if not tgt.ready:
-        logger.debug(json.dumps({"msg": "llm_not_configured", "label": label}))
+        _emit_log(
+            "llm_not_configured",
+            level=logging.DEBUG,
+            label=label,
+            kind=FailureKind.UNCONFIGURED.value,
+        )
         return None
 
     body = _body(
@@ -431,32 +766,42 @@ async def achat(
         disable_thinking=disable_thinking,
         extra_body=extra_body,
     )
-    attempt_limit = max(0, retry_503) + 1
-    for attempt in range(attempt_limit):
-        try:
-            async with httpx.AsyncClient() as client:
-                resp = await client.post(
-                    tgt.endpoint,
-                    json=body,
-                    headers=_headers(tgt),
-                    timeout=timeout or DEFAULT_ASYNC_TIMEOUT,
-                )
-            if resp.status_code == 503 and attempt < attempt_limit - 1:
-                logger.warning(
-                    json.dumps(
-                        {"msg": "llm_retry_503", "label": label, "attempt": attempt + 1}
-                    )
-                )
-                await asyncio.sleep(retry_delay)
-                continue
-            if resp.status_code >= 400:
-                _log_failure(label, f"HTTP {resp.status_code}", status=resp.status_code)
-                return None
-            data = require_object(resp.json(), "llm.response")
-            return _extract_text(data, tgt.api_format)
-        except Exception as e:
-            _log_failure(label, f"{type(e).__name__}: {e}")
-            return None
+    http_timeout = _httpx_timeout(_resolve_timeout(timeout))
+    started = time.monotonic()
+    for attempt in range(1, policy.max_attempts + 1):
+        text, failure = await _async_attempt(body, tgt, http_timeout)
+        if failure is None:
+            _emit_log(
+                "llm_call_ok",
+                label=label,
+                attempt=attempt,
+                attempts=policy.max_attempts,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            return text
+        if attempt < policy.max_attempts and failure.retryable:
+            delay = policy.delay_after(attempt)
+            _log_attempt_failure(
+                label,
+                failure,
+                attempt=attempt,
+                attempts=policy.max_attempts,
+                started=started,
+                event="llm_call_retry",
+                delay_ms=int(delay * 1000),
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+            continue
+        _log_attempt_failure(
+            label,
+            failure,
+            attempt=attempt,
+            attempts=policy.max_attempts,
+            started=started,
+            event="llm_call_failed",
+        )
+        return None
     return None
 
 

@@ -87,9 +87,6 @@ HOT_INIT_MAX_RETRIES = _raw_cfg_int("memory.hotInit.maxRetries", 3)
 HOT_INIT_RETRY_BASE = _raw_cfg_float("memory.hotInit.retryBase", 0.5)
 HOT_INIT_RETRY_MAX = _raw_cfg_float("memory.hotInit.retryMax", 8.0)
 
-# Overridable via SERVER_TIMEOUT (Swift reads it from GeneralConfig.httpTimeout)
-DEFAULT_TIMEOUT = float(os.environ.get("SERVER_TIMEOUT", "60.0"))
-
 DEFAULT_HEAT_SCORE = _raw_cfg_float("memory.heat.defaultScore", 1.0)
 HEAT_INCREMENT = _raw_cfg_float("memory.heat.increment", 0.1)
 HEAT_MAX = _raw_cfg_float("memory.heat.max", 1.0)

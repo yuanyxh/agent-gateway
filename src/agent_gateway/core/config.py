@@ -250,9 +250,7 @@ def llm_timeout(default: float = 120.0) -> float:
 
     Missing / non-numeric / non-positive values all fall back to `default`,
     consistent with the "0 = use default" convention of Swift's
-    `OpenAIClient.init`. **Do not** apply the `general.httpTimeout` convention
-    of "0 = unlimited": the same 0 means the opposite in the two configs and is
-    the easiest way to misconfigure "never timeout".
+    `OpenAIClient.init`: the same 0 must not be read as "unlimited".
     """
     raw = get("AI_LLM_TIMEOUT", "")
     if not raw:

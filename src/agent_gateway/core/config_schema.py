@@ -410,6 +410,12 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         low=0.1,
         owner=OWNER_GATEWAY,
     )
+    float_key(
+        "memory.anchors.relevance.failureCooldownSeconds",
+        30.0,
+        low=0.0,
+        owner=OWNER_GATEWAY,
+    )
     int_key(
         "memory.anchors.relevance.maxCandidates",
         20,
@@ -752,12 +758,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         "memory.entityMerge.maxCandidates",
         3,
         low=1,
-        owner=OWNER_GATEWAY,
-    )
-    float_key(
-        "memory.entityMerge.llmTimeoutSeconds",
-        8.0,
-        low=0.1,
         owner=OWNER_GATEWAY,
     )
     float_key(

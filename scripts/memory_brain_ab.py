@@ -275,7 +275,7 @@ async def _judge(
                     temperature=0.0,
                     timeout=timeout,
                     disable_thinking=True,
-                    retry_503=1,
+                    retry=llm.BACKGROUND_RETRY,
                 )
             except Exception:  # noqa: BLE001 - one failed batch must not stop judge
                 return batch, None

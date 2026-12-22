@@ -21,8 +21,6 @@ from agent_gateway.services.memory import (
     store,
 )
 
-CLASSIFY_TIMEOUT = anchor_rejudge.CLASSIFY_TIMEOUT
-
 
 def _summary(dry_run: bool) -> dict[str, Any]:
     return {

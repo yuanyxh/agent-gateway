@@ -274,7 +274,6 @@ async def compress_clusters(
     if not clusters or not llm_client.is_configured():
         return 0
     from agent_gateway.services.memory.hot import _write_memory
-    from agent_gateway.core.settings import DEFAULT_TIMEOUT
 
     now = now or datetime.now()
     written = 0
@@ -296,8 +295,8 @@ async def compress_clusters(
         raw = await llm_client.achat(
             prompt,
             temperature=0.1,
-            timeout=DEFAULT_TIMEOUT,
             disable_thinking=True,
+            retry=llm_client.BACKGROUND_RETRY,
             label="Consolidation summarize failed",
         )
         elapsed = time.monotonic() - started
@@ -434,7 +433,6 @@ async def _merge_group(
     nodes: list[dict[str, Any]], *, db_path: str | None, now: datetime | None
 ) -> int:
     from agent_gateway.services.memory import hot as server_memory
-    from agent_gateway.core.settings import DEFAULT_TIMEOUT
 
     if len(nodes) < 2:
         return 0
@@ -461,8 +459,8 @@ async def _merge_group(
     raw = await llm_client.achat(
         prompt,
         temperature=0.1,
-        timeout=DEFAULT_TIMEOUT,
         disable_thinking=True,
+        retry=llm_client.BACKGROUND_RETRY,
         label="Summary merge failed",
     )
     parsed = llm_client.parse_json(raw) or {}

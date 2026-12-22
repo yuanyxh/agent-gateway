@@ -460,13 +460,11 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
                     limit=9999,
                     batch_size=999,
                     concurrency=99,
-                    timeout=999,
                 )
             )
         self.assertLessEqual(anchor_rejudge.AUTO_REJUDGE_MAX_EDGES, 80)
         self.assertLessEqual(anchor_rejudge.AUTO_REJUDGE_BATCH_SIZE, 40)
         self.assertLessEqual(anchor_rejudge.AUTO_REJUDGE_CONCURRENCY, 2)
-        self.assertLessEqual(anchor_rejudge.AUTO_REJUDGE_TIMEOUT, 60.0)
         self.assertEqual(result["examined"], 80)
         self.assertEqual(result["llm_calls"], 2)
         self.assertEqual(len(prompts), 2)

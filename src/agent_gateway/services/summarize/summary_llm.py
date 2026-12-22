@@ -29,9 +29,8 @@ AI_API_KEY = ai_api_key()
 NOTES_DIR = Path(notes_dir())
 ERROR_LOG = NOTES_DIR / "流水线错误日志.jsonl"
 SUMMARY_LLM_TEMPERATURE = 0.1
-#: LLM call timeout (seconds). Single source = `llm_client.DEFAULT_SYNC_TIMEOUT` <- config `ai.llmTimeout`.
-#: Previously this was hardcoded to 90 here while `summary_rules`/`summarize` each
-#: hardcoded 120 -- three values for the same kind of call.
+#: LLM call timeout (seconds) snapshot for callers that pass an explicit bound;
+#: the actual default comes from config `llm.timeout` inside `llm_client.chat`.
 SUMMARY_LLM_TIMEOUT = llm_client.DEFAULT_SYNC_TIMEOUT
 SUMMARY_API_TIMEOUT = 10
 
@@ -60,6 +59,7 @@ def _llm_chat(
     max_tokens: int | None = None,
     disable_thinking: bool = False,
     system_prompt: str | None = None,
+    retry: llm_client.RetryPolicy | None = None,
 ) -> str | None:
     """Thin synchronous LLM wrapper for the whole summarize chain (forwards `llm_client.chat`).
 
@@ -75,8 +75,9 @@ def _llm_chat(
             temperature if temperature is not None else SUMMARY_LLM_TEMPERATURE
         ),
         max_tokens=max_tokens,
-        timeout=timeout if timeout is not None else SUMMARY_LLM_TIMEOUT,
+        timeout=timeout,
         disable_thinking=disable_thinking,
+        retry=retry,
         # Reasoning models: on long prompts the thinking
         # eats up all of max_tokens, content ends up empty -> JSON parse failure
         # (AGGREGATE_JSON root cause), so disable thinking for aggregate/generate.

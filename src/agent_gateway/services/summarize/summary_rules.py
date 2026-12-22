@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import prompt_loader
+from agent_gateway.llm import client as llm_client
 from agent_gateway.core.l10n import all_templates, t
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.summarize.constants import (
@@ -217,6 +218,7 @@ def _trim_rules_entries(
         timeout=RULES_LLM_TIMEOUT,
         max_tokens=16384,
         disable_thinking=True,
+        retry=llm_client.BACKGROUND_RETRY,
     )
     reason = ""
     kept: list[dict[str, Any]] = []
@@ -294,6 +296,7 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
         timeout=RULES_LLM_TIMEOUT,
         max_tokens=16384,
         disable_thinking=True,
+        retry=llm_client.BACKGROUND_RETRY,
     )
     if not raw:
         write_error_log("Phase 3 rules extraction LLM call failed", code="RULES_LLM")

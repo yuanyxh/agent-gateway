@@ -183,8 +183,8 @@ async def run_replay(
                 raw = await llm_client.achat(
                     prompt,
                     temperature=0.1,
-                    timeout=90.0,
                     disable_thinking=True,
+                    retry=llm_client.BACKGROUND_RETRY,
                     label="Sequence replay failed",
                 )
             except Exception as error:  # noqa: BLE001 - one seed must not stop replay
