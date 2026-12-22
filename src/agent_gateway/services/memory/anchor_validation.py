@@ -11,7 +11,6 @@ from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import facts as fact_rules
 
 logger = setup_logging("server")
-VALIDATION_TIMEOUT = 60.0
 VALIDATION_PROMPT_BUDGET = 24000
 REQUIRED_GATES = (
     "subject_bound",
@@ -194,7 +193,6 @@ def validate_sync(
             raw = llm_client.chat(
                 prompt,
                 temperature=0.0,
-                timeout=VALIDATION_TIMEOUT,
                 disable_thinking=True,
                 label=label,
             )
@@ -217,6 +215,7 @@ async def validate_async(
     *,
     semaphore: asyncio.Semaphore | None = None,
     label: str = "Anchor validation failed",
+    retry: llm_client.RetryPolicy | None = None,
 ) -> dict[str, dict[str, Any]] | None:
     if not items:
         return {}
@@ -229,8 +228,8 @@ async def validate_async(
                 raw = await llm_client.achat(
                     prompt,
                     temperature=0.0,
-                    timeout=VALIDATION_TIMEOUT,
                     disable_thinking=True,
+                    retry=retry,
                     label=label,
                 )
             else:
@@ -238,8 +237,8 @@ async def validate_async(
                     raw = await llm_client.achat(
                         prompt,
                         temperature=0.0,
-                        timeout=VALIDATION_TIMEOUT,
                         disable_thinking=True,
+                        retry=retry,
                         label=label,
                     )
         except Exception as e:  # noqa: BLE001 - validation must fail closed, not crash

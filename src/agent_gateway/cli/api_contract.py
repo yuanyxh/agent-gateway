@@ -207,17 +207,22 @@ def _routes() -> list[dict[str, Any]]:
                     "system": _field("string", default=""),
                     "temperature": _field("number"),
                     "max_tokens": _field("integer", default=1024),
-                    "timeout": _field("number", default=120),
+                    "timeout": _field("number"),
                     "disable_thinking": _field("boolean", default=False),
                     "extra_body": _field("object"),
                     "label": _field("string", default="host_chat"),
+                    "background": _field("boolean", default=False),
                 }
             },
             response={
                 "format": "json",
                 "success_envelope": True,
                 "success_fields": {"ok": "boolean", "text": "string"},
-                "error_fields": {"ok": "boolean", "error": "string"},
+                "error_fields": {
+                    "ok": "boolean",
+                    "error": "string",
+                    "kind": "string",
+                },
             },
             errors=[ERROR_LLM_UNAVAILABLE],
         )

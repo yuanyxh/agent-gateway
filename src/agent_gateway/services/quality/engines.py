@@ -133,9 +133,22 @@ def _error_code(exc: llm_client.LLMClientError) -> str:
         return ERROR_LLM_UNAVAILABLE
     if exc.kind == "truncated":
         return ERROR_TRUNCATED_RESPONSE
-    if exc.kind == "network" and "timeout" in str(exc).lower():
+    if exc.kind in (
+        "timeout_read",
+        "timeout_connect",
+        "timeout_write",
+        "timeout_pool",
+    ):
         return ERROR_LLM_TIMEOUT
-    if exc.kind in ("http", "network"):
+    if exc.kind in (
+        "connection",
+        "protocol",
+        "http_auth",
+        "http_quota",
+        "http_rate_limit",
+        "http_client",
+        "http_server",
+    ):
         return ERROR_LLM_UNAVAILABLE
     return ERROR_INVALID_RESPONSE
 
@@ -450,7 +463,6 @@ class LLMEngine:
                     extra_body={"thinking": {"type": "disabled"}},
                     label="quality_score",
                     raise_on_error=True,
-                    retry_503=0,
                 )
             except llm_client.LLMClientError as exc:
                 code = _error_code(exc)

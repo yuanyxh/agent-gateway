@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from agent_gateway.core import prompt_loader
+from agent_gateway.llm import client as llm_client
 from agent_gateway.core.log_utils import setup_logging as _log_setup
 from agent_gateway.services.summarize.summary_llm import (
     _llm_chat,
@@ -133,6 +134,7 @@ def _quality_llm_judge_once(text: str) -> str:
         system_prompt=prompt_loader.prompt(
             "quality_judge", min_len=str(MEMORY_QUALITY_MIN_LEN)
         ),
+        retry=llm_client.BACKGROUND_RETRY,
     )
     if not raw:
         return "ERR"

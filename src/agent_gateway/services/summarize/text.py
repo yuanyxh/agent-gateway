@@ -28,7 +28,6 @@ def summarize_text(
         f"Summarize the following text:\n\n{body[:MAX_INPUT_CHARS]}",
         system=f"{style}\n{OUTPUT_RULES}",
         max_tokens=max(64, min(int(max_tokens), 4000)),
-        timeout=120,
         label="summarize",
     )
     if summary is None:

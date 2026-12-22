@@ -16,7 +16,6 @@ from agent_gateway.services.memory import anchor_validation, store
 
 logger = setup_logging("server")
 BATCH = 10
-TIMEOUT = 90.0
 _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/entity")
 
 
@@ -99,8 +98,8 @@ async def extract_batch(
     raw = await llm_client.achat(
         prompt,
         temperature=0.1,
-        timeout=TIMEOUT,
         disable_thinking=True,
+        retry=llm_client.BACKGROUND_RETRY,
         label="Entity extraction failed",
     )
     known = {str(item.get("id")) for item in memories}

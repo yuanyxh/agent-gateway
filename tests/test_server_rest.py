@@ -35,12 +35,20 @@ class ServerRestTest(unittest.TestCase):
         self.assertEqual(response.json()["error_code"], "invalid_url")
 
     def test_chat_reports_unavailable_llm(self) -> None:
-        with patch.object(llm_client, "chat", return_value=None):
+        with patch.object(
+            llm_client,
+            "chat_result",
+            return_value=llm_client.LLMCallResult(text=None),
+        ):
             response = self.client.post("/api/llm/chat", json={"prompt": "hi"})
         self.assertEqual(response.json(), {"ok": False, "error": "llm_unavailable"})
 
     def test_chat_forwards_disable_thinking_and_extra_body(self) -> None:
-        with patch.object(llm_client, "chat", return_value="ok") as chat:
+        with patch.object(
+            llm_client,
+            "chat_result",
+            return_value=llm_client.LLMCallResult(text="ok"),
+        ) as chat:
             response = self.client.post(
                 "/api/llm/chat",
                 json={
@@ -55,6 +63,96 @@ class ServerRestTest(unittest.TestCase):
         self.assertTrue(kwargs["disable_thinking"])
         self.assertEqual(kwargs["extra_body"], {"thinking": {"type": "disabled"}})
         self.assertEqual(kwargs["timeout"], 30.0)
+
+    def test_chat_background_flag_selects_background_retry(self) -> None:
+        with patch.object(
+            llm_client,
+            "chat_result",
+            return_value=llm_client.LLMCallResult(text="ok"),
+        ) as chat:
+            self.client.post("/api/llm/chat", json={"prompt": "hi", "background": True})
+        self.assertEqual(chat.call_args.kwargs["retry"], llm_client.BACKGROUND_RETRY)
+        with patch.object(
+            llm_client,
+            "chat_result",
+            return_value=llm_client.LLMCallResult(text="ok"),
+        ) as chat:
+            self.client.post("/api/llm/chat", json={"prompt": "hi"})
+        self.assertIsNone(chat.call_args.kwargs["retry"])
+
+    def test_chat_error_response_includes_failure_kind(self) -> None:
+        result = llm_client.LLMCallResult(
+            text=None, kind=llm_client.FailureKind.HTTP_RATE_LIMIT
+        )
+        with patch.object(llm_client, "chat_result", return_value=result):
+            response = self.client.post("/api/llm/chat", json={"prompt": "hi"})
+        self.assertEqual(
+            response.json(),
+            {"ok": False, "error": "llm_unavailable", "kind": "http_rate_limit"},
+        )
+
+    def test_chat_preserves_truncated_and_empty_content_semantics(self) -> None:
+        class _Resp:
+            def __init__(self, status: int, body: dict[str, object], text: str = ""):
+                self.status_code = status
+                self._body = body
+                self.text = text
+
+            def json(self) -> dict[str, object]:
+                return self._body
+
+        class _FakeClient:
+            def __init__(self, response: _Resp) -> None:
+                self._response = response
+
+            def post(self, *args: object, **kwargs: object) -> _Resp:
+                return self._response
+
+        target = llm_client.LLMTarget(
+            endpoint="https://api.example.com/v1/chat/completions",
+            model="m",
+            api_key="k",
+        )
+        cases = [
+            (
+                _Resp(
+                    200,
+                    {
+                        "choices": [
+                            {
+                                "message": {"content": "partial"},
+                                "finish_reason": "length",
+                            }
+                        ]
+                    },
+                ),
+                {"ok": True, "text": "partial"},
+            ),
+            (
+                _Resp(
+                    200,
+                    {
+                        "choices": [
+                            {"message": {"content": ""}, "finish_reason": "stop"}
+                        ]
+                    },
+                ),
+                {"ok": True, "text": ""},
+            ),
+            (
+                _Resp(429, {}, "rate limited"),
+                {"ok": False, "error": "llm_unavailable", "kind": "http_rate_limit"},
+            ),
+        ]
+        for response_obj, expected in cases:
+            with self.subTest(expected=expected):
+                with (
+                    patch.object(llm_client, "_SYNC_CLIENT", _FakeClient(response_obj)),
+                    patch.object(llm_client, "default_target", return_value=target),
+                    patch.object(llm_client.logger, "log"),
+                ):
+                    response = self.client.post("/api/llm/chat", json={"prompt": "hi"})
+                self.assertEqual(response.json(), expected)
 
 
 if __name__ == "__main__":

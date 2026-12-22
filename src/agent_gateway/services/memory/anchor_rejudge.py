@@ -12,13 +12,11 @@ from agent_gateway.core import prompt_loader
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import anchor_validation, anchors, facts, store
 
-CLASSIFY_TIMEOUT = 60.0
 REJUDGE_MAX_BATCH_SIZE = 40
 REJUDGE_MAX_CONCURRENCY = 2
 AUTO_REJUDGE_MAX_EDGES = 80
 AUTO_REJUDGE_BATCH_SIZE = 40
 AUTO_REJUDGE_CONCURRENCY = 2
-AUTO_REJUDGE_TIMEOUT = 60.0
 AUTO_REJUDGE_BASE_BACKOFF_SECONDS = 3600.0
 AUTO_REJUDGE_MAX_BACKOFF_SECONDS = 24 * 3600.0
 AUTO_REJUDGE_BACKOFF_EXPONENT_CAP = 16
@@ -192,8 +190,6 @@ def facts_text(rows: list[dict[str, Any]]) -> str:
 async def classify_batch(
     batch: list[dict[str, Any]],
     semaphore: asyncio.Semaphore,
-    *,
-    timeout: float = CLASSIFY_TIMEOUT,
 ) -> tuple[dict[int, dict[str, Any]], bool]:
     prompt = prompt_loader.prompt(
         "fact_classify",
@@ -205,8 +201,8 @@ async def classify_batch(
             raw = await llm_client.achat(
                 prompt,
                 temperature=0.0,
-                timeout=timeout,
                 disable_thinking=True,
+                retry=llm_client.BACKGROUND_RETRY,
                 label="Fact classification failed",
             )
         except Exception:  # noqa: BLE001 - one failed batch must not stop rejudge
@@ -252,7 +248,9 @@ async def classify_batch(
         )
     if candidates:
         verdicts = await anchor_validation.validate_async(
-            candidates, semaphore=semaphore
+            candidates,
+            semaphore=semaphore,
+            retry=llm_client.BACKGROUND_RETRY,
         )
         for row in batch:
             edge_id = row["edge_id"]
@@ -272,7 +270,6 @@ async def classify_rows(
     *,
     batch_size: int = REJUDGE_MAX_BATCH_SIZE,
     concurrency: int = 1,
-    timeout: float = CLASSIFY_TIMEOUT,
 ) -> list[tuple[list[dict[str, Any]], dict[int, dict[str, Any]], bool]]:
     if not rows:
         return []
@@ -284,7 +281,7 @@ async def classify_rows(
 
     async def _run() -> list[tuple[dict[int, dict[str, Any]], bool]]:
         return await asyncio.gather(
-            *(classify_batch(batch, semaphore, timeout=timeout) for batch in batches)
+            *(classify_batch(batch, semaphore) for batch in batches)
         )
 
     outcomes = await _run()
@@ -498,7 +495,6 @@ async def run_auto_rejudge(
     limit: int = AUTO_REJUDGE_MAX_EDGES,
     batch_size: int = AUTO_REJUDGE_BATCH_SIZE,
     concurrency: int = AUTO_REJUDGE_CONCURRENCY,
-    timeout: float = AUTO_REJUDGE_TIMEOUT,
 ) -> dict[str, Any]:
     summary = _auto_summary()
     if not llm_client.is_configured():
@@ -507,7 +503,6 @@ async def run_auto_rejudge(
     bounded_limit = max(1, min(int(limit), AUTO_REJUDGE_MAX_EDGES))
     bounded_batch = max(1, min(int(batch_size), AUTO_REJUDGE_BATCH_SIZE))
     bounded_concurrency = max(1, min(int(concurrency), AUTO_REJUDGE_CONCURRENCY))
-    bounded_timeout = max(0.1, min(float(timeout), AUTO_REJUDGE_TIMEOUT))
     rows = await asyncio.to_thread(_load_pending, db_path, now_ts, bounded_limit)
     summary["examined"] = len(rows)
     if not rows:
@@ -517,7 +512,6 @@ async def run_auto_rejudge(
             rows,
             batch_size=bounded_batch,
             concurrency=bounded_concurrency,
-            timeout=bounded_timeout,
         )
     except Exception:  # noqa: BLE001 - unexpected failure still backs off
         outcomes = [

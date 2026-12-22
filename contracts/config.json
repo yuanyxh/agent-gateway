@@ -1113,6 +1113,25 @@
       },
       "description": ""
     },
+    "memory.anchors.relevance.failureCooldownSeconds": {
+      "path": "memory.anchors.relevance.failureCooldownSeconds",
+      "type": "number",
+      "default": 30.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
     "memory.anchors.relevance.maxCandidates": {
       "path": "memory.anchors.relevance.maxCandidates",
       "type": "integer",
@@ -2855,25 +2874,6 @@
       "nullable": false,
       "constraints": {
         "min": 1
-      },
-      "description": ""
-    },
-    "memory.entityMerge.llmTimeoutSeconds": {
-      "path": "memory.entityMerge.llmTimeoutSeconds",
-      "type": "number",
-      "default": 8.0,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 0.1
       },
       "description": ""
     },
@@ -7045,6 +7045,7 @@
         "memory.anchors.fuzzyCandidateLimit",
         "memory.anchors.relevance.cacheSize",
         "memory.anchors.relevance.cacheTtlSeconds",
+        "memory.anchors.relevance.failureCooldownSeconds",
         "memory.anchors.relevance.maxCandidates",
         "memory.anchors.relevance.timeoutSeconds",
         "memory.anchors.score.degreeWeight",
@@ -7073,7 +7074,6 @@
         "memory.entityMerge.autoConfidence",
         "memory.entityMerge.candidateFloor",
         "memory.entityMerge.candidateScanLimit",
-        "memory.entityMerge.llmTimeoutSeconds",
         "memory.entityMerge.maxCandidates",
         "memory.entityMerge.maxEvidence",
         "memory.entityMerge.prefixChars",

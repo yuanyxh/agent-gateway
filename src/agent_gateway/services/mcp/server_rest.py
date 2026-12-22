@@ -74,20 +74,30 @@ async def api_llm_chat(request: Request) -> JSONResponse:
     temperature = body.get("temperature")
     timeout = body.get("timeout")
     extra_body = body.get("extra_body")
-    text = await asyncio.to_thread(
-        llm_client.chat,
+    retry = llm_client.BACKGROUND_RETRY if body.get("background") is True else None
+    result = await asyncio.to_thread(
+        llm_client.chat_result,
         str(body.get("prompt", "")),
         system=str(body.get("system", "")) or None,
         temperature=float(temperature) if isinstance(temperature, number) else None,
         max_tokens=int_arg(body, "max_tokens", 1024),
-        timeout=float(timeout) if isinstance(timeout, number) else 120,
+        timeout=float(timeout) if isinstance(timeout, number) else None,
         disable_thinking=body.get("disable_thinking") is True,
         extra_body=extra_body if isinstance(extra_body, dict) else None,
         label=str(body.get("label", "host_chat")),
+        retry=retry,
     )
-    if text is None:
+    if result.text is None:
+        if result.kind is not None:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": ERROR_LLM_UNAVAILABLE,
+                    "kind": result.kind.value,
+                }
+            )
         return JSONResponse({"ok": False, "error": ERROR_LLM_UNAVAILABLE})
-    return JSONResponse(success_envelope(text=text))
+    return JSONResponse(success_envelope(text=result.text))
 
 
 def _optional_int(body: dict[str, Any], key: str) -> int | None:

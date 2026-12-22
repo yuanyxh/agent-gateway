@@ -123,7 +123,7 @@ class ResponseExtractionTest(unittest.TestCase):
             self.assertIsNone(client.chat("hi", target=target))
             with self.assertRaises(client.LLMClientError) as ctx:
                 client.chat("hi", target=target, raise_on_error=True)
-        self.assertEqual(ctx.exception.kind, "network")
+        self.assertEqual(ctx.exception.kind, "invalid_response")
         self.assertIn("llm.response", str(ctx.exception))
 
     def test_malformed_first_choice_is_not_skipped(self) -> None:

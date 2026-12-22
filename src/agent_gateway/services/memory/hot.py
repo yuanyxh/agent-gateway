@@ -47,7 +47,6 @@ from agent_gateway.core.settings import (
     DEDUPE_NOTICE_SIMILARITY,
     DEDUPE_TOP_K,
     DEFAULT_HEAT_SCORE,
-    DEFAULT_TIMEOUT,
     DEFAULT_USER_ID,
     DELETED_AT_FIELD,
     DISPUTED_AT_FIELD,
@@ -1005,7 +1004,7 @@ async def _check_contradiction(
     raw = await llm_client.achat(
         prompt,
         temperature=0.1,
-        timeout=DEFAULT_TIMEOUT,
+        retry=llm_client.BACKGROUND_RETRY,
         label="Contradiction check failed",
     )
     return llm_client.parse_json(raw)

@@ -272,8 +272,7 @@
             "default": 1024
           },
           "timeout": {
-            "type": "number",
-            "default": 120
+            "type": "number"
           },
           "disable_thinking": {
             "type": "boolean",
@@ -285,6 +284,10 @@
           "label": {
             "type": "string",
             "default": "host_chat"
+          },
+          "background": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -297,7 +300,8 @@
         },
         "error_fields": {
           "ok": "boolean",
-          "error": "string"
+          "error": "string",
+          "kind": "string"
         }
       },
       "error_codes": [

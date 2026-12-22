@@ -73,7 +73,6 @@ def auto_merge_allowed(
 
 ENTITY_MERGE_AUTO_CONFIDENCE = 0.8
 ENTITY_MERGE_MAX_CANDIDATES = 3
-ENTITY_MERGE_LLM_TIMEOUT = 8.0
 ENTITY_MERGE_CANDIDATE_FLOOR = 0.5
 
 
@@ -294,20 +293,19 @@ async def judge_merge_candidate(
             kind_b=kind_b or "unknown",
             schema=fact_rules.schema_text(prompt_loader.current_lang()),
         )
-        timeout = config.yaml_value(
-            "memory.entityMerge.llmTimeoutSeconds", ENTITY_MERGE_LLM_TIMEOUT
-        )
         raw = await llm_client.achat(
             prompt,
             temperature=0,
-            timeout=timeout,
             disable_thinking=True,
+            retry=llm_client.BACKGROUND_RETRY,
             label="Entity merge judgment failed",
         )
     except Exception as e:  # noqa: BLE001 - merge judgment must degrade
         logger.warning(f"[entity_merge] judgment failed: {e}")
         return None
-    parsed = llm_client.parse_json(str(raw or ""))
+    if raw is None:
+        return None
+    parsed = llm_client.parse_json(raw)
     if not isinstance(parsed, dict) or "same_entity" not in parsed:
         logger.warning("[entity_merge] judgment returned invalid JSON")
         return None
