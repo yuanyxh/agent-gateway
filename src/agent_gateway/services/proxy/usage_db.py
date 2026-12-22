@@ -21,7 +21,7 @@ from agent_gateway.services.proxy.usage_constants import (
 )
 
 
-def init_db():
+def init_db() -> None:
     os.makedirs(DB_DIR, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.executescript("""
@@ -179,7 +179,7 @@ def init_db():
     conn.close()
 
 
-def init_tool_output_db():
+def init_tool_output_db() -> None:
     """Initialize the independent tool_output_log DB (5-day retention).
 
     Column notes:
@@ -256,15 +256,15 @@ _gateway_log_write_count = 0
 
 
 def record_gateway_log(
-    method,
-    path,
-    content_length,
-    status_code,
-    error_type,
-    error_message,
-    latency_ms,
-    upstream=None,
-):
+    method: str,
+    path: str,
+    content_length: int | None,
+    status_code: int,
+    error_type: str | None,
+    error_message: str | None,
+    latency_ms: int,
+    upstream: str | None = None,
+) -> None:
     """Write the gateway log: non-2xx responses + oversized request bodies. Retained 90 days; expired data is deleted every 200 writes."""
     global _gateway_log_write_count
     if status_code < 400 and (content_length or 0) < GATEWAY_LOG_SIZE_THRESHOLD:

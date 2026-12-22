@@ -17,7 +17,7 @@ from agent_gateway.services.retrieval.types import Query  # noqa: E402
 
 
 class SemanticArmTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         now = "2026-06-01T00:00:00"
@@ -47,16 +47,16 @@ class SemanticArmTests(unittest.TestCase):
                 now=now,
             )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_entity_mention_hits_memory(self):
+    def test_entity_mention_hits_memory(self) -> None:
         arm = SemanticArm(db_path=self.db)
         result = arm.retrieve(Query(text="林晓最近怎么样"), 5)
         self.assertEqual([item.id for item in result.items], ["m1"])
         self.assertEqual(result.items[0].match_kind, "semantic_fact")
 
-    def test_entity_alias_hits_memory(self):
+    def test_entity_alias_hits_memory(self) -> None:
         now = "2026-06-01T00:00:00"
         with store.connect(self.db) as connection:
             entities.upsert_entities(
@@ -77,28 +77,28 @@ class SemanticArmTests(unittest.TestCase):
         result = arm.retrieve(Query(text="Linxiao 最近怎么样"), 5)
         self.assertEqual([item.id for item in result.items], ["m1"])
 
-    def test_archived_memory_is_excluded(self):
+    def test_archived_memory_is_excluded(self) -> None:
         arm = SemanticArm(db_path=self.db)
         result = arm.retrieve(Query(text="林晓"), 5)
         self.assertNotIn("m2", [item.id for item in result.items])
 
-    def test_unknown_entity_returns_nothing(self):
+    def test_unknown_entity_returns_nothing(self) -> None:
         arm = SemanticArm(db_path=self.db)
         result = arm.retrieve(Query(text="完全无关的句子"), 5)
         self.assertEqual(result.items, [])
 
-    def test_switch_off_disables_arm(self):
+    def test_switch_off_disables_arm(self) -> None:
         arm = SemanticArm(db_path=self.db)
         with mock.patch.object(config, "memory_brain_semantic", return_value=False):
             result = arm.retrieve(Query(text="林晓"), 5)
         self.assertEqual(result.items, [])
         self.assertEqual(result.error, "disabled")
 
-    def test_empty_query_returns_nothing(self):
+    def test_empty_query_returns_nothing(self) -> None:
         arm = SemanticArm(db_path=self.db)
         self.assertEqual(arm.retrieve(Query(text=""), 5).items, [])
 
-    def test_ascii_fragments_and_symbols_do_not_match(self):
+    def test_ascii_fragments_and_symbols_do_not_match(self) -> None:
         # A substring test let "en" match "nonexistent" and "-" match any dash.
         now = "2026-06-01T00:00:00"
         with store.connect(self.db) as connection:

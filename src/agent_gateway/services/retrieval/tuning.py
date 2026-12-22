@@ -7,11 +7,12 @@ back to the baseline values below.
 
 from __future__ import annotations
 
-from typing import Any
+import math
 
 from agent_gateway.core import config
+from agent_gateway.core.types import JsonValue
 
-_DEFAULTS: dict[str, Any] = {
+_DEFAULTS: dict[str, JsonValue] = {
     "pipeline.perArmLimit": 10,
     "pipeline.termVariants": 3,
     "pipeline.boost.enabled": True,
@@ -89,13 +90,13 @@ _DEFAULTS: dict[str, Any] = {
 }
 
 
-def _section() -> dict[str, Any]:
+def _section() -> dict[str, JsonValue]:
     raw = config.raw("retrieval", {})
     return raw if isinstance(raw, dict) else {}
 
 
-def get(path: str, default: Any = None) -> Any:
-    node: Any = _section()
+def get(path: str, default: JsonValue | None = None) -> JsonValue:
+    node: JsonValue = _section()
     for part in path.split("."):
         if not isinstance(node, dict) or part not in node:
             return _DEFAULTS.get(path, default)
@@ -103,18 +104,37 @@ def get(path: str, default: Any = None) -> Any:
     return _DEFAULTS.get(path, default) if node is None else node
 
 
+def _to_float(value: JsonValue) -> float | None:
+    if isinstance(value, (int, float)):
+        parsed = float(value)
+    elif isinstance(value, str):
+        try:
+            parsed = float(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
 def float_value(path: str, default: float) -> float:
-    try:
-        return float(get(path, default))
-    except (TypeError, ValueError):
-        return default
+    converted = _to_float(get(path, default))
+    return default if converted is None else converted
 
 
 def int_value(path: str, default: int) -> int:
-    try:
-        return int(get(path, default))
-    except (TypeError, ValueError):
-        return default
+    value = get(path, default)
+    if isinstance(value, (int, float)):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return default
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 def bool_value(path: str, default: bool) -> bool:
@@ -127,7 +147,8 @@ def bool_value(path: str, default: bool) -> bool:
 
 
 def list_value(path: str, default: list[str]) -> list[str]:
-    value = get(path, default)
+    default_value: JsonValue = [*default]
+    value = get(path, default_value)
     if isinstance(value, list):
         return [str(item) for item in value if str(item).strip()]
     if isinstance(value, str):
@@ -136,13 +157,13 @@ def list_value(path: str, default: list[str]) -> list[str]:
 
 
 def map_value(path: str, default: dict[str, float]) -> dict[str, float]:
-    value = get(path, default)
+    default_value: dict[str, JsonValue] = dict(default)
+    value = get(path, default_value)
     if not isinstance(value, dict):
         return dict(default)
     out: dict[str, float] = {}
     for key, item in value.items():
-        try:
-            out[str(key)] = float(item)
-        except (TypeError, ValueError):
-            continue
+        converted = _to_float(item)
+        if converted is not None:
+            out[str(key)] = converted
     return out or dict(default)

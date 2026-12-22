@@ -19,6 +19,7 @@ import time
 import urllib.request
 from collections import defaultdict
 from itertools import count
+from typing import Any
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
 PROJECTS = os.environ.get("CLAUDE_PROJECTS_DIR", "~/.claude/projects")
@@ -49,7 +50,7 @@ SYNTHETIC_RE = re.compile(
 CONTEXT_CHARS = 120
 
 
-def user_text(row: dict) -> str:
+def user_text(row: dict[str, Any]) -> str:
     """Real user prose; tool results and injected rule blocks are not context."""
     if row.get("type") != "user":
         return ""
@@ -85,10 +86,10 @@ def query_clarity(text: str) -> str:
     return "specific"
 
 
-def collect_queries(tool: str) -> list[dict]:
+def collect_queries(tool: str) -> list[dict[str, Any]]:
     """Unique queries for a tool plus the user message that preceded each call."""
     suffix = f"__{tool}"
-    seen: dict[str, dict] = {}
+    seen: dict[str, dict[str, Any]] = {}
     paths = sorted(
         glob.glob(
             os.path.expanduser(os.path.join(PROJECTS, "**", "*.jsonl")), recursive=True
@@ -105,7 +106,7 @@ def collect_queries(tool: str) -> list[dict]:
         with fh:
             for line in fh:
                 try:
-                    row = json.loads(line)
+                    row: dict[str, Any] = json.loads(line)
                 except ValueError:
                     continue
                 text = user_text(row)
@@ -130,13 +131,13 @@ def collect_queries(tool: str) -> list[dict]:
     return list(seen.values())
 
 
-def stratified(queries: list[dict], count: int) -> list[dict]:
+def stratified(queries: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
     """Round-robin over language buckets so no bucket dominates."""
-    buckets: dict[str, list[dict]] = defaultdict(list)
+    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for entry in queries:
         buckets[query_kind(entry["query"])].append(entry)
     order = ["mixed", "latin", "cjk", "other"]
-    picked: list[dict] = []
+    picked: list[dict[str, Any]] = []
     index = 0
     while len(picked) < count and any(buckets[k] for k in order):
         key = order[index % len(order)]
@@ -146,7 +147,7 @@ def stratified(queries: list[dict], count: int) -> list[dict]:
     return picked
 
 
-def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict:
+def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict[str, Any]:
     body = {
         "jsonrpc": "2.0",
         "id": next(COUNTER),
@@ -162,12 +163,14 @@ def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict:
         },
     )
     with urllib.request.urlopen(request, timeout=40) as response:
-        payload = json.loads(response.read().decode())
-    result = payload.get("result") or {}
-    text = (result.get("content") or [{}])[0].get("text", "")
+        payload: dict[str, Any] = json.loads(response.read().decode())
+    result: dict[str, Any] = payload.get("result") or {}
+    content = result.get("content") or [{}]
+    text: str = content[0].get("text", "")
     if result.get("isError"):
         raise RuntimeError(text[:200])
-    return json.loads(text)
+    parsed: dict[str, Any] = json.loads(text)
+    return parsed
 
 
 def summarize(text: str) -> str:
@@ -175,7 +178,7 @@ def summarize(text: str) -> str:
     return flat[:SUMMARY_CHARS].replace("|", "\\|")
 
 
-def locator_of(item: dict) -> str:
+def locator_of(item: dict[str, Any]) -> str:
     """Locator plus a short id: several chunks share a file path, so the id is
     what makes one table row distinguishable from another."""
     loc = item.get("locator") or {}
@@ -195,7 +198,7 @@ def short_id(item_id: str) -> str:
     return hashlib.sha1(str(item_id).encode("utf-8")).hexdigest()[:6]
 
 
-def short_locator(item: dict, locator: str) -> str:
+def short_locator(item: dict[str, Any], locator: str) -> str:
     """Readable locator: source kind + file name, plus a unique short handle."""
     item_id = str(item.get("id", ""))
     layer = str(item.get("layer") or "")
@@ -208,7 +211,7 @@ def short_locator(item: dict, locator: str) -> str:
     return f"{tag} · {name} [{handle}]" if handle else f"{tag} · {name}"
 
 
-def render(out_dir: str, rows: list[dict], limit: int) -> str:
+def render(out_dir: str, rows: list[dict[str, Any]], limit: int) -> str:
     md_path = os.path.join(out_dir, "annotation_round1.md")
     jsonl_path = os.path.join(out_dir, "annotation_round1.jsonl")
     lines = [
@@ -279,7 +282,7 @@ def main() -> int:
     print(f"collected {len(queries)} unique queries, picked {len(picked)}")
 
     os.makedirs(args.out, exist_ok=True)
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     errors = 0
     for index, entry in enumerate(picked, 1):
         query = entry["query"]

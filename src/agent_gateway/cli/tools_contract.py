@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from mcp.server import MCPServer
+from mcp.types import TextContent
 
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
@@ -183,7 +184,7 @@ def _response_for(name: str) -> dict[str, Any]:
 def _introspect_tools() -> list[dict[str, Any]]:
     mcp = MCPServer("contract-probe")
 
-    async def fake(arguments: dict) -> list:
+    async def fake(arguments: dict[str, Any]) -> list[TextContent]:
         return []
 
     register_tools(mcp, {name: fake for name in SERVER_TOOL_NAMES})

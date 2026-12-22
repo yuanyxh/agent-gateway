@@ -30,6 +30,7 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import httpx
@@ -41,6 +42,7 @@ from agent_gateway.core.config import (
     summary_model,
 )
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.types import JsonValue, require_object
 
 # Dedicated log file (~/.cache/agent-gateway/llm_client.log): the single cross-process
 # observability surface for LLM failures, distinguishing call sites by `label`.
@@ -200,13 +202,13 @@ def _body(
     temperature: float | None,
     max_tokens: int | None,
     disable_thinking: bool,
-    extra_body: dict | None,
-) -> dict:
-    messages: list[dict] = [
+    extra_body: Mapping[str, JsonValue] | None,
+) -> dict[str, JsonValue]:
+    messages: list[JsonValue] = [
         {"role": "user", "content": compose_user_prompt(prompt, system=system)}
     ]
 
-    body: dict = {"model": target.model, "messages": messages}
+    body: dict[str, JsonValue] = {"model": target.model, "messages": messages}
     if temperature is not None:
         body["temperature"] = temperature
     if max_tokens:
@@ -226,7 +228,7 @@ def _body(
     return body
 
 
-def _extract_text(data: dict, api_format: str) -> str | None:
+def _extract_text(data: Mapping[str, JsonValue], api_format: str) -> str | None:
     """Extract text from the response body, following each protocol's path.
 
     Return-value semantics align item-by-item with the old implementation:
@@ -238,30 +240,42 @@ def _extract_text(data: dict, api_format: str) -> str | None:
     a successful answer with no content at all.
     """
     if api_format == API_ANTHROPIC:
-        blocks = data.get("content") or []
-        if blocks and isinstance(blocks[0], dict):
-            return blocks[0].get("text") or ""
-        return ""
-    choices = data.get("choices") or []
-    if not choices or not isinstance(choices[0], dict):
+        block = _first_object(data.get("content"))
+        if block is None:
+            return ""
+        text = block.get("text")
+        return text if isinstance(text, str) else ""
+    choice = _first_object(data.get("choices"))
+    if choice is None:
         return None
-    return (choices[0].get("message") or {}).get("content")
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
+    return content if isinstance(content, str) else None
 
 
-def _extract_required(data: dict, api_format: str) -> str:
+def _first_object(value: JsonValue | None) -> dict[str, JsonValue] | None:
+    if not isinstance(value, list) or not value:
+        return None
+    first = value[0]
+    return first if isinstance(first, dict) else None
+
+
+def _extract_required(data: Mapping[str, JsonValue], api_format: str) -> str:
     """Strict extraction for callers that need truncation/empty failures as exceptions."""
     if api_format == API_ANTHROPIC:
-        blocks = data.get("content") or []
-        content = (
-            blocks[0].get("text") if blocks and isinstance(blocks[0], dict) else None
-        )
-        finish = data.get("stop_reason")
+        block = _first_object(data.get("content"))
+        content = block.get("text") if block is not None else None
+        finish_value = data.get("stop_reason")
     else:
-        choices = data.get("choices") or []
-        if not choices or not isinstance(choices[0], dict):
+        choice = _first_object(data.get("choices"))
+        if choice is None:
             raise LLMClientError("response has no choices", kind="no_choices")
-        content = (choices[0].get("message") or {}).get("content")
-        finish = choices[0].get("finish_reason")
+        message = choice.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        finish_value = choice.get("finish_reason")
+    finish = finish_value if isinstance(finish_value, str) else None
     if not isinstance(content, str):
         raise LLMClientError("response content is not text", kind="no_content")
     if not content.strip():
@@ -280,7 +294,7 @@ def _extract_required(data: dict, api_format: str) -> str:
     return content
 
 
-def _log_failure(label: str, error: str, **extra) -> None:
+def _log_failure(label: str, error: str, **extra: object) -> None:
     """Unified failure log.
 
     `label` preserves each call site's original decision semantics (e.g.
@@ -308,7 +322,7 @@ def chat(
     max_tokens: int | None = None,
     timeout: float | None = None,
     disable_thinking: bool = False,
-    extra_body: dict | None = None,
+    extra_body: Mapping[str, JsonValue] | None = None,
     target: LLMTarget | None = None,
     label: str = "llm_chat",
     retry_503: int = 0,
@@ -365,7 +379,7 @@ def chat(
                     )
                 _log_failure(label, f"HTTP {resp.status_code}", status=resp.status_code)
                 return None
-            data = resp.json()
+            data = require_object(resp.json(), "llm.response")
             if raise_on_error:
                 return _extract_required(data, tgt.api_format)
             return _extract_text(data, tgt.api_format)
@@ -387,7 +401,7 @@ async def achat(
     max_tokens: int | None = None,
     timeout: float | None = None,
     disable_thinking: bool = False,
-    extra_body: dict | None = None,
+    extra_body: Mapping[str, JsonValue] | None = None,
     target: LLMTarget | None = None,
     label: str = "llm_achat",
     retry_503: int = 0,
@@ -438,7 +452,8 @@ async def achat(
             if resp.status_code >= 400:
                 _log_failure(label, f"HTTP {resp.status_code}", status=resp.status_code)
                 return None
-            return _extract_text(resp.json(), tgt.api_format)
+            data = require_object(resp.json(), "llm.response")
+            return _extract_text(data, tgt.api_format)
         except Exception as e:
             _log_failure(label, f"{type(e).__name__}: {e}")
             return None
@@ -450,23 +465,23 @@ async def achat(
 # ---------------------------------------------------------------------------
 
 
-def _prefer_first_nonempty(pairs):
+def _prefer_first_nonempty(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
     """Duplicate keys: keep the first non-empty value — models occasionally emit a repeated
     key with an empty filler, and last-wins silently discards the real one."""
-    out = {}
+    out: dict[str, JsonValue] = {}
     for k, v in pairs:
         if k not in out or (not out[k] and v):
             out[k] = v
     return out
 
 
-def parse_json(raw: str | None) -> dict | None:
+def parse_json(raw: str | None) -> dict[str, JsonValue] | None:
     """Extract a JSON object from LLM output. Best-effort: fenced blocks / chatter /
     trailing commas / unescaped quotes / truncated tail."""
     return parse_json_partial(raw)[0]
 
 
-def parse_json_partial(raw: str | None) -> tuple[dict | None, bool]:
+def parse_json_partial(raw: str | None) -> tuple[dict[str, JsonValue] | None, bool]:
     """Like `parse_json`, but also reports whether the value was **recovered from a
     truncated payload**. Callers that cannot accept a half-written field must check
     the flag (a cut-off `card` body is not a card)."""
@@ -501,7 +516,7 @@ def _extract_json_text(raw: str) -> str:
     return text
 
 
-def _loads_llm_json(text: str) -> dict | None:
+def _loads_llm_json(text: str) -> dict[str, JsonValue] | None:
     fixed = re.sub(r",\s*([}\]])", r"\1", text)
     # When the LLM copies source text it may bring literal ASCII double quotes
     # into a string value unescaped -> escape and retry
@@ -558,10 +573,10 @@ _FIELD_RE = re.compile(
 )
 
 
-def _flat_fields(raw: str) -> dict:
+def _flat_fields(raw: str) -> dict[str, JsonValue]:
     """Extract top-level scalar fields from a broken payload, keeping the first
     occurrence. Values cut mid-string are returned as-is (no closing quote)."""
-    out: dict = {}
+    out: dict[str, JsonValue] = {}
     for key, token in _FIELD_RE.findall(raw):
         if token.startswith('"'):
             inner = token[1:-1] if token.endswith('"') and len(token) > 1 else token[1:]
@@ -583,7 +598,7 @@ def _flat_fields(raw: str) -> dict:
 
 def _escape_inline_quotes(s: str) -> str:
     """Escape unescaped bare quotes inside string values as \\" (key-ending/value-ending quotes are unaffected)."""
-    out = []
+    out: list[str] = []
     in_str = False
     i = 0
     n = len(s)

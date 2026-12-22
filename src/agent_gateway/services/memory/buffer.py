@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta
+from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.services.memory import store
@@ -13,14 +15,14 @@ MAX_ROWS = config.yaml_value("memory.buffer.maxRows", 200)
 KEEP = config.yaml_value("memory.buffer.keep", 0.01)
 
 
-def _parse(value) -> datetime | None:
+def _parse(value: object) -> datetime | None:
     try:
         return datetime.fromisoformat(str(value))
     except (TypeError, ValueError):
         return None
 
 
-def decayed(activation: float, updated_at, now: datetime) -> float:
+def decayed(activation: float, updated_at: object, now: datetime) -> float:
     parsed = _parse(updated_at)
     if parsed is None:
         return 0.0
@@ -31,7 +33,10 @@ def decayed(activation: float, updated_at, now: datetime) -> float:
 
 
 def writeback(
-    items: list[dict], *, now: datetime | None = None, db_path: str | None = None
+    items: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    db_path: str | None = None,
 ) -> int:
     now = now or datetime.now()
     written = 0
@@ -53,7 +58,7 @@ def writeback(
     return written
 
 
-def _trim(connection, now: datetime) -> int:
+def _trim(connection: sqlite3.Connection, now: datetime) -> int:
     cutoff = (now - timedelta(minutes=TTL_MINUTES)).isoformat()
     removed = connection.execute(
         "DELETE FROM activation_buffer WHERE updated_at < ?", (cutoff,)

@@ -295,11 +295,11 @@ class Pipeline:
         else:
             # Ranks from two query forms are not on one scale, so only their
             # order is merged.
-            ranked = [
+            pass_arms = [
                 ArmResult(name=label, items=self.fusion.fuse(arms, limit * 2))
                 for label, arms in passes
             ]
-            items = self.semantic_fusion.fuse(ranked, limit * 2)
+            items = self.semantic_fusion.fuse(pass_arms, limit * 2)
         latency["fuse"] = round((time.perf_counter() - fuse_started) * 1000, 2)
 
         items = self._narrow(query, items)
@@ -487,11 +487,11 @@ class Pipeline:
                 ordered.append(item)
             candidates = ordered[: limit * 2]
             if top:
-                rescued = any(item.extra.get("rerank_rescued") for item in top)
-                promoted = any(item.extra.get("promoted_candidate") for item in top)
+                rescued_any = any(item.extra.get("rerank_rescued") for item in top)
+                promoted_any = any(item.extra.get("promoted_candidate") for item in top)
                 status = (
                     "ok"
-                    if verdict.status == "ok" and not rescued and not promoted
+                    if verdict.status == "ok" and not rescued_any and not promoted_any
                     else "weak_match"
                 )
             elif related:

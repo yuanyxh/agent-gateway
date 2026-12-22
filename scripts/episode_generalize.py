@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from itertools import count
 from pathlib import Path
+from typing import Any
 
 GRAPH_DB = os.environ.get("MEMORY_GRAPH_DB", "")
 OUT_DIR = Path(
@@ -58,7 +59,7 @@ def jaccard(left: set[str], right: set[str]) -> float:
 
 def load_nodes(
     tokens: tuple[str, ...], per_project: int = 80, graph_db: str = ""
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     db = graph_db or GRAPH_DB
     if not db:
         raise SystemExit(
@@ -84,7 +85,7 @@ def load_nodes(
     if conn is None:
         raise RuntimeError(f"cannot open {db}")
     conn.close()
-    buckets: dict[str, list[dict]] = defaultdict(list)
+    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for node_id, created_at, title in rows:
         project = project_of(title, tokens)
         if not project or not created_at:
@@ -92,7 +93,7 @@ def load_nodes(
         buckets[project].append(
             {"id": node_id, "created": created_at, "title": title, "project": project}
         )
-    picked = []
+    picked: list[dict[str, Any]] = []
     for project, items in sorted(buckets.items()):
         items.sort(key=lambda item: item["created"])
         step = max(1, len(items) // per_project) if per_project > 0 else 1
@@ -101,14 +102,14 @@ def load_nodes(
 
 
 def build_chains(
-    nodes: list[dict],
+    nodes: list[dict[str, Any]],
     rng: random.Random,
     *,
     chain_similarity: float,
     max_chain_len: int,
     min_chain_len: int,
-) -> list[dict]:
-    buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
+) -> list[dict[str, Any]]:
+    buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for node in nodes:
         try:
             stamp = datetime.fromisoformat(node["created"])
@@ -117,7 +118,7 @@ def build_chains(
         iso = stamp.isocalendar()
         node["week"] = f"{iso.year}-{iso.week // 2}"
         buckets[(node["project"], node["week"])].append(node)
-    chains: list[dict] = []
+    chains: list[dict[str, Any]] = []
     for (project, week), items in sorted(buckets.items()):
         items = list(items)
         rng.shuffle(items)
@@ -167,7 +168,7 @@ def _days(left: str, right: str) -> int:
 
 
 def simulate(
-    chains: list[dict],
+    chains: list[dict[str, Any]],
     threshold: float,
     *,
     group_max_members: int = 8,
@@ -175,8 +176,8 @@ def simulate(
     cuts: tuple[int, ...] = DEFAULT_CUTS,
     noise: tuple[str, ...] = DEFAULT_NOISE,
     noise_probability: float = 0.0,
-) -> dict:
-    groups: list[dict] = []
+) -> dict[str, Any]:
+    groups: list[dict[str, Any]] = []
     assignments: dict[str, int] = {}
     for chain in chains:
         for node in chain["nodes"]:
@@ -218,7 +219,7 @@ def simulate(
                 groups[chosen]["tasks"].append(node["task"])
                 groups[chosen]["members"].append(node["id"])
                 assignments[node["id"]] = chosen
-    chain_of = {}
+    chain_of: dict[str, int] = {}
     for index, chain in enumerate(chains):
         for node in chain["nodes"]:
             chain_of[node["id"]] = index
@@ -245,7 +246,7 @@ def simulate(
         ids_in_chain = [node["id"] for node in chain["nodes"]]
         counts = Counter(assignments[memory_id] for memory_id in ids_in_chain)
         covered += max(counts.values())
-    title_of = {
+    title_of: dict[str, str] = {
         node["id"]: node["title"] for chain in chains for node in chain["nodes"]
     }
     details = [
@@ -274,7 +275,7 @@ def simulate(
     }
 
 
-def call(tool: str, arguments: dict, timeout: float = 120) -> dict:
+def call(tool: str, arguments: dict[str, Any], timeout: float = 120) -> dict[str, Any]:
     body = {
         "jsonrpc": "2.0",
         "id": next(COUNTER),
@@ -290,22 +291,24 @@ def call(tool: str, arguments: dict, timeout: float = 120) -> dict:
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode())
-    result = payload.get("result") or {}
-    text = (result.get("content") or [{}])[0].get("text", "")
+        payload: dict[str, Any] = json.loads(response.read().decode())
+    result: dict[str, Any] = payload.get("result") or {}
+    content = result.get("content") or [{}]
+    text: str = content[0].get("text", "")
     if result.get("isError"):
         raise RuntimeError(text[:300])
-    return json.loads(text)
+    parsed: dict[str, Any] = json.loads(text)
+    return parsed
 
 
-def seed(config: dict) -> int:
+def seed(config: dict[str, Any]) -> int:
     out_dir = Path(config["out_dir"])
     payload = [
         json.loads(line)
         for line in (out_dir / "chains.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    ids = []
+    ids: list[dict[str, Any]] = []
     for chain in payload:
         memories = [
             {
@@ -343,7 +346,7 @@ def seed(config: dict) -> int:
     return 0
 
 
-def evaluate(config: dict) -> int:
+def evaluate(config: dict[str, Any]) -> int:
     out_dir = Path(config["out_dir"])
     ids = [
         json.loads(line)
@@ -356,8 +359,8 @@ def evaluate(config: dict) -> int:
         if line.strip()
     ]
     titles = {chain["chain"]: chain["nodes"][0]["title"] for chain in payload}
-    chain_of = {}
-    episodes = {}
+    chain_of: dict[str, Any] = {}
+    episodes: dict[str, str] = {}
     for row in ids:
         for memory_id in row["memories"]:
             if not memory_id:
@@ -367,7 +370,7 @@ def evaluate(config: dict) -> int:
                 "memory_graph",
                 {"node_id": memory_id, "edge": "episode", "limit": 1},
             )
-            node = next(
+            node: dict[str, Any] = next(
                 (
                     item
                     for item in graph.get("nodes") or []
@@ -376,7 +379,7 @@ def evaluate(config: dict) -> int:
                 {},
             )
             episodes[memory_id] = str(node.get("metadata", {}).get("episode_id") or "")
-    by_episode: dict[str, Counter] = defaultdict(Counter)
+    by_episode: dict[str, Counter[str]] = defaultdict(Counter)
     for memory_id, episode in episodes.items():
         by_episode[episode][chain_of[memory_id]] += 1
     purity = sum(max(counter.values()) for counter in by_episode.values()) / len(
@@ -420,7 +423,7 @@ def evaluate(config: dict) -> int:
     return 0
 
 
-def scan(config: dict) -> int:
+def scan(config: dict[str, Any]) -> int:
     out_dir = Path(config["out_dir"])
     rng = random.Random(config["seed"])
     nodes = load_nodes(config["tokens"], config["per_project"], config["graph_db"])
@@ -511,6 +514,7 @@ def _parse_thresholds(raw: str) -> tuple[float, ...]:
 
 
 def main() -> int:
+    global GRAPH_DB, OUT_DIR, MCP_ENDPOINT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command", nargs="?", default="scan", choices=["scan", "seed", "eval"]
@@ -550,7 +554,6 @@ def main() -> int:
         int(part.strip()) for part in args.task_cuts.split(",") if part.strip()
     )
     noise = tuple(part.strip() for part in args.noise_words.split(","))
-    global GRAPH_DB, OUT_DIR, MCP_ENDPOINT
     GRAPH_DB = args.graph_db
     OUT_DIR = Path(args.out_dir)
     MCP_ENDPOINT = args.endpoint

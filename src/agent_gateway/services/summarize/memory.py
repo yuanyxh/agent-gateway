@@ -1,6 +1,7 @@
 """Memory fetch, tag/processed filters, and fact text building."""
 
 from datetime import date, datetime, timedelta, timezone
+from typing import Any
 
 from agent_gateway.core.config import (
     summary_exclude_tags,
@@ -48,7 +49,7 @@ def fetch_memories(
     *,
     since: str | None = None,
     cursor: int | str | None = None,
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Fetch recent memories across pages.
 
     Returns {results, truncated, remaining, next_cursor, window_since, pages} or
@@ -58,14 +59,14 @@ def fetch_memories(
     """
     window = _parse_since(today, since)
     offset = max(0, int(cursor or 0))
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     truncated = False
     remaining: int | None = None
     next_cursor: str | None = None
     pages = 0
     try:
         while True:
-            params: dict = {
+            params: dict[str, Any] = {
                 "since": window.isoformat(),
                 "limit": SUMMARY_MEMORY_LIMIT,
             }
@@ -73,11 +74,11 @@ def fetch_memories(
                 params["offset"] = offset
             resp = _HTTP.get(f"{MEMORY_SERVER_URL}/api/memories/recent", params=params)
             resp.raise_for_status()
-            body = resp.json()
+            body: Any = resp.json()
             pages += 1
             if isinstance(body, list):
-                page_items = body
-                page_meta: dict = {}
+                page_items: list[dict[str, Any]] = body
+                page_meta: dict[str, Any] = {}
             else:
                 page_items = body.get("results", []) or []
                 page_meta = body
@@ -136,13 +137,13 @@ def fetch_memories(
         return None
 
 
-def _filter_processed(memories: list[dict]) -> list[dict]:
+def _filter_processed(memories: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Skip summarized (bit0) and retired (bit1) memories, plus non-active lifecycle states.
 
     bit1 is the belt-and-braces signal: even a consumer that only reads processed will
     not re-digest content a newer revision replaced.
     """
-    kept = []
+    kept: list[dict[str, Any]] = []
     for m in memories:
         # metadata may be explicitly null (key present, value None); `.get("metadata", {})` would return None and raise AttributeError
         meta = m.get("metadata") or {}
@@ -157,7 +158,7 @@ def _filter_processed(memories: list[dict]) -> list[dict]:
     return kept
 
 
-def _filter_by_tags(memories: list[dict]) -> list[dict]:
+def _filter_by_tags(memories: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Skip memories containing excluded tags (workflow/format entries, not technical knowledge).
 
     The excluded-tag list is read from the SUMMARY_EXCLUDE_TAGS environment variable
@@ -166,7 +167,7 @@ def _filter_by_tags(memories: list[dict]) -> list[dict]:
     exclude = summary_exclude_tags()
     if not exclude:
         return memories
-    kept = []
+    kept: list[dict[str, Any]] = []
     skipped = 0
     for m in memories:
         tags = set((m.get("metadata") or {}).get("tags", []))
@@ -196,7 +197,7 @@ def _mark_processed(memory_ids: list[str], bit: int = 0) -> int:
             json={"memory_ids": memory_ids, "bit": bit, "value": 1},
         )
         resp.raise_for_status()
-        updated = resp.json().get("updated", 0)
+        updated: int = resp.json().get("updated", 0)
         logger.info(f"Marked {updated}/{len(memory_ids)} memories as processed")
         return updated
     except Exception as e:
@@ -204,14 +205,14 @@ def _mark_processed(memory_ids: list[str], bit: int = 0) -> int:
         return 0
 
 
-def _memory_date(m: dict) -> str:
+def _memory_date(m: dict[str, Any]) -> str:
     """Extract the MM-DD date from a memory entry; prefers created_at (the server's recent
     endpoint already filters and sorts by it), returns an empty string on missing key/exception."""
-    raw = m.get("created_at") or m.get("updated_at") or ""
+    raw: str = m.get("created_at") or m.get("updated_at") or ""
     return raw[5:10] if len(raw) >= 10 else ""
 
 
-def _build_facts_text_v2(memories: list[dict]) -> str:
+def _build_facts_text_v2(memories: list[dict[str, Any]]) -> str:
     # A memory item's body is under the `memory` key (returned by the REST API); the
     # `content` key does not exist -> reading the wrong one yields empty
     # Straight double quotes are normalized to CJK quotes (alternating open/close as a

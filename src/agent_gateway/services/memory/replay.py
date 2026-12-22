@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import time
+import sqlite3
 import uuid
 from datetime import datetime, timedelta
+from typing import Any
 
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
@@ -27,7 +29,7 @@ def sample_seeds(
     limit: int = DEFAULT_CALLS,
     db_path: str | None = None,
     now: datetime | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     now = now or datetime.now()
     with store.connect(db_path) as connection:
         rows = connection.execute(
@@ -70,7 +72,7 @@ def walk_sequences(
     return sequences[:width]
 
 
-def propose_inference(path: list[str]) -> dict | None:
+def propose_inference(path: list[str]) -> dict[str, Any] | None:
     steps = [str(step) for step in path if step]
     if len(steps) < 3 or steps[0] == steps[-1]:
         return None
@@ -82,19 +84,20 @@ def propose_inference(path: list[str]) -> dict | None:
     }
 
 
-def parse_replay(raw: str) -> dict:
+def parse_replay(raw: str) -> dict[str, Any]:
     parsed = llm_client.parse_json(raw)
     if not isinstance(parsed, dict):
         return {"reinforce": [], "parse_failed": True}
+    data: dict[str, Any] = parsed
     reinforce = [
         [str(step) for step in path]
-        for path in parsed.get("reinforce") or []
+        for path in data.get("reinforce") or []
         if isinstance(path, list) and len(path) >= 2
     ]
     return {"reinforce": reinforce, "parse_failed": False}
 
 
-def _title(connection, neuron_id: str) -> str:
+def _title(connection: sqlite3.Connection, neuron_id: str) -> str:
     row = connection.execute(
         "SELECT title, summary FROM neurons WHERE neuron_id=?", (neuron_id,)
     ).fetchone()
@@ -123,7 +126,7 @@ async def run_replay(
     budget_calls: int = DEFAULT_CALLS,
     budget_seconds: float = DEFAULT_SECONDS,
     now: datetime | None = None,
-) -> dict:
+) -> dict[str, Any]:
     if not config.memory_brain_replay():
         return {"sampled": 0, "reinforced": 0, "stopped": "disabled"}
     if not llm_client.is_configured():

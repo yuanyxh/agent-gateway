@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
+from typing import Any
 
 from qdrant_client.models import (
     FieldCondition,
@@ -62,13 +64,13 @@ _MEM0_CORE_PAYLOAD_KEYS = {
 }
 
 
-def archive_collection_name(hot) -> str:
+def archive_collection_name(hot: Any) -> str:
     vector_store = getattr(hot, "vector_store", None)
     collection = str(getattr(vector_store, "collection_name", "") or "")
     return f"{collection}{ARCHIVE_COLLECTION_SUFFIX}" if collection else ""
 
 
-def _is_archived_payload(payload: dict) -> bool:
+def _is_archived_payload(payload: dict[str, Any]) -> bool:
     nested = payload.get("metadata")
     return bool(
         payload.get("archived")
@@ -94,11 +96,11 @@ def _archived_filter() -> Filter:
     )
 
 
-def _payload_signature(payload: dict | None) -> str:
+def _payload_signature(payload: dict[str, Any] | None) -> str:
     return json.dumps(payload or {}, sort_keys=True, ensure_ascii=False, default=str)
 
 
-def _hot_store(hot):
+def _hot_store(hot: Any) -> tuple[Any, str, str]:
     vector_store = getattr(hot, "vector_store", None) if hot is not None else None
     if vector_store is None:
         return None, "", ""
@@ -109,7 +111,9 @@ def _hot_store(hot):
     )
 
 
-def _ensure_archive_collection(client, hot_collection: str, archive_collection: str):
+def _ensure_archive_collection(
+    client: Any, hot_collection: str, archive_collection: str
+) -> None:
     if client.collection_exists(archive_collection):
         return
     info = client.get_collection(hot_collection)
@@ -122,7 +126,7 @@ def _ensure_archive_collection(client, hot_collection: str, archive_collection: 
     )
 
 
-def get_archived_payload(hot, memory_id: str) -> dict | None:
+def get_archived_payload(hot: Any, memory_id: str) -> dict[str, Any] | None:
     client, _, archive_name = _hot_store(hot)
     if not client or not archive_name or not memory_id:
         return None
@@ -143,9 +147,9 @@ def get_archived_payload(hot, memory_id: str) -> dict | None:
     return dict(points[0].payload or {})
 
 
-def row_from_payload(memory_id: str, payload: dict | None) -> dict:
+def row_from_payload(memory_id: str, payload: dict[str, Any] | None) -> dict[str, Any]:
     payload = payload or {}
-    additional = {
+    additional: dict[str, Any] = {
         key: value
         for key, value in payload.items()
         if key not in _MEM0_CORE_PAYLOAD_KEYS
@@ -160,8 +164,10 @@ def row_from_payload(memory_id: str, payload: dict | None) -> dict:
     }
 
 
-def _merged_payload(payload: dict, meta: dict | None) -> dict:
-    updated = dict(payload or {})
+def _merged_payload(
+    payload: dict[str, Any], meta: dict[str, Any] | None
+) -> dict[str, Any]:
+    updated: dict[str, Any] = dict(payload or {})
     for key, value in (meta or {}).items():
         if key != "metadata":
             updated[key] = value
@@ -175,7 +181,7 @@ def _merged_payload(payload: dict, meta: dict | None) -> dict:
     return updated
 
 
-def _retrieve_archive_record(client, archive_name: str, memory_id: str):
+def _retrieve_archive_record(client: Any, archive_name: str, memory_id: str) -> Any:
     points = client.retrieve(
         collection_name=archive_name,
         ids=[memory_id],
@@ -185,7 +191,7 @@ def _retrieve_archive_record(client, archive_name: str, memory_id: str):
     return points[0] if points else None
 
 
-def relocate_archived_points(hot) -> dict:
+def relocate_archived_points(hot: Any) -> dict[str, int]:
     """Copy archived hot points into the archive collection, verify, then delete."""
     stats = {"relocated": 0, "failed": 0}
     client, hot_name, archive_name = _hot_store(hot)
@@ -261,7 +267,9 @@ def relocate_archived_points(hot) -> dict:
     return stats
 
 
-def restore_archived_point(hot, memory_id: str, meta: dict | None) -> bool:
+def restore_archived_point(
+    hot: Any, memory_id: str, meta: dict[str, Any] | None
+) -> bool:
     """Move one archived point back into the hot collection with updated metadata."""
     client, hot_name, archive_name = _hot_store(hot)
     if not client or not hot_name or not archive_name:
@@ -298,7 +306,9 @@ def restore_archived_point(hot, memory_id: str, meta: dict | None) -> bool:
         return False
 
 
-def update_archived_payload(hot, memory_id: str, meta: dict | None) -> bool:
+def update_archived_payload(
+    hot: Any, memory_id: str, meta: dict[str, Any] | None
+) -> bool:
     client, _, archive_name = _hot_store(hot)
     if not client or not archive_name:
         return False
@@ -317,7 +327,7 @@ def update_archived_payload(hot, memory_id: str, meta: dict | None) -> bool:
         return False
 
 
-def delete_archived_point(hot, memory_id: str) -> bool:
+def delete_archived_point(hot: Any, memory_id: str) -> bool:
     client, _, archive_name = _hot_store(hot)
     if not client or not archive_name or not memory_id:
         return False
@@ -342,7 +352,7 @@ def delete_archived_point(hot, memory_id: str) -> bool:
         return False
 
 
-def drop_archived_points(hot, memory_ids: list[str]) -> int:
+def drop_archived_points(hot: Any, memory_ids: list[str]) -> int:
     """Remove stale archive copies when hot is authoritative for these ids."""
     ids = [str(memory_id) for memory_id in memory_ids if memory_id]
     if not ids:
@@ -372,7 +382,7 @@ def drop_archived_points(hot, memory_ids: list[str]) -> int:
         return 0
 
 
-def rollback_relocated(hot) -> dict:
+def rollback_relocated(hot: Any) -> dict[str, int]:
     """Move every archived point back to hot unchanged."""
     stats = {"restored": 0, "failed": 0}
     client, hot_name, archive_name = _hot_store(hot)
@@ -453,7 +463,7 @@ def rollback_relocated(hot) -> dict:
     return stats
 
 
-def archive_status(hot) -> dict:
+def archive_status(hot: Any) -> dict[str, int]:
     hot_archived = 0
     archived_points = 0
     client, hot_name, archive_name = _hot_store(hot)
@@ -483,7 +493,7 @@ def archive_status(hot) -> dict:
 
 def _mark_cold_stale_for(
     memory_ids: list[str],
-    qdrant,
+    qdrant: Any,
     *,
     require_all_sources: bool = False,
     db_path: str | None = None,
@@ -499,8 +509,8 @@ def _mark_cold_stale_for(
                 )
             ]
         )
-        points = []
-        offset = None
+        points: list[Any] = []
+        offset: Any = None
         while True:
             batch, offset = qdrant.scroll(
                 collection_name=COLD_COLLECTION,
@@ -555,7 +565,9 @@ def _mark_cold_stale_for(
         return 0
 
 
-def _archive_payload(payload: dict, flags_retired: int, now_iso: str) -> dict:
+def _archive_payload(
+    payload: dict[str, Any], flags_retired: int, now_iso: str
+) -> dict[str, Any]:
     nested = payload.get("metadata")
     nested_meta = dict(nested) if isinstance(nested, dict) else None
     if nested_meta is not None:
@@ -563,7 +575,7 @@ def _archive_payload(payload: dict, flags_retired: int, now_iso: str) -> dict:
         nested_meta["archived"] = True
         nested_meta[ARCHIVED_AT_FIELD] = now_iso
         nested_meta[PROCESSED_FIELD] = flags_retired
-    patch = {
+    patch: dict[str, Any] = {
         "status": STATUS_ARCHIVED,
         "archived": True,
         "archived_at": now_iso,
@@ -575,12 +587,12 @@ def _archive_payload(payload: dict, flags_retired: int, now_iso: str) -> dict:
 
 
 def run_archive_sync_impl(
-    hot_memory,
-    qdrant,
-    now=None,
+    hot_memory: Any,
+    qdrant: Any,
+    now: datetime | None = None,
     *,
     db_path: str | None = None,
-    meta: dict | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> tuple[int, int, int]:
     now = now or datetime.now()
     now_iso = now.isoformat()
@@ -782,7 +794,10 @@ def run_archive_sync_impl(
 
 
 async def run_archive_sync(
-    hot_memory, qdrant, ensure_hot_memory, now=None
+    hot_memory: Any,
+    qdrant: Any,
+    ensure_hot_memory: Callable[[], Awaitable[object]],
+    now: datetime | None = None,
 ) -> tuple[int, int, int]:
     # Same reason as recall: `run_archive_sync_impl` only checks `if hot_memory` and does
     # not initialize it. If there is no hot-layer call for more than one archive period
@@ -795,7 +810,10 @@ async def run_archive_sync(
     )
 
 
-async def archive_scheduler(get_state, ensure_hot_memory):
+async def archive_scheduler(
+    get_state: Callable[[], tuple[Any, Any]],
+    ensure_hot_memory: Callable[[], Awaitable[object]],
+) -> None:
     interval = ARCHIVE_INTERVAL_HOURS * 3600
     if ARCHIVE_INTERVAL_HOURS <= 0:
         schedule_status.configure("archive", enabled=False, interval_seconds=0)

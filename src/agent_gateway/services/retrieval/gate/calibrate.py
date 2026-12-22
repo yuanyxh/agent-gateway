@@ -36,7 +36,7 @@ def percentile(values: list[float], q: float) -> float:
 def self_scores(
     samples: Iterable[tuple[str, str]],
     search: Search,
-    stats: dict | None = None,
+    stats: dict[str, int] | None = None,
 ) -> list[float]:
     """Score each record earns when queried by its entire text.
 

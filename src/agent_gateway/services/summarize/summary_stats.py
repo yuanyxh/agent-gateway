@@ -6,6 +6,8 @@ for the memory-summary pipeline. Labels come from the shared catalog.
 
 from __future__ import annotations
 
+from typing import Any
+
 from agent_gateway.core.l10n import t
 
 COLD_READY = True
@@ -21,11 +23,11 @@ def _print_report_v2(
     memory_count: int,
     updated_files: dict[str, str],
     rules_updates: str = "",
-    refine_stats: dict | None = None,
+    refine_stats: dict[str, Any] | None = None,
     agg_rounds: int = 0,
     skipped_processed: int = 0,
     skipped_quality: int = 0,
-):
+) -> None:
     print(t("mcp.summary.report_title", date=today_str))
     print(t("mcp.summary.report_processed", count=memory_count))
     if skipped_processed or skipped_quality:

@@ -10,6 +10,7 @@ import random
 import tempfile
 import time
 from datetime import datetime
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-bench-"))
 
@@ -35,9 +36,9 @@ def _seed(
                 for index in range(neurons)
             ],
         )
-    node_rows = []
-    member_rows = []
-    activation_rows = []
+    node_rows: list[dict[str, Any]] = []
+    member_rows: list[tuple[Any, ...]] = []
+    activation_rows: list[tuple[Any, ...]] = []
     for index in range(nodes):
         neuron_id = f"ep{index % neurons}"
         node_rows.append(
@@ -72,8 +73,8 @@ def _seed(
             "UPDATE neurons SET member_count=(SELECT COUNT(*) FROM neuron_members "
             "m WHERE m.neuron_id=neurons.neuron_id)"
         )
-        existing = set()
-        rows = []
+        existing: set[tuple[int, int]] = set()
+        rows: list[tuple[Any, ...]] = []
         rng = random.Random(seed)
         while len(rows) < synapses:
             left = rng.randrange(neurons)
@@ -149,7 +150,7 @@ def main() -> int:
             db, args.nodes, args.neurons, args.synapses, now=now.isoformat(), seed=seed
         )
         seed_ms = _ms(started)
-        times = []
+        times: list[float] = []
         for _ in range(max(1, args.spread_runs)):
             start = time.perf_counter()
             spread(
@@ -171,7 +172,7 @@ def main() -> int:
         if args.degree_cap > 0:
             network_build.enforce_degree_cap(db_path=db, cap=args.degree_cap)
         stats = network.stats(db_path=db)
-        result = {
+        result: dict[str, Any] = {
             "nodes": args.nodes,
             "neurons": args.neurons,
             "synapses": args.synapses,

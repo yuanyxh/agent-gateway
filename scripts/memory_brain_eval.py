@@ -7,13 +7,16 @@ import argparse
 import json
 import os
 import random
+import sqlite3
 from collections import Counter, defaultdict, deque
+from collections.abc import Sequence
+from typing import Any
 
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval import trace
 
 
-def _percentile(values: list[float], ratio: float) -> float:
+def _percentile(values: Sequence[float], ratio: float) -> float:
     if not values:
         return 0.0
     index = min(len(values) - 1, int(round(ratio * (len(values) - 1))))
@@ -32,7 +35,7 @@ def _bfs(adjacency: dict[str, set[str]], start: str) -> dict[str, int]:
     return dist
 
 
-def topology(connection) -> dict:
+def topology(connection: sqlite3.Connection) -> dict[str, Any]:
     neurons = {
         row[0]
         for row in connection.execute(
@@ -70,7 +73,7 @@ def topology(connection) -> dict:
     if components:
         largest = max(components, key=len)
         dist = _bfs(adjacency, min(largest))
-        far = max(sorted(dist), key=dist.get)
+        far = max(sorted(dist), key=lambda name: dist[name])
         diameter = max(_bfs(adjacency, far).values())
     sizes = sorted((len(item) for item in components), reverse=True)
     total = len(neurons)
@@ -86,7 +89,7 @@ def topology(connection) -> dict:
     }
 
 
-def _trace_metrics(rows: list[dict]) -> dict:
+def _trace_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     if not rows:
         return {"status": "empty"}
     status = Counter(str(row.get("status") or "?") for row in rows)
@@ -103,17 +106,19 @@ def _trace_metrics(rows: list[dict]) -> dict:
     }
 
 
-def collect(trace_rows: list[dict], connection) -> dict:
+def collect(
+    trace_rows: list[dict[str, Any]], connection: sqlite3.Connection
+) -> dict[str, Any]:
     return {"trace": _trace_metrics(trace_rows), "topology": topology(connection)}
 
 
 def sample_neurons(
-    connection,
+    connection: sqlite3.Connection,
     *,
     size: int = 400,
     seed: int | None = None,
     per_stratum: int = 15,
-) -> dict:
+) -> dict[str, Any]:
     neurons = sorted(
         row[0]
         for row in connection.execute(
@@ -171,8 +176,8 @@ def sample_neurons(
     }
 
 
-def load_trace(directory: str, limit: int = 0) -> list[dict]:
-    rows: list[dict] = []
+def load_trace(directory: str, limit: int = 0) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
     if not os.path.isdir(directory):
         return rows
     for name in sorted(os.listdir(directory)):

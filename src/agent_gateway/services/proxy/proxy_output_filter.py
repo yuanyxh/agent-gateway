@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
+from typing import Any
 
 from agent_gateway.core.l10n import t
 
@@ -49,7 +51,7 @@ def _mark(lang: str, n: int) -> str:
     return t("proxy.filter.truncated", lang=lang, n=n)
 
 
-def _get_text(container: dict) -> str | None:
+def _get_text(container: dict[str, Any]) -> str | None:
     """Get the container text: both the Anthropic tool_result block and the OpenAI tool message use content."""
     content = container.get("content")
     if isinstance(content, str):
@@ -64,7 +66,7 @@ def _get_text(container: dict) -> str | None:
     return None
 
 
-def _set_text(container: dict, text: str) -> None:
+def _set_text(container: dict[str, Any], text: str) -> None:
     """Replace text in place, preserving the shell and pairing fields
     (tool_use_id/tool_call_id must not be touched).
 
@@ -77,7 +79,9 @@ def _set_text(container: dict, text: str) -> None:
         container["content"] = [{"type": "text", "text": text}]
 
 
-def _anthropic_items(messages: list[dict]):
+def _anthropic_items(
+    messages: list[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], str, str | None]]:
     """Yield (container, tool name, command). The command is taken from the assistant's tool_use.input."""
     names: dict[str, tuple[str, str | None]] = {}
     for msg in messages:
@@ -101,7 +105,9 @@ def _anthropic_items(messages: list[dict]):
             yield block, name, cmd
 
 
-def _openai_items(messages: list[dict]):
+def _openai_items(
+    messages: list[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], str, str | None]]:
     """Yield (container, tool name, command). The OpenAI function.arguments is a JSON string."""
     names: dict[str, tuple[str, str | None]] = {}
     for msg in messages:
@@ -126,7 +132,7 @@ def _openai_items(messages: list[dict]):
         yield msg, name, cmd
 
 
-def _shell_kind(name: str, command, shell_tools: set[str]) -> str:
+def _shell_kind(name: str, command: object, shell_tools: set[str]) -> str:
     """``listed`` = name is in the list; ``struct`` = not in the list but input carries command; ``""`` = not shell."""
     if name in shell_tools:
         return "listed"
@@ -189,7 +195,7 @@ def _fold_repeated(text: str) -> tuple[str, int]:
     return "\n".join(out), saved
 
 
-def _match_rule(rules: list, command) -> dict | None:
+def _match_rule(rules: list[Any], command: object) -> dict[str, Any] | None:
     """Match a rule by the shell command's first token (synonymous with snip's match.command)."""
     if not isinstance(command, str) or not command.strip():
         return None
@@ -204,7 +210,7 @@ def _match_rule(rules: list, command) -> dict | None:
     return None
 
 
-def _apply_rule(text: str, rule: dict) -> tuple[str, int]:
+def _apply_rule(text: str, rule: dict[str, Any]) -> tuple[str, int]:
     """First drop/keep lines per the rule; returns (new text, bytes saved)."""
     drops = rule.get("drop_lines") or []
     keeps = rule.get("keep_lines") or []
@@ -221,22 +227,22 @@ def _apply_rule(text: str, rule: dict) -> tuple[str, int]:
     return new, max(0, len(text.encode()) - len(new.encode()))
 
 
-def _parse_config(raw: str) -> dict:
+def _parse_config(raw: str) -> dict[str, Any]:
     if not raw:
         return {}
     try:
-        parsed = json.loads(raw)
+        parsed: object = json.loads(raw)
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
 
 
 def filter_tool_outputs(
-    body: dict,
+    body: dict[str, Any],
     api_format: str,
     raw_config: str,
     lang: str,
-) -> dict:
+) -> dict[str, Any]:
     """Slim the shell tools' tool_result text in place, returning stats; returns {} when unchanged."""
     cfg = _parse_config(raw_config)
     if not cfg.get("enabled", True):

@@ -9,6 +9,7 @@ import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.services.memory import anchors, entities, self_migration, store
@@ -26,14 +27,14 @@ def _schema_version(db_path: str) -> int:
         connection.close()
 
 
-def _has_table(connection, name: str) -> bool:
+def _has_table(connection: sqlite3.Connection, name: str) -> bool:
     row = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
     ).fetchone()
     return row is not None
 
 
-def _missing_aliases(connection) -> int:
+def _missing_aliases(connection: sqlite3.Connection) -> int:
     if not _has_table(connection, "entity_aliases"):
         existing: set[tuple[str, str]] = set()
     else:
@@ -69,7 +70,9 @@ def _missing_aliases(connection) -> int:
     return missing
 
 
-def _plan_promotions(connection, user_id: str = "") -> tuple[int, int, set[str]]:
+def _plan_promotions(
+    connection: sqlite3.Connection, user_id: str = ""
+) -> tuple[int, int, set[str]]:
     metrics = anchors._entity_metrics(connection)
     if not _has_table(connection, "anchors"):
         rows = []
@@ -125,7 +128,7 @@ def _plan_promotions(connection, user_id: str = "") -> tuple[int, int, set[str]]
 
 
 def _pending_embeddings(
-    connection,
+    connection: sqlite3.Connection,
     promoted_ids: set[str],
     target_id: str,
     *,
@@ -157,7 +160,9 @@ def _pending_embeddings(
     return count
 
 
-def _source_needs_merge(connection, source_id: str, target_id: str) -> bool:
+def _source_needs_merge(
+    connection: sqlite3.Connection, source_id: str, target_id: str
+) -> bool:
     if (
         connection.execute(
             "SELECT 1 FROM entities WHERE entity_id=?", (source_id,)
@@ -203,7 +208,7 @@ def _dry_run(
     *,
     embeddings_only: bool = False,
     force: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     with store.readonly_connect(db_path) as connection:
         scanned = connection.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
         target_id = anchors.SELF_ENTITY_ID
@@ -281,7 +286,7 @@ def run(
     embeddings_only: bool = False,
     force: bool = False,
     batch: int = 500,
-) -> dict:
+) -> dict[str, Any]:
     uid = user_id or os.environ.get("GATEWAY_USER_ID") or ""
     if embeddings_only and _schema_version(db_path) < store.SCHEMA_VERSION:
         raise ValueError(

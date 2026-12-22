@@ -8,24 +8,49 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.services.mcp import server_memory_graph  # noqa: E402
-from agent_gateway.services.memory import entities, graph, link, store  # noqa: E402
+from agent_gateway.services.memory import (  # noqa: E402
+    entities,
+    graph,
+    graph_index,
+    link,
+    network,
+    store,
+)
 
 
 class _GraphCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def node(self, node_id, layer="hot", status="active", episode="", **metadata):
+    def node_row(self, node_id: str) -> dict[str, Any]:
+        node = store.get_node(node_id, db_path=self.db)
+        assert node is not None
+        return node
+
+    def point_row(self, point_id: str) -> dict[str, Any]:
+        node = store.find_node_by_point_id(point_id, db_path=self.db)
+        assert node is not None
+        return node
+
+    def node(
+        self,
+        node_id: str,
+        layer: str = "hot",
+        status: str = "active",
+        episode: str = "",
+        **metadata: Any,
+    ) -> None:
         store.upsert_node(
             node_id,
             layer=layer,
@@ -36,18 +61,18 @@ class _GraphCase(unittest.TestCase):
 
 
 class StoreTest(_GraphCase):
-    def test_cold_node_id_is_deterministic_and_source_scoped(self):
+    def test_cold_node_id_is_deterministic_and_source_scoped(self) -> None:
         body = store.content_hash("same body")
         first = store.cold_node_id("a.md", body)
         self.assertEqual(first, store.cold_node_id("a.md", body))
         self.assertNotEqual(first, store.cold_node_id("b.md", body))
 
-    def test_cold_point_id_is_a_stable_uuid(self):
+    def test_cold_point_id_is_a_stable_uuid(self) -> None:
         first = store.cold_point_id("a.md", "body")
         self.assertEqual(first, store.cold_point_id("a.md", "body"))
         self.assertNotEqual(first, store.cold_point_id("a.md", "other"))
 
-    def test_batch_metadata_update_patches_many_rows(self):
+    def test_batch_metadata_update_patches_many_rows(self) -> None:
         self.node("m1")
         self.node("m2")
 
@@ -57,14 +82,10 @@ class StoreTest(_GraphCase):
         )
 
         self.assertEqual(updated, 2)
-        self.assertEqual(
-            store.get_node("m1", db_path=self.db)["metadata"]["relevance"], 0.5
-        )
-        self.assertEqual(
-            store.get_node("m2", db_path=self.db)["metadata"]["relevance"], 0.9
-        )
+        self.assertEqual(self.node_row("m1")["metadata"]["relevance"], 0.5)
+        self.assertEqual(self.node_row("m2")["metadata"]["relevance"], 0.9)
 
-    def test_upsert_keeps_the_original_created_at(self):
+    def test_upsert_keeps_the_original_created_at(self) -> None:
         store.upsert_node(
             "m1", layer="hot", status="active", created_at="2026-01-01", db_path=self.db
         )
@@ -75,11 +96,11 @@ class StoreTest(_GraphCase):
             created_at="2026-02-01",
             db_path=self.db,
         )
-        node = store.get_node("m1", db_path=self.db)
+        node = self.node_row("m1")
         self.assertEqual(node["status"], "superseded")
         self.assertEqual(node["created_at"], "2026-01-01")
 
-    def test_find_node_by_point_id(self):
+    def test_find_node_by_point_id(self) -> None:
         store.upsert_node(
             "cold:1",
             layer="cold",
@@ -87,11 +108,9 @@ class StoreTest(_GraphCase):
             metadata={"point_id": "p1"},
             db_path=self.db,
         )
-        self.assertEqual(
-            store.find_node_by_point_id("p1", db_path=self.db)["node_id"], "cold:1"
-        )
+        self.assertEqual(self.point_row("p1")["node_id"], "cold:1")
 
-    def test_find_node_by_legacy_point_id(self):
+    def test_find_node_by_legacy_point_id(self) -> None:
         store.upsert_node(
             "cold:1",
             layer="cold",
@@ -99,11 +118,9 @@ class StoreTest(_GraphCase):
             metadata={"point_id": "p2", "legacy_ids": ["p1"]},
             db_path=self.db,
         )
-        self.assertEqual(
-            store.find_node_by_point_id("p1", db_path=self.db)["node_id"], "cold:1"
-        )
+        self.assertEqual(self.point_row("p1")["node_id"], "cold:1")
 
-    def test_find_node_by_backfill_legacy_id(self):
+    def test_find_node_by_backfill_legacy_id(self) -> None:
         store.upsert_node(
             "cold:2",
             layer="cold",
@@ -111,13 +128,11 @@ class StoreTest(_GraphCase):
             metadata={"point_id": "p3", "legacy_id": "p2"},
             db_path=self.db,
         )
-        self.assertEqual(
-            store.find_node_by_point_id("p2", db_path=self.db)["node_id"], "cold:2"
-        )
+        self.assertEqual(self.point_row("p2")["node_id"], "cold:2")
 
 
 class GraphWalkTest(_GraphCase):
-    def test_version_chain_walks_to_both_ends(self):
+    def test_version_chain_walks_to_both_ends(self) -> None:
         for node_id in ("v1", "v2", "v3"):
             self.node(node_id)
         graph.add_edges(
@@ -133,7 +148,7 @@ class GraphWalkTest(_GraphCase):
         self.assertEqual(result["missing"], [])
         self.assertFalse(result["truncated"])
 
-    def test_episode_star_walks_the_whole_group(self):
+    def test_episode_star_walks_the_whole_group(self) -> None:
         for node_id in ("e1", "e2", "e3"):
             self.node(node_id, episode="ep1")
         graph.add_edges(
@@ -146,7 +161,7 @@ class GraphWalkTest(_GraphCase):
             {item["node_id"] for item in result["nodes"]}, {"e1", "e2", "e3"}
         )
 
-    def test_source_chain_reaches_sources_and_their_versions(self):
+    def test_source_chain_reaches_sources_and_their_versions(self) -> None:
         for node_id in ("h1", "h2", "h3"):
             self.node(node_id)
         self.node("cold:1", layer="cold")
@@ -166,7 +181,7 @@ class GraphWalkTest(_GraphCase):
             {"cold:1", "h1", "h2", "h3"},
         )
 
-    def test_walk_reports_edges_to_unregistered_nodes(self):
+    def test_walk_reports_edges_to_unregistered_nodes(self) -> None:
         self.node("v2")
         graph.add_edge("v2", "gone", "supersedes", db_path=self.db)
 
@@ -174,18 +189,18 @@ class GraphWalkTest(_GraphCase):
 
         self.assertEqual(result["missing"], ["gone"])
 
-    def test_unknown_edge_type_is_rejected(self):
+    def test_unknown_edge_type_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             graph.add_edge("a", "b", "similar", db_path=self.db)
 
-    def test_has_edge_matches_symmetric_edges_either_way(self):
+    def test_has_edge_matches_symmetric_edges_either_way(self) -> None:
         graph.add_edge("a", "b", "disputes", db_path=self.db)
 
         self.assertTrue(graph.has_edge("a", "b", "disputes", db_path=self.db))
         self.assertTrue(graph.has_edge("b", "a", "disputes", db_path=self.db))
         self.assertFalse(graph.has_edge("a", "c", "disputes", db_path=self.db))
 
-    def test_has_edge_keeps_direction_for_version_chains(self):
+    def test_has_edge_keeps_direction_for_version_chains(self) -> None:
         graph.add_edge("new", "old", "supersedes", db_path=self.db)
 
         self.assertTrue(graph.has_edge("new", "old", "supersedes", db_path=self.db))
@@ -193,7 +208,7 @@ class GraphWalkTest(_GraphCase):
 
 
 class LinkTest(_GraphCase):
-    def test_hot_write_records_node_supersede_and_episode(self):
+    def test_hot_write_records_node_supersede_and_episode(self) -> None:
         self.node("m0", episode="ep1")
         link.record_hot_memory(
             "m1",
@@ -209,7 +224,7 @@ class LinkTest(_GraphCase):
             db_path=self.db,
         )
 
-        node = store.get_node("m1", db_path=self.db)
+        node = self.node_row("m1")
         self.assertEqual(node["layer"], "hot")
         self.assertEqual(node["metadata"]["episode_id"], "ep1")
         self.assertEqual(node["metadata"]["visibility"], "agent-specific")
@@ -222,7 +237,7 @@ class LinkTest(_GraphCase):
         self.assertIn(("m1", "m0", "supersedes"), edge_types)
         self.assertIn(("m1", "m0", "episode"), edge_types)
 
-    def test_hot_write_mirrors_tags_and_confidence(self):
+    def test_hot_write_mirrors_tags_and_confidence(self) -> None:
         link.record_hot_memory(
             "m2",
             "tagged fact",
@@ -238,14 +253,14 @@ class LinkTest(_GraphCase):
             db_path=self.db,
         )
 
-        tagged = store.get_node("m2", db_path=self.db)["metadata"]
+        tagged = self.node_row("m2")["metadata"]
         self.assertEqual(tagged["tags"], ["bug", "workflow"])
         self.assertEqual(tagged["confidence"], 0.8)
-        plain = store.get_node("m3", db_path=self.db)["metadata"]
+        plain = self.node_row("m3")["metadata"]
         self.assertEqual(plain["tags"], [])
         self.assertEqual(plain["confidence"], 1.0)
 
-    def test_hot_write_marks_title_truncation_and_importance_source(self):
+    def test_hot_write_marks_title_truncation_and_importance_source(self) -> None:
         link.record_hot_memory("m4", "字" * 130, {}, db_path=self.db)
         link.record_hot_memory(
             "m5",
@@ -254,14 +269,14 @@ class LinkTest(_GraphCase):
             db_path=self.db,
         )
 
-        long_meta = store.get_node("m4", db_path=self.db)["metadata"]
+        long_meta = self.node_row("m4")["metadata"]
         self.assertTrue(long_meta["title_truncated"])
         self.assertEqual(long_meta["importance_source"], "default")
-        short_meta = store.get_node("m5", db_path=self.db)["metadata"]
+        short_meta = self.node_row("m5")["metadata"]
         self.assertFalse(short_meta["title_truncated"])
         self.assertEqual(short_meta["importance_source"], "scored")
 
-    def test_hot_write_keeps_an_explicit_importance_source(self):
+    def test_hot_write_keeps_an_explicit_importance_source(self) -> None:
         link.record_hot_memory(
             "m6",
             "fact",
@@ -269,10 +284,10 @@ class LinkTest(_GraphCase):
             db_path=self.db,
         )
 
-        meta = store.get_node("m6", db_path=self.db)["metadata"]
+        meta = self.node_row("m6")["metadata"]
         self.assertEqual(meta["importance_source"], "scored")
 
-    def test_cold_write_marks_title_and_importance_source(self):
+    def test_cold_write_marks_title_and_importance_source(self) -> None:
         node_id = link.record_cold_memory(
             "p9",
             "字" * 130,
@@ -281,11 +296,11 @@ class LinkTest(_GraphCase):
             importance_source="scored",
         )
 
-        meta = store.get_node(node_id, db_path=self.db)["metadata"]
+        meta = self.node_row(node_id)["metadata"]
         self.assertTrue(meta["title_truncated"])
         self.assertEqual(meta["importance_source"], "scored")
 
-    def test_cold_write_links_back_to_sources(self):
+    def test_cold_write_links_back_to_sources(self) -> None:
         self.node("h1")
         node_id = link.record_cold_memory(
             "p1",
@@ -296,7 +311,7 @@ class LinkTest(_GraphCase):
             db_path=self.db,
         )
 
-        node = store.get_node(node_id, db_path=self.db)
+        node = self.node_row(node_id)
         self.assertEqual(node["layer"], "cold")
         self.assertEqual(node["source_file"], "a.md")
         self.assertEqual(node["metadata"]["fact"], "summary")
@@ -306,21 +321,17 @@ class LinkTest(_GraphCase):
             {(edge["from_id"], edge["to_id"], edge["type"]) for edge in edges},
         )
 
-    def test_cold_write_honours_importance(self):
+    def test_cold_write_honours_importance(self) -> None:
         passed = link.record_cold_memory(
             "p1", "body", source_file="a.md", importance=8, db_path=self.db
         )
         defaulted = link.record_cold_memory(
             "p2", "body2", source_file="b.md", db_path=self.db
         )
-        self.assertEqual(
-            store.get_node(passed, db_path=self.db)["metadata"]["importance"], 8
-        )
-        self.assertEqual(
-            store.get_node(defaulted, db_path=self.db)["metadata"]["importance"], 5
-        )
+        self.assertEqual(self.node_row(passed)["metadata"]["importance"], 8)
+        self.assertEqual(self.node_row(defaulted)["metadata"]["importance"], 5)
 
-    def test_cold_rewrite_keeps_the_previous_point_id(self):
+    def test_cold_rewrite_keeps_the_previous_point_id(self) -> None:
         first = link.record_cold_memory(
             "p1", "body", source_file="a.md", db_path=self.db
         )
@@ -328,28 +339,26 @@ class LinkTest(_GraphCase):
             "p2", "body", source_file="a.md", db_path=self.db
         )
         self.assertEqual(first, second)
-        metadata = store.get_node(first, db_path=self.db)["metadata"]
+        metadata = self.node_row(first)["metadata"]
         self.assertEqual(metadata["point_id"], "p2")
         self.assertIn("p1", metadata["legacy_ids"])
 
-    def test_status_change_updates_the_node(self):
+    def test_status_change_updates_the_node(self) -> None:
         self.node("m1")
         link.record_hot_status(
             ["m1"], "superseded", superseded_by="m2", db_path=self.db
         )
 
-        self.assertEqual(store.get_node("m1", db_path=self.db)["status"], "superseded")
+        self.assertEqual(self.node_row("m1")["status"], "superseded")
 
 
 class ToolTest(_GraphCase):
-    def test_memory_get_returns_the_hot_body(self):
+    def test_memory_get_returns_the_hot_body(self) -> None:
         self.node("m1")
         hot = mock.Mock()
         hot.get.return_value = {"memory": "hello"}
         with (
-            mock.patch.object(
-                server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-            ),
+            mock.patch.object(store, "graph_db_path", return_value=Path(self.db)),
             mock.patch.object(server_memory_graph, "get_hot_memory", return_value=hot),
         ):
             out = asyncio.run(server_memory_graph.handle_memory_get({"node_id": "m1"}))
@@ -358,7 +367,7 @@ class ToolTest(_GraphCase):
         self.assertTrue(data["found"])
         self.assertEqual(data["content"], "hello")
 
-    def test_memory_get_accepts_a_cold_point_id(self):
+    def test_memory_get_accepts_a_cold_point_id(self) -> None:
         store.upsert_node(
             "cold:1",
             layer="cold",
@@ -371,9 +380,7 @@ class ToolTest(_GraphCase):
         qdrant = mock.Mock()
         qdrant.retrieve.return_value = [point]
         with (
-            mock.patch.object(
-                server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-            ),
+            mock.patch.object(store, "graph_db_path", return_value=Path(self.db)),
             mock.patch.object(server_memory_graph, "get_qdrant", return_value=qdrant),
         ):
             out = asyncio.run(server_memory_graph.handle_memory_get({"node_id": "p1"}))
@@ -382,7 +389,7 @@ class ToolTest(_GraphCase):
         self.assertTrue(data["found"])
         self.assertEqual(data["content"], "cold body")
 
-    def test_memory_expand_resolves_a_cold_point_id(self):
+    def test_memory_expand_resolves_a_cold_point_id(self) -> None:
         store.upsert_node(
             "cold:1",
             layer="cold",
@@ -393,15 +400,9 @@ class ToolTest(_GraphCase):
         index = mock.Mock()
         index.expand.return_value = {"nodes": []}
         with (
-            mock.patch.object(
-                server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-            ),
-            mock.patch.object(
-                server_memory_graph.network, "neuron_of", return_value="n1"
-            ),
-            mock.patch.object(
-                server_memory_graph.graph_index, "current", return_value=index
-            ),
+            mock.patch.object(store, "graph_db_path", return_value=Path(self.db)),
+            mock.patch.object(network, "neuron_of", return_value="n1"),
+            mock.patch.object(graph_index, "current", return_value=index),
         ):
             out = asyncio.run(
                 server_memory_graph.handle_memory_expand({"node_id": "p1"})
@@ -412,13 +413,11 @@ class ToolTest(_GraphCase):
         self.assertEqual(data["node_id"], "cold:1")
         self.assertEqual(data["neuron_id"], "n1")
 
-    def test_memory_graph_walks_the_version_chain(self):
+    def test_memory_graph_walks_the_version_chain(self) -> None:
         for node_id in ("v1", "v2"):
             self.node(node_id)
         graph.add_edge("v2", "v1", "supersedes", db_path=self.db)
-        with mock.patch.object(
-            server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-        ):
+        with mock.patch.object(store, "graph_db_path", return_value=Path(self.db)):
             out = asyncio.run(
                 server_memory_graph.handle_memory_graph(
                     {"node_id": "v2", "edge": "supersedes"}
@@ -429,10 +428,8 @@ class ToolTest(_GraphCase):
         self.assertTrue(data["found"])
         self.assertEqual({item["node_id"] for item in data["nodes"]}, {"v1", "v2"})
 
-    def test_unknown_node_is_reported_not_raised(self):
-        with mock.patch.object(
-            server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-        ):
+    def test_unknown_node_is_reported_not_raised(self) -> None:
+        with mock.patch.object(store, "graph_db_path", return_value=Path(self.db)):
             out = asyncio.run(
                 server_memory_graph.handle_memory_get({"node_id": "missing"})
             )
@@ -441,7 +438,7 @@ class ToolTest(_GraphCase):
 
 
 class SchemaTest(unittest.TestCase):
-    def test_tool_enum_matches_edge_types(self):
+    def test_tool_enum_matches_edge_types(self) -> None:
         from agent_gateway.services.mcp.server_tool_schema import build_tools
 
         tool = next(item for item in build_tools() if item.name == "memory_graph")
@@ -452,7 +449,7 @@ class SchemaTest(unittest.TestCase):
 
 
 class NeuronGraphToolTest(_GraphCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         from agent_gateway.services.memory import network
 
@@ -468,10 +465,8 @@ class NeuronGraphToolTest(_GraphCase):
             db_path=self.db,
         )
 
-    def test_synapse_edge_returns_neighbour(self):
-        with mock.patch.object(
-            server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-        ):
+    def test_synapse_edge_returns_neighbour(self) -> None:
+        with mock.patch.object(store, "graph_db_path", return_value=Path(self.db)):
             out = asyncio.run(
                 server_memory_graph.handle_memory_graph(
                     {"node_id": "h1", "edge": "synapse"}
@@ -483,10 +478,8 @@ class NeuronGraphToolTest(_GraphCase):
         self.assertEqual(data["links"][0]["group"], "ep_b")
         self.assertAlmostEqual(data["links"][0]["weight"], 0.8)
 
-    def test_associative_edge_returns_path(self):
-        with mock.patch.object(
-            server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-        ):
+    def test_associative_edge_returns_path(self) -> None:
+        with mock.patch.object(store, "graph_db_path", return_value=Path(self.db)):
             out = asyncio.run(
                 server_memory_graph.handle_memory_graph(
                     {"node_id": "h1", "edge": "associative"}
@@ -499,16 +492,14 @@ class NeuronGraphToolTest(_GraphCase):
         self.assertEqual(visited, {"ep_a", "ep_b"})
         self.assertFalse(data["no_neighbor"])
 
-    def test_associative_edge_flags_a_missing_neighbour(self):
+    def test_associative_edge_flags_a_missing_neighbour(self) -> None:
         self.node("h3", episode="ep_c")
         self.network.ensure_neuron(
             {"neuron_id": "ep_c", "episode_id": "ep_c"}, db_path=self.db
         )
         self.network.upsert_member("ep_c", "h3", db_path=self.db)
 
-        with mock.patch.object(
-            server_memory_graph.store, "graph_db_path", return_value=Path(self.db)
-        ):
+        with mock.patch.object(store, "graph_db_path", return_value=Path(self.db)):
             out = asyncio.run(
                 server_memory_graph.handle_memory_graph(
                     {"node_id": "h3", "edge": "associative"}
@@ -523,15 +514,15 @@ class NeuronGraphToolTest(_GraphCase):
 
 
 class FactFromDataTest(unittest.TestCase):
-    def test_strips_mem0_context_suffix(self):
+    def test_strips_mem0_context_suffix(self) -> None:
         self.assertEqual(link.fact_from_data("正文\nContext: 背景"), "正文")
 
-    def test_plain_body_is_unchanged(self):
+    def test_plain_body_is_unchanged(self) -> None:
         self.assertEqual(link.fact_from_data("正文"), "正文")
 
 
 class EdgePredicateTest(_GraphCase):
-    def test_merge_fact_writes_predicate_column(self):
+    def test_merge_fact_writes_predicate_column(self) -> None:
         with store.connect(self.db) as connection:
             action = entities.merge_fact(
                 connection,
@@ -546,7 +537,7 @@ class EdgePredicateTest(_GraphCase):
             ).fetchone()
         self.assertEqual(tuple(row), ("fact", "为"))
 
-    def test_same_pair_keeps_distinct_predicates(self):
+    def test_same_pair_keeps_distinct_predicates(self) -> None:
         with store.connect(self.db) as connection:
             for predicate in ("为", "包含"):
                 entities.merge_fact(
@@ -561,7 +552,7 @@ class EdgePredicateTest(_GraphCase):
             ]
         self.assertEqual(count, 2)
 
-    def test_v4_upgrade_moves_free_text_types(self):
+    def test_v4_upgrade_moves_free_text_types(self) -> None:
         with sqlite3.connect(self.db) as raw:
             raw.executescript(
                 """
@@ -599,7 +590,7 @@ CREATE TABLE memory_edges (
 
 
 class EdgeUpgradeFailureTest(_GraphCase):
-    def _seed_v3(self):
+    def _seed_v3(self) -> None:
         with sqlite3.connect(self.db) as raw:
             raw.executescript(V3_EDGES_DDL)
             raw.execute("PRAGMA user_version=3")
@@ -609,7 +600,7 @@ class EdgeUpgradeFailureTest(_GraphCase):
                 [("a", "b", "为"), ("a", "c", "episode")],
             )
 
-    def test_failed_upgrade_keeps_v3_table(self):
+    def test_failed_upgrade_keeps_v3_table(self) -> None:
         self._seed_v3()
         with mock.patch.object(store, "CONTROLLED_EDGE_TYPES", ("fact'",)):
             with self.assertRaises(sqlite3.OperationalError):
@@ -624,7 +615,7 @@ class EdgeUpgradeFailureTest(_GraphCase):
         self.assertEqual(rows, 2)
         self.assertEqual(renamed, 0)
 
-    def test_auto_upgrade_writes_backup(self):
+    def test_auto_upgrade_writes_backup(self) -> None:
         self._seed_v3()
 
         with store.connect(self.db):
@@ -633,7 +624,7 @@ class EdgeUpgradeFailureTest(_GraphCase):
         backups = list(Path(self.db).parent.glob("*.pre-v4-*.sqlite"))
         self.assertEqual(len(backups), 1)
 
-    def test_auto_upgrade_reuses_existing_backup(self):
+    def test_auto_upgrade_reuses_existing_backup(self) -> None:
         self._seed_v3()
         existing = Path(self.db).with_name(f"{Path(self.db).stem}.pre-v4-keep.sqlite")
         existing.write_bytes(b"")
@@ -646,7 +637,7 @@ class EdgeUpgradeFailureTest(_GraphCase):
 
 
 class FactEdgeGuardTest(_GraphCase):
-    def test_add_edge_rejects_fact_type(self):
+    def test_add_edge_rejects_fact_type(self) -> None:
         with self.assertRaises(ValueError):
             graph.add_edge("a", "b", "fact", db_path=self.db)
 

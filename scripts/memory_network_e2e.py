@@ -17,6 +17,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -174,8 +175,8 @@ def _synthetic(db: str, now: datetime | None = None) -> None:
 
 
 def _post(
-    port: int, body: dict, session: str = "", timeout: float = 180.0
-) -> tuple[dict, str]:
+    port: int, body: dict[str, Any], session: str = "", timeout: float = 180.0
+) -> tuple[dict[str, Any], str]:
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
@@ -234,8 +235,12 @@ def _open_session(port: int) -> str:
 
 
 def _call(
-    port: int, tool: str, arguments: dict, session: str = "", timeout: float = 180.0
-) -> dict:
+    port: int,
+    tool: str,
+    arguments: dict[str, Any],
+    session: str = "",
+    timeout: float = 180.0,
+) -> dict[str, Any]:
     payload, _ = _post(
         port,
         {
@@ -254,20 +259,21 @@ def _call(
     return json.loads(text) if text else {}
 
 
-def _wait_health(port: int, timeout: float = 120.0) -> dict:
+def _wait_health(port: int, timeout: float = 120.0) -> dict[str, Any]:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(
                 f"http://127.0.0.1:{port}/health", timeout=3
             ) as response:
-                return json.loads(response.read().decode())
+                payload: dict[str, Any] = json.loads(response.read().decode())
+                return payload
         except Exception:  # noqa: BLE001 - startup polling
             time.sleep(1)
     raise TimeoutError("MCP health check timed out")
 
 
-def run(args) -> dict:
+def run(args: argparse.Namespace) -> dict[str, Any]:
     home_value = args.source_home or os.environ.get("GATEWAY_HOME") or ""
     if not home_value:
         raise SystemExit("--source-home or GATEWAY_HOME is required")
@@ -338,7 +344,7 @@ def run(args) -> dict:
             stdout=log,
             stderr=subprocess.STDOUT,
         )
-    result = {
+    result: dict[str, Any] = {
         "sandbox": str(root),
         "checks": {},
         "started_at": datetime.now().isoformat(),
@@ -447,7 +453,7 @@ def run(args) -> dict:
     return result
 
 
-def _report(result: dict, out: Path) -> None:
+def _report(result: dict[str, Any], out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"

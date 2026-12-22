@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 import uuid
-from contextlib import ExitStack
+from collections.abc import Iterable, Iterator
+from contextlib import AbstractContextManager, ExitStack
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
+from starlette.requests import Request
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
@@ -39,17 +43,23 @@ ALT_MODEL_ID = "jinaai/jina-embeddings-v2-base-zh"  # overfit-allow: 测试异�
 class _UnitEncoder:
     embedding_size = 2
 
-    def __init__(self):
-        self.inputs = []
+    def __init__(self) -> None:
+        self.inputs: list[str] = []
 
-    def embed(self, documents):
+    def embed(self, documents: Iterable[str]) -> Iterator[list[float]]:
         docs = list(documents)
         self.inputs.extend(docs)
         for _ in docs:
             yield [0.4, 0.5]
 
 
-def _make_collection(client, name, point_id=1, payload=None, vector=(0.1, 0.2)):
+def _make_collection(
+    client: QdrantClient,
+    name: str,
+    point_id: int = 1,
+    payload: dict[str, Any] | None = None,
+    vector: tuple[float, float] = (0.1, 0.2),
+) -> None:
     client.create_collection(
         name, vectors_config=VectorParams(size=2, distance=Distance.COSINE)
     )
@@ -65,7 +75,15 @@ def _make_collection(client, name, point_id=1, payload=None, vector=(0.1, 0.2)):
     )
 
 
-def _reset_rebuild_state():
+def _payload_contents(points: Iterable[Any]) -> list[Any]:
+    contents: list[Any] = []
+    for point in points:
+        assert point.payload is not None
+        contents.append(point.payload["content"])
+    return contents
+
+
+def _reset_rebuild_state() -> None:
     rebuild._set(
         running=False, target="", model="", done=0, total=0, error="", stage=""
     )
@@ -73,7 +91,7 @@ def _reset_rebuild_state():
 
 
 class AliasRestartAndRebuildTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.spec = SimpleNamespace(
@@ -84,12 +102,12 @@ class AliasRestartAndRebuildTests(unittest.TestCase):
         self.spec_patch.start()
         self.state = dict(rebuild._STATE)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         rebuild._set(**self.state)
         self.spec_patch.stop()
         self._tmp.cleanup()
 
-    def test_rebuild_alias_survives_restart_and_cold_hot_usable(self):
+    def test_rebuild_alias_survives_restart_and_cold_hot_usable(self) -> None:
         cold_dir = self.root / "cold"
         cold_client = QdrantClient(path=str(cold_dir))
         try:
@@ -120,6 +138,7 @@ class AliasRestartAndRebuildTests(unittest.TestCase):
             with mock.patch.object(mcp_server, "EMBEDDER_DIMS", 2):
                 self.assertTrue(mcp_server._prepare_cold_layer(cold_restart))
             points, _ = cold_restart.scroll("knowledge_base")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
             cold_restart.upsert(
                 "knowledge_base",
@@ -128,7 +147,7 @@ class AliasRestartAndRebuildTests(unittest.TestCase):
                 ],
             )
             points, _ = cold_restart.scroll("knowledge_base")
-            self.assertEqual({p.payload["content"] for p in points}, {"old", "new"})
+            self.assertEqual(set(_payload_contents(points)), {"old", "new"})
         finally:
             cold_restart.close()
 
@@ -194,7 +213,7 @@ class AliasRestartAndRebuildTests(unittest.TestCase):
         finally:
             restart_store.client.close()
 
-    def test_second_cold_rebuild_keeps_data_appended_to_active_alias(self):
+    def test_second_cold_rebuild_keeps_data_appended_to_active_alias(self) -> None:
         client = QdrantClient(path=str(self.root / "cold-second"))
         try:
             target = index_name("knowledge_base", model_tag(ALT_MODEL_ID))
@@ -245,17 +264,15 @@ class AliasRestartAndRebuildTests(unittest.TestCase):
             self.assertEqual(state["stage"], "done", state.get("error"))
             self.assertNotEqual(state["results"][0]["source"], "knowledge_base")
             points, _ = client.scroll(target)
-            self.assertEqual(
-                {p.payload["content"] for p in points}, {"legacy", "appended"}
-            )
+            self.assertEqual(set(_payload_contents(points)), {"legacy", "appended"})
             legacy_points, _ = client.scroll("knowledge_base")
-            self.assertEqual([p.payload["content"] for p in legacy_points], ["legacy"])
+            self.assertEqual(_payload_contents(legacy_points), ["legacy"])
         finally:
             client.close()
 
 
 class SummarizeKeywordAndPendingTests(unittest.TestCase):
-    def test_extract_keywords_failure_vs_explicit_empty(self):
+    def test_extract_keywords_failure_vs_explicit_empty(self) -> None:
         group = {"topic": "t", "facts": "f"}
         with mock.patch.object(summarize_refine, "_llm_json", return_value=None):
             self.assertEqual(
@@ -279,7 +296,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
                 (["alpha"], "ok"),
             )
 
-    def test_main_kw_fail_zero_writes_does_not_mark_processed(self):
+    def test_main_kw_fail_zero_writes_does_not_mark_processed(self) -> None:
         marked: list[list[str]] = []
         written: list[object] = []
         with tempfile.TemporaryDirectory() as tmp:
@@ -346,8 +363,8 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
         self.assertEqual(marked, [])
         self.assertEqual(written, [])
 
-    def test_kw_fail_retries_while_kw_empty_is_terminal(self):
-        def common_patches():
+    def test_kw_fail_retries_while_kw_empty_is_terminal(self) -> None:
+        def common_patches() -> tuple[AbstractContextManager[Any], ...]:
             return (
                 mock.patch.object(summarize_refine, "EXTRACTS_DIR", Path("/tmp")),
                 mock.patch.object(
@@ -411,7 +428,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
         self.assertEqual(stats["completed"], 1)
         self.assertTrue(summarize_main._all_groups_written([], stats))
 
-    def test_fallback_dropped_keeps_new_and_completes_group(self):
+    def test_fallback_dropped_keeps_new_and_completes_group(self) -> None:
         short_new = {
             "dir": "",
             "title": "标题",
@@ -455,7 +472,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
         self.assertEqual(stats["failed_groups"], 0)
         self.assertEqual(stats["completed"], 1)
 
-    def test_empty_source_pending_does_not_block_other_batches(self):
+    def test_empty_source_pending_does_not_block_other_batches(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "cold_sync.sqlite"
             with (
@@ -472,7 +489,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
                 self.assertTrue(summarize_storage.pending_cold_sync_blocks(["m1"]))
                 self.assertFalse(summarize_storage.pending_cold_sync_blocks(["m2"]))
 
-    def test_pending_cold_sync_dead_letters_after_attempt_limit(self):
+    def test_pending_cold_sync_dead_letters_after_attempt_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "cold_sync.sqlite"
             with (
@@ -513,14 +530,16 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
 
 
 class ReconcileReplayTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self._tmp.name) / "memory_graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _node(self, connection, node_id: str, status: str = "active"):
+    def _node(
+        self, connection: sqlite3.Connection, node_id: str, status: str = "active"
+    ) -> None:
         connection.execute(
             "INSERT OR REPLACE INTO memory_nodes "
             "(node_id, layer, type, status, content_hash, title, source_file, "
@@ -529,7 +548,7 @@ class ReconcileReplayTests(unittest.TestCase):
             (node_id, status, node_id),
         )
 
-    def test_pending_reconcile_failure_keeps_ledger_then_replay_clears(self):
+    def test_pending_reconcile_failure_keeps_ledger_then_replay_clears(self) -> None:
         fact = {"subject": "用户", "predicate": "likes", "object": "茶"}
         with memory_store.connect(self.db) as connection:
             self._node(connection, "m1")
@@ -562,7 +581,7 @@ class ReconcileReplayTests(unittest.TestCase):
         self.assertIsNotNone(row[0])
         self.assertEqual(json.loads(row[1])["closed_reason"], "deleted")
 
-    def test_pending_restore_replays_closed_fact(self):
+    def test_pending_restore_replays_closed_fact(self) -> None:
         fact = {"subject": "用户", "predicate": "likes", "object": "茶"}
         with memory_store.connect(self.db) as connection:
             self._node(connection, "m1", "active")
@@ -586,14 +605,14 @@ class ReconcileReplayTests(unittest.TestCase):
 
 
 class ColdStaleTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self._tmp.name) / "memory_graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_auto_archive_marks_stale_only_when_all_sources_retired(self):
+    def test_auto_archive_marks_stale_only_when_all_sources_retired(self) -> None:
         with memory_store.connect(self.db) as connection:
             for node_id, status in (("m1", "archived"), ("m2", "active")):
                 connection.execute(
@@ -635,8 +654,8 @@ class ColdStaleTests(unittest.TestCase):
 
 
 class RemoteHostAuthTests(unittest.TestCase):
-    def test_token_allows_lan_host_but_keeps_origin_check(self):
-        async def ping(request):
+    def test_token_allows_lan_host_but_keeps_origin_check(self) -> None:
+        async def ping(request: Request) -> JSONResponse:
             return JSONResponse({"ok": True})
 
         app = Starlette(routes=[Route("/api/ping", ping, methods=["GET"])])
@@ -672,7 +691,7 @@ class RemoteHostAuthTests(unittest.TestCase):
         finally:
             remote.close()
 
-    def test_mesh_routes_allow_token_authenticated_lan_host(self):
+    def test_mesh_routes_allow_token_authenticated_lan_host(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             registry = FileRegistry(root / "mesh", "gw")
@@ -705,7 +724,7 @@ class RemoteHostAuthTests(unittest.TestCase):
             finally:
                 client.close()
 
-    def test_advertise_url_warning_only_when_non_loopback_unset(self):
+    def test_advertise_url_warning_only_when_non_loopback_unset(self) -> None:
         with self.assertLogs("server", level="WARNING") as logs:
             warned = mcp_server._warn_advertise_url_if_needed("0.0.0.0", "")
         self.assertTrue(warned)

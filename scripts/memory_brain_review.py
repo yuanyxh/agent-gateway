@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+from typing import Any
 
 from agent_gateway.services.memory import replay, store
 
 
-def pending(db_path: str) -> list[dict]:
+def pending(db_path: str) -> list[dict[str, Any]]:
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT synapse_id, from_neuron, to_neuron, weight, created_at, metadata "

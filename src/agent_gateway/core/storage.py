@@ -22,7 +22,7 @@ MEMORY_SNAPSHOT_DIR = "snapshots/memory"
 MEMORY_SCHEMA_VERSION = 8
 DATA_CONTRACT_SCHEMA_VERSION = 1
 
-MEMORY_SCHEMA_MIGRATIONS: tuple[dict, ...] = (
+MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
     {
         "version": 1,
         "kind": "base_schema",
@@ -86,7 +86,7 @@ MEMORY_SCHEMA_MIGRATIONS: tuple[dict, ...] = (
 )
 
 #: Files/directories under GATEWAY_HOME that carry user data the host must back up/migrate.
-DATA_FILES: tuple[dict, ...] = (
+DATA_FILES: tuple[dict[str, object], ...] = (
     {"name": MEMORY_GRAPH_DB, "owner": "memory", "kind": "sqlite", "archive": True},
     {
         "name": CONSOLIDATION_STATE_FILE,

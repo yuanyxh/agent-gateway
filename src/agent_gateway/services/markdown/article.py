@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from html import unescape
 
 from agent_gateway.core.log_utils import setup_logging
@@ -10,6 +11,7 @@ from agent_gateway.services.markdown import html as md
 
 logger = setup_logging("server")
 
+_extract: Callable[..., str | None] | None
 try:
     from trafilatura import extract as _extract
 except ImportError:  # optional at runtime; fall back to full-page conversion

@@ -77,7 +77,7 @@ def _dims(encoder: TextEmbedding) -> int:
     return int(encoder.embedding_size)
 
 
-def _collection_exists(client, name: str) -> bool:
+def _collection_exists(client: Any, name: str) -> bool:
     checker = getattr(client, "collection_exists", None)
     if callable(checker):
         try:
@@ -92,11 +92,11 @@ def _collection_exists(client, name: str) -> bool:
         return False
 
 
-def _collection_names(client) -> set[str]:
+def _collection_names(client: Any) -> set[str]:
     try:
         response = client.get_collections()
         items = getattr(response, "collections", response) or []
-        names = set()
+        names: set[str] = set()
         for item in items:
             name = getattr(item, "name", None)
             if name:
@@ -106,11 +106,11 @@ def _collection_names(client) -> set[str]:
         return set()
 
 
-def _aliases(client) -> dict[str, str]:
+def _aliases(client: Any) -> dict[str, str]:
     try:
         response = client.get_aliases()
         items = getattr(response, "aliases", response) or []
-        out = {}
+        out: dict[str, str] = {}
         for item in items:
             alias = getattr(item, "alias_name", None)
             collection = getattr(item, "collection_name", None)
@@ -121,7 +121,7 @@ def _aliases(client) -> dict[str, str]:
         return {}
 
 
-def _clone_collection(client, source: str, backup: str) -> None:
+def _clone_collection(client: Any, source: str, backup: str) -> None:
     info = client.get_collection(source)
     params = info.config.params
     client.create_collection(
@@ -151,7 +151,7 @@ def _clone_collection(client, source: str, backup: str) -> None:
             break
 
 
-def _replace_collection(client, target: str, temporary: str) -> None:
+def _replace_collection(client: Any, target: str, temporary: str) -> None:
     aliases = _aliases(client)
     if target in aliases:
         previous = aliases[target]
@@ -223,7 +223,7 @@ def _is_rebuild_temp(name: str) -> bool:
     return "__rebuild_" in str(name or "")
 
 
-def _cold_source_name(client, target: str) -> str:
+def _cold_source_name(client: Any, target: str) -> str:
     target = str(target or "")
     aliases = _aliases(client)
     collections = _collection_names(client)
@@ -281,7 +281,7 @@ def _hot_source_path(
     collection_name: str,
     *,
     model_id: str = "",
-    hot_store=None,
+    hot_store: Any = None,
 ) -> str:
     target_dir = os.path.realpath(
         _hot_target_path(qdrant_path, model_id or configured_model_id())
@@ -305,7 +305,7 @@ def _hot_source_path(
             continue
         candidates.append((entry, path, resolved))
 
-    def rank(item):
+    def rank(item: tuple[str, str, str]) -> tuple[int, str]:
         entry, _path, resolved = item
         if resolved == live_dir and resolved != target_dir:
             return 0, entry
@@ -360,7 +360,7 @@ def _rebuild_cold(
     encoder: TextEmbedding,
     progress: Callable[[int, int], None],
     *,
-    spec=None,
+    spec: Any = None,
 ) -> dict[str, Any]:
     spec = spec or EMBEDDER_SPEC
     if not source or not target:
@@ -442,7 +442,7 @@ def _rebuild_hot(
     *,
     target_path: str = "",
     source_client: QdrantClient | None = None,
-    spec=None,
+    spec: Any = None,
 ) -> dict[str, Any]:
     spec = spec or EMBEDDER_SPEC
     if not source_path or not source_collection:
@@ -534,7 +534,12 @@ def _rebuild_hot(
 
 
 def _run(
-    target: str, model_id: str, cold_client, hot_store, qdrant_path: str, cache_dir: str
+    target: str,
+    model_id: str,
+    cold_client: Any,
+    hot_store: Any,
+    qdrant_path: str,
+    cache_dir: str,
 ) -> None:
     try:
         tag = model_tag(model_id)
@@ -542,7 +547,7 @@ def _run(
         _set(stage="loading_model")
         list(encoder.embed(["warmup"]))
         spec = model_spec(model_id, _dims(encoder))
-        results = []
+        results: list[dict[str, Any]] = []
         cold_plan = None
         if target in ("cold", "all") and cold_client is not None:
             target_collection = index_name("knowledge_base", tag)
@@ -616,8 +621,8 @@ def _run(
 def start(
     target: str,
     model_id: str,
-    cold_client,
-    hot_store,
+    cold_client: Any,
+    hot_store: Any,
     qdrant_path: str,
     cache_dir: str,
 ) -> bool:

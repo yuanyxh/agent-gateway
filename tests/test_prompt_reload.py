@@ -14,7 +14,7 @@ from agent_gateway.services.mcp import server_rest
 
 
 class PromptReloadTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self._env = mock.patch.dict(
@@ -27,12 +27,12 @@ class PromptReloadTest(unittest.TestCase):
         overrides.mkdir(parents=True)
         self.override = overrides / "translate.md"
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         prompt_loader.clear_cache()
         self._env.stop()
         self._tmp.cleanup()
 
-    def _write_override(self, marker: str):
+    def _write_override(self, marker: str) -> None:
         self.override.write_text(
             "---\n"
             "name: translate\n"
@@ -44,7 +44,7 @@ class PromptReloadTest(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_reload_endpoint_evicts_cached_template(self):
+    def test_reload_endpoint_evicts_cached_template(self) -> None:
         _ = prompt_loader.prompt("translate", source="en", target="zh")
         self._write_override("override-v2")
         cached = prompt_loader.prompt("translate", source="en", target="zh")
@@ -60,7 +60,7 @@ class PromptReloadTest(unittest.TestCase):
             "override-v2 en -> zh\n",
         )
 
-    def test_clear_cache_reports_count(self):
+    def test_clear_cache_reports_count(self) -> None:
         prompt_loader.template("translate")
         self.assertEqual(prompt_loader.clear_cache(), 1)
         self.assertEqual(prompt_loader.clear_cache(), 0)

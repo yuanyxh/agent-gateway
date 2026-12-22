@@ -7,6 +7,8 @@ memory layer. Defaults shared with the handlers live here too: the schema's
 
 from __future__ import annotations
 
+from typing import Any
+
 from mcp.types import Tool
 
 from agent_gateway.services.graph.tools import (
@@ -71,7 +73,7 @@ RECALL_ROLE_DESCRIPTION = (
 
 #: Structured dimensions accepted by remember and remember_batch. Values are
 #: enums or ids; the service never infers them from text.
-DIMENSION_PROPERTIES: dict = {
+DIMENSION_PROPERTIES: dict[str, Any] = {
     "subsystem": {
         "type": "string",
         "description": "Optional subsystem name declared by the project.",
@@ -116,7 +118,7 @@ RECALL_LANGUAGE_DESCRIPTION = (
     "Optional. Pass only when the user explicitly asks to filter memories by "
     "language; omit otherwise."
 )
-RECALL_FILTER_PROPERTIES: dict = {
+RECALL_FILTER_PROPERTIES: dict[str, Any] = {
     "project": {"type": "string", "description": RECALL_PROJECT_DESCRIPTION},
     "ticket": {"type": "string", "description": RECALL_TICKET_DESCRIPTION},
     "language": {
@@ -126,7 +128,7 @@ RECALL_FILTER_PROPERTIES: dict = {
     },
 }
 
-RECALL_BOOST_PROPERTIES: dict = {
+RECALL_BOOST_PROPERTIES: dict[str, Any] = {
     "subsystem": {
         "type": "string",
         "description": "Rank memories from this subsystem higher.",
@@ -153,7 +155,7 @@ RECALL_BOOST_PROPERTIES: dict = {
 
 #: One batch item. Shared by build_tools and the registered tool signature so the
 #: per-item descriptions and defaults stay single-sourced.
-MEMORY_ITEM_SCHEMA: dict = {
+MEMORY_ITEM_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "content": {
@@ -249,7 +251,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="remember",
             description=TOOL_DESCRIPTIONS["remember"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "content": {
@@ -319,7 +321,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="remember_batch",
             description=TOOL_DESCRIPTIONS["remember_batch"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "memories": {
@@ -356,7 +358,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="recall",
             description=TOOL_DESCRIPTIONS["recall"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "keywords": {
@@ -403,7 +405,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="anchor_get",
             description=TOOL_DESCRIPTIONS["anchor_get"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "anchor": {
@@ -417,7 +419,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="anchor_list",
             description=TOOL_DESCRIPTIONS["anchor_list"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "query": {
@@ -440,7 +442,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="catch_up",
             description=TOOL_DESCRIPTIONS["catch_up"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "since_days": {
@@ -478,7 +480,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="forget",
             description=TOOL_DESCRIPTIONS["forget"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "memory_id": {
@@ -501,7 +503,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="set_memory_processed",
             description=TOOL_DESCRIPTIONS["set_memory_processed"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "memory_ids": {
@@ -526,7 +528,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="memory_get",
             description=TOOL_DESCRIPTIONS["memory_get"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "node_id": {
@@ -540,7 +542,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="memory_expand",
             description=TOOL_DESCRIPTIONS["memory_expand"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "node_id": {
@@ -569,7 +571,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="memory_graph",
             description=TOOL_DESCRIPTIONS["memory_graph"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "node_id": {
@@ -611,7 +613,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="project_lookup",
             description=TOOL_DESCRIPTIONS["project_lookup"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "path": {
@@ -642,7 +644,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="project_impact",
             description=TOOL_DESCRIPTIONS["project_impact"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "path": {
@@ -681,7 +683,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="tool_resource",
             description=TOOL_DESCRIPTIONS["tool_resource"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "parentName": {
@@ -699,7 +701,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="websearch_engine",
             description=TOOL_DESCRIPTIONS["websearch_engine"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "query": {
@@ -732,7 +734,7 @@ def build_tools() -> list[Tool]:
         Tool(
             name="read_url",
             description=TOOL_DESCRIPTIONS["read_url"],
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "url": {

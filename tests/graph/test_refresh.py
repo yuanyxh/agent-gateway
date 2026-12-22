@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from agent_gateway.services.graph import indexer_marker, project_scan, refresh
 
 
 class RefreshTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self._env = {
@@ -24,7 +25,7 @@ class RefreshTest(unittest.TestCase):
         os.environ.update(self._env)
         config_loader.reset_cache()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         with refresh._TIMERS_LOCK:
             timers = list(refresh._TIMERS.values())
             refresh._TIMERS.clear()
@@ -38,10 +39,10 @@ class RefreshTest(unittest.TestCase):
         config_loader.reset_cache()
         self._tmp.cleanup()
 
-    def test_delay_is_thirty_seconds(self):
+    def test_delay_is_thirty_seconds(self) -> None:
         self.assertEqual(refresh.REFRESH_DELAY_SECONDS, 30.0)
 
-    def test_schedule_is_deduplicated_per_project(self):
+    def test_schedule_is_deduplicated_per_project(self) -> None:
         with mock.patch.object(indexer_marker, "has_active", return_value=False):
             self.assertTrue(
                 refresh.schedule_project_graph_refresh(str(self.root), delay=60)
@@ -51,19 +52,19 @@ class RefreshTest(unittest.TestCase):
             )
         self.assertEqual(len(refresh._TIMERS), 1)
 
-    def test_live_indexer_skips_scheduling(self):
+    def test_live_indexer_skips_scheduling(self) -> None:
         with mock.patch.object(indexer_marker, "has_active", return_value=True):
             self.assertFalse(
                 refresh.schedule_project_graph_refresh(str(self.root), delay=60)
             )
         self.assertEqual(refresh._TIMERS, {})
 
-    def test_missing_project_is_rejected(self):
+    def test_missing_project_is_rejected(self) -> None:
         self.assertFalse(
             refresh.schedule_project_graph_refresh(str(self.root / "missing"), delay=60)
         )
 
-    def test_refresh_rechecks_live_indexer(self):
+    def test_refresh_rechecks_live_indexer(self) -> None:
         with (
             mock.patch.object(indexer_marker, "has_active", return_value=True),
             mock.patch.object(project_scan, "sync") as sync,
@@ -71,7 +72,7 @@ class RefreshTest(unittest.TestCase):
             refresh._run_refresh(str(self.root))
         sync.assert_not_called()
 
-    def test_refresh_runs_sync_without_live_indexer(self):
+    def test_refresh_runs_sync_without_live_indexer(self) -> None:
         with (
             mock.patch.object(indexer_marker, "has_active", side_effect=[False, False]),
             mock.patch.object(project_scan, "sync", return_value={"ok": True}) as sync,
@@ -80,7 +81,7 @@ class RefreshTest(unittest.TestCase):
         sync.assert_called_once()
         self.assertEqual(refresh._TIMERS, {})
 
-    def test_refresh_swallows_sync_errors(self):
+    def test_refresh_swallows_sync_errors(self) -> None:
         with (
             mock.patch.object(indexer_marker, "has_active", side_effect=[False, False]),
             mock.patch.object(project_scan, "sync", side_effect=RuntimeError("boom")),
@@ -88,11 +89,11 @@ class RefreshTest(unittest.TestCase):
             refresh._run_refresh(str(self.root))
         self.assertEqual(refresh._TIMERS, {})
 
-    def test_refresh_skips_when_another_process_holds_lock(self):
+    def test_refresh_skips_when_another_process_holds_lock(self) -> None:
         with (
             mock.patch.object(indexer_marker, "has_active", side_effect=[False, False]),
             mock.patch.object(project_scan, "sync") as sync,
-            mock.patch.object(refresh.fcntl, "flock", side_effect=BlockingIOError),
+            mock.patch.object(fcntl, "flock", side_effect=BlockingIOError),
         ):
             refresh._run_refresh(str(self.root))
         sync.assert_not_called()

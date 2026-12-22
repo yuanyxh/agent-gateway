@@ -4,6 +4,10 @@ Values are declared by the caller; nothing here infers a dimension from text
 except `language_of`, which is the one field the write path may derive.
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 MEMORY_TASK_TYPES = (
     "bug",
     "feature",
@@ -57,12 +61,12 @@ GROUPING_DIMENSIONS = (
 DIMENSION_MAX_CHARS = 128
 
 
-def enum_value(value, allowed: tuple[str, ...]) -> str:
+def enum_value(value: Any, allowed: tuple[str, ...]) -> str:
     text = str(value or "").strip()
     return text if text in allowed else ""
 
 
-def dimension_text(value) -> str:
+def dimension_text(value: Any) -> str:
     """Normalize a free-form dimension: trim, collapse spaces, drop control chars."""
     text = " ".join(str(value or "").split())
     if not text or len(text) > DIMENSION_MAX_CHARS:
@@ -72,7 +76,7 @@ def dimension_text(value) -> str:
     return text
 
 
-def language_of(explicit, content) -> str:
+def language_of(explicit: Any, content: Any) -> str:
     """Explicit language wins; an unknown explicit value blanks instead of guessing."""
     value = str(explicit or "").strip()
     if value in LANGUAGE_TYPES:

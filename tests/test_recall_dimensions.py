@@ -18,17 +18,17 @@ from agent_gateway.services.mcp.server_memory import _recall_dimensions
 
 
 class RecallDimensionsTest(unittest.TestCase):
-    def test_empty_arguments_skip_filters(self):
+    def test_empty_arguments_skip_filters(self) -> None:
         filters, boost = _recall_dimensions({})
         self.assertEqual(filters, {})
         self.assertEqual(boost, {})
 
-    def test_project_is_hard_filter(self):
+    def test_project_is_hard_filter(self) -> None:
         filters, boost = _recall_dimensions({"project": "utility"})
         self.assertEqual(filters, {"project": "utility"})
         self.assertNotIn("project", boost)
 
-    def test_subsystem_is_boost(self):
+    def test_subsystem_is_boost(self) -> None:
         filters, boost = _recall_dimensions({"subsystem": "memory"})
         self.assertEqual(filters, {})
         self.assertEqual(boost.get("subsystem"), "memory")

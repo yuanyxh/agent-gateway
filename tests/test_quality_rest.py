@@ -10,13 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.services.mcp import server  # noqa: E402
 from agent_gateway.services.mcp import server_rest  # noqa: E402
+from agent_gateway.services.quality import service as quality_service  # noqa: E402
 
 
 class QualityRestTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.client = TestClient(Starlette(routes=server_rest.REST_ROUTES))
 
-    def test_score_endpoint_returns_result_and_trace_header(self):
+    def test_score_endpoint_returns_result_and_trace_header(self) -> None:
         payload = {
             "ok": True,
             "score": 80.0,
@@ -25,7 +26,7 @@ class QualityRestTest(unittest.TestCase):
             "error_code": "",
         }
         with mock.patch.object(
-            server_rest.quality_service, "score_text", return_value=payload
+            quality_service, "score_text", return_value=payload
         ) as score:
             response = self.client.post(
                 "/api/quality/score",
@@ -47,7 +48,7 @@ class QualityRestTest(unittest.TestCase):
         self.assertEqual(kwargs["max_chars"], 900)
         self.assertEqual(kwargs["timeout"], 12.0)
 
-    def test_score_endpoint_rejects_invalid_body(self):
+    def test_score_endpoint_rejects_invalid_body(self) -> None:
         response = self.client.post(
             "/api/quality/score",
             content=b"[]",
@@ -55,7 +56,7 @@ class QualityRestTest(unittest.TestCase):
         )
         self.assertEqual(response.json()["error_code"], "invalid_request")
 
-    def test_score_batch_preserves_ids_and_handles_options(self):
+    def test_score_batch_preserves_ids_and_handles_options(self) -> None:
         payload = {
             "ok": True,
             "trace_id": "rt_b",
@@ -64,7 +65,7 @@ class QualityRestTest(unittest.TestCase):
             "error_code": "",
         }
         with mock.patch.object(
-            server_rest.quality_service, "score_batch", return_value=payload
+            quality_service, "score_batch", return_value=payload
         ) as batch:
             response = self.client.post(
                 "/api/quality/score_batch",
@@ -81,27 +82,27 @@ class QualityRestTest(unittest.TestCase):
         self.assertEqual(kwargs["concurrency"], 3)
         self.assertEqual(kwargs["timeout"], 30.0)
 
-    def test_score_batch_rejects_missing_items(self):
+    def test_score_batch_rejects_missing_items(self) -> None:
         response = self.client.post("/api/quality/score_batch", json={"items": "x"})
         self.assertEqual(response.json()["error_code"], "invalid_request")
 
-    def test_stats_endpoint_clamps_days(self):
+    def test_stats_endpoint_clamps_days(self) -> None:
         with mock.patch.object(
-            server_rest.quality_service, "stats", return_value={"total": 0}
+            quality_service, "stats", return_value={"total": 0}
         ) as stats:
             response = self.client.get("/api/quality/stats?days=999")
         self.assertTrue(response.json()["ok"])
         self.assertEqual(stats.call_args.args[0], 90)
 
-    def test_internal_errors_return_200_json(self):
+    def test_internal_errors_return_200_json(self) -> None:
         with mock.patch.object(
-            server_rest.quality_service, "score_text", side_effect=RuntimeError("boom")
+            quality_service, "score_text", side_effect=RuntimeError("boom")
         ):
             response = self.client.post("/api/quality/score", json={"text": "body"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["error_code"], "internal_error")
 
-    def test_health_includes_quality_and_survives_failure(self):
+    def test_health_includes_quality_and_survives_failure(self) -> None:
         with mock.patch(
             "agent_gateway.services.quality.service.health_snapshot",
             side_effect=RuntimeError("bad"),

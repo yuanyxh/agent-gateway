@@ -6,18 +6,34 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Awaitable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from mcp.types import TextContent  # noqa: E402
+
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.memory import graph as memory_graph  # noqa: E402
+from agent_gateway.services.memory import store as memory_store  # noqa: E402
 from agent_gateway.services.retrieval.arms import recall as recall_arm  # noqa: E402
 from agent_gateway.services.retrieval.types import RetrievedItem  # noqa: E402
 
 
-def _out(results, related, candidates=None):
+async def _resolve_contents(
+    contents: Awaitable[list[TextContent]],
+) -> list[TextContent]:
+    return await contents
+
+
+def _out(
+    results: list[dict[str, Any]],
+    related: list[dict[str, Any]],
+    candidates: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     return {
         "status": "ok",
         "results": results,
@@ -30,7 +46,7 @@ def _out(results, related, candidates=None):
 
 
 class RecallBudgetTest(unittest.TestCase):
-    def _run(self, out, arguments):
+    def _run(self, out: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any]:
         pipeline = mock.Mock()
         pipeline.run_query.return_value = out
         with (
@@ -41,10 +57,13 @@ class RecallBudgetTest(unittest.TestCase):
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)
             ),
         ):
-            result = asyncio.run(server_memory._handle_recall(arguments))
-        return json.loads(result[0].text)
+            result = asyncio.run(
+                _resolve_contents(server_memory._handle_recall(arguments))
+            )
+        data: dict[str, Any] = json.loads(result[0].text)
+        return data
 
-    def test_truncated_primary_results_drop_related(self):
+    def test_truncated_primary_results_drop_related(self) -> None:
         out = _out(
             [{"id": "a", "content": "x" * 2000}, {"id": "b", "content": "short"}],
             [{"id": "r", "content": "related"}],
@@ -64,7 +83,7 @@ class RecallBudgetTest(unittest.TestCase):
         self.assertGreater(data["remaining"], 0)
         self.assertTrue(data["truncation_hint"])
 
-    def test_candidates_share_the_remaining_budget(self):
+    def test_candidates_share_the_remaining_budget(self) -> None:
         out = _out(
             [{"id": "a", "content": "short"}],
             [],
@@ -77,7 +96,7 @@ class RecallBudgetTest(unittest.TestCase):
         self.assertTrue(data["truncated"])
         self.assertEqual(data["dropped"]["candidates"], 1)
 
-    def test_related_rows_use_the_remaining_budget(self):
+    def test_related_rows_use_the_remaining_budget(self) -> None:
         out = _out(
             [{"id": "a", "content": "short"}],
             [{"id": "r", "content": "y" * 2000}],
@@ -90,7 +109,7 @@ class RecallBudgetTest(unittest.TestCase):
         self.assertTrue(data["related"][0]["content_truncated"])
         self.assertEqual(data["trace_id"], "t1")
 
-    def test_zero_disables_the_budget(self):
+    def test_zero_disables_the_budget(self) -> None:
         out = _out(
             [{"id": "a", "content": "x" * 5000}],
             [{"id": "r", "content": "y" * 5000}],
@@ -102,7 +121,7 @@ class RecallBudgetTest(unittest.TestCase):
         self.assertEqual(len(data["related"]), 1)
         self.assertFalse(data["truncated"])
 
-    def test_primary_order_is_unchanged(self):
+    def test_primary_order_is_unchanged(self) -> None:
         out = _out(
             [
                 {"id": "first", "content": "a" * 100},
@@ -118,7 +137,7 @@ class RecallBudgetTest(unittest.TestCase):
             [row["id"] for row in data["results"]], ["first", "second", "third"]
         )
 
-    def test_promoted_rows_are_not_reinforced(self):
+    def test_promoted_rows_are_not_reinforced(self) -> None:
         out = _out(
             [
                 {"id": "confirmed", "content": "a"},
@@ -130,9 +149,9 @@ class RecallBudgetTest(unittest.TestCase):
             ],
             [],
         )
-        touched: list[list[dict]] = []
-        reinforced: list[list[dict]] = []
-        coactivated: list[list[dict]] = []
+        touched: list[list[dict[str, Any]]] = []
+        reinforced: list[list[dict[str, Any]]] = []
+        coactivated: list[list[dict[str, Any]]] = []
         with (
             mock.patch.object(
                 server_memory,
@@ -162,18 +181,16 @@ class RecallBudgetTest(unittest.TestCase):
 
 
 class EdgeExpansionTest(unittest.TestCase):
-    def test_neighbour_is_labelled_with_its_edge_type(self):
+    def test_neighbour_is_labelled_with_its_edge_type(self) -> None:
         item = RetrievedItem(
             id="h1", kind="memory", score=0.8, score_kind="dense", layer="hot"
         )
         edge = {"from_id": "h2", "to_id": "h1", "type": "supersedes"}
 
         with (
+            mock.patch.object(memory_graph, "neighbors", return_value=[edge]),
             mock.patch.object(
-                recall_arm.memory_graph, "neighbors", return_value=[edge]
-            ),
-            mock.patch.object(
-                recall_arm.memory_store,
+                memory_store,
                 "get_nodes",
                 return_value={"h2": {"node_id": "h2", "layer": "hot", "metadata": {}}},
             ),
@@ -198,18 +215,16 @@ class EdgeExpansionTest(unittest.TestCase):
         self.assertEqual(expanded[0].extra["edge"], "supersedes")
         self.assertEqual(expanded[0].content, "previous version")
 
-    def test_below_floor_neighbours_are_dropped(self):
+    def test_below_floor_neighbours_are_dropped(self) -> None:
         item = RetrievedItem(
             id="h1", kind="memory", score=0.8, score_kind="dense", layer="hot"
         )
         edge = {"from_id": "h1", "to_id": "h2", "type": "relates"}
 
         with (
+            mock.patch.object(memory_graph, "neighbors", return_value=[edge]),
             mock.patch.object(
-                recall_arm.memory_graph, "neighbors", return_value=[edge]
-            ),
-            mock.patch.object(
-                recall_arm.memory_store,
+                memory_store,
                 "get_nodes",
                 return_value={"h2": {"node_id": "h2", "layer": "hot", "metadata": {}}},
             ),
@@ -231,7 +246,7 @@ class EdgeExpansionTest(unittest.TestCase):
 
         self.assertEqual(expanded, [])
 
-    def test_missing_query_vector_keeps_the_primary_order(self):
+    def test_missing_query_vector_keeps_the_primary_order(self) -> None:
         item = RetrievedItem(
             id="h1", kind="memory", score=0.8, score_kind="dense", layer="hot"
         )

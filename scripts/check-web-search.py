@@ -10,25 +10,27 @@ from __future__ import annotations
 
 # ruff: noqa: E402 - cache isolation must run before agent_gateway imports
 
-try:
-    from _eval_env import isolate_cache
-except ModuleNotFoundError:
-    from scripts._eval_env import isolate_cache
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
+from scripts._eval_env import isolate_cache
 
 isolate_cache(__file__)
 
 import argparse
-import os
-import sys
 import time
 import urllib.request
+from typing import cast
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "src"))
 os.environ.setdefault("READ_UNSUPPORTED_HOSTS", '["blocked.example"]')
 
 from agent_gateway.services.fetch import http as h
 from agent_gateway.services.read import read_service as r
+from agent_gateway.services.search import engines as engine_layer
 from agent_gateway.services.search import web_search as w
 
 FAILS: list[str] = []
@@ -104,7 +106,7 @@ def selftest() -> None:
     )
     check(
         "rank: gibberish below floor",
-        gibberish[0]["score"] < w.engine_layer._min_score(),
+        gibberish[0]["score"] < engine_layer._min_score(),
         str(gibberish[0]),
     )
     check(
@@ -263,14 +265,17 @@ def selftest() -> None:
             str(status),
         )
         opener = w._opener("page")
+        opener_handlers: list[object] = getattr(opener, "handlers", [])
         handlers = [
-            h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)
+            h for h in opener_handlers if isinstance(h, urllib.request.ProxyHandler)
         ]
+        proxies: dict[str, str] = (
+            getattr(handlers[0], "proxies", {}) if handlers else {}
+        )
         check(
             "proxy: opener uses proxy",
-            bool(handlers)
-            and handlers[0].proxies.get("https") == "http://proxy.example:3128",
-            str(handlers[0].proxies if handlers else None),
+            bool(handlers) and proxies.get("https") == "http://proxy.example:3128",
+            str(proxies if handlers else None),
         )
         original_map = h._proxy_map
         h._proxy_map = lambda: {"https": "http://user:pass@proxy.example:3128"}
@@ -372,7 +377,7 @@ def selftest() -> None:
     article = "# Title\n\n" + "\n".join(f"line {i}" for i in range(20))
     try:
 
-        def fake_local(url):
+        def fake_local(url: str) -> tuple[str, str]:
             captured.append(url)
             return "https://x.test/final", article
 
@@ -383,7 +388,7 @@ def selftest() -> None:
         ok = r.read_url("https://github.com/o/r/blob/main/README.md")
         check(
             "read: github blob -> raw",
-            captured
+            bool(captured)
             and captured[0] == "https://raw.githubusercontent.com/o/r/main/README.md",
             str(captured[:1]),
         )
@@ -395,7 +400,10 @@ def selftest() -> None:
             "read: login shell fails without proxy",
             blocked.get("ok") is False
             and blocked.get("error_code") == "all_tiers_failed"
-            and any(a.get("status") == "shell" for a in blocked.get("attempts", [])),
+            and any(
+                a.get("status") == "shell"
+                for a in cast(list[dict[str, object]], blocked.get("attempts", []))
+            ),
             str(blocked)[:200],
         )
 
@@ -474,7 +482,8 @@ def live() -> None:
             payload = r.read_url(url, max_chars=4000)
         check(
             f"live read: {name}",
-            payload.get("ok") is True and len(payload.get("markdown", "")) > 100,
+            payload.get("ok") is True
+            and len(cast(str, payload.get("markdown", ""))) > 100,
             str(payload)[:200],
         )
     missing = r.read_url("https://httpbin.org/status/404")
@@ -489,7 +498,10 @@ def live() -> None:
     check(
         "live read: social login shell rejected",
         social.get("ok") is False
-        and any(a.get("status") == "shell" for a in social.get("attempts", [])),
+        and any(
+            a.get("status") == "shell"
+            for a in cast(list[dict[str, object]], social.get("attempts", []))
+        ),
         str(social)[:200],
     )
 

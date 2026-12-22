@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import time
+from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.llm import client as llm_client
@@ -24,7 +26,7 @@ RETRY_ATTEMPTS_KEY = "anchor_rejudge_attempts"
 RETRY_NEXT_AT_KEY = "anchor_rejudge_next_at"
 
 
-def meta_dict(raw) -> dict:
+def meta_dict(raw: Any) -> dict[str, Any]:
     try:
         loaded = json.loads(raw) if raw else {}
     except (TypeError, ValueError):
@@ -32,13 +34,13 @@ def meta_dict(raw) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def evidence_ids(raw) -> list[str]:
+def evidence_ids(raw: Any) -> list[str]:
     meta = meta_dict(raw)
     items = meta.get("evidence")
     return [str(item) for item in items if str(item)] if isinstance(items, list) else []
 
 
-def _retry_attempts(meta: dict) -> int:
+def _retry_attempts(meta: dict[str, Any]) -> int:
     try:
         value = int(meta.get(RETRY_ATTEMPTS_KEY, 0))
     except (TypeError, ValueError):
@@ -52,7 +54,9 @@ def retry_delay(attempts: int) -> float:
     return min(delay, AUTO_REJUDGE_MAX_BACKOFF_SECONDS)
 
 
-def load_source_texts(connection, rows: list[dict]) -> None:
+def load_source_texts(
+    connection: sqlite3.Connection, rows: list[dict[str, Any]]
+) -> None:
     evidence = sorted({eid for row in rows for eid in row.get("evidence_ids") or []})
     nodes: dict[str, str] = {}
     for start in range(0, len(evidence), 500):
@@ -73,7 +77,7 @@ def load_source_texts(connection, rows: list[dict]) -> None:
         if not row_ids:
             row["source_text"] = ""
             continue
-        parts = []
+        parts: list[str] = []
         for eid in row_ids:
             text = nodes.get(eid, "")
             if not text:
@@ -83,11 +87,11 @@ def load_source_texts(connection, rows: list[dict]) -> None:
         row["source_text"] = "\n\n".join(parts)
 
 
-def _columns(connection, table: str) -> set[str]:
+def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
-def _row_dict(row) -> dict:
+def _row_dict(row: Any) -> dict[str, Any]:
     return {
         "edge_id": int(row[0]),
         "subject": str(row[1] or ""),
@@ -104,12 +108,12 @@ def _row_dict(row) -> dict:
 
 
 def fact_rows(
-    connection,
+    connection: sqlite3.Connection,
     anchor: str = "",
     *,
     active_only: bool = True,
     worthy_only: bool = False,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     cols = _columns(connection, "memory_edges")
     has_v6 = {"category", "slot", "polarity", "confidence"} <= cols
     has_v7 = {"anchor_worthy", "anchor_reason", "functional"} <= cols
@@ -125,7 +129,7 @@ def fact_rows(
         if not has_v7:
             return []
         where.append("me.anchor_worthy=1")
-    params: list = []
+    params: list[object] = []
     if anchor:
         entity_id = anchors.canonical_entity_id(anchor)
         where.append("me.from_id=?")
@@ -143,7 +147,9 @@ def fact_rows(
     return [_row_dict(row) for row in rows]
 
 
-def pending_fact_rows(connection, *, now: float, limit: int) -> list[dict]:
+def pending_fact_rows(
+    connection: sqlite3.Connection, *, now: float, limit: int
+) -> list[dict[str, Any]]:
     cols = _columns(connection, "memory_edges")
     has_v6 = {"category", "slot", "polarity", "confidence"} <= cols
     has_v7 = {"anchor_worthy", "anchor_reason", "functional"} <= cols
@@ -176,7 +182,7 @@ def pending_fact_rows(connection, *, now: float, limit: int) -> list[dict]:
     return [_row_dict(row) for row in rows]
 
 
-def facts_text(rows: list[dict]) -> str:
+def facts_text(rows: list[dict[str, Any]]) -> str:
     return "\n".join(
         f"{row['edge_id']} | {row['subject']} | {row['predicate']} | {row['object']}"
         for row in rows
@@ -184,11 +190,11 @@ def facts_text(rows: list[dict]) -> str:
 
 
 async def classify_batch(
-    batch: list[dict],
+    batch: list[dict[str, Any]],
     semaphore: asyncio.Semaphore,
     *,
     timeout: float = CLASSIFY_TIMEOUT,
-) -> tuple[dict[int, dict], bool]:
+) -> tuple[dict[int, dict[str, Any]], bool]:
     prompt = prompt_loader.prompt(
         "fact_classify",
         facts_text=facts_text(batch),
@@ -206,11 +212,14 @@ async def classify_batch(
         except Exception:  # noqa: BLE001 - one failed batch must not stop rejudge
             return {}, False
     parsed = llm_client.parse_json(str(raw or ""))
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("facts"), list):
+    if not isinstance(parsed, dict):
+        return {}, False
+    parsed_facts = parsed.get("facts")
+    if not isinstance(parsed_facts, list):
         return {}, False
     allowed = {row["edge_id"] for row in batch}
-    result: dict[int, dict] = {}
-    for item in parsed["facts"]:
+    result: dict[int, dict[str, Any]] = {}
+    for item in parsed_facts:
         if not isinstance(item, dict):
             continue
         try:
@@ -220,7 +229,7 @@ async def classify_batch(
         if edge_id not in allowed:
             continue
         result[edge_id] = facts.fact_columns(item)
-    candidates = []
+    candidates: list[dict[str, Any]] = []
     for row in batch:
         columns = result.get(row["edge_id"])
         if not columns or columns.get("anchor_worthy") != 1:
@@ -259,12 +268,12 @@ async def classify_batch(
 
 
 async def classify_rows(
-    rows: list[dict],
+    rows: list[dict[str, Any]],
     *,
     batch_size: int = REJUDGE_MAX_BATCH_SIZE,
     concurrency: int = 1,
     timeout: float = CLASSIFY_TIMEOUT,
-) -> list[tuple[list[dict], dict[int, dict], bool]]:
+) -> list[tuple[list[dict[str, Any]], dict[int, dict[str, Any]], bool]]:
     if not rows:
         return []
     size = max(1, int(batch_size))
@@ -273,7 +282,7 @@ async def classify_rows(
         max(1, min(REJUDGE_MAX_CONCURRENCY, int(concurrency)))
     )
 
-    async def _run():
+    async def _run() -> list[tuple[dict[int, dict[str, Any]], bool]]:
         return await asyncio.gather(
             *(classify_batch(batch, semaphore, timeout=timeout) for batch in batches)
         )
@@ -283,8 +292,8 @@ async def classify_rows(
 
 
 def apply_classifications(
-    connection,
-    updates: dict[int, dict],
+    connection: sqlite3.Connection,
+    updates: dict[int, dict[str, Any]],
     *,
     anchor_only: bool = False,
     track_anchor_retry: bool = False,
@@ -382,7 +391,7 @@ def apply_classifications(
     return applied
 
 
-def _auto_summary() -> dict:
+def _auto_summary() -> dict[str, int]:
     return {
         "examined": 0,
         "judged": 0,
@@ -394,7 +403,7 @@ def _auto_summary() -> dict:
     }
 
 
-def _load_pending(db_path: str | None, now: float, limit: int) -> list[dict]:
+def _load_pending(db_path: str | None, now: float, limit: int) -> list[dict[str, Any]]:
     with store.connect(db_path) as connection:
         rows = pending_fact_rows(connection, now=now, limit=limit)
         if rows:
@@ -403,14 +412,14 @@ def _load_pending(db_path: str | None, now: float, limit: int) -> list[dict]:
 
 
 def apply_rejudge_outcomes(
-    connection,
-    outcomes: list[tuple[list[dict], dict[int, dict], bool]],
+    connection: sqlite3.Connection,
+    outcomes: list[tuple[list[dict[str, Any]], dict[int, dict[str, Any]], bool]],
     *,
     now: float,
     track_anchor_retry: bool = True,
     commit: bool = True,
-) -> dict:
-    stats = {
+) -> dict[str, int]:
+    stats: dict[str, int] = {
         "judged": 0,
         "true": 0,
         "false": 0,
@@ -419,7 +428,7 @@ def apply_rejudge_outcomes(
     }
     for batch, updates, ok in outcomes:
         batch_ids = {row["edge_id"] for row in batch}
-        clear = {
+        clear: dict[int, dict[str, Any]] = {
             edge_id: {
                 "anchor_worthy": None,
                 "anchor_reason": "",
@@ -427,6 +436,7 @@ def apply_rejudge_outcomes(
             }
             for edge_id in batch_ids
         }
+        applied: dict[int, dict[str, Any]]
         if not ok:
             stats["failed"] += len(batch)
             stats["unknown"] += len(batch)
@@ -467,10 +477,10 @@ def apply_rejudge_outcomes(
 
 def _apply_auto_outcomes(
     db_path: str | None,
-    outcomes: list[tuple[list[dict], dict[int, dict], bool]],
+    outcomes: list[tuple[list[dict[str, Any]], dict[int, dict[str, Any]], bool]],
     *,
     now: float,
-    summary: dict,
+    summary: dict[str, Any],
 ) -> None:
     with store.connect(db_path) as connection:
         stats = apply_rejudge_outcomes(
@@ -489,7 +499,7 @@ async def run_auto_rejudge(
     batch_size: int = AUTO_REJUDGE_BATCH_SIZE,
     concurrency: int = AUTO_REJUDGE_CONCURRENCY,
     timeout: float = AUTO_REJUDGE_TIMEOUT,
-) -> dict:
+) -> dict[str, Any]:
     summary = _auto_summary()
     if not llm_client.is_configured():
         return {"skipped": "llm_unavailable", **summary}

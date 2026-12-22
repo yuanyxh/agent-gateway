@@ -24,7 +24,7 @@ class WalkFilesTest(unittest.TestCase):
             for path in walk_files(root)
         )
 
-    def test_build_output_is_skipped(self):
+    def test_build_output_is_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             Path(root, "src", "app.py").parent.mkdir(parents=True)
             Path(root, "src", "app.py").write_text("def run():\n    pass\n")
@@ -32,7 +32,7 @@ class WalkFilesTest(unittest.TestCase):
             Path(root, "build-output", "gen.py").write_text("def gen():\n    pass\n")
             self.assertEqual(self._relative(root), ["src/app.py"])
 
-    def test_platform_output_dirs_are_skipped(self):
+    def test_platform_output_dirs_are_skipped(self) -> None:
         skipped = ["wms.xcarchive", "Utility.app", "vendor", "target", "out"]
         with tempfile.TemporaryDirectory() as root:
             for name in skipped:
@@ -42,7 +42,7 @@ class WalkFilesTest(unittest.TestCase):
             Path(root, "keep.py").write_text("def keep():\n    pass\n")
             self.assertEqual(self._relative(root), ["keep.py"])
 
-    def test_generic_skip_dirs_are_reported(self):
+    def test_generic_skip_dirs_are_reported(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             for name in ("out", "target", "vendor"):
                 Path(root, name).mkdir()
@@ -57,7 +57,7 @@ class WalkFilesTest(unittest.TestCase):
 
 
 class ProjectIndexLoadTest(unittest.TestCase):
-    def test_oversized_file_is_skipped_and_logged(self):
+    def test_oversized_file_is_skipped_and_logged(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             big = Path(root, "big.py")
             big.write_bytes(b"#" * (MAX_FILE_BYTES + 1))

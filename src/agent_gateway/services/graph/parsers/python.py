@@ -246,7 +246,7 @@ def _add_imports(node: Node, source: bytes, analysis: FileAnalysis) -> None:
         return
 
     names: list[str] = []
-    aliases: list[tuple[str, str]] = []
+    import_aliases: list[tuple[str, str]] = []
     for child in named[1:]:
         if child.type == "dotted_name":
             names.append(_text(source, child))
@@ -259,14 +259,14 @@ def _add_imports(node: Node, source: bytes, analysis: FileAnalysis) -> None:
                 names.append(original)
                 alias = child.child_by_field_name("alias")
                 if alias is not None:
-                    aliases.append((_text(source, alias), original))
+                    import_aliases.append((_text(source, alias), original))
     analysis.imports.append(
         ImportRef(
             module=module,
             names=tuple(names),
             line=line,
             level=level,
-            aliases=tuple(aliases),
+            aliases=tuple(import_aliases),
         )
     )
 

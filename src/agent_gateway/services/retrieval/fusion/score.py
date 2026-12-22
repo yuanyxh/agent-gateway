@@ -91,7 +91,7 @@ class SignalWeightedFusion:
         return sorted(merged.values(), key=self.rank_key, reverse=True)[:limit]
 
 
-def _recency_value(value, window_days: int = RECENCY_WINDOW_DAYS) -> float:
+def _recency_value(value: object, window_days: int = RECENCY_WINDOW_DAYS) -> float:
     if not value:
         return 0.0
     try:

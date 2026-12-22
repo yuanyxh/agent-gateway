@@ -73,7 +73,8 @@ def _hot_samples() -> list[tuple[str, str]]:
     from agent_gateway.core import runtime_state as server_state
     from agent_gateway.core.settings import DEFAULT_USER_ID
 
-    memory = server_state.get_hot_memory()
+    get_hot: Callable[[], Any] = server_state.get_hot_memory
+    memory = get_hot()
     if memory is None:
         return []
     store = memory.vector_store
@@ -120,7 +121,8 @@ def _hot_search(probe: str) -> list[tuple[str, float]]:
     from agent_gateway.core import runtime_state as server_state
     from agent_gateway.core.settings import DEFAULT_USER_ID
 
-    memory = server_state.get_hot_memory()
+    get_hot: Callable[[], Any] = server_state.get_hot_memory
+    memory = get_hot()
     if memory is None:
         return []
     vector = server_embed.embed_query(probe)
@@ -144,7 +146,8 @@ def _cold_samples() -> list[tuple[str, str]]:
     from agent_gateway.core import runtime_state as server_state
     from agent_gateway.core.settings import COLD_COLLECTION
 
-    client = server_state.get_qdrant()
+    get_client: Callable[[], Any] = server_state.get_qdrant
+    client = get_client()
     if client is None:
         return []
     samples: list[tuple[str, str]] = []
@@ -175,7 +178,8 @@ def _cold_search(probe: str) -> list[tuple[str, float]]:
     )
     from agent_gateway.core.settings import COLD_COLLECTION
 
-    client = server_state.get_qdrant()
+    get_client: Callable[[], Any] = server_state.get_qdrant
+    client = get_client()
     vector = server_embed.embed_query(probe)
     if client is None or vector is None:
         return []
@@ -216,7 +220,7 @@ def _measure(
     label: str,
 ) -> dict[str, Any]:
     """Self-scores for every probe, in blocks so progress stays visible."""
-    stats: dict[str, Any] = {}
+    stats: dict[str, int] = {}
     scores: list[float] = []
     started = time.perf_counter()
     for start in range(0, len(samples), LOG_EVERY):
@@ -250,7 +254,10 @@ def _measure(
     }
 
 
-def _degenerate(samples: list[tuple[str, str]], search: Callable) -> bool:
+def _degenerate(
+    samples: list[tuple[str, str]],
+    search: Callable[[str], list[tuple[str, float]]],
+) -> bool:
     """True when a self-query scores ~1.0, i.e. the probe vector is the stored one.
 
     This is a short-circuit, not a sampled threshold: a full-text probe against

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from typing import Any
 
 from agent_gateway.core.config import notes_dir
 from agent_gateway.core.log_utils import setup_logging
@@ -84,7 +85,7 @@ def strip_injected_rules(text: str) -> str:
     return _strip_blocks(text, RULE_START_MARK, RULE_END_MARK).strip()
 
 
-def _sse_event(event: str, data: dict) -> str:
+def _sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
@@ -129,7 +130,7 @@ STOP_REASON_MAP_REVERSE: dict[str, str] = {
 FALLBACK_FINISH_REASON = "stop"
 
 
-def _tool_choice_anthropic_to_openai(choice):
+def _tool_choice_anthropic_to_openai(choice: object) -> Any:
     """Anthropic tool_choice → OpenAI tool_choice.
 
     Anthropic: {"type": "auto"|"any"|"tool"|"none"[, "name": ...]}
@@ -145,7 +146,7 @@ def _tool_choice_anthropic_to_openai(choice):
     return ctype or "auto"
 
 
-def _tool_choice_openai_to_anthropic(choice):
+def _tool_choice_openai_to_anthropic(choice: object) -> Any:
     """OpenAI tool_choice → Anthropic tool_choice (the inverse of the previous function)."""
     if isinstance(choice, str):
         return {"type": {"required": "any", "none": "none"}.get(choice, "auto")}
@@ -159,8 +160,8 @@ class ProtocolConverter:
     """Bidirectional conversion of Anthropic Messages API ↔ OpenAI Chat Completions request bodies."""
 
     @staticmethod
-    def request_anthropic_to_openai(body: dict) -> dict:
-        out: dict = {
+    def request_anthropic_to_openai(body: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {
             "model": body.get("model", ""),
             "stream": body.get("stream", False),
         }
@@ -179,7 +180,7 @@ class ProtocolConverter:
             out["tool_choice"] = _tool_choice_anthropic_to_openai(body["tool_choice"])
 
         system_text = _system_to_text(body.get("system"))
-        messages: list[dict] = []
+        messages: list[dict[str, Any]] = []
         if system_text.strip():
             messages.append({"role": "system", "content": system_text})
 
@@ -190,7 +191,7 @@ class ProtocolConverter:
                     messages.append({"role": "user", "content": content})
                 elif isinstance(content, list):
                     text_parts: list[str] = []
-                    tool_results: list[dict] = []
+                    tool_results: list[dict[str, Any]] = []
                     for b in content:
                         if not isinstance(b, dict):
                             continue
@@ -242,7 +243,7 @@ class ProtocolConverter:
                                     },
                                 }
                             )
-                    msg = {"role": "assistant"}
+                    msg: dict[str, Any] = {"role": "assistant"}
                     if text_parts:
                         msg["content"] = "".join(text_parts)
                     if tool_calls:
@@ -273,8 +274,8 @@ class ProtocolConverter:
         return out
 
     @staticmethod
-    def request_openai_to_anthropic(body: dict) -> dict:
-        out: dict = {
+    def request_openai_to_anthropic(body: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {
             "model": body.get("model", ""),
             "stream": body.get("stream", False),
         }
@@ -289,7 +290,7 @@ class ProtocolConverter:
             out["stop_sequences"] = body["stop"]
 
         system_text = ""
-        messages: list[dict] = []
+        messages: list[dict[str, Any]] = []
         for m in body.get("messages", []):
             role = m.get("role")
             if role == "system":
@@ -367,7 +368,7 @@ class ProtocolConverter:
         return out
 
     @staticmethod
-    def response_openai_to_anthropic(resp: dict) -> dict:
+    def response_openai_to_anthropic(resp: dict[str, Any]) -> dict[str, Any]:
         """OpenAI Chat Completions non-streaming response → Anthropic Messages response."""
         choice = (resp.get("choices") or [{}])[0]
         message = choice.get("message", {}) or {}
@@ -407,7 +408,7 @@ class ProtocolConverter:
         }
 
     @staticmethod
-    def response_anthropic_to_openai(resp: dict) -> dict:
+    def response_anthropic_to_openai(resp: dict[str, Any]) -> dict[str, Any]:
         """Anthropic Messages non-streaming response → OpenAI Chat Completions response."""
         content = resp.get("content") or []
         texts = [
@@ -430,12 +431,18 @@ class ProtocolConverter:
                         },
                     }
                 )
-        message: dict = {"role": "assistant", "content": "".join(texts)}
+        message: dict[str, Any] = {"role": "assistant", "content": "".join(texts)}
         if tool_calls:
             message["tool_calls"] = tool_calls
         usage = resp.get("usage") or {}
         prompt = usage.get("input_tokens", 0)
         completion = usage.get("output_tokens", 0)
+        raw_stop_reason = resp.get("stop_reason")
+        finish_reason = (
+            STOP_REASON_MAP_REVERSE.get(raw_stop_reason, FALLBACK_FINISH_REASON)
+            if isinstance(raw_stop_reason, str)
+            else FALLBACK_FINISH_REASON
+        )
         return {
             "id": resp.get("id", "chatcmpl_proxy"),
             "object": "chat.completion",
@@ -445,9 +452,7 @@ class ProtocolConverter:
                 {
                     "index": 0,
                     "message": message,
-                    "finish_reason": STOP_REASON_MAP_REVERSE.get(
-                        resp.get("stop_reason"), FALLBACK_FINISH_REASON
-                    ),
+                    "finish_reason": finish_reason,
                 }
             ],
             "usage": {
@@ -467,17 +472,17 @@ class OpenAIToAnthropicStream:
     usage) and message_stop. Block order assigns indices by "first appearance".
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.blocks: list[int] = []
         self.text_block: int | None = None
         self.tool_blocks: dict[int, int] = {}
-        self.tool_state: dict[int, dict] = {}
+        self.tool_state: dict[int, dict[str, Any]] = {}
         self.sent_start = False
         self.stop_reason: str | None = None
-        self.usage: dict = {}
+        self.usage: dict[str, Any] = {}
         self.model = ""
 
-    def feed(self, chunk: dict) -> list[str]:
+    def feed(self, chunk: dict[str, Any]) -> list[str]:
         events: list[str] = []
         if chunk.get("model"):
             self.model = chunk["model"]
@@ -643,7 +648,7 @@ class AnthropicToOpenAIStream:
         self.tool_index: dict[int, int] = {}
         self.next_tool = 0
 
-    def _chunk(self, delta: dict, finish_reason: str | None) -> str:
+    def _chunk(self, delta: dict[str, Any], finish_reason: str | None) -> str:
         payload = {
             "id": "chatcmpl_proxy",
             "object": "chat.completion.chunk",
@@ -653,7 +658,7 @@ class AnthropicToOpenAIStream:
         }
         return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-    def feed(self, event: dict) -> list[str]:
+    def feed(self, event: dict[str, Any]) -> list[str]:
         out: list[str] = []
         etype = event.get("type")
         if etype == "message_start":
@@ -695,14 +700,14 @@ class AnthropicToOpenAIStream:
             if dtype == "text_delta":
                 out.append(self._chunk({"content": delta.get("text", "")}, None))
             elif dtype == "input_json_delta":
-                tool_index = self.tool_index.get(event.get("index", 0))
-                if tool_index is not None:
+                mapped_tool_index = self.tool_index.get(event.get("index", 0))
+                if mapped_tool_index is not None:
                     out.append(
                         self._chunk(
                             {
                                 "tool_calls": [
                                     {
-                                        "index": tool_index,
+                                        "index": mapped_tool_index,
                                         "function": {
                                             "arguments": delta.get("partial_json", "")
                                         },
@@ -714,8 +719,10 @@ class AnthropicToOpenAIStream:
                     )
         elif etype == "message_delta":
             stop_reason = (event.get("delta") or {}).get("stop_reason")
-            self.finish_reason = STOP_REASON_MAP_REVERSE.get(
-                stop_reason, FALLBACK_FINISH_REASON
+            self.finish_reason = (
+                STOP_REASON_MAP_REVERSE.get(stop_reason, FALLBACK_FINISH_REASON)
+                if isinstance(stop_reason, str)
+                else FALLBACK_FINISH_REASON
             )
             usage = event.get("usage") or {}
             if "output_tokens" in usage:
@@ -753,7 +760,7 @@ class AnthropicToOpenAIStream:
         return out
 
 
-def _detect_api_format(body: dict) -> str:
+def _detect_api_format(body: dict[str, Any]) -> str:
     """Detect the API format from the request body: 'anthropic' or 'openai'."""
     if "system" in body and isinstance(body.get("system"), list):
         return "anthropic"
@@ -813,7 +820,7 @@ def _contains_rule_block(content: object) -> bool:
     return False
 
 
-def _insert_rule_block(msg: dict, block: str) -> None:
+def _insert_rule_block(msg: dict[str, Any], block: str) -> None:
     """Insert the block before user text, never before a leading tool_result."""
     content = msg.get("content", "")
     if isinstance(content, str):
@@ -826,7 +833,7 @@ def _insert_rule_block(msg: dict, block: str) -> None:
     content.insert(last_tool_result + 1, {"type": "text", "text": block})
 
 
-def _inject_system_prompt(body: dict) -> tuple[bytes | None, int]:
+def _inject_system_prompt(body: dict[str, Any]) -> tuple[bytes | None, int]:
     """Inject the full rule block into **every** real user input.
 
     Every message gets the same block, so no turn is covered only by a reminder and
@@ -890,7 +897,7 @@ def _inject_system_prompt(body: dict) -> tuple[bytes | None, int]:
 
 def _extract_usage_from_sse(
     sse_data: bytes, api_format: str = "anthropic"
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Extract the last chunk containing usage from the SSE stream.
 
     When api_format="openai":
@@ -898,7 +905,7 @@ def _extract_usage_from_sse(
       - finish_reason is mapped to stop_reason
       - normalized to the input_tokens/output_tokens/cache_read_input_tokens field names
     """
-    last_usage = None
+    last_usage: dict[str, Any] | None = None
     detected_model = ""
     detected_stop_reason = ""
 

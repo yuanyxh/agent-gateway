@@ -24,7 +24,7 @@ def _load_lang_dir(lang_dir: Path) -> dict[str, PromptTemplate]:
     return templates
 
 
-def collect_prompts(root: Path | None = None) -> list[dict]:
+def collect_prompts(root: Path | None = None) -> list[dict[str, object]]:
     """Scan language dirs and validate the prompt catalog contract."""
     base = root or PROMPTS_ROOT
     baseline_dir = base / BASELINE_LANG
@@ -72,7 +72,7 @@ def collect_prompts(root: Path | None = None) -> list[dict]:
                 )
 
     order = {group: index for index, group in enumerate(PROMPT_GROUPS)}
-    entries: list[dict] = []
+    entries: list[dict[str, object]] = []
     for feature in sorted(baseline, key=lambda key: (order[baseline[key].group], key)):
         tpl = baseline[feature]
         present = [
@@ -97,5 +97,5 @@ def collect_prompts(root: Path | None = None) -> list[dict]:
     return entries
 
 
-def prompts_contract(root: Path | None = None) -> dict:
+def prompts_contract(root: Path | None = None) -> dict[str, object]:
     return {"package": "agent-gateway", "prompts": collect_prompts(root)}

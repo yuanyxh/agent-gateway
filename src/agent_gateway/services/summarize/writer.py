@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
@@ -26,7 +27,7 @@ from agent_gateway.services.summarize.textutil import _max_segment_similarity
 logger = _log_setup("summarize")
 
 
-def _collect_tags(memories: list[dict]) -> list[str]:
+def _collect_tags(memories: list[dict[str, Any]]) -> list[str]:
     return list(
         set(t for m in memories for t in (m.get("metadata") or {}).get("tags", []))
     )
@@ -140,10 +141,10 @@ def _sanitize_new_dir(dir_name: str) -> str:
 
 
 def _write_articles_v2(
-    results: list[dict],
+    results: list[dict[str, Any]],
     today_str: str,
     all_tags: list[str],
-    source_memory_ids: list | None = None,
+    source_memory_ids: list[str] | None = None,
 ) -> dict[str, str]:
     """Phase 2 write: merge/fallback_merge write directly to the judged target; new goes
     through resolve_target_file's fallback to prevent collisions.
@@ -152,7 +153,7 @@ def _write_articles_v2(
     Batch-write blind-spot fix: _run_refine's dup_skip reads the file "before batch
     write", so it cannot see earlier pending writes in the same run (same target, merge
     then fallback_merge); the write layer re-checks against the on-disk content before persisting."""
-    updated = {}
+    updated: dict[str, str] = {}
     for item in results:
         try:
             if item["action"] in ("merge", "fallback_merge"):

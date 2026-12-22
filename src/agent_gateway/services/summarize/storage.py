@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
@@ -104,9 +105,9 @@ def record_cold_sync_pending(
     content: str,
     source_file: str,
     category: str,
-    tags: list | None = None,
+    tags: list[str] | None = None,
     confidence: float = 1.0,
-    source_memory_ids: list | None = None,
+    source_memory_ids: list[str] | None = None,
 ) -> bool:
     h = _cold_sync_hash(content, source_file)
     payload = json.dumps(
@@ -141,7 +142,7 @@ def record_cold_sync_pending(
         return False
 
 
-def pending_cold_syncs() -> list[dict]:
+def pending_cold_syncs() -> list[dict[str, Any]]:
     if not COLD_SYNC_DB.is_file():
         return []
     try:
@@ -162,7 +163,7 @@ def pending_cold_syncs() -> list[dict]:
     except Exception as e:
         logger.warning(f"Cold sync pending ledger read failed: {e}")
         return []
-    entries = []
+    entries: list[dict[str, Any]] = []
     for h, raw, attempts in rows:
         try:
             item = json.loads(raw)
@@ -176,7 +177,7 @@ def pending_cold_syncs() -> list[dict]:
     return entries
 
 
-def pending_cold_sync_blocks(memory_ids: list | None) -> bool:
+def pending_cold_sync_blocks(memory_ids: list[str] | None) -> bool:
     entries = pending_cold_syncs()
     if not entries:
         return False
@@ -241,7 +242,7 @@ def _bump_cold_sync_attempt(h: str) -> str:
         return "error"
 
 
-def cold_sync_dead_letters() -> list[dict]:
+def cold_sync_dead_letters() -> list[dict[str, Any]]:
     if not COLD_SYNC_DB.is_file():
         return []
     try:
@@ -262,7 +263,7 @@ def cold_sync_dead_letters() -> list[dict]:
     except Exception as e:
         logger.warning(f"Cold sync dead letter read failed: {e}")
         return []
-    entries = []
+    entries: list[dict[str, Any]] = []
     for h, raw, attempts, dead_at in rows:
         try:
             item = json.loads(raw)
@@ -344,7 +345,7 @@ def clear_kw_fail(topic: str) -> None:
         logger.warning(f"Keyword failure ledger clear failed: {e}")
 
 
-def kw_fail_dead_letters() -> list[dict]:
+def kw_fail_dead_letters() -> list[dict[str, Any]]:
     if not COLD_SYNC_DB.is_file():
         return []
     try:
@@ -375,14 +376,14 @@ def kw_fail_dead_letters() -> list[dict]:
     ]
 
 
-def dead_letter_counts() -> dict:
+def dead_letter_counts() -> dict[str, int]:
     return {
         "cold_sync": len(cold_sync_dead_letters()),
         "kw_fail": len(kw_fail_dead_letters()),
     }
 
 
-def warn_dead_letters(context: str = "summarize") -> dict:
+def warn_dead_letters(context: str = "summarize") -> dict[str, int]:
     counts = dead_letter_counts()
     if counts["cold_sync"] or counts["kw_fail"]:
         logger.warning(
@@ -394,9 +395,9 @@ def warn_dead_letters(context: str = "summarize") -> dict:
     return counts
 
 
-def retry_pending_cold_syncs() -> dict:
+def retry_pending_cold_syncs() -> dict[str, int]:
     entries = pending_cold_syncs()
-    summary = {
+    summary: dict[str, int] = {
         "pending": len(entries),
         "retried": 0,
         "succeeded": 0,
@@ -436,7 +437,7 @@ def retry_pending_cold_syncs() -> dict:
     return summary
 
 
-def _inherited_importance(source_memory_ids: list | None) -> tuple[int, str]:
+def _inherited_importance(source_memory_ids: list[str] | None) -> tuple[int, str]:
     """Keep the strongest source importance and whether any source was scored."""
     try:
         nodes = memory_store.get_nodes(list(source_memory_ids or []))
@@ -455,9 +456,9 @@ def write_to_cold_layer(
     content: str,
     source_file: str,
     category: str,
-    tags: list | None = None,
+    tags: list[str] | None = None,
     confidence: float = 1.0,
-    source_memory_ids: list | None = None,
+    source_memory_ids: list[str] | None = None,
 ) -> bool:
     if _cold_already_synced(content, source_file):
         return True
@@ -561,7 +562,7 @@ def resolve_target_file(target_dir: Path, title: str) -> tuple[Path, bool]:
     return filepath, False
 
 
-def git_commit(message: str, stage: str = ""):
+def git_commit(message: str, stage: str = "") -> bool:
     try:
         label = f" ({stage})" if stage else ""
         r_add = subprocess.run(

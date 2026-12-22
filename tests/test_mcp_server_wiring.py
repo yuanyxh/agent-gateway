@@ -1,12 +1,14 @@
 import json
 import os
 import tempfile
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 os.environ.setdefault(
     "GATEWAY_CACHE", tempfile.mkdtemp(prefix="agent-gateway-test-cache-")
 )
 
+import httpx2
 import unittest
 
 from mcp.server import MCPServer
@@ -29,28 +31,39 @@ INITIALIZE = {
 }
 
 
-def _client():
+def _client() -> TestClient:
     return TestClient(server.build_asgi(Starlette()), base_url="http://127.0.0.1:9001")
 
 
-def _payload(response):
+def _as_object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise AssertionError("expected JSON object")
+    return {str(key): item for key, item in value.items()}
+
+
+def _payload(response: httpx2.Response) -> dict[str, Any]:
     """Read the JSON-RPC body from a plain JSON or an SSE response."""
     if response.headers.get("content-type", "").startswith("text/event-stream"):
         for line in response.text.splitlines():
             if line.startswith("data:"):
-                return json.loads(line[5:].strip())
+                return _as_object(json.loads(line[5:].strip()))
         raise AssertionError("no SSE data event")
-    return response.json()
+    return _as_object(response.json())
 
 
-def _rpc(client, request_id, method, params=None):
-    body = {"jsonrpc": "2.0", "id": request_id, "method": method}
+def _rpc(
+    client: TestClient,
+    request_id: int,
+    method: str,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
     if params is not None:
         body["params"] = params
     return _payload(client.post("/", json=body, headers=ACCEPT))
 
 
-def _probe_app():
+def _probe_app() -> Starlette:
     mcp = MCPServer("probe")
 
     async def _boom() -> str:
@@ -66,7 +79,7 @@ def _probe_app():
 
 
 class McpServerWiringTest(unittest.TestCase):
-    def test_tools_list_contains_static_and_skill_tools(self):
+    def test_tools_list_contains_static_and_skill_tools(self) -> None:
         # 16 legacy tools + 8 mesh service_* tools, plus every scanned skill.
         expected = 24 + len(scan_skills())
         with _client() as client:
@@ -74,14 +87,14 @@ class McpServerWiringTest(unittest.TestCase):
             body = _rpc(client, 2, "tools/list")
         self.assertEqual(len(body["result"]["tools"]), expected)
 
-    def test_unknown_tool_returns_error_result(self):
+    def test_unknown_tool_returns_error_result(self) -> None:
         with _client() as client:
             client.post("/", json=INITIALIZE, headers=ACCEPT)
             body = _rpc(client, 3, "tools/call", {"name": "missing", "arguments": {}})
         self.assertTrue(body["result"]["isError"])
         self.assertIn("Unknown tool", body["result"]["content"][0]["text"])
 
-    def test_tool_exception_returns_error_result(self):
+    def test_tool_exception_returns_error_result(self) -> None:
         with TestClient(_probe_app(), base_url="http://127.0.0.1:9001") as client:
             client.post("/", json=INITIALIZE, headers=ACCEPT)
             body = _rpc(client, 4, "tools/call", {"name": "__boom__", "arguments": {}})

@@ -14,6 +14,7 @@ import os
 import re
 import sys
 from collections import Counter
+from typing import Any
 
 VERDICTS = {
     "相关": "relevant",
@@ -53,9 +54,9 @@ def parse_markdown(path: str) -> dict[str, list[tuple[str, str]]]:
     return judged
 
 
-def index_results(path: str) -> dict[str, dict]:
+def index_results(path: str) -> dict[str, dict[str, Any]]:
     """query -> exported row (results + clarity + context)."""
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             if not line.strip():
@@ -79,18 +80,19 @@ def main() -> int:
     judged = parse_markdown(md_path)
     results = index_results(jsonl_path)
 
-    gold: list[dict] = []
-    stats = Counter()
+    gold: list[dict[str, Any]] = []
+    stats: Counter[str] = Counter()
     for query, verdicts in judged.items():
         if not verdicts:
             continue
         exported = results.get(query) or {}
-        by_locator = {}
+        by_locator: dict[str, dict[str, Any]] = {}
         for row in exported.get("results") or []:
             by_locator[row["locator"]] = row
             if row.get("locator_short"):
                 by_locator[row["locator_short"]] = row
-        relevant, partial = [], []
+        relevant: list[dict[str, Any]] = []
+        partial: list[dict[str, Any]] = []
         for verdict, locator in verdicts:
             item = by_locator.get(locator)
             if item is None:

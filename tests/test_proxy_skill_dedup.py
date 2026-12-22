@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
 from agent_gateway.services.proxy.proxy_tool_output_dedup import dedup_tool_results
 
 
-def _anthropic_round(tool_id: str, name: str, text: str) -> list[dict]:
+def _anthropic_round(tool_id: str, name: str, text: str) -> list[dict[str, Any]]:
     return [
         {
             "role": "assistant",
@@ -23,7 +24,7 @@ def _anthropic_round(tool_id: str, name: str, text: str) -> list[dict]:
 
 
 class AnthropicDedupTest(unittest.TestCase):
-    def test_duplicate_points_at_first_tool_result_id(self):
+    def test_duplicate_points_at_first_tool_result_id(self) -> None:
         messages = _anthropic_round("toolu_a", "write", "same body") + _anthropic_round(
             "toolu_b", "write", "same body"
         )
@@ -38,7 +39,7 @@ class AnthropicDedupTest(unittest.TestCase):
             "本次工具调用结果与上一次工具调用结果相同，可直接复用，可复用工具结果 id: toolu_a",
         )
 
-    def test_distinct_text_is_untouched(self):
+    def test_distinct_text_is_untouched(self) -> None:
         messages = _anthropic_round("toolu_a", "write", "one") + _anthropic_round(
             "toolu_b", "write", "two"
         )
@@ -46,7 +47,7 @@ class AnthropicDedupTest(unittest.TestCase):
         self.assertEqual(replaced, 0)
         self.assertEqual(messages[3]["content"][0]["content"], "two")
 
-    def test_missing_first_id_renders_placeholder(self):
+    def test_missing_first_id_renders_placeholder(self) -> None:
         messages = _anthropic_round("", "write", "same body") + _anthropic_round(
             "toolu_b", "write", "same body"
         )
@@ -55,8 +56,8 @@ class AnthropicDedupTest(unittest.TestCase):
 
 
 class OpenAIDedupTest(unittest.TestCase):
-    def test_duplicate_points_at_first_tool_call_id(self):
-        messages = [
+    def test_duplicate_points_at_first_tool_call_id(self) -> None:
+        messages: list[dict[str, Any]] = [
             {"role": "assistant", "tool_calls": [{"id": "call_a", "function": {}}]},
             {"role": "tool", "tool_call_id": "call_a", "content": "same body"},
             {"role": "assistant", "tool_calls": [{"id": "call_b", "function": {}}]},

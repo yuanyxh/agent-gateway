@@ -7,14 +7,18 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+from types import ModuleType
+from typing import Any, TypeVar
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
+from agent_gateway.core import config  # noqa: E402
+from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
-    anchor_validation,
     anchors,
     entities,
     entity_merge,
@@ -23,10 +27,16 @@ from agent_gateway.services.memory import (  # noqa: E402
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+_T = TypeVar("_T")
 
 
-def _load_script(name: str):
+async def _resolve(awaitable: Awaitable[_T]) -> _T:
+    return await awaitable
+
+
+def _load_script(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -37,13 +47,13 @@ reconcile = _load_script("reconcile_memory_facts")
 
 
 def _add_node(
-    connection,
+    connection: sqlite3.Connection,
     node_id: str,
     *,
     status: str = "active",
     created_at: str = "2026-12-17T10:00:00",
     fact: str = "",
-):
+) -> None:
     connection.execute(
         "INSERT OR REPLACE INTO memory_nodes "
         "(node_id, layer, type, status, content_hash, title, source_file, "
@@ -61,7 +71,7 @@ def _add_node(
     )
 
 
-def _entity(connection, name: str) -> str:
+def _entity(connection: sqlite3.Connection, name: str) -> str:
     eid = anchors.canonical_entity_id(name)
     connection.execute(
         "INSERT OR IGNORE INTO entities "
@@ -73,20 +83,20 @@ def _entity(connection, name: str) -> str:
 
 
 def _insert_fact(
-    connection,
+    connection: sqlite3.Connection,
     subject: str,
     predicate: str,
     obj: str,
     *,
-    evidence=(),
+    evidence: Sequence[str] = (),
     slot: str = "",
-    functional=0,
+    functional: int | None = 0,
     confidence: float | None = 0.9,
     supports: int = 1,
     valid_from: str = "2026-12-17T10:00:00",
     worthy: int | None = 1,
     category: str = "",
-):
+) -> int:
     left = _entity(connection, subject)
     right = _entity(connection, obj)
     connection.execute(
@@ -109,15 +119,17 @@ def _insert_fact(
             functional,
         ),
     )
-    return connection.execute(
+    row = connection.execute(
         "SELECT edge_id FROM memory_edges WHERE from_id=? AND to_id=? "
         "AND type='fact' AND predicate=?",
         (left, right, predicate),
-    ).fetchone()[0]
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
 
 
 class AnchorWorthyFlowTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         self.user_id = "u-flow"
@@ -185,7 +197,7 @@ class AnchorWorthyFlowTest(unittest.TestCase):
                 kind="place",
                 db_path=self.db,
             )
-            for fact in (
+            for spec in (
                 (
                     "self",
                     "居住于",
@@ -266,7 +278,7 @@ class AnchorWorthyFlowTest(unittest.TestCase):
                     worthy,
                     functional,
                     evidence,
-                ) = fact
+                ) = spec
                 entities.merge_fact(
                     connection,
                     {
@@ -299,11 +311,14 @@ class AnchorWorthyFlowTest(unittest.TestCase):
             )
             connection.commit()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_profiles_keep_only_anchor_worthy_facts_and_negative_preferences(self):
+    def test_profiles_keep_only_anchor_worthy_facts_and_negative_preferences(
+        self,
+    ) -> None:
         profile = anchors.anchor_profile("self", user_id=self.user_id, db_path=self.db)
+        assert profile is not None
         objects = {fact["object"] for fact in profile["facts"]}
         self.assertEqual(objects, {"测试城", "测试相机", "测试菜"})
         self.assertEqual(profile["unjudged_count"], 1)
@@ -317,11 +332,12 @@ class AnchorWorthyFlowTest(unittest.TestCase):
         place = anchors.anchor_profile(
             "测试地点", user_id=self.user_id, db_path=self.db
         )
+        assert place is not None
         self.assertEqual({fact["object"] for fact in place["facts"]}, {"测试省"})
         self.assertEqual(place["unjudged_count"], 1)
         self.assertEqual(place["non_anchor_count"], 1)
 
-    def test_list_and_recall_expose_strong_counts_and_unjudged(self):
+    def test_list_and_recall_expose_strong_counts_and_unjudged(self) -> None:
         rows = {
             row["name"]: row
             for row in anchors.list_anchors(include_implicit=True, db_path=self.db)
@@ -333,9 +349,9 @@ class AnchorWorthyFlowTest(unittest.TestCase):
         self.assertEqual(rows["测试地点"]["total_fact_count"], 3)
         self.assertEqual(rows["测试地点"]["unjudged_count"], 1)
         with mock.patch.object(
-            anchors.config, "memory_anchors_recall_relevance", return_value=False
+            config, "memory_anchors_recall_relevance", return_value=False
         ):
-            meta: dict = {}
+            meta: dict[str, Any] = {}
             profiles, _ = anchors.recall_anchors(
                 "我和测试地点准备出行",
                 user_id=self.user_id,
@@ -364,7 +380,7 @@ class AnchorWorthyFlowTest(unittest.TestCase):
 
 
 class SupersedeFactCorrectionTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         self.user_id = "u-sup"
@@ -408,19 +424,21 @@ class SupersedeFactCorrectionTest(unittest.TestCase):
                 )
             connection.commit()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_remember_supersedes_retires_exclusive_facts_and_keeps_mixed(self):
+    def test_remember_supersedes_retires_exclusive_facts_and_keeps_mixed(self) -> None:
         class FakeHot:
-            def __init__(self):
-                self.records = {"m_old": {"memory": "我住在测试旧城", "metadata": {}}}
-                self.added = []
+            def __init__(self) -> None:
+                self.records: dict[str, dict[str, Any]] = {
+                    "m_old": {"memory": "我住在测试旧城", "metadata": {}}
+                }
+                self.added: list[tuple[str, dict[str, Any]]] = []
 
-            def get(self, memory_id):
+            def get(self, memory_id: str) -> dict[str, Any] | None:
                 return self.records.get(memory_id)
 
-            def add(self, text, **kwargs):
+            def add(self, text: str, **kwargs: Any) -> dict[str, Any]:
                 self.added.append((text, kwargs))
                 return {"results": [{"id": "m_new"}]}
 
@@ -458,6 +476,7 @@ class SupersedeFactCorrectionTest(unittest.TestCase):
         self.assertEqual(mixed_meta["evidence"], ["m_keep"])
         self.assertEqual(mixed_meta["superseded_evidence"], ["m_old"])
         profile = anchors.anchor_profile("self", user_id=self.user_id, db_path=self.db)
+        assert profile is not None
         self.assertEqual({fact["object"] for fact in profile["facts"]}, {"测试茶"})
         validated = json.dumps(
             {
@@ -478,12 +497,8 @@ class SupersedeFactCorrectionTest(unittest.TestCase):
             }
         )
         with (
-            mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_validation.llm_client, "chat", return_value=validated
-            ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "chat", return_value=validated),
         ):
             entities.store_facts(
                 {
@@ -507,6 +522,7 @@ class SupersedeFactCorrectionTest(unittest.TestCase):
                 memory_texts={"m_new": "合成主体直接陈述本人搬到测试新城。"},
             )
         updated = anchors.anchor_profile("self", user_id=self.user_id, db_path=self.db)
+        assert updated is not None
         self.assertEqual(
             {fact["object"] for fact in updated["facts"]} | {"测试茶"},
             {"测试新城", "测试茶"},
@@ -515,19 +531,25 @@ class SupersedeFactCorrectionTest(unittest.TestCase):
 
 
 class FactConflictTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         with store.connect(self.db) as connection:
             connection.commit()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _merge(self, connection, fact, evidence, now):
+    def _merge(
+        self,
+        connection: sqlite3.Connection,
+        fact: dict[str, Any],
+        evidence: str,
+        now: str,
+    ) -> str:
         return entities.merge_fact(connection, fact, evidence, now=now)
 
-    def test_slot_and_functional_conflicts_close_old_edge(self):
+    def test_slot_and_functional_conflicts_close_old_edge(self) -> None:
         with store.connect(self.db) as connection:
             self._merge(
                 connection,
@@ -609,7 +631,7 @@ class FactConflictTest(unittest.TestCase):
             self.assertEqual(old_contact[1], 1)
             connection.commit()
 
-    def test_multi_value_predicates_are_not_closed(self):
+    def test_multi_value_predicates_are_not_closed(self) -> None:
         with store.connect(self.db) as connection:
             for index, (obj, evidence) in enumerate(
                 (("测试茶", "m1"), ("测试咖啡", "m2")), start=1
@@ -635,7 +657,7 @@ class FactConflictTest(unittest.TestCase):
             self.assertTrue(all(row[0] is None and row[1] == 0 for row in rows))
             connection.commit()
 
-    def test_merge_entities_keeps_multi_value_facts(self):
+    def test_merge_entities_keeps_multi_value_facts(self) -> None:
         with store.connect(self.db) as connection:
             source = _entity(connection, "来源甲")
             target = _entity(connection, "目标甲")
@@ -670,7 +692,7 @@ class FactConflictTest(unittest.TestCase):
 
 
 class AnchorRejudgeBackfillTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         with store.connect(self.db) as connection:
@@ -689,17 +711,17 @@ class AnchorRejudgeBackfillTest(unittest.TestCase):
                 )
             connection.commit()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _fake_achat(self, unknown_id: int):
-        async def fake(prompt, **kwargs):
-            ids = []
+    def _fake_achat(self, unknown_id: int) -> Callable[..., Awaitable[str]]:
+        async def fake(prompt: str, **kwargs: Any) -> str:
+            ids: list[int] = []
             for line in prompt.splitlines():
                 parts = line.split(" | ")
                 if len(parts) >= 4 and parts[0].strip().isdigit():
                     ids.append(int(parts[0].strip()))
-            facts = []
+            facts: list[dict[str, Any]] = []
             for edge_id in ids:
                 if edge_id == unknown_id:
                     facts.append({"id": str(edge_id), "anchor_reason": "unsure"})
@@ -725,7 +747,7 @@ class AnchorRejudgeBackfillTest(unittest.TestCase):
 
         return fake
 
-    def test_rejudge_pages_cursor_dry_run_and_unknown_counts(self):
+    def test_rejudge_pages_cursor_dry_run_and_unknown_counts(self) -> None:
         with mock.patch.object(
             backfill.llm_client, "achat", new=mock.AsyncMock()
         ) as chat:
@@ -832,8 +854,8 @@ class AnchorRejudgeBackfillTest(unittest.TestCase):
         self.assertTrue(json.loads(rows[0][2]).get("anchor_judged"))
         self.assertFalse(json.loads(rows[4][2]).get("anchor_judged", False))
 
-    def test_rejudge_failure_counts_batch(self):
-        async def failing(prompt, **kwargs):
+    def test_rejudge_failure_counts_batch(self) -> None:
+        async def failing(prompt: str, **kwargs: Any) -> None:
             raise RuntimeError("llm unavailable")
 
         with mock.patch.object(
@@ -854,7 +876,7 @@ class AnchorRejudgeBackfillTest(unittest.TestCase):
 
 
 class ReconcileFactsTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         with store.connect(self.db) as connection:
@@ -938,10 +960,10 @@ class ReconcileFactsTest(unittest.TestCase):
             )
             connection.commit()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_reconcile_pages_dry_run_apply_backup_and_idempotence(self):
+    def test_reconcile_pages_dry_run_apply_backup_and_idempotence(self) -> None:
         dry = reconcile.run(self.db, dry_run=True, limit=3)
         self.assertIsNone(dry["backup"])
         self.assertTrue(dry["dry_run"])
@@ -1050,7 +1072,7 @@ class ReconcileFactsTest(unittest.TestCase):
             ).fetchall()
         self.assertEqual(before, after)
 
-    def test_missing_db_argument_reports_error(self):
+    def test_missing_db_argument_reports_error(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("GATEWAY_HOME", None)
             with self.assertRaises(SystemExit):
@@ -1058,8 +1080,8 @@ class ReconcileFactsTest(unittest.TestCase):
 
 
 class RecallRemainingTest(unittest.TestCase):
-    def test_remaining_sums_all_dropped_buckets_and_anchor_remaining(self):
-        anchor_payload = [
+    def test_remaining_sums_all_dropped_buckets_and_anchor_remaining(self) -> None:
+        anchor_payload: list[dict[str, Any]] = [
             {
                 "name": "self",
                 "facts": [{"predicate": "p" * 1200, "object": "x" * 200}],
@@ -1068,7 +1090,7 @@ class RecallRemainingTest(unittest.TestCase):
             }
         ]
 
-        def fake_recall(*args, **kwargs):
+        def fake_recall(*args: Any, **kwargs: Any) -> tuple[list[dict[str, Any]], int]:
             meta = kwargs.get("meta")
             if meta is not None:
                 meta.update(
@@ -1087,7 +1109,9 @@ class RecallRemainingTest(unittest.TestCase):
             return anchor_payload, 10
 
         class FakePipeline:
-            def run_query(self, request, limit, filters, name):
+            def run_query(
+                self, request: object, limit: int, filters: object, name: str
+            ) -> dict[str, Any]:
                 return {
                     "results": [
                         {
@@ -1115,45 +1139,39 @@ class RecallRemainingTest(unittest.TestCase):
             mock.patch.object(
                 server_memory, "_build_recall_pipeline", return_value=FakePipeline()
             ),
+            mock.patch.object(config, "memory_anchors_enabled", return_value=True),
+            mock.patch.object(config, "memory_anchors_fuzzy_match", return_value=False),
             mock.patch.object(
-                server_memory.config, "memory_anchors_enabled", return_value=True
-            ),
-            mock.patch.object(
-                server_memory.config, "memory_anchors_fuzzy_match", return_value=False
-            ),
-            mock.patch.object(
-                server_memory.config,
+                config,
                 "memory_anchors_recall_max_chars",
                 return_value=400,
             ),
             mock.patch.object(
-                server_memory.config,
+                config,
                 "memory_anchors_recall_max_anchors",
                 return_value=1,
             ),
             mock.patch.object(
-                server_memory.config,
+                config,
                 "memory_anchors_recall_max_related",
                 return_value=0,
             ),
             mock.patch.object(
-                server_memory.config,
+                config,
                 "memory_anchors_recall_relevance",
                 return_value=False,
             ),
             mock.patch.object(
                 server_memory, "memory_neuron_eval_freeze", return_value=True
             ),
-            mock.patch.object(
-                server_memory.memory_anchors, "ensure_default_anchors", return_value=""
-            ),
-            mock.patch.object(
-                server_memory.memory_anchors, "recall_anchors", side_effect=fake_recall
-            ),
+            mock.patch.object(anchors, "ensure_default_anchors", return_value=""),
+            mock.patch.object(anchors, "recall_anchors", side_effect=fake_recall),
         ):
             blocks = asyncio.run(
-                server_memory._handle_recall(
-                    {"keywords": ["测试"], "query": "测试", "max_chars": 1600}
+                _resolve(
+                    server_memory._handle_recall(
+                        {"keywords": ["测试"], "query": "测试", "max_chars": 1600}
+                    )
                 )
             )
         payload = json.loads(blocks[0].text)

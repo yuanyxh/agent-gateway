@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, TypeAlias, TypeVar
+
+from mcp.types import TextContent
+
+ToolHandler: TypeAlias = Callable[[dict[str, Any]], Awaitable[list[TextContent]]]
+_T = TypeVar("_T")
 
 
-def dumps(obj) -> str:
+def dumps(obj: Any) -> str:
     """Unified outlet for tool output: keep CJK as UTF-8 instead of \\uXXXX escapes."""
     return json.dumps(obj, ensure_ascii=False)
 
 
-def int_arg(arguments: dict, key: str, default: int) -> int:
+def int_arg(arguments: Mapping[str, Any], key: str, default: int) -> int:
     """Read an integer argument; missing/None/non-integer all fall back to default.
 
     An explicit `null` must not reach slicing (`found[:None]` means no truncation).
@@ -22,7 +29,9 @@ def int_arg(arguments: dict, key: str, default: int) -> int:
         return default
 
 
-async def run_with_timeout(fn, *args, timeout: float, **kwargs):
+async def run_with_timeout(
+    fn: Callable[..., _T], *args: Any, timeout: float, **kwargs: Any
+) -> tuple[_T | None, bool]:
     """Run a blocking call off the loop; return `(result, timed_out)`.
 
     The worker thread cannot be cancelled: the deadline only stops the wait, so

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.services.memory import anchors, entity_merge, store
 
@@ -44,7 +46,7 @@ def _match_keys(identity_keys: set[str]) -> set[str]:
     return {key for key in keys if key}
 
 
-def _table_columns(connection, table: str) -> set[str]:
+def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
     exists = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
     ).fetchone()
@@ -53,13 +55,15 @@ def _table_columns(connection, table: str) -> set[str]:
     return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
-def _candidate_ids(connection, identity_keys: set[str]) -> list[str]:
+def _candidate_ids(
+    connection: sqlite3.Connection, identity_keys: set[str]
+) -> list[str]:
     match_keys = _match_keys(identity_keys)
     found: set[str] = set()
     anchor_columns = _table_columns(connection, "anchors")
     if "entity_id" in anchor_columns:
         filters = []
-        params: list = []
+        params: list[object] = []
         if "implicit" in anchor_columns:
             filters.append("implicit=1")
         if "role" in anchor_columns:
@@ -91,8 +95,10 @@ def _candidate_ids(connection, identity_keys: set[str]) -> list[str]:
     return sorted(item for item in ids if item not in merged)
 
 
-def _candidate_names(connection, ids: list[str]) -> list[dict]:
-    result = []
+def _candidate_names(
+    connection: sqlite3.Connection, ids: list[str]
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
     for entity_id in ids:
         row = connection.execute(
             "SELECT name FROM entities WHERE entity_id=?", (entity_id,)
@@ -102,7 +108,7 @@ def _candidate_names(connection, ids: list[str]) -> list[dict]:
     return result
 
 
-def candidate_ids(connection, identity_keys: set[str]) -> list[str]:
+def candidate_ids(connection: sqlite3.Connection, identity_keys: set[str]) -> list[str]:
     return _candidate_ids(connection, identity_keys)
 
 
@@ -117,7 +123,9 @@ def _classify_alias(
     return anchors.ALIAS_ROLE_SELF_LABEL, anchors.ALIAS_SOURCE_LEGACY
 
 
-def _classify_target_aliases(connection, identity_keys: set[str], now: str) -> int:
+def _classify_target_aliases(
+    connection: sqlite3.Connection, identity_keys: set[str], now: str
+) -> int:
     changed = 0
     rows = connection.execute(
         "SELECT alias_key, scope, alias, role, source FROM entity_aliases "
@@ -155,7 +163,7 @@ def _classify_target_aliases(connection, identity_keys: set[str], now: str) -> i
 
 
 def _merge_identity_aliases(
-    connection,
+    connection: sqlite3.Connection,
     raw_values: list[str],
     identity_keys: set[str],
     user_id: str,
@@ -191,7 +199,7 @@ def _merge_identity_aliases(
     return changed
 
 
-def _free_self_name(connection, now: str) -> bool:
+def _free_self_name(connection: sqlite3.Connection, now: str) -> bool:
     conflict = connection.execute(
         "SELECT entity_id, metadata FROM entities WHERE name=? AND entity_id!=?",
         (anchors.SELF_ENTITY_NAME, anchors.SELF_ENTITY_ID),
@@ -209,13 +217,17 @@ def _free_self_name(connection, now: str) -> bool:
 
 
 def _finalize_target(
-    connection, identity_keys: set[str], user_id: str, raw_values: list[str], now: str
-) -> dict:
+    connection: sqlite3.Connection,
+    identity_keys: set[str],
+    user_id: str,
+    raw_values: list[str],
+    now: str,
+) -> dict[str, Any]:
     old_row = connection.execute(
         "SELECT name FROM entities WHERE entity_id=?", (anchors.SELF_ENTITY_ID,)
     ).fetchone()
     old_name = str(old_row[0] or "").strip() if old_row else ""
-    stats = {
+    stats: dict[str, int] = {
         "aliases_added": 0,
         "aliases_updated": 0,
         "renamed": 0,
@@ -309,7 +321,11 @@ def _finalize_target(
 
 
 def _plan_page(
-    connection, identity_keys: set[str], cursor: str, limit: int, summary: dict
+    connection: sqlite3.Connection,
+    identity_keys: set[str],
+    cursor: str,
+    limit: int,
+    summary: dict[str, Any],
 ) -> list[str]:
     all_ids = _candidate_ids(connection, identity_keys)
     after_cursor = [item for item in all_ids if not cursor or item > str(cursor)]
@@ -338,10 +354,10 @@ def migrate_self_identity(
     limit: int = 0,
     cursor: str = "",
     now: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     now = now or _now()
     raw_values, identity_keys = normalize_identity_values(user_id, aliases)
-    summary = {
+    summary: dict[str, Any] = {
         "dry_run": bool(dry_run),
         "default_anchor": anchors.SELF_ENTITY_ID,
         "self_name": anchors.SELF_ENTITY_NAME,

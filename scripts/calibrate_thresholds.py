@@ -24,13 +24,14 @@ import urllib.request
 from collections import defaultdict
 from itertools import count
 from pathlib import Path
+from typing import Any
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
 COUNTER = count(660000)
 LOW, HIGH, STEP = 0.10, 0.90, 0.02
 
 
-def call_tool(endpoint: str, query: str, limit: int) -> dict:
+def call_tool(endpoint: str, query: str, limit: int) -> dict[str, Any]:
     body = {
         "jsonrpc": "2.0",
         "id": next(COUNTER),
@@ -51,14 +52,17 @@ def call_tool(endpoint: str, query: str, limit: int) -> dict:
     with urllib.request.urlopen(request, timeout=60) as response:
         raw = response.read().decode()
     payload = _jsonrpc_payload(raw)
-    text = ((payload.get("result") or {}).get("content") or [{}])[0].get("text", "")
-    return json.loads(text)
+    content = (payload.get("result") or {}).get("content") or [{}]
+    text: str = content[0].get("text", "")
+    parsed: dict[str, Any] = json.loads(text)
+    return parsed
 
 
-def _jsonrpc_payload(raw: str) -> dict:
+def _jsonrpc_payload(raw: str) -> dict[str, Any]:
     """The JSON-RPC response, from a plain body or from an SSE event stream."""
     if not raw.lstrip().startswith("event:") and "\ndata:" not in raw:
-        return json.loads(raw)
+        parsed: dict[str, Any] = json.loads(raw)
+        return parsed
     for event in reversed(raw.split("\n\n")):
         lines = [line[5:] for line in event.splitlines() if line.startswith("data:")]
         if not lines:
@@ -74,20 +78,20 @@ def _jsonrpc_payload(raw: str) -> dict:
     raise ValueError(f"No JSON-RPC response in: {raw[:200]!r}")
 
 
-def _trace_row(trace_id: str, trace_dir: Path) -> dict | None:
+def _trace_row(trace_id: str, trace_dir: Path) -> dict[str, Any] | None:
     if not trace_id:
         return None
     for path in sorted(trace_dir.glob("*.jsonl"), reverse=True):
         for line in path.read_text(encoding="utf-8").splitlines():
             if trace_id not in line:
                 continue
-            row = json.loads(line)
+            row: dict[str, Any] = json.loads(line)
             if row.get("trace_id") == trace_id:
                 return row
     return None
 
 
-def _dense_scores(entry: dict | None) -> dict[str, dict[str, float]]:
+def _dense_scores(entry: dict[str, Any] | None) -> dict[str, dict[str, float]]:
     """layer -> id -> best dense score across passes."""
     out: dict[str, dict[str, float]] = {"hot": {}, "cold": {}}
     for step in (entry or {}).get("passes") or []:
@@ -109,7 +113,7 @@ def _dense_scores(entry: dict | None) -> dict[str, dict[str, float]]:
 
 
 def collect(
-    gold: list[dict], endpoint: str, limit: int, trace_dir: Path
+    gold: list[dict[str, Any]], endpoint: str, limit: int, trace_dir: Path
 ) -> dict[str, list[tuple[float, bool]]]:
     """layer -> [(dense score, is_relevant)] from each query's trace row.
 
@@ -132,10 +136,10 @@ def collect(
     return samples
 
 
-def sweep(pairs: list[tuple[float, bool]]) -> list[dict]:
+def sweep(pairs: list[tuple[float, bool]]) -> list[dict[str, Any]]:
     """Precision/recall/F1 per threshold over the given (score, relevant) pairs."""
     positives = sum(1 for _, good in pairs if good)
-    rows = []
+    rows: list[dict[str, Any]] = []
     threshold = LOW
     while threshold <= HIGH + 1e-9:
         kept = [p for p in pairs if p[0] >= threshold]
@@ -158,7 +162,7 @@ def sweep(pairs: list[tuple[float, bool]]) -> list[dict]:
     return rows
 
 
-def best(rows: list[dict]) -> dict:
+def best(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Highest F1, preferring the lower threshold on ties (keeps more recall)."""
     return max(rows, key=lambda r: (r["f1"], -r["threshold"]))
 
@@ -182,7 +186,9 @@ def write_floors(tag: str, chosen: dict[str, float]) -> Path | None:
         "notes_semantic": round(float(cold) * 0.65, 3),
     }
     path = override_path()
-    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    data: dict[str, Any] = (
+        json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    )
     data[tag] = {key: entry[key] for key in FLOOR_KEYS}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -200,7 +206,7 @@ def main() -> int:
     parser.add_argument("--trace-dir", default="")
     args = parser.parse_args()
 
-    gold = [
+    gold: list[dict[str, Any]] = [
         json.loads(line) for line in open(args.gold, encoding="utf-8") if line.strip()
     ]
     if not gold:
@@ -215,7 +221,7 @@ def main() -> int:
         trace_dir = gateway_cache() / "retrieval"
 
     samples = collect(gold, args.endpoint, args.limit, trace_dir)
-    report: dict = {"tag": args.tag, "layers": {}}
+    report: dict[str, Any] = {"tag": args.tag, "layers": {}}
     chosen: dict[str, float] = {}
     for layer, pairs in sorted(samples.items()):
         rows = sweep(pairs)

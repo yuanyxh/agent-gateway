@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -48,37 +50,39 @@ CREATE TABLE memory_edges (
 """
 
 
-def _load(name: str, filename: str):
+def _load(name: str, filename: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / filename)
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 class _SchemaCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def make_v1(self):
+    def make_v1(self) -> None:
         with sqlite3.connect(self.db) as connection:
             connection.executescript(V1_SCHEMA)
             connection.execute("PRAGMA user_version=1")
 
-    def columns(self, table):
+    def columns(self, table: str) -> set[Any]:
         with sqlite3.connect(self.db) as connection:
             return {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
 
-    def version(self):
+    def version(self) -> int:
         with sqlite3.connect(self.db) as connection:
             return int(connection.execute("PRAGMA user_version").fetchone()[0])
 
 
 class MigrationTests(_SchemaCase):
-    def test_v1_database_gains_v3_columns_and_tables(self):
+    def test_v1_database_gains_v3_columns_and_tables(self) -> None:
         self.make_v1()
         with store.connect(self.db) as connection:
             added = store.ensure_columns(connection)
@@ -97,14 +101,14 @@ class MigrationTests(_SchemaCase):
             <= tables
         )
 
-    def test_second_open_is_a_noop(self):
+    def test_second_open_is_a_noop(self) -> None:
         self.make_v1()
         with store.connect(self.db):
             pass
         with store.connect(self.db) as connection:
             self.assertEqual(store.ensure_columns(connection), [])
 
-    def test_dry_run_reports_without_writing(self):
+    def test_dry_run_reports_without_writing(self) -> None:
         self.make_v1()
         module = _load("memory_brain_migrate", "memory_brain_migrate.py")
         with sqlite3.connect(self.db) as connection:
@@ -114,7 +118,7 @@ class MigrationTests(_SchemaCase):
         self.assertIn("entities", tables)
         self.assertEqual(self.version(), 1)
 
-    def test_rollback_restores_newest_backup(self):
+    def test_rollback_restores_newest_backup(self) -> None:
         self.make_v1()
         module = _load("memory_brain_migrate", "memory_brain_migrate.py")
         with store.connect(self.db):
@@ -128,7 +132,7 @@ class MigrationTests(_SchemaCase):
         self.assertEqual(result["restored"], str(backup))
         self.assertEqual(self.version(), 1)
 
-    def test_rollback_without_backup_refuses(self):
+    def test_rollback_without_backup_refuses(self) -> None:
         self.make_v1()
         module = _load("memory_brain_migrate", "memory_brain_migrate.py")
         with self.assertRaises(SystemExit):
@@ -136,7 +140,7 @@ class MigrationTests(_SchemaCase):
 
 
 class OldExportImportTests(_SchemaCase):
-    def test_v2_export_imports_into_v3(self):
+    def test_v2_export_imports_into_v3(self) -> None:
         module = _load("memory_network_rollback", "memory_network_rollback.py")
         self.make_v1()
         with store.connect(self.db):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 _SCHEMA_TEXT = {
     "zh": """实体 role：凡原文用任意语言的第一人称自指说话者本人时，该实体必须设置 role="self"，name 使用保留名 "self"，并把原文出现的自指表面形式原样保留在 aliases（不翻译、不枚举、不替换为其他语言）；事实的 subject 或 object 指向本人时必须写 "self"。无自我指代时省略 role。
@@ -41,25 +42,25 @@ def schema_text(lang: str = "zh-Hans") -> str:
     return _SCHEMA_TEXT["en" if str(lang).lower().startswith("en") else "zh"]
 
 
-def normalize_category(value) -> str:
+def normalize_category(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
-def normalize_slot(value) -> str:
+def normalize_slot(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
-def normalize_polarity(value) -> str:
+def normalize_polarity(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
-def normalize_confidence(value) -> float | None:
+def normalize_confidence(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return max(0.0, min(1.0, float(value)))
 
 
-def normalize_flag(value) -> int | None:
+def normalize_flag(value: Any) -> int | None:
     if value is None:
         return None
     if isinstance(value, bool):
@@ -74,11 +75,11 @@ def normalize_flag(value) -> int | None:
     return None
 
 
-def normalize_reason(value) -> str:
+def normalize_reason(value: Any) -> str:
     return str(value or "").strip()
 
 
-def fact_columns(fact: dict) -> dict:
+def fact_columns(fact: dict[str, Any]) -> dict[str, Any]:
     columns = {
         "category": normalize_category(fact.get("category")),
         "slot": normalize_slot(fact.get("slot")),
@@ -99,7 +100,7 @@ LEGACY_SINGLE_VALUE_SLOTS = frozenset(
 LEGACY_MULTI_VALUE_SLOTS = frozenset({"preference"})
 
 
-def is_functional(slot: str, functional) -> bool:
+def is_functional(slot: str, functional: Any) -> bool:
     flag = normalize_flag(functional)
     if flag is not None:
         return bool(flag)
@@ -132,7 +133,7 @@ def profile_sort_key(
     edge_id: int,
     anchor_worthy: bool | None = True,
     functional: bool | None = None,
-) -> tuple:
+) -> tuple[int, float, int, float, int]:
     """Structural ordering: evidence first, then confidence, support and recency."""
     evidence_rank = 0 if int(evidence_count or 0) > 0 else 1
     conf = float(confidence) if isinstance(confidence, (int, float)) else 0.0

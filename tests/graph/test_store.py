@@ -10,11 +10,11 @@ from agent_gateway.services.graph import store
 
 
 class StoreWriteTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = store.GraphStore(os.path.join(self._tmp.name, "graph.sqlite"))
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.db.close()
         self._tmp.cleanup()
 
@@ -25,7 +25,7 @@ class StoreWriteTest(unittest.TestCase):
         key = store.sym_key(path, name, "function", None, line)
         return store.SymbolRow(key, path, name, "function", None, line, line + 2)
 
-    def test_replace_file_rebinds_shifted_symbol(self):
+    def test_replace_file_rebinds_shifted_symbol(self) -> None:
         old = self._symbol("a.py", "helper", 1)
         self.db.replace_graph(
             {"root": "/p", "engine_version": "2", "schema_version": "1"},
@@ -52,7 +52,7 @@ class StoreWriteTest(unittest.TestCase):
         self.assertEqual(row["to_key"], store.symbol_key(shifted.sym_key))
         self.assertEqual(row["status"], "ok")
 
-    def test_duplicate_symbol_keys_are_collapsed(self):
+    def test_duplicate_symbol_keys_are_collapsed(self) -> None:
         duplicate = self._symbol("marked.js", "e", 44)
         self.db.replace_graph(
             {"root": "/p", "engine_version": "2", "schema_version": "1"},
@@ -68,7 +68,7 @@ class StoreWriteTest(unittest.TestCase):
         count = self.db.conn.execute("SELECT count(*) FROM symbols").fetchone()[0]
         self.assertEqual(count, 1)
 
-    def test_delete_marks_incoming_stale_then_reclaims(self):
+    def test_delete_marks_incoming_stale_then_reclaims(self) -> None:
         target = self._symbol("a.py", "helper", 1)
         self.db.replace_graph(
             {"root": "/p", "engine_version": "2", "schema_version": "1"},
@@ -97,7 +97,7 @@ class StoreWriteTest(unittest.TestCase):
             self.db.conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0], 0
         )
 
-    def test_stats_counts(self):
+    def test_stats_counts(self) -> None:
         self.db.replace_graph(
             {"root": "/p"},
             [self._file("a.py")],

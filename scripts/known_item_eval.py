@@ -19,6 +19,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 METRICS = ("hit@1", "hit@3", "hit@5", "hit@10", "mrr")
@@ -31,8 +32,8 @@ def _data_dir() -> Path:
     return gateway_home()
 
 
-def post(url: str, body: dict, session: str = "") -> tuple[str, str]:
-    headers = {
+def post(url: str, body: dict[str, Any], session: str = "") -> tuple[str, str]:
+    headers: dict[str, str] = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }

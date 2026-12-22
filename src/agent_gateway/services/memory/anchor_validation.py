@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
@@ -21,11 +24,11 @@ REQUIRED_GATES = (
 )
 
 
-def needs_validation(fact: dict) -> bool:
+def needs_validation(fact: dict[str, Any]) -> bool:
     return fact_rules.normalize_flag(fact.get("anchor_worthy")) == 1
 
 
-def node_source_text(node: dict) -> str:
+def node_source_text(node: dict[str, Any]) -> str:
     if not isinstance(node, dict):
         return ""
     meta = node.get("metadata")
@@ -45,8 +48,12 @@ def node_source_text(node: dict) -> str:
 
 
 def validation_item(
-    item_id: str, source: dict, *, reason: str = "", source_text: str = ""
-) -> dict:
+    item_id: str,
+    source: dict[str, Any],
+    *,
+    reason: str = "",
+    source_text: str = "",
+) -> dict[str, Any]:
     return {
         "id": str(item_id),
         "subject": str(source.get("subject") or ""),
@@ -61,7 +68,7 @@ def validation_item(
     }
 
 
-def _facts_text(items: list[dict]) -> str:
+def _facts_text(items: list[dict[str, Any]]) -> str:
     blocks = []
     for item in items:
         lines = [
@@ -78,9 +85,9 @@ def _facts_text(items: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
-def _chunk_items(items: list[dict]) -> list[list[dict]]:
-    chunks: list[list[dict]] = []
-    current: list[dict] = []
+def _chunk_items(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    chunks: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
     size = 0
     for item in items:
         item_size = len(_facts_text([item]))
@@ -95,12 +102,15 @@ def _chunk_items(items: list[dict]) -> list[list[dict]]:
     return chunks
 
 
-def parse_verdicts(raw: str, ids: set[str]) -> dict[str, dict] | None:
+def parse_verdicts(raw: str, ids: set[str]) -> dict[str, dict[str, Any]] | None:
     parsed = llm_client.parse_json(str(raw or ""))
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("facts"), list):
+    if not isinstance(parsed, dict):
         return None
-    verdicts: dict[str, dict] = {}
-    for item in parsed["facts"]:
+    facts = parsed.get("facts")
+    if not isinstance(facts, list):
+        return None
+    verdicts: dict[str, dict[str, Any]] = {}
+    for item in facts:
         if not isinstance(item, dict):
             continue
         item_id = str(item.get("id") or "").strip()
@@ -126,7 +136,9 @@ def parse_verdicts(raw: str, ids: set[str]) -> dict[str, dict] | None:
     return verdicts
 
 
-def _resolve(source: dict, verdict: dict | None) -> tuple[int | None, str]:
+def _resolve(
+    source: dict[str, Any], verdict: dict[str, Any] | None
+) -> tuple[int | None, str]:
     fallback_reason = fact_rules.normalize_reason(source.get("anchor_reason"))
     if not isinstance(verdict, dict):
         return None, ""
@@ -147,7 +159,11 @@ def _resolve(source: dict, verdict: dict | None) -> tuple[int | None, str]:
     return 1, reason
 
 
-def apply_columns(source: dict, columns: dict, verdict: dict | None) -> dict:
+def apply_columns(
+    source: dict[str, Any],
+    columns: dict[str, Any],
+    verdict: dict[str, Any] | None,
+) -> dict[str, Any]:
     updated = dict(columns)
     worthy, reason = _resolve(source, verdict)
     updated["anchor_worthy"] = worthy
@@ -155,7 +171,9 @@ def apply_columns(source: dict, columns: dict, verdict: dict | None) -> dict:
     return updated
 
 
-def apply_fact(source: dict, verdict: dict | None) -> dict:
+def apply_fact(
+    source: dict[str, Any], verdict: dict[str, Any] | None
+) -> dict[str, Any]:
     updated = dict(source)
     worthy, reason = _resolve(source, verdict)
     updated["anchor_worthy"] = worthy
@@ -164,11 +182,11 @@ def apply_fact(source: dict, verdict: dict | None) -> dict:
 
 
 def validate_sync(
-    items: list[dict], *, label: str = "Anchor validation failed"
-) -> dict[str, dict] | None:
+    items: list[dict[str, Any]], *, label: str = "Anchor validation failed"
+) -> dict[str, dict[str, Any]] | None:
     if not items:
         return {}
-    verdicts: dict[str, dict] = {}
+    verdicts: dict[str, dict[str, Any]] = {}
     succeeded = False
     for chunk in _chunk_items(items):
         prompt = prompt_loader.prompt("anchor_validate", facts_text=_facts_text(chunk))
@@ -195,14 +213,14 @@ def validate_sync(
 
 
 async def validate_async(
-    items: list[dict],
+    items: list[dict[str, Any]],
     *,
-    semaphore=None,
+    semaphore: asyncio.Semaphore | None = None,
     label: str = "Anchor validation failed",
-) -> dict[str, dict] | None:
+) -> dict[str, dict[str, Any]] | None:
     if not items:
         return {}
-    verdicts: dict[str, dict] = {}
+    verdicts: dict[str, dict[str, Any]] = {}
     succeeded = False
     for chunk in _chunk_items(items):
         prompt = prompt_loader.prompt("anchor_validate", facts_text=_facts_text(chunk))
@@ -240,9 +258,9 @@ async def validate_async(
 
 def _entry_source_text(
     memory_id: str,
-    item: dict,
+    item: dict[str, Any],
     memory_texts: dict[str, str] | None,
-    nodes: dict[str, dict],
+    nodes: dict[str, dict[str, Any]],
 ) -> str:
     if memory_texts and memory_id in memory_texts:
         text = str(memory_texts.get(memory_id) or "").strip()
@@ -257,12 +275,12 @@ def _entry_source_text(
 
 
 def validate_parsed_facts(
-    parsed: dict[str, dict],
+    parsed: dict[str, dict[str, Any]],
     *,
     db_path: str | None = None,
     memory_texts: dict[str, str] | None = None,
-) -> dict[str, dict]:
-    candidates = []
+) -> dict[str, dict[str, Any]]:
+    candidates: list[tuple[str, int, dict[str, Any]]] = []
     for memory_id, item in parsed.items():
         if not isinstance(item, dict):
             continue
@@ -280,7 +298,7 @@ def validate_parsed_facts(
         for memory_id, _index, _fact in candidates
         if not (memory_texts and str(memory_texts.get(memory_id) or "").strip())
     ]
-    nodes: dict[str, dict] = {}
+    nodes: dict[str, dict[str, Any]] = {}
     if missing_ids:
         try:
             from agent_gateway.services.memory import store as memory_store
@@ -291,7 +309,7 @@ def validate_parsed_facts(
             )
         except Exception:  # noqa: BLE001 - missing source fails closed below
             nodes = {}
-    ready = []
+    ready: list[tuple[str, int, dict[str, Any], str]] = []
     for memory_id, fact_index, fact in candidates:
         source_text = _entry_source_text(
             str(memory_id or ""), parsed[memory_id], memory_texts, nodes

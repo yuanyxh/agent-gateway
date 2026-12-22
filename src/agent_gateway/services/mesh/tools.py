@@ -6,7 +6,9 @@ The plain functions stay separate so tests exercise them without an MCP server.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import anyio
 from pydantic import ValidationError
@@ -16,15 +18,24 @@ from agent_gateway.services.mesh.models import (
     SERVICE_STATUSES,
     MeshErrorCode,
     MeshMessage,
+    MessageKind,
     ServiceCard,
+    ServiceKind,
+    TransportKind,
 )
 from agent_gateway.services.mesh.router import Router
 from agent_gateway.services.mesh.transport import TransportError
 
-DISABLED = {"ok": False, "error_code": ERROR_MESH_DISABLED}
+if TYPE_CHECKING:
+    from mcp.server import MCPServer
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 
-def _payload(raw: str | dict | None) -> dict:
+DISABLED: dict[str, Any] = {"ok": False, "error_code": ERROR_MESH_DISABLED}
+
+
+def _payload(raw: str | dict[str, Any] | None) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
     if not raw:
@@ -43,14 +54,14 @@ def register(
     transport: str = "directory",
     endpoint: str = "",
     capabilities: list[str] | None = None,
-    metadata: dict | None = None,
-) -> dict:
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     try:
         card = ServiceCard(
             id=name,
             name=name,
-            kind=kind,
-            transport=transport,
+            kind=cast(ServiceKind, kind),
+            transport=cast(TransportKind, transport),
             endpoint=endpoint or name,
             capabilities=capabilities or [],
             metadata=metadata or {},
@@ -64,7 +75,7 @@ def register(
     return router.register(card)
 
 
-def deregister(router: Router, service_id: str) -> dict:
+def deregister(router: Router, service_id: str) -> dict[str, Any]:
     return router.deregister(service_id)
 
 
@@ -73,14 +84,14 @@ def send(
     sender: str,
     recipient: str,
     kind: str = "notify",
-    payload: str | dict | None = None,
+    payload: str | dict[str, Any] | None = None,
     reply_to: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     try:
         message = MeshMessage(
             sender=sender,
             recipient=recipient,
-            kind=kind,
+            kind=cast(MessageKind, kind),
             payload=_payload(payload),
             reply_to=reply_to,
         )
@@ -94,7 +105,7 @@ def send(
     return router.send(message)
 
 
-def inbox(router: Router, service_id: str, limit: int = 20) -> dict:
+def inbox(router: Router, service_id: str, limit: int = 20) -> dict[str, Any]:
     card = router.registry.get(service_id, include_expired=True)
     if card is None:
         return {"ok": False, "error_code": MeshErrorCode.TARGET_UNKNOWN.value}
@@ -125,7 +136,7 @@ def inbox(router: Router, service_id: str, limit: int = 20) -> dict:
     return {"ok": True, "messages": messages}
 
 
-def start(router: Router, service_id: str) -> dict:
+def start(router: Router, service_id: str) -> dict[str, Any]:
     card = router.registry.get(service_id, include_expired=True)
     remote = False
     if card is None and router.remote is not None:
@@ -154,7 +165,9 @@ def start(router: Router, service_id: str) -> dict:
     return {"ok": True, "status": "starting"}
 
 
-def heartbeat(router: Router, service_id: str, status: str | None = None) -> dict:
+def heartbeat(
+    router: Router, service_id: str, status: str | None = None
+) -> dict[str, Any]:
     if status is not None and status not in SERVICE_STATUSES:
         return {
             "ok": False,
@@ -166,16 +179,16 @@ def heartbeat(router: Router, service_id: str, status: str | None = None) -> dic
     return {"ok": True}
 
 
-def services(router: Router) -> dict:
+def services(router: Router) -> dict[str, Any]:
     return {"ok": True, "services": router.list()}
 
 
-def probe(router: Router, service_id: str) -> dict:
+def probe(router: Router, service_id: str) -> dict[str, Any]:
     return router.probe(service_id)
 
 
-def register_mesh_tools(mcp) -> None:
-    def tool(**kwargs):
+def register_mesh_tools(mcp: "MCPServer[Any]") -> None:
+    def tool(**kwargs: Any) -> Callable[[_F], _F]:
         return mcp.tool(structured_output=False, **kwargs)
 
     def current() -> Router | None:
@@ -183,7 +196,7 @@ def register_mesh_tools(mcp) -> None:
 
         return state.get_router()
 
-    def rendered(result: dict) -> str:
+    def rendered(result: dict[str, Any]) -> str:
         return json.dumps(result, ensure_ascii=False)
 
     @tool(

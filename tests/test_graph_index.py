@@ -13,7 +13,7 @@ from agent_gateway.services.memory import graph_index, network, store  # noqa: E
 
 
 class _IndexCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         now = "2026-06-01T00:00:00"
@@ -26,10 +26,12 @@ class _IndexCase(unittest.TestCase):
                     (name, now, now),
                 )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def edge(self, left, right, weight=0.9, polarity=1):
+    def edge(
+        self, left: str, right: str, weight: float = 0.9, polarity: int = 1
+    ) -> None:
         now = "2026-06-01T00:00:00"
         with store.connect(self.db) as connection:
             connection.execute(
@@ -39,12 +41,12 @@ class _IndexCase(unittest.TestCase):
                 (left, right, weight, weight, polarity, now, now),
             )
 
-    def build(self):
+    def build(self) -> graph_index.GraphIndex:
         return graph_index.GraphIndex.load(self.db)
 
 
 class ExpandTests(_IndexCase):
-    def test_two_hops_reach_third_node(self):
+    def test_two_hops_reach_third_node(self) -> None:
         self.edge("a", "b")
         self.edge("b", "c")
         index = self.build()
@@ -53,7 +55,7 @@ class ExpandTests(_IndexCase):
         self.assertEqual(reached, {"b", "c"})
         self.assertEqual(result["unknown"], False)
 
-    def test_ten_hops_are_fast(self):
+    def test_ten_hops_are_fast(self) -> None:
         for left, right in (("a", "b"), ("b", "c"), ("c", "d")):
             self.edge(left, right)
         index = self.build()
@@ -63,10 +65,10 @@ class ExpandTests(_IndexCase):
         elapsed = (__import__("time").perf_counter() - started) * 1000 / 100
         self.assertLess(elapsed, 10.0)
 
-    def test_neighbors_match_sql_direction_caps(self):
-        for index in range(6):
-            self.edge("a", f"out{index}", weight=0.5 + index / 100)
-            self.edge(f"in{index}", "a", weight=0.6 + index / 100)
+    def test_neighbors_match_sql_direction_caps(self) -> None:
+        for offset in range(6):
+            self.edge("a", f"out{offset}", weight=0.5 + offset / 100)
+            self.edge(f"in{offset}", "a", weight=0.6 + offset / 100)
         index = self.build()
         links = index.neighbors("a", limit=8)
         sql = network.synapses_of_many(["a"], limit=8, db_path=self.db)["a"]
@@ -78,13 +80,13 @@ class ExpandTests(_IndexCase):
             [item["synapse_id"] for item in sql],
         )
 
-    def test_unknown_node_is_reported(self):
+    def test_unknown_node_is_reported(self) -> None:
         index = self.build()
         result = index.expand("missing")
         self.assertTrue(result["unknown"])
         self.assertEqual(result["neurons"], [])
 
-    def test_budget_truncates(self):
+    def test_budget_truncates(self) -> None:
         self.edge("a", "b")
         self.edge("a", "c")
         self.edge("a", "d")
@@ -92,7 +94,7 @@ class ExpandTests(_IndexCase):
         result = index.expand("a", hops=1, budget=2)
         self.assertTrue(result["budget_exhausted"])
 
-    def test_inhibitory_edge_is_skipped(self):
+    def test_inhibitory_edge_is_skipped(self) -> None:
         self.edge("a", "b", polarity=-1)
         self.edge("a", "c", polarity=1)
         index = self.build()

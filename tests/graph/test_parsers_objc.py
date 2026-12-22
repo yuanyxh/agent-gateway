@@ -33,7 +33,7 @@ SAMPLE = b"""#import <Foundation/Foundation.h>
 
 
 class ObjCParserTest(unittest.TestCase):
-    def test_extracts_classes_methods_and_properties(self):
+    def test_extracts_classes_methods_and_properties(self) -> None:
         analysis = objc_parser.parse(SAMPLE, "src/Widget.m")
         symbols = {(item.name, item.kind, item.start_line) for item in analysis.symbols}
         self.assertIn(("Widget", "class", 4), symbols)
@@ -78,7 +78,7 @@ class ObjCParserTest(unittest.TestCase):
             "@property (nonatomic, copy) void (^onTap)(void);",
         )
 
-    def test_message_sends_use_root_receiver(self):
+    def test_message_sends_use_root_receiver(self) -> None:
         source = b"""@interface Caller : NSObject
 @end
 
@@ -109,7 +109,7 @@ class ObjCParserTest(unittest.TestCase):
         self.assertEqual(execute.from_name, "run")
         self.assertEqual(execute.from_line, 5)
 
-    def test_alloc_and_new_emit_type_refs(self):
+    def test_alloc_and_new_emit_type_refs(self) -> None:
         source = b"""@implementation Maker
 - (void)build {
     [Helper alloc];
@@ -132,7 +132,7 @@ class ObjCParserTest(unittest.TestCase):
         self.assertNotIn("alloc", calls)
         self.assertIn("new", calls)
 
-    def test_imports_and_system_noise_are_excluded(self):
+    def test_imports_and_system_noise_are_excluded(self) -> None:
         source = b"""#import <Foundation/Foundation.h>
 #import "Local/Helper.h"
 
@@ -162,7 +162,7 @@ class ObjCParserTest(unittest.TestCase):
         ]
         self.assertEqual(references, [("performSelector", "obj", 12)])
 
-    def test_invalid_utf8_is_replaced(self):
+    def test_invalid_utf8_is_replaced(self) -> None:
         analysis = objc_parser.parse(
             b"@interface Broken \xff : NSObject\n@end\n", "src/Broken.m"
         )

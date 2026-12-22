@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
+from collections.abc import Callable, Mapping
 from html.parser import HTMLParser
 
 _VOID_TAGS = {
@@ -122,7 +123,7 @@ def _resolve_markdown_links(line: str, base_url: str) -> str:
     return _MD_LINK_RE.sub(repl, line)
 
 
-def _map_outside_inline_code(line: str, fn) -> str:
+def _map_outside_inline_code(line: str, fn: Callable[[str], str]) -> str:
     parts = _INLINE_CODE_RE.split(line)
     return "".join(part if i % 2 else fn(part) for i, part in enumerate(parts))
 
@@ -182,7 +183,7 @@ class _MarkdownParser(HTMLParser):
         self.skip = 0
         self.skip_stack: list[str] = []
         self.pre = 0
-        self.links: list[str] = []
+        self.links: list[str | None] = []
         self.lists: list[str] = []
         self.ol_index: list[int] = []
         self.title_parts: list[str] = []
@@ -198,17 +199,19 @@ class _MarkdownParser(HTMLParser):
     def _abs(self, href: str) -> str:
         return urllib.parse.urljoin(self.base_url, href) if href else ""
 
-    def _is_boilerplate(self, tag: str, attrs: dict) -> bool:
+    def _is_boilerplate(self, tag: str, attrs: Mapping[str, str | None]) -> bool:
         # Structural wrappers often carry UI-state classes such as
         # "main-menu-disabled" (Wikipedia). Skipping them drops the whole page.
         if tag in ("html", "body", "main", "article"):
             return False
-        marker = " ".join(filter(None, (attrs.get("class", ""), attrs.get("id", ""))))
+        marker = " ".join(
+            part for part in (attrs.get("class") or "", attrs.get("id") or "") if part
+        )
         return bool(marker and _BOILERPLATE_RE.search(marker))
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
-        attrs = dict(attrs)
+        attrs_map: dict[str, str | None] = dict(attrs)
         if tag == "title":
             self.in_title = True
             return
@@ -221,7 +224,7 @@ class _MarkdownParser(HTMLParser):
             return
         if self.cell is not None:
             return
-        if self._is_boilerplate(tag, attrs):
+        if self._is_boilerplate(tag, attrs_map):
             self.skip += 1
             self.skip_stack.append(tag)
             return
@@ -262,12 +265,12 @@ class _MarkdownParser(HTMLParser):
         elif tag in ("em", "i"):
             self.parts.append("*")
         elif tag == "a":
-            href = attrs.get("href", "")
+            href = attrs_map.get("href", "")
             self.links.append(href)
             self.parts.append("[")
         elif tag == "img":
-            alt = attrs.get("alt", "")
-            src = self._abs(attrs.get("src", ""))
+            alt = attrs_map.get("alt", "")
+            src = self._abs(attrs_map.get("src") or "")
             if src:
                 self.parts.append(f"![{alt}]({src})")
         elif tag == "table":
@@ -278,7 +281,7 @@ class _MarkdownParser(HTMLParser):
         elif tag in ("td", "th"):
             self.cell = []
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
         if tag == "title":
             self.in_title = False
@@ -332,7 +335,7 @@ class _MarkdownParser(HTMLParser):
             href = self.links.pop() if self.links else ""
             self.parts.append(f"]({self._abs(href)})" if href else "]")
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if self.skip:
             return
         if self.in_title:

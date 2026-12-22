@@ -7,15 +7,17 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from agent_gateway.core import embedder as server_embed
+from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import anchors, entities, entity_merge, facts, store
 from tests.test_schema_v6 import V5_EDGE_TABLE
 
 
 class AnchorEvolutionTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         self.embed_patch = mock.patch.object(
@@ -24,10 +26,10 @@ class AnchorEvolutionTest(unittest.TestCase):
         self.embed_patch.start()
         self.addCleanup(self.embed_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _add_node(self, node_id, fact):
+    def _add_node(self, node_id: str, fact: str) -> None:
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT OR REPLACE INTO memory_nodes "
@@ -43,12 +45,12 @@ class AnchorEvolutionTest(unittest.TestCase):
             )
             connection.commit()
 
-    def _add_fact(self, fact, evidence):
+    def _add_fact(self, fact: dict[str, Any], evidence: str) -> None:
         with store.connect(self.db) as connection:
             entities.merge_fact(connection, fact, evidence)
             connection.commit()
 
-    def test_v5_upgrade_then_evolution_keeps_multi_value_facts(self):
+    def test_v5_upgrade_then_evolution_keeps_multi_value_facts(self) -> None:
         connection = sqlite3.connect(self.db)
         try:
             connection.executescript(V5_EDGE_TABLE)
@@ -120,7 +122,7 @@ class AnchorEvolutionTest(unittest.TestCase):
         self.assertEqual(len(purchases), 2)
         self.assertTrue(all(row[1] == 1 for row in purchases))
 
-    def test_recall_filters_noise_degrades_and_anchor_get_keeps_all(self):
+    def test_recall_filters_noise_degrades_and_anchor_get_keeps_all(self) -> None:
         anchors.ensure_default_anchors("u1", db_path=self.db)
         entities.store_batch(
             {
@@ -131,7 +133,7 @@ class AnchorEvolutionTest(unittest.TestCase):
             },
             db_path=self.db,
         )
-        specs = [
+        specs: list[tuple[dict[str, Any], str]] = [
             (
                 {
                     "subject": "用户",
@@ -249,10 +251,8 @@ class AnchorEvolutionTest(unittest.TestCase):
             "m7",
         )
         with (
-            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                anchors.llm_client, "chat", side_effect=TimeoutError("slow")
-            ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "chat", side_effect=TimeoutError("slow")),
         ):
             profiles, _ = anchors.recall_anchors(
                 "我准备去西藏摄影",
@@ -268,12 +268,13 @@ class AnchorEvolutionTest(unittest.TestCase):
         self.assertEqual(set(objects), {"上海", "示例设备", "苦瓜", "摄影"})
         self.assertNotIn("某任务", objects)
         full = anchors.anchor_profile("self", user_id="u1", db_path=self.db)
+        assert full is not None
         self.assertEqual(len(full["facts"]), 5)
         self.assertEqual(full["non_anchor_count"], 1)
         self.assertNotIn("task_meta", {fact["category"] for fact in full["facts"]})
         self.assertIn("苦瓜", {fact["object"] for fact in full["facts"]})
 
-    def test_entity_merge_writes_audit_for_auto_and_candidate(self):
+    def test_entity_merge_writes_audit_for_auto_and_candidate(self) -> None:
         with store.connect(self.db) as connection:
             for name in ("青禾", "青禾区", "示例市", "示例湾"):
                 connection.execute(

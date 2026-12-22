@@ -62,17 +62,23 @@ AI_API_KEY = ai_api_key()
 
 
 def _raw_cfg_int(path: str, default: int) -> int:
-    try:
-        return int(raw(path, default))
-    except (TypeError, ValueError):
-        return default
+    value = raw(path, default)
+    if isinstance(value, (int, float, str)):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 def _raw_cfg_float(path: str, default: float) -> float:
-    try:
-        return float(raw(path, default))
-    except (TypeError, ValueError):
-        return default
+    value = raw(path, default)
+    if isinstance(value, (int, float, str)):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 SUMMARY_LLM_TEMPERATURE = _raw_cfg_float("memory.summary.llmTemperature", 0.1)
@@ -96,17 +102,23 @@ PROCESSED_MAX_BIT = 7
 
 
 def _cfg_int(path: str, default: int) -> int:
-    try:
-        return int(raw(path, default))
-    except (TypeError, ValueError):
-        return default
+    value = raw(path, default)
+    if isinstance(value, (int, float, str)):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 def _cfg_float(path: str, default: float) -> float:
-    try:
-        return float(raw(path, default))
-    except (TypeError, ValueError):
-        return default
+    value = raw(path, default)
+    if isinstance(value, (int, float, str)):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 # Write-time dedupe against active hot memories.

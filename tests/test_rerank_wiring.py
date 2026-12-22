@@ -24,7 +24,7 @@ _MODEL_DIR = os.environ.get("GATEWAY_RERANK_MODEL_DIR", "")
 
 
 class RecallRerankerWiringTest(unittest.TestCase):
-    def test_pipeline_passes_reranker_by_default(self):
+    def test_pipeline_passes_reranker_by_default(self) -> None:
         marker = object()
         with (
             mock.patch.dict(os.environ, {}, clear=False),
@@ -34,7 +34,7 @@ class RecallRerankerWiringTest(unittest.TestCase):
             pipeline = server_memory._build_recall_pipeline()
         self.assertIs(pipeline.reranker, marker)
 
-    def test_pipeline_skips_reranker_when_disabled(self):
+    def test_pipeline_skips_reranker_when_disabled(self) -> None:
         with mock.patch.dict(os.environ, {"RECALL_RERANK": "0"}):
             pipeline = server_memory._build_recall_pipeline()
         self.assertIsNone(pipeline.reranker)
@@ -45,7 +45,7 @@ class RecallRerankerWiringTest(unittest.TestCase):
     "reranker model dir not configured via GATEWAY_RERANK_MODEL_DIR",
 )
 class CrossEncoderOrderTest(unittest.TestCase):
-    def test_orders_by_cross_encoder_score(self):
+    def test_orders_by_cross_encoder_score(self) -> None:
         reranker = CrossEncoderReranker(_MODEL_DIR)
         items = [
             RetrievedItem(

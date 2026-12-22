@@ -28,6 +28,7 @@ import logging
 import os
 import shlex
 from dataclasses import dataclass
+from typing import Any
 
 from agent_gateway.core import config
 
@@ -122,11 +123,11 @@ DEFAULT_ORDER: dict[str, tuple[str, ...]] = {
 }
 
 
-def _as_dict(value: object) -> dict:
+def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _json_env(name: str) -> dict:
+def _json_env(name: str) -> dict[str, Any]:
     raw = os.environ.get(name, "").strip()
     if not raw:
         return {}
@@ -138,7 +139,7 @@ def _json_env(name: str) -> dict:
     return _as_dict(parsed)
 
 
-def _merge_engines(base: dict[str, EngineSpec], overrides: dict) -> None:
+def _merge_engines(base: dict[str, EngineSpec], overrides: dict[str, Any]) -> None:
     for name, raw in overrides.items():
         if not isinstance(raw, dict):
             continue
@@ -155,7 +156,7 @@ def _merge_engines(base: dict[str, EngineSpec], overrides: dict) -> None:
         )
 
 
-def _merge_providers(base: dict[str, ProviderSpec], overrides: dict) -> None:
+def _merge_providers(base: dict[str, ProviderSpec], overrides: dict[str, Any]) -> None:
     for name, raw in overrides.items():
         if not isinstance(raw, dict):
             continue
@@ -171,7 +172,7 @@ def _merge_providers(base: dict[str, ProviderSpec], overrides: dict) -> None:
         )
 
 
-def _merge_order(base: dict[str, tuple[str, ...]], overrides: dict) -> None:
+def _merge_order(base: dict[str, tuple[str, ...]], overrides: dict[str, Any]) -> None:
     for key in ("cjk", "latin"):
         value = overrides.get(key)
         if isinstance(value, list) and value:
@@ -179,7 +180,9 @@ def _merge_order(base: dict[str, tuple[str, ...]], overrides: dict) -> None:
 
 
 def _available(
-    order: tuple[str, ...], engines: dict, providers: dict
+    order: tuple[str, ...],
+    engines: dict[str, EngineSpec],
+    providers: dict[str, ProviderSpec],
 ) -> tuple[str, ...]:
     return tuple(name for name in order if name in engines or name in providers)
 
@@ -208,7 +211,9 @@ def load_runtime() -> SearchRuntime:
     )
 
 
-def load() -> tuple[dict[str, EngineSpec], dict[str, ProviderSpec], dict[str, tuple]]:
+def load() -> tuple[
+    dict[str, EngineSpec], dict[str, ProviderSpec], dict[str, tuple[str, ...]]
+]:
     """Return `(engines, providers, order)` after config-file and env overrides."""
     engines = dict(DEFAULT_ENGINES)
     providers: dict[str, ProviderSpec] = {}

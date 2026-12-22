@@ -4,13 +4,21 @@ import asyncio
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, TypeVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from mcp.server import MCPServer  # noqa: E402
+from mcp.types import Icon, ToolAnnotations  # noqa: E402
+
 from agent_gateway.services.mesh import state, tools  # noqa: E402
-from agent_gateway.services.mesh.models import ServiceCard  # noqa: E402
+from agent_gateway.services.mesh.models import (  # noqa: E402
+    MeshMessage,
+    ServiceCard,
+)
 from agent_gateway.services.mesh.registry import FileRegistry  # noqa: E402
 from agent_gateway.services.mesh.router import Router  # noqa: E402
 from agent_gateway.services.mesh.transport import (  # noqa: E402
@@ -19,34 +27,54 @@ from agent_gateway.services.mesh.transport import (  # noqa: E402
 )
 
 
-class FakeMCP:
-    def __init__(self):
-        self.registered = {}
+_F = TypeVar("_F", bound=Callable[..., Any])
 
-    def tool(self, **kwargs):
-        def decorate(function):
-            self.registered[kwargs["name"]] = function
+
+class FakeMCP(MCPServer[Any]):
+    def __init__(self) -> None:
+        super().__init__("probe")
+        self.registered: dict[str, Any] = {}
+
+    def tool(
+        self,
+        name: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+        annotations: ToolAnnotations | None = None,
+        icons: list[Icon] | None = None,
+        meta: dict[str, Any] | None = None,
+        structured_output: bool | None = None,
+    ) -> Callable[[_F], _F]:
+        def decorate(function: _F) -> _F:
+            if name is not None:
+                self.registered[name] = function
             return function
 
         return decorate
 
 
 class StubRemote:
-    def __init__(self, cards):
+    def __init__(self, cards: list[ServiceCard]) -> None:
         self.peers = [Peer(name="gw-remote", base_url="http://gw-remote")]
         self.cards = {card.id: card for card in cards}
-        self.delivered = []
+        self.delivered: list[tuple[str, str]] = []
 
-    def find(self, service_id):
+    def peer_for_endpoint(self, endpoint: str) -> Peer | None:
+        return None
+
+    def find(self, service_id: str) -> tuple[Peer, ServiceCard] | None:
         card = self.cards.get(service_id)
         return (self.peers[0], card) if card else None
 
-    def deliver(self, card, message):
+    def list_peer(self, peer: Peer) -> list[ServiceCard]:
+        return []
+
+    def deliver(self, card: ServiceCard, message: MeshMessage) -> None:
         self.delivered.append((card.id, message.id))
 
 
 class MeshToolTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.registry = FileRegistry(self.root / "mesh", "gw-test")
@@ -54,7 +82,7 @@ class MeshToolTests(unittest.TestCase):
             self.registry, DirectoryTransport(self.root / "inbox"), gateway_id="gw-test"
         )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         state.set_router(None)
         self._tmp.cleanup()
 
@@ -69,17 +97,19 @@ class MeshToolTests(unittest.TestCase):
         )
         self.registry.register(card)
 
-    def test_register_and_list(self):
+    def test_register_and_list(self) -> None:
         self.assertTrue(tools.register(self.router, "ws-1", kind="workspace")["ok"])
         listed = tools.services(self.router)
         self.assertEqual([card["id"] for card in listed["services"]], ["ws-1"])
 
-    def test_register_resolves_relative_endpoint(self):
+    def test_register_resolves_relative_endpoint(self) -> None:
         tools.register(self.router, "ws-1")
-        endpoint = self.registry.get("ws-1").endpoint
+        card = self.registry.get("ws-1")
+        assert card is not None
+        endpoint = card.endpoint
         self.assertTrue(endpoint.endswith("/inbox/ws-1"))
 
-    def test_send_and_inbox(self):
+    def test_send_and_inbox(self) -> None:
         tools.register(self.router, "ws-b")
         tools.register(self.router, "ws-a")
         result = tools.send(self.router, "ws-a", "ws-b", "task", {"text": "hi"})
@@ -87,11 +117,11 @@ class MeshToolTests(unittest.TestCase):
         read = tools.inbox(self.router, "ws-b")
         self.assertEqual(read["messages"][0]["payload"], {"text": "hi"})
 
-    def test_inbox_unknown(self):
+    def test_inbox_unknown(self) -> None:
         result = tools.inbox(self.router, "nope")
         self.assertEqual(result["error_code"], "target_unknown")
 
-    def test_start_writes_control_message(self):
+    def test_start_writes_control_message(self) -> None:
         self.make_stale(startable=True)
         result = tools.start(self.router, "ws-b")
         self.assertEqual(result["status"], "starting")
@@ -99,7 +129,7 @@ class MeshToolTests(unittest.TestCase):
         self.assertEqual(messages[0]["kind"], "control")
         self.assertEqual(messages[0]["payload"], {"action": "start"})
 
-    def test_start_forwards_control_to_remote_card(self):
+    def test_start_forwards_control_to_remote_card(self) -> None:
         card = ServiceCard(
             id="ws-r",
             name="ws-r",
@@ -120,16 +150,16 @@ class MeshToolTests(unittest.TestCase):
         self.assertEqual(result["status"], "starting")
         self.assertEqual(remote.delivered[0][0], "ws-r")
 
-    def test_start_rejects_non_startable(self):
+    def test_start_rejects_non_startable(self) -> None:
         self.make_stale(startable=False)
         result = tools.start(self.router, "ws-b")
         self.assertEqual(result["error_code"], "target_offline")
 
-    def test_start_already_running(self):
+    def test_start_already_running(self) -> None:
         tools.register(self.router, "ws-b")
         self.assertEqual(tools.start(self.router, "ws-b")["status"], "already_running")
 
-    def test_start_alive_but_offline_is_delivered(self):
+    def test_start_alive_but_offline_is_delivered(self) -> None:
         self.registry.register(
             ServiceCard(
                 id="ws-b",
@@ -145,12 +175,12 @@ class MeshToolTests(unittest.TestCase):
         messages = tools.inbox(self.router, "ws-b")["messages"]
         self.assertEqual(messages[0]["payload"], {"action": "start"})
 
-    def test_heartbeat_and_probe(self):
+    def test_heartbeat_and_probe(self) -> None:
         tools.register(self.router, "ws-b")
         self.assertTrue(tools.heartbeat(self.router, "ws-b", "busy")["ok"])
         self.assertEqual(tools.probe(self.router, "ws-b")["status"], "ready")
 
-    def test_tools_register_and_report_disabled(self):
+    def test_tools_register_and_report_disabled(self) -> None:
         mcp = FakeMCP()
         tools.register_mesh_tools(mcp)
         self.assertEqual(
@@ -171,7 +201,7 @@ class MeshToolTests(unittest.TestCase):
         output = asyncio.run(mcp.registered["service_list"]())
         self.assertIn("ws-1", output)
 
-    def test_tool_disabled_without_router(self):
+    def test_tool_disabled_without_router(self) -> None:
         mcp = FakeMCP()
         tools.register_mesh_tools(mcp)
         state.set_router(None)

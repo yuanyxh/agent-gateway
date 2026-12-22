@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from agent_gateway.core.config import _YAML_FALLBACKS
 from agent_gateway.core.conventions import (
@@ -45,6 +45,22 @@ _YAML_BY_PATH: dict[str, tuple[str, str]] = {
 _SHARED_DESCRIPTION = "env-mapped configuration with YAML fallback"
 
 
+class ConfigKeySpec(TypedDict):
+    path: str
+    type: str
+    default: Any
+    env: str | None
+    env_serialization: str | None
+    yaml_fallback: bool
+    owner: str
+    writable_by: list[str]
+    shared: bool
+    enum: list[Any] | None
+    nullable: bool
+    constraints: dict[str, Any]
+    description: str
+
+
 def _owner_for(path: str) -> str:
     if path in _YAML_BY_PATH:
         return OWNER_SHARED
@@ -67,7 +83,7 @@ def _key(
     nullable: bool = False,
     constraints: dict[str, Any] | None = None,
     description: str = "",
-) -> dict[str, Any]:
+) -> ConfigKeySpec:
     resolved_owner = owner or _owner_for(path)
     fallback = _YAML_BY_PATH.get(path)
     yaml_fallback = fallback is not None
@@ -95,10 +111,10 @@ def _key(
     }
 
 
-def _build_keys() -> dict[str, dict[str, Any]]:
-    keys: dict[str, dict[str, Any]] = {}
+def _build_keys() -> dict[str, ConfigKeySpec]:
+    keys: dict[str, ConfigKeySpec] = {}
 
-    def add(entry: dict[str, Any]) -> None:
+    def add(entry: ConfigKeySpec) -> None:
         path = entry["path"]
         if path in keys:
             raise ValueError(f"duplicate config schema key: {path}")
@@ -906,7 +922,7 @@ def _build_keys() -> dict[str, dict[str, Any]]:
             )
         )
 
-    for path, default in (
+    for path, items in (
         (
             "read.shellMarkers",
             [
@@ -964,7 +980,7 @@ def _build_keys() -> dict[str, dict[str, Any]]:
         ),
         ("read.urlRewrites", []),
     ):
-        list_key(path, default, owner=OWNER_HOST)
+        list_key(path, items, owner=OWNER_HOST)
     int_key("read.shortPageChars", 1500, low=1, owner=OWNER_HOST)
     int_key("read.headChars", 8000, low=1, owner=OWNER_HOST)
     int_key("read.minChars", 200, low=0, owner=OWNER_HOST)
@@ -1135,7 +1151,7 @@ def _build_keys() -> dict[str, dict[str, Any]]:
     return keys
 
 
-def _add_retrieval_keys(keys: dict[str, dict[str, Any]]) -> None:
+def _add_retrieval_keys(keys: dict[str, ConfigKeySpec]) -> None:
     defaults: dict[str, Any] = {
         "pipeline.perArmLimit": 10,
         "pipeline.termVariants": 3,
@@ -1244,7 +1260,7 @@ def _add_retrieval_keys(keys: dict[str, dict[str, Any]]) -> None:
         keys[path] = _key(path, value, type_=type_, owner=OWNER_GATEWAY)
 
 
-def _add_search_keys(keys: dict[str, dict[str, Any]]) -> None:
+def _add_search_keys(keys: dict[str, ConfigKeySpec]) -> None:
     engines: dict[str, dict[str, Any]] = {
         "bing": {
             "endpoint": "https://www.bing.com/search?q={q}&count=10",
@@ -1343,7 +1359,7 @@ def _add_search_keys(keys: dict[str, dict[str, Any]]) -> None:
         env: str | None = None,
         constraints: dict[str, Any] | None = None,
         enum: list[Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> ConfigKeySpec:
         return _key(
             path,
             default,
@@ -1472,7 +1488,7 @@ def _add_search_keys(keys: dict[str, dict[str, Any]]) -> None:
     )
 
 
-CONFIG_KEYS: dict[str, dict[str, Any]] = _build_keys()
+CONFIG_KEYS: dict[str, ConfigKeySpec] = _build_keys()
 
 _HELPER_READERS = {
     "_cfg_int",

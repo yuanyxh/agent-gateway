@@ -15,7 +15,10 @@ import asyncio
 import json
 import random
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.config import (
@@ -77,13 +80,13 @@ SUMMARY_LEVEL_FIELD = "level"
 SUMMARY_LEVEL_MAX = int(config.yaml_value("memory.consolidate.summaryLevelMax", 3))
 
 
-def _dense(raw):
+def _dense(raw: Any) -> Any:
     if isinstance(raw, dict):
         raw = raw.get("") or raw.get("dense")
     return raw or None
 
 
-def _cosine(a, b) -> float:
+def _cosine(a: Any, b: Any) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     na = sum(x * x for x in a) ** 0.5
     nb = sum(y * y for y in b) ** 0.5
@@ -96,14 +99,15 @@ def _similarity_floor() -> float:
     return floors_for(EMBEDDER_SPEC.tag)["expanded"]
 
 
-def _hot_rows(node_ids: list[str]) -> dict[str, dict]:
+def _hot_rows(node_ids: list[str]) -> dict[str, dict[str, Any]]:
     """Vectors and payloads for hot nodes, loaded in batches."""
-    from agent_gateway.core.runtime_state import get_hot_memory
+    from agent_gateway.core import runtime_state
 
-    hot = get_hot_memory()
+    runtime: Any = runtime_state
+    hot = runtime.get_hot_memory()
     if hot is None or not node_ids:
         return {}
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     for start in range(0, len(node_ids), LOAD_BATCH):
         batch = node_ids[start : start + LOAD_BATCH]
         try:
@@ -124,7 +128,7 @@ def _hot_rows(node_ids: list[str]) -> dict[str, dict]:
     return out
 
 
-def active_hot(db_path: str | None = None) -> list[dict]:
+def active_hot(db_path: str | None = None) -> list[dict[str, Any]]:
     return store.list_nodes(
         layer="hot", status="active", limit=NODE_SCAN_LIMIT, db_path=db_path
     )
@@ -150,7 +154,7 @@ def score_relevance(db_path: str | None = None, now: datetime | None = None) -> 
     return len(updates)
 
 
-def _components(pairs: list[tuple], cap: int) -> list[list[str]]:
+def _components(pairs: list[tuple[str, str, float]], cap: int) -> list[list[str]]:
     parent: dict[str, str] = {}
 
     def find(item: str) -> str:
@@ -177,7 +181,7 @@ def sample_relations(
     db_path: str | None = None,
     now: datetime | None = None,
     sample_size: int = RELATION_PAIR_SAMPLE,
-) -> dict:
+) -> dict[str, Any]:
     """Random pair sampling; the seed is the day so a rerun walks the same pairs."""
     now = now or datetime.now()
     # Shared summaries are public, so scoped memories never enter the sample.
@@ -208,7 +212,7 @@ def sample_relations(
         score = _cosine(rows[left]["vector"], rows[right]["vector"])
         if score >= floor:
             pairs.append((key[0], key[1], score))
-    edges = [
+    edges: list[graph.EdgeRecord] = [
         (left, right, "relates", score, {"method": "random_pair"})
         for left, right, score in pairs
     ]
@@ -221,7 +225,9 @@ def sample_relations(
     }
 
 
-def _cluster_facts(members: list[str], rows: dict[str, dict]) -> tuple[list[str], bool]:
+def _cluster_facts(
+    members: list[str], rows: dict[str, dict[str, Any]]
+) -> tuple[list[str], bool]:
     facts, generated = [], False
     for node_id in members:
         payload = rows[node_id]["payload"]
@@ -259,7 +265,7 @@ def _uncovered_members(members: list[str], db_path: str | None) -> list[str]:
 
 async def compress_clusters(
     clusters: list[list[str]],
-    rows: dict[str, dict],
+    rows: dict[str, dict[str, Any]],
     *,
     now: datetime | None = None,
     db_path: str | None = None,
@@ -329,7 +335,7 @@ async def compress_clusters(
     return written
 
 
-def _summary_nodes(db_path: str | None) -> list[dict]:
+def _summary_nodes(db_path: str | None) -> list[dict[str, Any]]:
     nodes = store.list_nodes(
         layer="hot", status="active", limit=NODE_SCAN_LIMIT, db_path=db_path
     )
@@ -340,21 +346,23 @@ def _summary_nodes(db_path: str | None) -> list[dict]:
     ]
 
 
-def _summary_level(node: dict) -> int:
+def _summary_level(node: dict[str, Any]) -> int:
     try:
         return int((node.get("metadata") or {}).get(SUMMARY_LEVEL_FIELD) or 0)
     except (TypeError, ValueError):
         return 0
 
 
-def _over_budget(items: list[dict], cap: int | None) -> list[dict]:
+def _over_budget(items: list[dict[str, Any]], cap: int | None) -> list[dict[str, Any]]:
     """Items to fold. Cap 1 folds everything into one; otherwise the newest cap-1 stay."""
     if not cap or len(items) <= cap:
         return []
     return list(items) if cap == 1 else items[cap - 1 :]
 
 
-def _merge_groups(summaries: list[dict]) -> list[list[dict]]:
+def _merge_groups(
+    summaries: list[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
     """One fold group per over-budget bucket; the global budget folds on its own.
 
     Nodes at `SUMMARY_LEVEL_MAX` still occupy a budget slot but are never folded
@@ -365,14 +373,14 @@ def _merge_groups(summaries: list[dict]) -> list[list[dict]]:
     days to settle.
     """
 
-    def foldable(victims: list[dict]) -> list[dict]:
+    def foldable(victims: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [n for n in victims if _summary_level(n) < SUMMARY_LEVEL_MAX]
 
-    groups: list[list[dict]] = []
+    groups: list[list[dict[str, Any]]] = []
     taken: set[str] = set()
     per_episode = memory_max_summaries_per_episode()
     if per_episode:
-        buckets: dict[str, list[dict]] = {}
+        buckets: dict[str, list[dict[str, Any]]] = {}
         for node in summaries:
             episode = str((node.get("metadata") or {}).get("episode_id") or "")
             buckets.setdefault(episode, []).append(node)
@@ -389,7 +397,7 @@ def _merge_groups(summaries: list[dict]) -> list[list[dict]]:
     return groups
 
 
-def _node_importance(node: dict) -> int:
+def _node_importance(node: dict[str, Any]) -> int:
     """Default 5 matches the write path, so a fold never lowers importance."""
     try:
         return int((node.get("metadata") or {}).get("importance") or 5)
@@ -397,7 +405,7 @@ def _node_importance(node: dict) -> int:
         return 5
 
 
-def _node_importance_source(node: dict) -> str:
+def _node_importance_source(node: dict[str, Any]) -> str:
     meta = node.get("metadata") or {}
     return str(meta.get("importance_source") or "default")
 
@@ -423,7 +431,7 @@ async def merge_summaries(
 
 
 async def _merge_group(
-    nodes: list[dict], *, db_path: str | None, now: datetime | None
+    nodes: list[dict[str, Any]], *, db_path: str | None, now: datetime | None
 ) -> int:
     from agent_gateway.services.memory import hot as server_memory
     from agent_gateway.core.settings import DEFAULT_TIMEOUT
@@ -521,11 +529,11 @@ async def run_daily(
     db_path: str | None = None,
     sample_size: int = RELATION_PAIR_SAMPLE,
     since: str = "",
-) -> dict:
+) -> dict[str, Any]:
     now = now or datetime.now()
     scored = await asyncio.to_thread(score_relevance, db_path=db_path, now=now)
-    migrated = {}
-    repaired = {}
+    migrated: dict[str, Any] = {}
+    repaired: dict[str, Any] = {}
     if memory_neuron_enabled():
         migrated = await asyncio.to_thread(
             network_build.migrate_network, db_path=db_path, apply=True, now=now
@@ -610,7 +618,7 @@ async def run_daily(
     }
 
 
-async def _sweep_orphans(*, db_path: str | None, pair_mode: str) -> dict:
+async def _sweep_orphans(*, db_path: str | None, pair_mode: str) -> dict[str, Any]:
     """Backfill edges for isolated neurons with a small review budget."""
     limit = memory_neuron_orphan_sweep()
     if limit <= 0:
@@ -659,7 +667,7 @@ async def detect_contradictions(
     now: datetime | None = None,
     sample_size: int = CONTRADICTION_JUDGE_BUDGET,
     dry_run: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Band pre-screen, then the existing LLM judge.
 
     Candidates come from per-node neighbour lookups (O(n * k)); the exact matrix
@@ -692,7 +700,8 @@ async def detect_contradictions(
         CONTRADICTION_SIMILARITY_MAX,
         sample_size,
     )
-    confirmed, skipped, review = 0, 0, []
+    confirmed, skipped = 0, 0
+    review: list[dict[str, Any]] = []
     pending: list[tuple[str, str]] = []
     for _, left, right in candidates:
         if graph.has_edge(left, right, "disputes", db_path=db_path):
@@ -702,7 +711,7 @@ async def detect_contradictions(
 
     semaphore = asyncio.Semaphore(CONTRADICTION_CONCURRENCY)
 
-    async def judge(left: str, right: str):
+    async def judge(left: str, right: str) -> dict[str, Any] | None:
         async with semaphore:
             return await server_memory._check_contradiction(
                 str(rows[left]["payload"].get("data") or ""),
@@ -732,8 +741,10 @@ async def detect_contradictions(
                 }
             )
             continue
+        first, second = sorted((left, right))
         graph.add_edge(
-            *sorted((left, right)),
+            first,
+            second,
             "disputes",
             metadata={"reason": str(result.get("reason") or "")},
             db_path=db_path,
@@ -747,14 +758,18 @@ async def detect_contradictions(
         f"candidates={len(candidates)} confirmed={confirmed} skipped={skipped} "
         f"dry_run={dry_run}"
     )
-    payload = {"pairs": len(candidates), "disputes": confirmed, "ltd": confirmed * 2}
+    payload: dict[str, Any] = {
+        "pairs": len(candidates),
+        "disputes": confirmed,
+        "ltd": confirmed * 2,
+    }
     if dry_run:
         payload["dry_run"] = True
         payload["review"] = review
     return payload
 
 
-def _is_protected(payload: dict, protect_at: int | None) -> bool:
+def _is_protected(payload: dict[str, Any], protect_at: int | None) -> bool:
     meta = payload.get("metadata") or {}
     if payload.get("protected") or meta.get("protected"):
         return True
@@ -767,23 +782,40 @@ def _is_protected(payload: dict, protect_at: int | None) -> bool:
     return importance >= protect_at
 
 
-async def _candidate_pairs(node_ids, rows, low, high, limit):
+async def _candidate_pairs(
+    node_ids: list[str],
+    rows: dict[str, dict[str, Any]],
+    low: float,
+    high: float,
+    limit: int,
+) -> list[tuple[float, str, str]]:
     """Neighbour lookups when the vector store can do them, matrix as fallback."""
-    nearby = await asyncio.to_thread(
+    nearby: list[tuple[float, str, str]] | None = await asyncio.to_thread(
         _nearby_band_pairs, node_ids, rows, low, high, limit
     )
     if nearby is not None:
         return nearby
-    return await asyncio.to_thread(_band_pairs, node_ids, rows, low, high, limit)
+    pairs: list[tuple[float, str, str]] = await asyncio.to_thread(
+        _band_pairs, node_ids, rows, low, high, limit
+    )
+    return pairs
 
 
-def _nearby_band_pairs(node_ids, rows, low, high, limit, top_k: int = 10):
+def _nearby_band_pairs(
+    node_ids: list[str],
+    rows: dict[str, dict[str, Any]],
+    low: float,
+    high: float,
+    limit: int,
+    top_k: int = 10,
+) -> list[tuple[float, str, str]] | None:
     """Per-node top-k neighbours inside the band; O(n * k) instead of O(n^2)."""
     from qdrant_client import models
 
-    from agent_gateway.core.runtime_state import get_hot_memory
+    from agent_gateway.core import runtime_state
 
-    hot = get_hot_memory()
+    runtime: Any = runtime_state
+    hot = runtime.get_hot_memory()
     if hot is None or len(node_ids) < 2:
         return None
     allowed = set(node_ids)
@@ -821,7 +853,13 @@ def _nearby_band_pairs(node_ids, rows, low, high, limit, top_k: int = 10):
         return None
 
 
-def _band_pairs(node_ids: list[str], rows: dict[str, dict], low, high, limit):
+def _band_pairs(
+    node_ids: list[str],
+    rows: dict[str, dict[str, Any]],
+    low: float,
+    high: float,
+    limit: int,
+) -> list[tuple[float, str, str]]:
     """Pairs whose similarity sits inside the contradiction band, closest first."""
     if len(node_ids) < 2:
         return []
@@ -831,7 +869,7 @@ def _band_pairs(node_ids: list[str], rows: dict[str, dict], low, high, limit):
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     normed = matrix / np.clip(norms, 1e-10, None)
     sims = normed @ normed.T
-    pairs = []
+    pairs: list[tuple[float, str, str]] = []
     for i in range(len(node_ids)):
         for j in range(i + 1, len(node_ids)):
             score = float(sims[i, j])
@@ -844,10 +882,13 @@ def _band_pairs(node_ids: list[str], rows: dict[str, dict], low, high, limit):
 def forget_expired(db_path: str | None = None, now: datetime | None = None) -> int:
     """Run the archive pass; it archives by quality window and never deletes."""
     from agent_gateway.services.memory.archive import run_archive_sync_impl
-    from agent_gateway.core.runtime_state import get_hot_memory, get_qdrant
+    from agent_gateway.core import runtime_state
 
+    runtime: Any = runtime_state
     try:
-        archived_hot, _, _ = run_archive_sync_impl(get_hot_memory(), get_qdrant(), now)
+        archived_hot, _, _ = run_archive_sync_impl(
+            runtime.get_hot_memory(), runtime.get_qdrant(), now
+        )
         return archived_hot
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[consolidate] forgetting failed: {e}")
@@ -860,7 +901,7 @@ async def run_weekly(
     db_path: str | None = None,
     sample_size: int = CONTRADICTION_JUDGE_BUDGET,
     dry_run: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     now = now or datetime.now()
     disputes = await detect_contradictions(
         db_path=db_path, now=now, sample_size=sample_size, dry_run=dry_run
@@ -870,7 +911,7 @@ async def run_weekly(
         if dry_run
         else await asyncio.to_thread(forget_expired, db_path=db_path, now=now)
     )
-    network_result = {}
+    network_result: dict[str, Any] = {}
     if memory_neuron_enabled() and memory_neuron_maintenance_enabled():
         tiers = await asyncio.to_thread(
             lifecycle.classify_tiers, now=now, db_path=db_path, dry_run=dry_run
@@ -899,18 +940,19 @@ async def run_weekly(
     }
 
 
-def _state_path():
+def _state_path() -> Path:
     return store.graph_db_path().parent / storage.CONSOLIDATION_STATE_FILE
 
 
-def read_state() -> dict:
+def read_state() -> dict[str, Any]:
     try:
-        return json.loads(_state_path().read_text(encoding="utf-8"))
+        state: dict[str, Any] = json.loads(_state_path().read_text(encoding="utf-8"))
+        return state
     except (OSError, ValueError):
         return {}
 
 
-def write_state(state: dict) -> None:
+def write_state(state: dict[str, Any]) -> None:
     try:
         path = _state_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -920,7 +962,7 @@ def write_state(state: dict) -> None:
 
 
 async def consolidation_scheduler(
-    ensure_hot_memory,
+    ensure_hot_memory: Callable[[], Awaitable[Any]],
     *,
     daily_seconds: int = 24 * 3600,
     weekly_seconds: int = 7 * 24 * 3600,

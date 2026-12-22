@@ -10,7 +10,7 @@ from agent_gateway.services.graph.parsers import swift as swift_parser
 
 
 class PythonParserTest(unittest.TestCase):
-    def test_extracts_symbols_and_references(self):
+    def test_extracts_symbols_and_references(self) -> None:
         source = b"""from pkg.mod import Thing
 
 class Foo(Thing):
@@ -40,13 +40,13 @@ def helper(x):
         self.assertEqual(analysis.imports[0].module, "pkg.mod")
         self.assertEqual(analysis.imports[0].names, ("Thing",))
 
-    def test_relative_import_level(self):
+    def test_relative_import_level(self) -> None:
         analysis = python_parser.parse(b"from . import sibling\n", "pkg/a.py")
         self.assertEqual(analysis.imports[0].level, 1)
         self.assertEqual(analysis.imports[0].module, "")
         self.assertEqual(analysis.imports[0].names, ("sibling",))
 
-    def test_error_nodes_are_tolerated(self):
+    def test_error_nodes_are_tolerated(self) -> None:
         with self.assertLogs("graph", level="WARNING") as logs:
             analysis = python_parser.parse(b"def broken(:\n", "pkg/a.py")
         self.assertEqual(analysis.path, "pkg/a.py")
@@ -58,7 +58,7 @@ def helper(x):
 
 
 class SwiftParserTest(unittest.TestCase):
-    def test_extracts_symbols_and_references(self):
+    def test_extracts_symbols_and_references(self) -> None:
         source = b"""import Foundation
 
 protocol P {}
@@ -89,7 +89,7 @@ func helper(x: Int) -> Int {
         )
         self.assertEqual(analysis.imports[0].module, "Foundation")
 
-    def test_error_nodes_are_tolerated(self):
+    def test_error_nodes_are_tolerated(self) -> None:
         analysis = swift_parser.parse(b"class {", "src/a.swift")
         self.assertEqual(analysis.path, "src/a.swift")
 

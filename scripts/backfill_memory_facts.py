@@ -11,6 +11,7 @@ import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.llm import client as llm_client  # noqa: F401
 from agent_gateway.services.memory import (
@@ -23,7 +24,7 @@ from agent_gateway.services.memory import (
 CLASSIFY_TIMEOUT = anchor_rejudge.CLASSIFY_TIMEOUT
 
 
-def _summary(dry_run: bool) -> dict:
+def _summary(dry_run: bool) -> dict[str, Any]:
     return {
         "dry_run": dry_run,
         "backup": None,
@@ -85,35 +86,41 @@ def _backup(db_path: str) -> str:
     return str(target)
 
 
-def _columns(connection, table: str) -> set[str]:
+def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
-def _evidence_ids(raw) -> list[str]:
+def _evidence_ids(raw: Any) -> list[str]:
     meta = _meta_dict(raw)
     items = meta.get("evidence")
     return [str(item) for item in items if str(item)] if isinstance(items, list) else []
 
 
-def _load_source_texts(connection, rows: list[dict]) -> None:
+def _load_source_texts(
+    connection: sqlite3.Connection, rows: list[dict[str, Any]]
+) -> None:
     anchor_rejudge.load_source_texts(connection, rows)
 
 
 def _fact_rows(
-    connection,
+    connection: sqlite3.Connection,
     anchor: str,
     *,
     active_only: bool = True,
     worthy_only: bool = False,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     return anchor_rejudge.fact_rows(
         connection, anchor, active_only=active_only, worthy_only=worthy_only
     )
 
 
 def _page_rows(
-    rows: list[dict], *, cursor: str | int = "", offset: int = 0, limit: int = 0
-) -> tuple[list[dict], int, str]:
+    rows: list[dict[str, Any]],
+    *,
+    cursor: str | int = "",
+    offset: int = 0,
+    limit: int = 0,
+) -> tuple[list[dict[str, Any]], int, str]:
     filtered = rows
     if str(cursor or "").strip():
         try:
@@ -129,7 +136,7 @@ def _page_rows(
     return selected, remaining, next_cursor
 
 
-def _meta_dict(raw) -> dict:
+def _meta_dict(raw: Any) -> dict[str, Any]:
     try:
         loaded = json.loads(raw) if raw else {}
     except (TypeError, ValueError):
@@ -137,8 +144,10 @@ def _meta_dict(raw) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _eligible_facts(rows: list[dict], *, force: bool) -> tuple[list[dict], int]:
-    eligible = []
+def _eligible_facts(
+    rows: list[dict[str, Any]], *, force: bool
+) -> tuple[list[dict[str, Any]], int]:
+    eligible: list[dict[str, Any]] = []
     skipped = 0
     for row in rows:
         if not force and (
@@ -152,19 +161,19 @@ def _eligible_facts(rows: list[dict], *, force: bool) -> tuple[list[dict], int]:
     return eligible, skipped
 
 
-def _facts_text(rows: list[dict]) -> str:
+def _facts_text(rows: list[dict[str, Any]]) -> str:
     return anchor_rejudge.facts_text(rows)
 
 
 async def _classify_batch(
-    batch: list[dict], semaphore: asyncio.Semaphore
-) -> tuple[dict[int, dict], bool]:
+    batch: list[dict[str, Any]], semaphore: asyncio.Semaphore
+) -> tuple[dict[int, dict[str, Any]], bool]:
     return await anchor_rejudge.classify_batch(batch, semaphore)
 
 
 def _apply_classifications(
-    connection,
-    updates: dict[int, dict],
+    connection: sqlite3.Connection,
+    updates: dict[int, dict[str, Any]],
     *,
     anchor_only: bool = False,
     track_anchor_retry: bool = False,
@@ -180,8 +189,8 @@ def _apply_classifications(
 
 
 def _run_reclassify(
-    connection,
-    summary: dict,
+    connection: sqlite3.Connection,
+    summary: dict[str, Any],
     *,
     dry_run: bool,
     anchor: str,
@@ -228,8 +237,8 @@ def _run_reclassify(
 
 
 def _run_rejudge_anchors(
-    connection,
-    summary: dict,
+    connection: sqlite3.Connection,
+    summary: dict[str, Any],
     *,
     dry_run: bool,
     anchor: str,
@@ -274,7 +283,9 @@ def _run_rejudge_anchors(
         result[key] += stats[key]
 
 
-def _extract_targets(connection, *, force: bool) -> list[tuple[str, str]]:
+def _extract_targets(
+    connection: sqlite3.Connection, *, force: bool
+) -> list[tuple[str, str]]:
     rows = connection.execute(
         "SELECT node_id, CASE WHEN json_valid(metadata) "
         "THEN json_extract(metadata, '$.fact') ELSE '' END FROM memory_nodes "
@@ -292,7 +303,7 @@ def _extract_targets(connection, *, force: bool) -> list[tuple[str, str]]:
             items = meta.get("evidence") if isinstance(meta, dict) else None
             if isinstance(items, list):
                 covered.update(str(item) for item in items)
-    targets = []
+    targets: list[tuple[str, str]] = []
     for node_id, fact_text in rows:
         text = str(fact_text or "").strip()
         if not text:
@@ -304,7 +315,7 @@ def _extract_targets(connection, *, force: bool) -> list[tuple[str, str]]:
 
 
 def _run_extract(
-    summary: dict,
+    summary: dict[str, Any],
     db_path: str,
     *,
     dry_run: bool,
@@ -325,11 +336,15 @@ def _run_extract(
     size = max(1, int(batch))
     chunks = [selected[start : start + size] for start in range(0, len(selected), size)]
 
-    async def _run_all():
+    async def _run_all() -> None:
         semaphore = asyncio.Semaphore(max(1, min(4, int(concurrency))))
 
-        async def _one(chunk):
-            memories = [{"id": node_id, "text": text} for node_id, text in chunk]
+        async def _one(
+            chunk: list[tuple[str, str]],
+        ) -> tuple[list[tuple[str, str]], dict[str, dict[str, Any]] | None]:
+            memories: list[dict[str, Any]] = [
+                {"id": node_id, "text": text} for node_id, text in chunk
+            ]
             async with semaphore:
                 try:
                     parsed = await entities.extract_batch(memories)
@@ -359,7 +374,7 @@ def _run_extract(
 
 
 def _active_entity_rows(
-    connection,
+    connection: sqlite3.Connection,
     limit: int,
     *,
     force: bool,
@@ -373,7 +388,7 @@ def _active_entity_rows(
         "AND a.status='active') FROM entities e"
     ).fetchall()
     has_merges = bool(_columns(connection, "entity_merges"))
-    result = []
+    result: list[tuple[str, str, str]] = []
     for entity_id, name, kind, raw_meta, mention_count, active_anchor in rows:
         if _meta_dict(raw_meta).get("merged_into"):
             continue
@@ -413,7 +428,7 @@ async def _judge_entities(
     *,
     dry_run: bool,
     force: bool,
-    result: dict,
+    result: dict[str, Any],
 ) -> None:
     opener = store.readonly_connect if dry_run else store.connect
     for entity_id, name, kind in entities_rows:
@@ -439,8 +454,8 @@ async def _judge_entities(
                 continue
             candidates = entity_merge.semantic_candidates(connection, name)
             has_merges = bool(_columns(connection, "entity_merges"))
-            pending = []
-            invalid = []
+            pending: list[dict[str, Any]] = []
+            invalid: list[tuple[dict[str, Any], str]] = []
             for candidate in candidates:
                 target = str(candidate["entity_id"])
                 if target == entity_id:
@@ -546,7 +561,7 @@ async def _judge_entities(
 
 
 def _run_merge_entities(
-    summary: dict,
+    summary: dict[str, Any],
     db_path: str,
     *,
     dry_run: bool,
@@ -571,7 +586,7 @@ def _run_merge_entities(
 
 def _snapshot_files(db_path: str) -> list[tuple[datetime, Path]]:
     source = Path(db_path)
-    items = []
+    items: list[tuple[datetime, Path]] = []
     pattern = re.compile(
         rf"^{re.escape(source.stem)}\.pre-fact-backfill-(\d{{14}})(?:-\d+)?\.sqlite$"
     )
@@ -584,7 +599,7 @@ def _snapshot_files(db_path: str) -> list[tuple[datetime, Path]]:
     return items
 
 
-def _run_rollback(summary: dict, db_path: str, *, dry_run: bool) -> None:
+def _run_rollback(summary: dict[str, Any], db_path: str, *, dry_run: bool) -> None:
     result = summary["rollback"]
     with store.readonly_connect(db_path) as connection:
         rows = connection.execute(
@@ -599,7 +614,7 @@ def _run_rollback(summary: dict, db_path: str, *, dry_run: bool) -> None:
         ).fetchall()
     result["examined"] = len(rows)
     snapshots = _snapshot_files(db_path)
-    targets = []
+    targets: list[dict[str, Any]] = []
     for row in rows:
         merge_id, merged_at, score, sid, tid, sname, skind, tname, tkind = row
         allowed, reason = entity_merge.auto_merge_allowed(sname, skind, tname, tkind)
@@ -634,7 +649,7 @@ def _run_rollback(summary: dict, db_path: str, *, dry_run: bool) -> None:
     if dry_run or not targets:
         return
     con = sqlite3.connect(db_path, timeout=10)
-    aliases = {}
+    aliases: dict[str, str] = {}
     try:
         for item in targets:
             snapshot = item["snapshot"]
@@ -685,7 +700,9 @@ def _run_rollback(summary: dict, db_path: str, *, dry_run: bool) -> None:
         con.close()
 
 
-def _estimate_calls(summary: dict, classify_batch: int, batch: int, limit: int) -> int:
+def _estimate_calls(
+    summary: dict[str, Any], classify_batch: int, batch: int, limit: int
+) -> int:
     classify_calls = (
         summary["reclassify"]["examined"] + max(1, classify_batch) - 1
     ) // max(1, classify_batch)
@@ -716,7 +733,7 @@ def run(
     rollback_invalid_merges: bool = False,
     active_only: bool = False,
     worthy_only: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     if not Path(db_path).is_file():
         raise ValueError(f"database not found: {db_path}")
     summary = _summary(dry_run)

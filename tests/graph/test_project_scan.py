@@ -11,12 +11,17 @@ from pathlib import Path
 from unittest import mock
 
 from agent_gateway.core import config_loader
+from agent_gateway.core.types import JsonValue, require_object
 from agent_gateway.services.graph import indexer, project_scan
 from agent_gateway.services.graph.analysis import MAX_FILE_BYTES
 
 
+def _stats(result: dict[str, object]) -> dict[str, JsonValue]:
+    return require_object(result["stats"], "stats")
+
+
 class ProjectScanTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self._env = {
@@ -31,7 +36,7 @@ class ProjectScanTest(unittest.TestCase):
             "from a import helper\n\ndef main():\n    return helper()\n"
         )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         for key, value in self._saved.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -40,22 +45,23 @@ class ProjectScanTest(unittest.TestCase):
         config_loader.reset_cache()
         self._tmp.cleanup()
 
-    def test_sync_builds_agent_gateway_db(self):
+    def test_sync_builds_agent_gateway_db(self) -> None:
         result = project_scan.sync(str(self.root), "2", "1")
         self.assertTrue(result["ok"])
-        self.assertEqual(result["stats"]["files"], 2)
-        self.assertEqual(result["stats"]["symbols"], 2)
-        self.assertEqual(result["stats"]["edges"], 2)
+        stats = _stats(result)
+        self.assertEqual(stats["files"], 2)
+        self.assertEqual(stats["symbols"], 2)
+        self.assertEqual(stats["edges"], 2)
         self.assertTrue((self.root / ".agent-gateway" / "graph.sqlite").is_file())
 
-    def test_sync_is_idempotent(self):
+    def test_sync_is_idempotent(self) -> None:
         project_scan.sync(str(self.root), "2", "1")
         before = (self.root / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
         project_scan.sync(str(self.root), "2", "1")
         after = (self.root / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
         self.assertEqual(before, after)
 
-    def test_head_change_forces_rebuild(self):
+    def test_head_change_forces_rebuild(self) -> None:
         with mock.patch.object(project_scan, "_git_head", return_value="aaa"):
             project_scan.sync(str(self.root), "2", "1")
         with mock.patch.object(project_scan, "_git_head", return_value="bbb"):
@@ -69,16 +75,17 @@ class ProjectScanTest(unittest.TestCase):
             conn.close()
         self.assertEqual(value, "bbb")
 
-    def _meta(self, key):
+    def _meta(self, key: str) -> object:
         conn = sqlite3.connect(self.root / ".agent-gateway" / "graph.sqlite")
         try:
-            return conn.execute(
+            value: object = conn.execute(
                 "SELECT value FROM meta WHERE key=?", (key,)
             ).fetchone()[0]
+            return value
         finally:
             conn.close()
 
-    def test_same_head_keeps_graph(self):
+    def test_same_head_keeps_graph(self) -> None:
         with mock.patch.object(project_scan, "_git_head", return_value="aaa"):
             project_scan.sync(str(self.root), "2", "1")
             first = self._meta("built_at")
@@ -86,7 +93,7 @@ class ProjectScanTest(unittest.TestCase):
             second = self._meta("built_at")
         self.assertEqual(first, second)
 
-    def test_index_file_writes_and_remove_deletes(self):
+    def test_index_file_writes_and_remove_deletes(self) -> None:
         project_scan.sync(str(self.root), "2", "1")
         response = indexer.handle_line(
             json.dumps({"op": "index_file", "root": str(self.root), "path": "b.py"})
@@ -102,7 +109,7 @@ class ProjectScanTest(unittest.TestCase):
         self.assertEqual(status["stats"]["files"], 1)
         self.assertEqual(status["stats"]["edges"], 0)
 
-    def test_index_file_refreshes_freshness_meta(self):
+    def test_index_file_refreshes_freshness_meta(self) -> None:
         with mock.patch.object(project_scan, "_git_head", return_value="aaa"):
             project_scan.sync(str(self.root), "2", "1")
         built_at = self._meta("built_at")
@@ -115,19 +122,19 @@ class ProjectScanTest(unittest.TestCase):
         self.assertEqual(self._meta("built_at"), built_at)
         self.assertTrue(self._meta("updated_at"))
 
-    def test_status_reports_missing_db(self):
+    def test_status_reports_missing_db(self) -> None:
         status = indexer.handle_line(
             json.dumps({"op": "status", "root": str(self.root)})
         )
         self.assertFalse(status["up_to_date"])
         self.assertEqual(status["stats"]["files"], 0)
 
-    def test_sync_skips_oversized_file(self):
+    def test_sync_skips_oversized_file(self) -> None:
         (self.root / "big.py").write_bytes(b"#" * (MAX_FILE_BYTES + 1))
         with mock.patch.object(project_scan, "logger") as logger:
             result = project_scan.sync(str(self.root), "2", "1")
         self.assertTrue(result["ok"])
-        self.assertEqual(result["stats"]["files"], 2)
+        self.assertEqual(_stats(result)["files"], 2)
         events = [json.loads(call.args[0]) for call in logger.warning.call_args_list]
         skipped = [item for item in events if item["event"] == "skipped_large"]
         self.assertEqual(
@@ -141,7 +148,7 @@ class ProjectScanTest(unittest.TestCase):
             ],
         )
 
-    def test_partial_parse_is_recorded_in_diagnostics(self):
+    def test_partial_parse_is_recorded_in_diagnostics(self) -> None:
         (self.root / "broken.py").write_text("def broken(:\n    pass\n")
         result = project_scan.sync(str(self.root), "2", "1")
         self.assertEqual(result["partial_parse_files"], 1)

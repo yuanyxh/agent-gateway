@@ -27,9 +27,12 @@ Notes:
 from __future__ import annotations
 
 import json
+import math
 import os
+from typing import overload
 
 from agent_gateway.core import config_loader, paths
+from agent_gateway.core.types import JsonValue
 
 # Empty string = injected by the Swift layer via env var; when not injected, the related feature is disabled
 _DEFAULT_SUMMARY_MODEL = ""
@@ -139,7 +142,7 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
 }
 
 
-def _serialize(node: object, kind: str) -> str:
+def _serialize(node: JsonValue, kind: str) -> str:
     """Render a YAML value in the exact shape its env consumer expects."""
     if kind == "json":
         return json.dumps(node, ensure_ascii=False)
@@ -164,12 +167,36 @@ def get(key: str, default: str = "") -> str:
     return _serialize(node, spec[1])
 
 
-def raw(path: str, default=None):
+def raw(path: str, default: JsonValue | None = None) -> JsonValue | None:
     """Raw YAML value at a dotted path; the only config_loader entry for services."""
     return config_loader.value(path, default)
 
 
-def yaml_value(path: str, default):
+@overload
+def yaml_value(path: str, default: bool) -> bool: ...
+
+
+@overload
+def yaml_value(path: str, default: int) -> int: ...
+
+
+@overload
+def yaml_value(path: str, default: float) -> float: ...
+
+
+@overload
+def yaml_value(path: str, default: str) -> str: ...
+
+
+@overload
+def yaml_value(path: str, default: list[str]) -> list[str]: ...
+
+
+@overload
+def yaml_value(path: str, default: tuple[str, ...]) -> tuple[str, ...]: ...
+
+
+def yaml_value(path: str, default: object) -> object:
     """Read an un-env-mapped YAML tuning value with type-safe fallback."""
     value = config_loader.value(path)
     if value is None or value == "":
@@ -181,16 +208,20 @@ def yaml_value(path: str, default):
             return value.strip().lower() not in ("0", "false", "no", "off", "")
         return bool(value)
     if isinstance(default, int):
+        if not isinstance(value, (int, float, str)):
+            return default
         try:
             return int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
     if isinstance(default, float):
+        if not isinstance(value, (int, float, str)):
+            return default
         try:
             parsed = float(value)
         except (TypeError, ValueError):
             return default
-        return parsed if parsed == parsed else default
+        return parsed if math.isfinite(parsed) else default
     if isinstance(default, (list, tuple)):
         if isinstance(value, list):
             items = [str(item) for item in value]
@@ -375,9 +406,39 @@ def mcp_tool_defaults_text() -> str:
     return _json_text("MCP_TOOL_DEFAULTS", "server.mcp.toolDefaults")
 
 
-def _providers_payload() -> list[dict]:
+def _json_list_value(value: JsonValue | None) -> list[JsonValue]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _coerce_int(value: JsonValue | None, default: int = 0) -> int:
+    if value is None:
+        return default
+    if isinstance(value, (bool, int)):
+        return int(value)
+    if isinstance(value, float):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return default
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return default
+    return default
+
+
+def _fallback_list(node: dict[str, JsonValue], *keys: str) -> list[JsonValue]:
+    for key in keys:
+        value = node.get(key)
+        if value:
+            return _json_list_value(value)
+    return []
+
+
+def _providers_payload() -> list[dict[str, JsonValue]]:
     node = config_loader.value("server.proxy.providers")
-    payload = []
+    payload: list[dict[str, JsonValue]] = []
     if not isinstance(node, list):
         return payload
     for item in node:
@@ -389,7 +450,7 @@ def _providers_payload() -> list[dict]:
                 "url": item.get("url", ""),
                 "api_format": item.get("apiFormat", item.get("api_format", "")),
                 "api_key": item.get("apiKey", item.get("api_key", "")),
-                "models": list(item.get("models") or []),
+                "models": _json_list_value(item.get("models")),
             }
         )
     return payload
@@ -403,7 +464,7 @@ def proxy_providers_text() -> str:
     return json.dumps(payload, ensure_ascii=False) if payload else ""
 
 
-def proxies_payload() -> list[dict]:
+def proxies_payload() -> list[dict[str, JsonValue]]:
     return _providers_payload()
 
 
@@ -421,7 +482,7 @@ def proxy_classifier_model() -> str:
     return _yaml_text("server.proxy.classifierModel")
 
 
-def _object_bool(node: dict, *keys: str) -> bool:
+def _object_bool(node: dict[str, JsonValue], *keys: str) -> bool:
     for key in keys:
         if key not in node or node[key] is None:
             continue
@@ -432,19 +493,19 @@ def _object_bool(node: dict, *keys: str) -> bool:
     return False
 
 
-def _client_accel_payload() -> dict | None:
+def _client_accel_payload() -> dict[str, JsonValue] | None:
     node = config_loader.value("server.proxy.clientAccel")
     if not isinstance(node, dict) or not node:
         return None
-    clients = []
-    for item in node.get("clients") or []:
+    clients: list[JsonValue] = []
+    for item in _json_list_value(node.get("clients")):
         if not isinstance(item, dict):
             continue
         clients.append(
             {
                 "name": item.get("name", ""),
-                "user_agent_contains": list(item.get("userAgentContains") or []),
-                "header_present": list(item.get("headerPresent") or []),
+                "user_agent_contains": _json_list_value(item.get("userAgentContains")),
+                "header_present": _json_list_value(item.get("headerPresent")),
             }
         )
     return {
@@ -462,14 +523,14 @@ def proxy_client_accel_text() -> str:
     return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
 
 
-def _client_text_payload() -> dict | None:
+def _client_text_payload() -> dict[str, JsonValue] | None:
     node = config_loader.value("server.proxy.clientText")
     if not isinstance(node, dict) or not node:
         return None
     return {
-        "continuation_prefixes": list(node.get("continuationPrefixes") or []),
-        "summary_prefixes": list(node.get("summaryPrefixes") or []),
-        "injected_tags": list(node.get("injectedTags") or []),
+        "continuation_prefixes": _json_list_value(node.get("continuationPrefixes")),
+        "summary_prefixes": _json_list_value(node.get("summaryPrefixes")),
+        "injected_tags": _json_list_value(node.get("injectedTags")),
         "replace_defaults": _object_bool(node, "replaceDefaults", "replace_defaults"),
     }
 
@@ -482,38 +543,36 @@ def proxy_client_text_text() -> str:
     return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
 
 
-def _output_filter_payload() -> dict | None:
+def _output_filter_payload() -> dict[str, JsonValue] | None:
     node = config_loader.value("server.proxy.outputFilter")
     if not isinstance(node, dict) or not node:
         return None
-    rules = []
-    for item in node.get("rules") or []:
+    rules: list[JsonValue] = []
+    for item in _json_list_value(node.get("rules")):
         if not isinstance(item, dict):
             continue
         rules.append(
             {
                 "command": item.get("command", ""),
                 "subcommand": item.get("subcommand", ""),
-                "max_bytes": int(item.get("maxBytes", item.get("max_bytes", 0)) or 0),
-                "drop_lines": list(
-                    item.get("dropLines") or item.get("drop_lines") or []
+                "max_bytes": _coerce_int(
+                    item.get("maxBytes", item.get("max_bytes", 0))
                 ),
-                "keep_lines": list(
-                    item.get("keepLines") or item.get("keep_lines") or []
-                ),
+                "drop_lines": _fallback_list(item, "dropLines", "drop_lines"),
+                "keep_lines": _fallback_list(item, "keepLines", "keep_lines"),
             }
         )
     return {
         "enabled": bool(node.get("enabled", True)),
-        "max_bytes": int(node.get("maxBytes", node.get("max_bytes", 0)) or 0),
+        "max_bytes": _coerce_int(node.get("maxBytes", node.get("max_bytes", 0))),
         "format_compress": bool(
             node.get("formatCompress", node.get("format_compress", True))
         ),
         "fold_repeated_lines": bool(
             node.get("foldRepeatedLines", node.get("fold_repeated_lines", False))
         ),
-        "bypass_tools": list(node.get("bypassTools") or node.get("bypass_tools") or []),
-        "shell_tools": list(node.get("shellTools") or node.get("shell_tools") or []),
+        "bypass_tools": _fallback_list(node, "bypassTools", "bypass_tools"),
+        "shell_tools": _fallback_list(node, "shellTools", "shell_tools"),
         "rules": rules,
     }
 
@@ -547,7 +606,9 @@ def proxy_context_warn_tokens() -> int:
             return max(0, int(raw.strip()))
         except ValueError:
             pass
-    return max(0, _int(config_loader.value("server.proxy.contextWarnTokens"), 300_000))
+    return max(
+        0, _coerce_int(config_loader.value("server.proxy.contextWarnTokens"), 300_000)
+    )
 
 
 def memory_protect_importance() -> int | None:
@@ -808,7 +869,7 @@ def log_backup_count(default: int = 3) -> int:
     return value if value > 0 else default
 
 
-def _json_list(raw: str) -> list:
+def _json_list(raw: str) -> list[JsonValue]:
     if not raw:
         return []
     try:

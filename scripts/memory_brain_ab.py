@@ -10,6 +10,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -58,7 +59,7 @@ def _set_env(home: str, qdrant: str, arm: str, user_id: str = "") -> None:
         os.environ["EMBEDDER_MODEL"] = model
 
 
-def _queries(db: str, limit: int) -> list[dict]:
+def _queries(db: str, limit: int) -> list[dict[str, Any]]:
     from agent_gateway.services.memory import store
 
     with store.readonly_connect(db) as connection:
@@ -76,8 +77,8 @@ def _queries(db: str, limit: int) -> list[dict]:
     ]
 
 
-def _load_queries(path: str) -> list[dict]:
-    queries: list[dict] = []
+def _load_queries(path: str) -> list[dict[str, Any]]:
+    queries: list[dict[str, Any]] = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
@@ -96,7 +97,7 @@ def _load_queries(path: str) -> list[dict]:
     return queries
 
 
-def _context_chars(row: dict) -> int:
+def _context_chars(row: dict[str, Any]) -> int:
     return sum(
         len(str(item.get("content") or ""))
         for key in ("results", "related")
@@ -104,7 +105,7 @@ def _context_chars(row: dict) -> int:
     )
 
 
-async def _sample(args) -> dict:
+async def _sample(args: argparse.Namespace) -> dict[str, Any]:
     _set_env(args.home, args.qdrant, args.arm, args.user_id)
     from agent_gateway.services.mcp import server_memory
 
@@ -114,7 +115,7 @@ async def _sample(args) -> dict:
         if args.queries_file
         else _queries(args.db, args.limit)
     )
-    rows = []
+    rows: list[dict[str, Any]] = []
     for query in queries:
         started = time.perf_counter()
         try:
@@ -149,7 +150,7 @@ def _percentile(values: list[float], ratio: float) -> float:
     return round(float(ordered[index]), 2)
 
 
-def _load(path: Path) -> list[dict]:
+def _load(path: Path) -> list[dict[str, Any]]:
     return [
         json.loads(line)
         for line in path.read_text(encoding="utf-8").splitlines()
@@ -157,7 +158,7 @@ def _load(path: Path) -> list[dict]:
     ]
 
 
-def _best_rank(results: list[dict], gold: list[str]) -> int | None:
+def _best_rank(results: list[dict[str, Any]], gold: list[str]) -> int | None:
     ids = {
         str(item.get("id")): position + 1
         for position, item in enumerate(results)
@@ -167,7 +168,7 @@ def _best_rank(results: list[dict], gold: list[str]) -> int | None:
     return min(ranks) if ranks else None
 
 
-def _metrics(results: list[dict], gold: list[str]) -> dict:
+def _metrics(results: list[dict[str, Any]], gold: list[str]) -> dict[str, float]:
     if not gold:
         return {}
     rank = _best_rank(results, gold)
@@ -180,12 +181,12 @@ def _metrics(results: list[dict], gold: list[str]) -> dict:
     }
 
 
-def _aggregate(rows: list[dict]) -> dict:
+def _aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     scored = [row for row in rows if row.get("gold")]
     if not scored:
         return {"queries": 0}
     keys = ("hit@1", "hit@3", "hit@5", "hit@10", "mrr")
-    totals = {key: 0.0 for key in keys}
+    totals: dict[str, float] = {key: 0.0 for key in keys}
     for row in scored:
         metrics = _metrics(row.get("results") or [], row.get("gold") or [])
         for key in keys:
@@ -196,10 +197,10 @@ def _aggregate(rows: list[dict]) -> dict:
     }
 
 
-def _added_items(base: dict, row: dict) -> list[dict]:
+def _added_items(base: dict[str, Any], row: dict[str, Any]) -> list[dict[str, Any]]:
     seen = {item.get("id") for item in base.get("related") or []}
     seen |= {item.get("id") for item in base.get("results") or []}
-    added = []
+    added: list[dict[str, Any]] = []
     for item in row.get("related") or []:
         if item.get("id") in seen:
             continue
@@ -214,7 +215,7 @@ def _added_items(base: dict, row: dict) -> list[dict]:
     return added
 
 
-def _parse_json(raw: str | None) -> dict | None:
+def _parse_json(raw: str | None) -> dict[str, Any] | None:
     if not raw:
         return None
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
@@ -225,11 +226,11 @@ def _parse_json(raw: str | None) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _judge_key(item: dict) -> str:
+def _judge_key(item: dict[str, Any]) -> str:
     return f"{item['query']}\x1f{item['id']}"
 
 
-def _judge_text(batch: list[dict]) -> str:
+def _judge_text(batch: list[dict[str, Any]]) -> str:
     payload = [
         {
             "key": _judge_key(item),
@@ -242,13 +243,13 @@ def _judge_text(batch: list[dict]) -> str:
 
 
 async def _judge(
-    added: list[dict],
+    added: list[dict[str, Any]],
     *,
     batch_size: int = JUDGE_BATCH,
     max_calls: int = JUDGE_MAX_CALLS,
     concurrency: int = JUDGE_CONCURRENCY,
     timeout: float = 60.0,
-) -> dict:
+) -> dict[str, Any]:
     from agent_gateway.llm import client as llm
 
     if not added:
@@ -264,7 +265,9 @@ async def _judge(
     ][:max_calls]
     semaphore = asyncio.Semaphore(max(1, int(concurrency)))
 
-    async def run(batch: list[dict]) -> tuple[list[dict], str | None]:
+    async def run(
+        batch: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], str | None]:
         async with semaphore:
             try:
                 raw = await llm.achat(
@@ -293,11 +296,11 @@ async def _judge(
             relevance = str(decision.get("relevance") or "")
             if key and relevance in {"strong", "weak", "none"}:
                 verdicts[key] = relevance
-    counts = {"strong": 0, "weak": 0, "none": 0}
+    counts: dict[str, int] = {"strong": 0, "weak": 0, "none": 0}
     unjudged = 0
     for item in selected:
         verdict = verdicts.get(_judge_key(item))
-        if verdict in counts:
+        if verdict is not None and verdict in counts:
             counts[verdict] += 1
         else:
             unjudged += 1
@@ -315,19 +318,19 @@ async def _judge(
     }
 
 
-async def _compare(args) -> int:
+async def _compare(args: argparse.Namespace) -> int:
     _set_env(args.home, args.qdrant, "on", args.user_id)
     out = Path(args.out)
     off = _load(out / "arm_off.jsonl")
     on = _load(out / "arm_on.jsonl")
-    by_query_off = {row["query"]: row for row in off}
-    added: list[dict] = []
+    by_query_off: dict[str, dict[str, Any]] = {row["query"]: row for row in off}
+    added: list[dict[str, Any]] = []
     for row in on:
         base = by_query_off.get(row["query"]) or {}
         added.extend(_added_items(base, row))
     latencies_on = [row["latency_ms"] for row in on]
     latencies_off = [row["latency_ms"] for row in off]
-    report = {
+    report: dict[str, Any] = {
         "queries": len(on),
         "order": args.order,
         "errors": sum(1 for row in on + off if row.get("error")),

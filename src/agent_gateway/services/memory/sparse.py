@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -34,7 +35,7 @@ def context_key(episode_id: str = "", source: str = "", created_at: str = "") ->
 
 
 def encode(
-    vector,
+    vector: np.ndarray | Sequence[float],
     context: str = "",
     *,
     k: int = ACTIVE_BITS,

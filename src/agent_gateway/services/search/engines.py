@@ -17,11 +17,17 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from email.message import Message
+from typing import Any, Callable, IO, TypeAlias
 
 from agent_gateway.services.fetch import http
 from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.search import engine_config
+
+SearchResult: TypeAlias = dict[str, Any]
+EngineStatus: TypeAlias = dict[str, Any]
 
 TIMEOUT = http.TIMEOUT
 
@@ -73,14 +79,14 @@ _CJK_RE = re.compile(r"[㐀-鿿]")
 # ── engine health ───────────────────────────────────────────────────────────
 
 _health_lock = threading.Lock()
-_health: dict[str, dict] = {}
+_health: dict[str, dict[str, Any]] = {}
 _warm_lock = threading.Lock()
 _warmed: set[str] = set()
 
 
 def _engine_ok(engine: str) -> bool:
     with _health_lock:
-        return time.monotonic() >= _health.get(engine, {}).get("until", 0.0)
+        return time.monotonic() >= float(_health.get(engine, {}).get("until", 0.0))
 
 
 def _record_failure(engine: str) -> None:
@@ -110,7 +116,7 @@ def reset_warm_state() -> None:
         _warmed.clear()
 
 
-def engine_status() -> dict:
+def engine_status() -> dict[str, dict[str, Any]]:
     now = time.monotonic()
     with _health_lock:
         return {
@@ -125,7 +131,7 @@ def engine_status() -> dict:
 # ── transport adapters ──────────────────────────────────────────────────────
 
 
-def _headers(engine: str) -> dict:
+def _headers(engine: str) -> dict[str, str]:
     return http.engine_headers(engine, _HOME.get(engine, ""))
 
 
@@ -135,7 +141,7 @@ def _get(
     timeout: int = TIMEOUT,
     retries: int = 2,
     deadline: float | None = None,
-):
+) -> tuple[str, str, int]:
     return http.get_text(
         url,
         profile=engine,
@@ -177,7 +183,7 @@ def _warm(engine: str, deadline: float | None = None) -> None:
 
 def _run_provider(
     engine: str, query: str, limit: int, timeout: float | None = None
-) -> list:
+) -> list[SearchResult]:
     """Run an injected provider command and parse its last JSON line."""
     spec = _PROVIDERS.get(engine)
     if spec is None:
@@ -296,7 +302,7 @@ def is_engine_page(url: str) -> bool:
 _is_engine_page = is_engine_page
 
 
-def _dedup(results: list, limit: int | None = None) -> list:
+def _dedup(results: list[SearchResult], limit: int | None = None) -> list[SearchResult]:
     seen, out = set(), []
     for r in results:
         if r["url"] not in seen and r["title"]:
@@ -305,7 +311,7 @@ def _dedup(results: list, limit: int | None = None) -> list:
     return out if limit is None else out[:limit]
 
 
-def _parse_bing(raw: str) -> list:
+def _parse_bing(raw: str) -> list[SearchResult]:
     out = []
     for block in re.findall(r'<li class="b_algo".*?</li>', raw, re.DOTALL):
         m = re.search(
@@ -329,7 +335,7 @@ def _parse_bing(raw: str) -> list:
     return out
 
 
-def _parse_duckduckgo(raw: str) -> list:
+def _parse_duckduckgo(raw: str) -> list[SearchResult]:
     out = []
     for block in re.findall(
         r'<div class="result[^"]*".*?</div>\s*</div>', raw, re.DOTALL
@@ -359,7 +365,7 @@ def _parse_duckduckgo(raw: str) -> list:
     return out
 
 
-def _parse_brave(raw: str) -> list:
+def _parse_brave(raw: str) -> list[SearchResult]:
     out = []
     for block in re.findall(
         r'<div class="snippet[^"]*".*?</div>\s*</div>', raw, re.DOTALL
@@ -392,7 +398,7 @@ def _parse_brave(raw: str) -> list:
     return out
 
 
-def _parse_sogou(raw: str) -> list:
+def _parse_sogou(raw: str) -> list[SearchResult]:
     out = []
     for block in re.findall(
         r'<div class="vrwrap".*?(?=<div class="vrwrap"|</body>|\Z)', raw, re.DOTALL
@@ -428,7 +434,7 @@ def _parse_sogou(raw: str) -> list:
     return out
 
 
-def _parse_so360(raw: str) -> list:
+def _parse_so360(raw: str) -> list[SearchResult]:
     out = []
     for block in re.findall(
         r'<li class="res-list[^"]*".*?(?=<li class="res-list|</ol>)', raw, re.DOTALL
@@ -495,7 +501,7 @@ def _baidu_summary(block: str) -> str:
     return ""
 
 
-def _parse_baidu(raw: str) -> list:
+def _parse_baidu(raw: str) -> list[SearchResult]:
     out = []
     for block in re.findall(
         r'<div[^>]*class="result[^"]*c-container[^"]*".*?'
@@ -531,7 +537,7 @@ def _parse_baidu(raw: str) -> list:
     return out
 
 
-def _parse_marginalia(raw: str) -> list:
+def _parse_marginalia(raw: str) -> list[SearchResult]:
     out = []
     for block in re.findall(
         r'<section[^>]*class="[^"]*search-result[^"]*".*?</section>', raw, re.DOTALL
@@ -556,7 +562,7 @@ def _parse_marginalia(raw: str) -> list:
     return out
 
 
-_PARSERS = {
+_PARSERS: dict[str, Callable[[str], list[SearchResult]]] = {
     "bing": _parse_bing,
     "duckduckgo": _parse_duckduckgo,
     "brave": _parse_brave,
@@ -574,7 +580,7 @@ _wiki_clock = [0.0]
 WIKI_UA = "agent-gateway/0.1 (personal use)"
 
 
-def _wiki_get(url: str, retries: int = 2) -> dict:
+def _wiki_get(url: str, retries: int = 2) -> dict[str, Any]:
     gap = tuning.float_value("search.wikiGap", _WIKI_GAP)
     for attempt in range(retries + 1):
         wait = gap - (time.monotonic() - _wiki_clock[0])
@@ -584,7 +590,8 @@ def _wiki_get(url: str, retries: int = 2) -> dict:
         req = urllib.request.Request(url, headers={"User-Agent": WIKI_UA})
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                payload: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+                return payload
         except urllib.error.HTTPError as exc:
             if exc.code != 429 or attempt == retries:
                 raise
@@ -596,7 +603,7 @@ def _wiki_get(url: str, retries: int = 2) -> dict:
     return {}
 
 
-def _wiki_extract(title: str, lang: str):
+def _wiki_extract(title: str, lang: str) -> dict[str, Any] | None:
     url = (
         f"https://{lang}.wikipedia.org/w/api.php?action=query&prop=extracts"
         f"&explaintext=1&redirects=1&format=json&titles={urllib.parse.quote(title)}"
@@ -624,13 +631,13 @@ def _overlap(a: str, b: str) -> int:
     return best
 
 
-def _wiki_title_for(term: str, lang: str):
+def _wiki_title_for(term: str, lang: str) -> str | None:
     url = (
         f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search"
         f"&srsearch={urllib.parse.quote(term)}&format=json&srlimit=5"
     )
     for h in _wiki_get(url).get("query", {}).get("search", []):
-        title = h["title"]
+        title: str = h["title"]
         required = max(
             1, min(len(term), tuning.int_value("search.wikiTitleOverlapChars", 4))
         )
@@ -639,7 +646,7 @@ def _wiki_title_for(term: str, lang: str):
     return None
 
 
-def _wiki_langlink(title: str, src: str, dst: str):
+def _wiki_langlink(title: str, src: str, dst: str) -> str | None:
     url = (
         f"https://{src}.wikipedia.org/w/api.php?action=query&prop=langlinks"
         f"&lllang={dst}&redirects=1&format=json&titles={urllib.parse.quote(title)}"
@@ -647,11 +654,12 @@ def _wiki_langlink(title: str, src: str, dst: str):
     for p in _wiki_get(url).get("query", {}).get("pages", {}).values():
         links = p.get("langlinks") or []
         if links:
-            return links[0]["*"]
+            link: str = links[0]["*"]
+            return link
     return None
 
 
-def _wiki_find(term: str, lang: str):
+def _wiki_find(term: str, lang: str) -> dict[str, Any] | None:
     hit = _wiki_extract(term, lang)
     if hit:
         return hit
@@ -659,7 +667,9 @@ def _wiki_find(term: str, lang: str):
     return _wiki_extract(alt, lang) if alt else None
 
 
-def wiki(term: str, langs=WIKI_LANGS, min_chars: int | None = None):
+def wiki(
+    term: str, langs: Sequence[str] = WIKI_LANGS, min_chars: int | None = None
+) -> dict[str, Any] | None:
     """Return the authoritative extract for a concept, or None."""
     if min_chars is None:
         min_chars = tuning.int_value("search.wikiMinChars", 600)
@@ -669,7 +679,9 @@ def wiki(term: str, langs=WIKI_LANGS, min_chars: int | None = None):
         return None
 
 
-def _wiki_lookup(term: str, langs, min_chars: int):
+def _wiki_lookup(
+    term: str, langs: Sequence[str], min_chars: int
+) -> dict[str, Any] | None:
     hit = None
     for lang in langs:
         hit = _wiki_find(term, lang)
@@ -743,7 +755,9 @@ def _resolve_baidu_jump(url: str) -> str:
     return url
 
 
-def _resolve_jumps(results: list, deadline: float | None = None) -> list:
+def _resolve_jumps(
+    results: list[SearchResult], deadline: float | None = None
+) -> list[SearchResult]:
     targets = [
         r
         for r in results
@@ -772,7 +786,7 @@ def _resolve_jumps(results: list, deadline: float | None = None) -> list:
     return results
 
 
-def _resolve_one_jump(result: dict) -> str:
+def _resolve_one_jump(result: SearchResult) -> str:
     if result.get("engine") == "google":
         return _resolve_google_jump(result["url"])
     if result.get("engine") == "sogou":
@@ -781,7 +795,15 @@ def _resolve_one_jump(result: dict) -> str:
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> None:
         return None
 
 
@@ -792,7 +814,8 @@ def _google_location(url: str) -> str:
     try:
         request = urllib.request.Request(url, headers=_headers("google"))
         with _NO_REDIRECT_OPENER.open(request, timeout=8) as response:
-            return response.headers.get("Location", "")
+            location: str = response.headers.get("Location", "")
+            return location
     except urllib.error.HTTPError as exc:
         if exc.code in (301, 302, 303, 307, 308):
             return exc.headers.get("Location", "")
@@ -844,7 +867,7 @@ def _contains_token(text: str, token: str) -> bool:
     return token in text
 
 
-def _rank_key(result: dict) -> tuple[float, int]:
+def _rank_key(result: SearchResult) -> tuple[float, int]:
     snippet = (result.get("snippet") or "").strip()
     min_chars = tuning.int_value("search.snippetMinChars", 20)
     penalty = (
@@ -855,7 +878,7 @@ def _rank_key(result: dict) -> tuple[float, int]:
     return (-(result["score"] - penalty), len(result["title"]))
 
 
-def _score_results(results: list, query: str) -> list:
+def _score_results(results: list[SearchResult], query: str) -> list[SearchResult]:
     """Rank candidates by query-token coverage with corpus-local IDF weights."""
     q = query.lower().strip()
     if not q or not results:
@@ -890,13 +913,13 @@ def _score_results(results: list, query: str) -> list:
     return sorted(results, key=_rank_key)
 
 
-def _order_for(query: str):
+def _order_for(query: str) -> tuple[str, ...]:
     return CJK_ORDER if _CJK_RE.search(query) else LATIN_ORDER
 
 
 def _run_engine(
     engine: str, query: str, limit: int, deadline: float
-) -> tuple[list, dict]:
+) -> tuple[list[SearchResult], EngineStatus]:
     """Run one engine under the shared hard deadline; returns `(results, status)`."""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -951,11 +974,14 @@ def _run_engine(
 
 
 def _cascade_parallel(
-    query: str, runnable: list, status: dict, deadline: float
-) -> tuple[list, int, str | None]:
+    query: str,
+    runnable: Sequence[str],
+    status: dict[str, EngineStatus],
+    deadline: float,
+) -> tuple[list[SearchResult], int, str | None]:
     """Fan out every runnable engine; unfinished ones are dropped at the deadline."""
-    out: list = []
-    stopped_at = None
+    out: list[SearchResult] = []
+    stopped_at: str | None = None
     pool = ThreadPoolExecutor(max_workers=_RUNTIME.concurrency)
     futures = {
         pool.submit(_run_engine, engine, query, _candidate_target(), deadline): engine
@@ -992,14 +1018,21 @@ def _cascade_parallel(
     return out, len(runnable), stopped_at
 
 
-def search_report(query: str, engines=None, min_results: int = 5):
+def search_report(
+    query: str,
+    engines: str | Sequence[str] | None = None,
+    min_results: int = 5,
+) -> tuple[list[SearchResult], dict[str, Any]]:
     """Cascade engines and return `(results, report)`; the report explains failures."""
-    if isinstance(engines, str):
-        engines = tuple(e.strip() for e in engines.split(",") if e.strip())
-    order = tuple(engines) if engines else _order_for(query)
+    names: Sequence[str] = (
+        tuple(e.strip() for e in engines.split(",") if e.strip())
+        if isinstance(engines, str)
+        else (engines or ())
+    )
+    order = tuple(names) if names else _order_for(query)
     min_results = max(1, int(min_results))
-    out: list = []
-    status: dict[str, dict] = {}
+    out: list[SearchResult] = []
+    status: dict[str, EngineStatus] = {}
     attempted = 0
     stopped_at = None
     deadline = time.monotonic() + SEARCH_BUDGET
@@ -1054,6 +1087,10 @@ def search_report(query: str, engines=None, min_results: int = 5):
     return results, report
 
 
-def search(query: str, engines=None, min_results: int = 5) -> list:
+def search(
+    query: str,
+    engines: str | Sequence[str] | None = None,
+    min_results: int = 5,
+) -> list[SearchResult]:
     """Backward-compatible wrapper used by the knowledge pipeline."""
     return search_report(query, engines, min_results)[0]

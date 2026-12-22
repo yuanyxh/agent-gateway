@@ -8,13 +8,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _load(name: str, relative: str):
+def _load(name: str, relative: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, ROOT / relative)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -27,7 +29,7 @@ calibrate_mod = _load("calibrate_thresholds", "scripts/calibrate_thresholds.py")
 
 
 class QueryKindTest(unittest.TestCase):
-    def test_classifies_scripts(self):
+    def test_classifies_scripts(self) -> None:
         self.assertEqual(export_mod.query_kind("RSS 日报"), "mixed")
         self.assertEqual(export_mod.query_kind("日报"), "cjk")
         self.assertEqual(export_mod.query_kind("rss"), "latin")
@@ -35,14 +37,14 @@ class QueryKindTest(unittest.TestCase):
 
 
 class ClarityTest(unittest.TestCase):
-    def test_single_topic_query_is_vague(self):
+    def test_single_topic_query_is_vague(self) -> None:
         self.assertEqual(export_mod.query_clarity("agent-vibe"), "vague")
         self.assertEqual(export_mod.query_clarity("酷酷的鑫"), "vague")
 
-    def test_multi_term_query_is_specific(self):
+    def test_multi_term_query_is_specific(self) -> None:
         self.assertEqual(export_mod.query_clarity("RSS 治理 日报"), "specific")
 
-    def test_seeded_negative_is_synthetic(self):
+    def test_seeded_negative_is_synthetic(self) -> None:
         self.assertEqual(
             export_mod.query_clarity("zzzz_no_such_memory_20261030 qwertyuiop"),
             "synthetic",
@@ -50,7 +52,7 @@ class ClarityTest(unittest.TestCase):
 
 
 class UserTextTest(unittest.TestCase):
-    def test_ignores_tool_results_and_rule_blocks(self):
+    def test_ignores_tool_results_and_rule_blocks(self) -> None:
         self.assertEqual(export_mod.user_text({"type": "assistant"}), "")
         self.assertEqual(
             export_mod.user_text(
@@ -68,7 +70,7 @@ class UserTextTest(unittest.TestCase):
             "",
         )
 
-    def test_extracts_plain_text(self):
+    def test_extracts_plain_text(self) -> None:
         self.assertEqual(
             export_mod.user_text(
                 {"type": "user", "message": {"content": "统计一下 token 消耗"}}
@@ -78,7 +80,7 @@ class UserTextTest(unittest.TestCase):
 
 
 class LocatorTest(unittest.TestCase):
-    def test_locator_is_unique_per_chunk(self):
+    def test_locator_is_unique_per_chunk(self) -> None:
         first = export_mod.locator_of(
             {"id": "abcdef1234", "locator": {"file": "a.md", "line": 3}}
         )
@@ -90,7 +92,7 @@ class LocatorTest(unittest.TestCase):
 
 
 class StratifiedTest(unittest.TestCase):
-    def test_round_robin_keeps_languages_mixed(self):
+    def test_round_robin_keeps_languages_mixed(self) -> None:
         texts = ["mix 混合"] * 3 + ["plain"] * 3 + ["中文"] * 3
         queries = [
             {"query": text, "context": "", "clarity": "specific"} for text in texts
@@ -102,7 +104,7 @@ class StratifiedTest(unittest.TestCase):
 
 
 class ParseMarkdownTest(unittest.TestCase):
-    def test_parses_verdicts_and_skips_unjudged(self):
+    def test_parses_verdicts_and_skips_unjudged(self) -> None:
         body = "\n".join(
             [
                 "## 1. first query",
@@ -124,7 +126,7 @@ class ParseMarkdownTest(unittest.TestCase):
             judged["first query"], [("relevant", "a.md [1]"), ("unrelated", "c.md [3]")]
         )
 
-    def test_numeric_shorthand_maps_to_verdicts(self):
+    def test_numeric_shorthand_maps_to_verdicts(self) -> None:
         body = "\n".join(
             [
                 "## 1. q",
@@ -148,7 +150,7 @@ class ParseMarkdownTest(unittest.TestCase):
             ],
         )
 
-    def test_unescapes_pipes_in_locator(self):
+    def test_unescapes_pipes_in_locator(self) -> None:
         body = "\n".join(
             [
                 "## 1. q",
@@ -165,15 +167,21 @@ class ParseMarkdownTest(unittest.TestCase):
 
 
 class WriteFloorsTest(unittest.TestCase):
-    def _write(self, root, tag, chosen, table):
+    def _write(
+        self,
+        root: str,
+        tag: str,
+        chosen: dict[str, float],
+        table: dict[str, dict[str, float | None]],
+    ) -> tuple[Path | None, Path]:
         from agent_gateway.services.retrieval.gate import thresholds
 
         path = Path(root, "retrieval_thresholds.json")
         with mock.patch.object(thresholds, "override_path", return_value=path):
             return calibrate_mod.write_floors(tag, chosen), path
 
-    def test_fresh_dir_inherits_unmeasured_keys(self):
-        table = {
+    def test_fresh_dir_inherits_unmeasured_keys(self) -> None:
+        table: dict[str, dict[str, float | None]] = {
             "calib_test": {
                 "hot": 0.9,
                 "cold": 0.8,
@@ -194,8 +202,8 @@ class WriteFloorsTest(unittest.TestCase):
         self.assertEqual(data["calib_test"]["expanded"], 0.55)
         self.assertEqual(data["calib_test"]["notes_coverage"], 0.5)
 
-    def test_unknown_key_refuses_to_write(self):
-        table = {
+    def test_unknown_key_refuses_to_write(self) -> None:
+        table: dict[str, dict[str, float | None]] = {
             "calib_test": {
                 "hot": 0.9,
                 "cold": None,

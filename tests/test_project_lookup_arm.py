@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from agent_gateway.services.retrieval.arms.project_lookup import (  # noqa: E402
     ProjectLookupArm,
 )
-from agent_gateway.services.retrieval.types import Query  # noqa: E402
+from agent_gateway.services.retrieval.types import ArmResult, Query  # noqa: E402
 
 TARGET = "agent_gateway.services.graph.tools.tool_project_lookup"
 
@@ -44,12 +44,16 @@ ROWS = [
 
 
 class ProjectLookupArmTest(unittest.TestCase):
-    def _retrieve(self, payload=None, side_effect=None):
+    def _retrieve(
+        self,
+        payload: dict[str, object] | None = None,
+        side_effect: BaseException | None = None,
+    ) -> ArmResult:
         arm = ProjectLookupArm("/tmp/project")
         with mock.patch(TARGET, return_value=payload, side_effect=side_effect):
             return arm.retrieve(Query(text="scan"), 10)
 
-    def test_rows_map_to_ranked_items(self):
+    def test_rows_map_to_ranked_items(self) -> None:
         result = self._retrieve({"status": "ok", "results": ROWS})
 
         self.assertEqual(
@@ -65,12 +69,12 @@ class ProjectLookupArmTest(unittest.TestCase):
         self.assertEqual(result.items[0].extra["caller_count"], 3)
         self.assertEqual(result.items[0].extra["resolver"], "treesitter")
 
-    def test_same_name_in_one_file_keeps_distinct_ids(self):
+    def test_same_name_in_one_file_keeps_distinct_ids(self) -> None:
         result = self._retrieve({"status": "ok", "results": ROWS})
 
         self.assertNotEqual(result.items[0].id, result.items[1].id)
 
-    def test_lookup_error_becomes_arm_error(self):
+    def test_lookup_error_becomes_arm_error(self) -> None:
         result = self._retrieve(
             {"status": "error", "error": "graph database not found"}
         )
@@ -78,7 +82,7 @@ class ProjectLookupArmTest(unittest.TestCase):
         self.assertEqual(result.items, [])
         self.assertEqual(result.error, "graph database not found")
 
-    def test_exception_is_isolated(self):
+    def test_exception_is_isolated(self) -> None:
         result = self._retrieve(side_effect=RuntimeError("nope"))
 
         self.assertEqual(result.items, [])

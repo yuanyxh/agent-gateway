@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.l10n import t
@@ -52,7 +53,7 @@ def _llm_json(
     timeout: float | None = None,
     disable_thinking: bool = False,
     feature: str | None = None,
-) -> dict | None:
+) -> dict[str, Any] | None:
     """think enabled, output JSON; on parse failure automatically downgrades to disable_thinking and retries once.
 
     Returns the successfully parsed dict; returns None if both attempts fail (fail-open,
@@ -97,14 +98,14 @@ def _llm_json(
     return None
 
 
-def _facts_text(group: dict) -> str:
+def _facts_text(group: dict[str, Any]) -> str:
     """Group facts for a prompt, capped by a named budget."""
     return budget_text(
         str(group.get("facts", "")), SUMMARY_FACTS_MAX_CHARS, "summary facts"
     )
 
 
-def _extract_keywords_result(group: dict) -> tuple[list[str], str]:
+def _extract_keywords_result(group: dict[str, Any]) -> tuple[list[str], str]:
     facts = _facts_text(group)
     prompt = prompt_loader.prompt(
         "extract_keywords",
@@ -135,7 +136,7 @@ def _extract_keywords_result(group: dict) -> tuple[list[str], str]:
     return out[:SUMMARY_KEYWORD_COUNT], "ok"
 
 
-def _extract_keywords(group: dict) -> list[str]:
+def _extract_keywords(group: dict[str, Any]) -> list[str]:
     return _extract_keywords_result(group)[0]
 
 
@@ -153,7 +154,7 @@ def _make_snippet(text: str, keyword: str, radius: int = 60) -> str:
 
 def search_extracts(
     keywords: list[str], limit: int = SUMMARY_SEARCH_LIMIT
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Search within EXTRACTS_DIR by keyword substring match (purely local, zero external dependencies).
 
     The cold-layer vector store != the Extracts full text (the cold layer contains only the
@@ -165,7 +166,7 @@ def search_extracts(
     if not keywords or not EXTRACTS_DIR.exists():
         return []
     kws = [k for k in keywords if k]
-    hits: list[dict] = []
+    hits: list[dict[str, Any]] = []
     for f in sorted(EXTRACTS_DIR.rglob("*.md")):
         if any(part.startswith(".") for part in f.relative_to(EXTRACTS_DIR).parts):
             continue
@@ -199,7 +200,7 @@ def search_extracts(
     return hits[:limit]
 
 
-def _dir_excluded(dir_name: str) -> bool:
+def _dir_excluded(dir_name: str | Path) -> bool:
     """True when any level of the directory path matches an excluded directory (the hand-written area at the notes root)."""
     return any(p in SUMMARY_EXCLUDE_DIRS for p in Path(dir_name).parts)
 
@@ -226,7 +227,9 @@ def _file_topic_feature(rel_path: str) -> str:
     return " ".join([rel_path, *h1s, excerpt])
 
 
-def _hit_topic_relevant(group: dict, hit: dict, keywords: list[str]) -> bool:
+def _hit_topic_relevant(
+    group: dict[str, Any], hit: dict[str, Any], keywords: list[str]
+) -> bool:
     """Group keywords: >=1 hit on the file topic feature -> allowed as a merge-candidate target.
 
     Same idea as _topical_related (shared topic words means same family), but the object
@@ -240,7 +243,9 @@ def _hit_topic_relevant(group: dict, hit: dict, keywords: list[str]) -> bool:
     return any(k.lower() in feature for k in kws)
 
 
-def _decide_merge(group: dict, hits: list[dict]) -> dict | None:
+def _decide_merge(
+    group: dict[str, Any], hits: list[dict[str, Any]]
+) -> dict[str, Any] | None:
     """Decide whether the group should be merged into an existing note or created new.
 
     No hits returns None (create new directly); with hits returns {"action", "target" (relative to Extracts), "reason"}.
@@ -314,7 +319,9 @@ def _decide_merge(group: dict, hits: list[dict]) -> dict | None:
     }
 
 
-def _gen_new(group: dict, dir_tree: str, existing_tops: set[str]) -> dict | None:
+def _gen_new(
+    group: dict[str, Any], dir_tree: str, existing_tops: set[str]
+) -> dict[str, Any] | None:
     """think enabled, generate a new article: {"dir", "title", "content"}. Returns None on failure."""
     facts = _facts_text(group)
     tops_block = (
@@ -343,7 +350,9 @@ def _gen_new(group: dict, dir_tree: str, existing_tops: set[str]) -> dict | None
     return {"dir": dir_name, "title": title, "content": content}
 
 
-def _gen_merge(group: dict, target_file: Path, existing_text: str) -> dict | None:
+def _gen_merge(
+    group: dict[str, Any], target_file: Path, existing_text: str
+) -> dict[str, Any] | None:
     """think enabled, generate merge content: writes only new information not already covered by existing content. Returns None on failure.
 
     no_increment semantic judgment: the LLM compares "relevant facts" with the "target note's
@@ -403,7 +412,7 @@ def _topical_related(kw1: list[str], kw2: list[str]) -> bool:
     return jaccard >= SUMMARY_TOPIC_JACCARD
 
 
-def _resolve_group_targets(groups: list[dict]) -> dict:
+def _resolve_group_targets(groups: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     """Pre-resolve each group's "keywords + search hits + top1 valid target", returns {index: {...}}.
 
     target is the top1 hit passing validity checks (.md / is_file / inside EXTRACTS /
@@ -411,7 +420,7 @@ def _resolve_group_targets(groups: list[dict]) -> dict:
     extraction/search inside the loop (0 new LLM).
     Failure/no hits -> {"keywords": [], "hits": [], "target": None}.
     """
-    resolved: dict[int, dict] = {}
+    resolved: dict[int, dict[str, Any]] = {}
     for gi, group in enumerate(groups):
         try:
             keywords, keyword_status = _extract_keywords_result(group)
@@ -454,8 +463,8 @@ def _resolve_group_targets(groups: list[dict]) -> dict:
 
 
 def _pre_aggregate_same_target(
-    groups: list[dict], resolved: dict
-) -> tuple[list[dict], dict, dict]:
+    groups: list[dict[str, Any]], resolved: dict[int, dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]], dict[str, int]]:
     """Pre-aggregation: merge groups that hit the same target and are topically related into one group, curing same-family fragmentation.
 
     Groups that hit the same target and are _topical_related are merged into a single group
@@ -472,8 +481,8 @@ def _pre_aggregate_same_target(
         tgt = info.get("target")
         by_target.setdefault(tgt if tgt else "<none>", []).append(gi)
 
-    new_groups: list[dict] = []
-    new_resolved: dict[int, dict] = {}
+    new_groups: list[dict[str, Any]] = []
+    new_resolved: dict[int, dict[str, Any]] = {}
     merged = 0
     blocked = 0
     new_idx = 0
@@ -486,7 +495,7 @@ def _pre_aggregate_same_target(
                 new_idx += 1
             continue
         # Greedy within a bucket: try to fold each group into an already-selected representative (merge if related), otherwise make it its own group
-        reps: list[dict] = []
+        reps: list[dict[str, Any]] = []
         for gi in idxs:
             placed = False
             for rep in reps:
@@ -526,14 +535,16 @@ def _pre_aggregate_same_target(
     return new_groups, new_resolved, {"topic_merged": merged, "topic_blocked": blocked}
 
 
-def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
+def _run_refine(
+    groups: list[dict[str, Any]], dir_tree: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Phase 2: per group "extract keywords -> search Extracts -> decide merge/new -> think enable generate".
 
     A failure in any step of a single group does not interrupt the whole: write_error_log +
     stats count + skip that group.
     Returns (results, stats); results are the write units (with action: new/merge).
     """
-    stats = {
+    stats: dict[str, Any] = {
         "ok": 0,
         "kw_fail": 0,
         "kw_empty": 0,
@@ -553,7 +564,7 @@ def _run_refine(groups: list[dict], dir_tree: str) -> tuple[list[dict], dict]:
     merge_counts: dict[
         str, int
     ] = {}  # merge count per target file within a single run (limited to 1 topic)
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     existing_tops = _existing_extract_tops()
     # Pre-resolve all groups' keywords/search/target + same-target same-family pre-aggregation (scheme A+C fusion)
     resolved_all = _resolve_group_targets(groups)

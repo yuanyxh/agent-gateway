@@ -12,7 +12,7 @@ API_ANTHROPIC = "anthropic"
 API_OPENAI = "openai"
 
 
-def system_to_text(system) -> str:
+def system_to_text(system: object) -> str:
     """Anthropic system (string or array of text blocks) → plain text.
 
     This function is the **single authoritative implementation** of "how to read
@@ -30,7 +30,7 @@ def system_to_text(system) -> str:
     return ""
 
 
-def _result_text(content) -> str:
+def _result_text(content: object) -> str:
     """tool_result / tool message content → plain text (str or array of blocks)."""
     if isinstance(content, str):
         return content

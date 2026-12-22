@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+from typing import Any
 
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core.db import conn as dbconn
@@ -16,10 +17,10 @@ from agent_gateway.services.proxy.usage_constants import CLIENT_TEXT, DB_PATH, l
 class UsageFieldResolver:
     """Locate the usage field path from the response structure, never the model name."""
 
-    def __init__(self):
-        self._cache: dict[tuple[str, str], dict] = {}
+    def __init__(self) -> None:
+        self._cache: dict[tuple[str, str], dict[str, Any]] = {}
 
-    def _load_from_db(self, provider: str, model: str) -> dict | None:
+    def _load_from_db(self, provider: str, model: str) -> dict[str, Any] | None:
         try:
             with dbconn(DB_PATH) as conn:
                 row = conn.execute(
@@ -38,7 +39,7 @@ class UsageFieldResolver:
             pass
         return None
 
-    def _save_to_db(self, provider: str, model: str, paths: dict):
+    def _save_to_db(self, provider: str, model: str, paths: dict[str, Any]) -> None:
         try:
             with dbconn(DB_PATH) as conn:
                 conn.execute(
@@ -58,7 +59,9 @@ class UsageFieldResolver:
         except Exception:
             pass
 
-    async def _ask_model(self, sample_response: dict) -> dict | None:
+    async def _ask_model(
+        self, sample_response: dict[str, Any]
+    ) -> dict[str, Any] | None:
         """Call the main model to identify the usage field path."""
         if not llm_client.is_configured():
             return None
@@ -83,7 +86,7 @@ class UsageFieldResolver:
         )
         return llm_client.parse_json(raw)
 
-    def _get_by_path(self, obj: dict, path: str):
+    def _get_by_path(self, obj: dict[str, Any], path: str) -> Any:
         """Get a value by dot-separated path."""
         if not path:
             return None
@@ -96,7 +99,9 @@ class UsageFieldResolver:
                 return None
         return cur
 
-    async def resolve(self, response_body: dict, provider: str = "default") -> dict:
+    async def resolve(
+        self, response_body: dict[str, Any], provider: str = "default"
+    ) -> dict[str, int]:
         """Resolve the usage fields, returning {input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}."""
         model = response_body.get("model", "unknown")
         key = (provider, model)
@@ -144,7 +149,7 @@ class UsageFieldResolver:
                 return self._zero_usage()
 
         # Extract values using the cached paths
-        usage = {
+        usage: dict[str, int] = {
             "input_tokens": self._safe_int(
                 self._get_by_path(response_body, paths.get("input_path", ""))
             ),
@@ -200,7 +205,7 @@ class UsageFieldResolver:
         return usage
 
     @staticmethod
-    def _safe_int(val) -> int:
+    def _safe_int(val: Any) -> int:
         if val is None:
             return 0
         try:
@@ -209,7 +214,7 @@ class UsageFieldResolver:
             return 0
 
     @staticmethod
-    def _zero_usage() -> dict:
+    def _zero_usage() -> dict[str, int]:
         return {
             "input_tokens": 0,
             "output_tokens": 0,

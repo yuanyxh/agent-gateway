@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from typing import Any
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.db import conn as dbconn
@@ -24,12 +25,12 @@ from agent_gateway.services.proxy.usage_resolver import resolver
 
 
 def record_tool_outputs(
-    tool_outputs: list[dict],
+    tool_outputs: list[dict[str, Any]],
     api_usage_id: int | None = None,
     stop_reason: str = "",
     model: str = "",
     session_key: str = "",
-):
+) -> None:
     """Write tool outputs into the independent tool_output_log DB.
 
     It belongs to a different DB file from api_usage and cannot share a transaction, so a
@@ -71,19 +72,19 @@ def record_tool_outputs(
 
 
 async def record_usage(
-    request_body: dict,
-    response_body: dict,
+    request_body: dict[str, Any],
+    response_body: dict[str, Any],
     status: int,
     latency_ms: int,
     output_preview: str = "",
     error_message: str = "",
     tool_names_override: list[str] | None = None,
     api_format: str = "anthropic",
-    tool_outputs: list[dict] | None = None,
+    tool_outputs: list[dict[str, Any]] | None = None,
     route_tier: str = "",
     route_reason: str = "",
     route_detail: str = "",
-):
+) -> None:
     """Record the token usage of one API call.
 
     The optional `tool_outputs` (produced by `extract_tool_outputs`) is written into

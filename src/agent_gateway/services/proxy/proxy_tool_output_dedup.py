@@ -17,6 +17,8 @@ among the hardest to troubleshoot).
 
 from __future__ import annotations
 
+from typing import Any
+
 from agent_gateway.core.l10n import t
 
 API_OPENAI = "openai"
@@ -30,7 +32,7 @@ def note_for(ref: str, lang: str) -> str:
     return t("proxy.dedup.note", lang=lang, tool_id=ref or UNKNOWN_REF)
 
 
-def _tool_result_text(block: dict) -> str | None:
+def _tool_result_text(block: dict[str, Any]) -> str | None:
     """Anthropic tool_result block → text; returns None for non-tool_result."""
     if block.get("type") != "tool_result":
         return None
@@ -47,7 +49,7 @@ def _tool_result_text(block: dict) -> str | None:
     return None
 
 
-def _set_tool_result_text(block: dict, text: str) -> None:
+def _set_tool_result_text(block: dict[str, Any], text: str) -> None:
     """Replace the text in place, **preserving the block's other fields and the
     message shell** — the pairing info (tool_use_id) must not be touched, or the
     upstream directly returns 400 for "tool_use missing its paired tool_result"."""
@@ -58,7 +60,7 @@ def _set_tool_result_text(block: dict, text: str) -> None:
         block["content"] = [{"type": "text", "text": text}]
 
 
-def _dedup_anthropic(messages: list[dict], lang: str) -> int:
+def _dedup_anthropic(messages: list[dict[str, Any]], lang: str) -> int:
     first_id: dict[str, str] = {}
     replaced = 0
     for msg in messages:
@@ -79,7 +81,7 @@ def _dedup_anthropic(messages: list[dict], lang: str) -> int:
     return replaced
 
 
-def _dedup_openai(messages: list[dict], lang: str) -> int:
+def _dedup_openai(messages: list[dict[str, Any]], lang: str) -> int:
     first_id: dict[str, str] = {}
     replaced = 0
     for msg in messages:
@@ -96,7 +98,7 @@ def _dedup_openai(messages: list[dict], lang: str) -> int:
     return replaced
 
 
-def dedup_tool_results(body: dict, api_format: str, lang: str) -> int:
+def dedup_tool_results(body: dict[str, Any], api_format: str, lang: str) -> int:
     """De-duplicate repeated tool_result text in place, returning the number of
     entries replaced.
 

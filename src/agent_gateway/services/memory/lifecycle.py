@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
@@ -19,8 +21,8 @@ WEAK_IMPORTANCE_MAX = config.yaml_value("memory.lifecycle.weakImportanceMax", 3)
 ARCHIVE_IDLE_DAYS = config.yaml_value("memory.lifecycle.archiveIdleDays", 90)
 
 
-def _nodes(db_path: str | None = None) -> dict[str, dict]:
-    nodes: dict[str, dict] = {}
+def _nodes(db_path: str | None = None) -> dict[str, dict[str, Any]]:
+    nodes: dict[str, dict[str, Any]] = {}
     offset = 0
     while True:
         page = store.list_nodes(limit=2000, offset=offset, db_path=db_path)
@@ -56,11 +58,11 @@ def _days_since(value: str, now: datetime) -> float:
     )
 
 
-def _meta(node: dict) -> dict:
+def _meta(node: dict[str, Any]) -> dict[str, Any]:
     return node.get("metadata") or {}
 
 
-def _protected(node: dict) -> tuple[bool, int]:
+def _protected(node: dict[str, Any]) -> tuple[bool, int]:
     meta = _meta(node)
     importance = int(meta.get("importance") or 5)
     threshold = config.memory_protect_importance()
@@ -75,7 +77,7 @@ def classify_tiers(
     now: datetime | None = None,
     db_path: str | None = None,
     dry_run: bool = False,
-) -> dict:
+) -> dict[str, int]:
     now = now or datetime.now()
     archive_days = config.memory_neuron_archive_days()
     nodes = _nodes(db_path)
@@ -148,19 +150,23 @@ def mark_trashed(
     )
 
 
-def _hot():
-    from agent_gateway.core.runtime_state import get_hot_memory
+def _hot() -> Any:
+    from agent_gateway.core.runtime_state import (
+        get_hot_memory as runtime_get_hot_memory,
+    )
 
-    return get_hot_memory()
-
-
-def _qdrant():
-    from agent_gateway.core.runtime_state import get_qdrant
-
-    return get_qdrant()
+    getter: Callable[[], Any] = runtime_get_hot_memory
+    return getter()
 
 
-def _log_purged(rows: list[dict]) -> None:
+def _qdrant() -> Any:
+    from agent_gateway.core.runtime_state import get_qdrant as runtime_get_qdrant
+
+    getter: Callable[[], Any] = runtime_get_qdrant
+    return getter()
+
+
+def _log_purged(rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
     path = gateway_cache() / "memory_network_purge.log"
@@ -176,7 +182,7 @@ def purge_expired(
     db_path: str | None = None,
     dry_run: bool = False,
     batch: int = 500,
-) -> dict:
+) -> dict[str, Any]:
     now = now or datetime.now()
     with store.connect(db_path) as connection:
         rows = connection.execute(
@@ -208,7 +214,7 @@ def purge_expired(
     qdrant = _qdrant()
     deleted = 0
     failed = 0
-    logged: list[dict] = []
+    logged: list[dict[str, Any]] = []
     for node_id, tier, purge_after in eligible:
         node = store.get_node(node_id, db_path=db_path)
         if node is None:

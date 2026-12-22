@@ -13,10 +13,10 @@ CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
 
 
 class ContractsSyncTest(unittest.TestCase):
-    def test_repository_contracts_match_fresh_export(self):
+    def test_repository_contracts_match_fresh_export(self) -> None:
         self.assertEqual(contracts.check_contracts(), [])
 
-    def test_manifest_covers_exactly_all_contract_files(self):
+    def test_manifest_covers_exactly_all_contract_files(self) -> None:
         self.assertEqual(contracts.check_contracts(CONTRACTS_DIR), [])
         manifest = json.loads((CONTRACTS_DIR / "manifest.json").read_text("utf-8"))
         self.assertEqual(manifest["package"], "agent-gateway")
@@ -55,7 +55,7 @@ class ContractsSyncTest(unittest.TestCase):
             sorted([f for _, f in contracts.CONTRACT_FILES] + ["manifest.json"]),
         )
 
-    def test_env_contract_includes_standalone_config_surface_env(self):
+    def test_env_contract_includes_standalone_config_surface_env(self) -> None:
         env = set(json.loads((CONTRACTS_DIR / "env.json").read_text("utf-8"))["env"])
         self.assertTrue(
             {
@@ -68,7 +68,7 @@ class ContractsSyncTest(unittest.TestCase):
             <= env
         )
 
-    def test_every_contract_file_has_contract_version(self):
+    def test_every_contract_file_has_contract_version(self) -> None:
         for _, filename in contracts.CONTRACT_FILES:
             payload = json.loads((CONTRACTS_DIR / filename).read_text("utf-8"))
             self.assertEqual(
@@ -79,13 +79,13 @@ class ContractsSyncTest(unittest.TestCase):
         graph = json.loads((CONTRACTS_DIR / "graph.json").read_text("utf-8"))
         self.assertEqual(graph["schema_version"], "1")
 
-    def test_contract_files_stay_under_size_limit(self):
+    def test_contract_files_stay_under_size_limit(self) -> None:
         limit = 256 * 1024
         for _, filename in contracts.CONTRACT_FILES:
             size = (CONTRACTS_DIR / filename).stat().st_size
             self.assertLessEqual(size, limit, filename)
 
-    def test_check_contracts_reports_drift_without_modifying_input(self):
+    def test_check_contracts_reports_drift_without_modifying_input(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp) / "contracts"
             shutil.copytree(CONTRACTS_DIR, copy)

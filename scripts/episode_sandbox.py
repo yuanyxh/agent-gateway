@@ -10,9 +10,11 @@ import sqlite3
 import sys
 import tempfile
 import urllib.request
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from itertools import count
 from pathlib import Path
+from typing import Any
 
 SANDBOX = Path(
     os.environ.get(
@@ -27,14 +29,15 @@ COUNTER = count(1)
 DEFAULT_CHAINS = Path(__file__).with_name("episode_sandbox_chains.json")
 
 
-def load_chains(path: str) -> list[dict]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+def load_chains(path: str) -> list[dict[str, Any]]:
+    data: Any = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, list):
         raise SystemExit("chains fixture must be a JSON array")
-    return data
+    chains: list[dict[str, Any]] = data
+    return chains
 
 
-def call(tool: str, arguments: dict, timeout: float = 60) -> dict:
+def call(tool: str, arguments: dict[str, Any], timeout: float = 60) -> dict[str, Any]:
     endpoint = os.environ.get("EPISODE_MCP", "http://127.0.0.1:9011/mcp")
     body = {
         "jsonrpc": "2.0",
@@ -51,16 +54,18 @@ def call(tool: str, arguments: dict, timeout: float = 60) -> dict:
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode())
-    result = payload.get("result") or {}
-    text = (result.get("content") or [{}])[0].get("text", "")
+        payload: dict[str, Any] = json.loads(response.read().decode())
+    result: dict[str, Any] = payload.get("result") or {}
+    content = result.get("content") or [{}]
+    text: str = content[0].get("text", "")
     if result.get("isError"):
         raise RuntimeError(text[:300])
-    return json.loads(text)
+    parsed: dict[str, Any] = json.loads(text)
+    return parsed
 
 
-def seed(chains: list[dict]) -> int:
-    ids = []
+def seed(chains: list[dict[str, Any]]) -> int:
+    ids: list[dict[str, Any]] = []
     for index, chain in enumerate(chains, 1):
         memories = [
             {
@@ -142,8 +147,8 @@ def report() -> int:
         for line in IDS_FILE.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    chain_of = {}
-    nodes: dict[str, dict] = {}
+    chain_of: dict[str, Any] = {}
+    nodes: dict[str, dict[str, Any]] = {}
     for row in rows:
         for memory_id in row["memories"]:
             if not memory_id:
@@ -153,7 +158,7 @@ def report() -> int:
                 "memory_graph",
                 {"node_id": memory_id, "edge": "episode", "limit": 1},
             )
-            node = next(
+            node: dict[str, Any] = next(
                 (
                     item
                     for item in payload.get("nodes") or []
@@ -168,7 +173,7 @@ def report() -> int:
         for i in range(len(items))
         for j in range(i + 1, len(items))
     ]
-    rules = {
+    rules: dict[str, Callable[[dict[str, Any], dict[str, Any]], bool]] = {
         "project 相同": lambda a, b: (
             a["metadata"].get("project") == b["metadata"].get("project")
         ),
@@ -180,7 +185,7 @@ def report() -> int:
             and a["metadata"].get("task") == b["metadata"].get("task")
         ),
     }
-    recall_rows = []
+    recall_rows: list[tuple[Any, int, int, int]] = []
     for row in rows:
         seed = row["memories"][0]
         title = str(nodes[seed].get("title") or "")
@@ -228,14 +233,16 @@ def report() -> int:
     return 0
 
 
-def _cosine(left, right) -> float:
+def _cosine(left: Iterable[float], right: Iterable[float]) -> float:
     dot = sum(float(a) * float(b) for a, b in zip(left, right))
     scale = sum(float(a) * float(a) for a in left) ** 0.5
     scale *= sum(float(b) * float(b) for b in right) ** 0.5
     return dot / scale if scale else 0.0
 
 
-def noise(model_name: str, floors: tuple[float, ...], chains: list[dict]) -> int:
+def noise(
+    model_name: str, floors: tuple[float, ...], chains: list[dict[str, Any]]
+) -> int:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault(
         "FASTEMBED_CACHE_PATH",
@@ -259,7 +266,7 @@ def noise(model_name: str, floors: tuple[float, ...], chains: list[dict]) -> int
         payload = call(
             "memory_graph", {"node_id": memory_id, "edge": "episode", "limit": 1}
         )
-        node = next(
+        node: dict[str, Any] = next(
             (
                 item
                 for item in payload.get("nodes") or []
@@ -277,7 +284,7 @@ def noise(model_name: str, floors: tuple[float, ...], chains: list[dict]) -> int
     totals = {floor: [0, 0] for floor in floors}
     for row, chain in zip(rows, chains):
         query = chain["items"][0][0]
-        query_vec = next(model.embed([query]))
+        query_vec = next(iter(model.embed([query])))
         result = call("recall", {"query": query, "keywords": [], "limit": 10})
         results = result.get("results") or []
         known = {item.get("id") for item in results}

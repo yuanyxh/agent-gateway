@@ -2,6 +2,7 @@
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging as _log_setup
@@ -140,7 +141,9 @@ def _quality_llm_judge_once(text: str) -> str:
     return j if j in ("keep", "drop") else "ERR"
 
 
-def _quality_llm_review(reviews: list[dict]) -> tuple[list[dict], list[dict]]:
+def _quality_llm_review(
+    reviews: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """LLM 3-vote review of borderline samples: drop only when all 3 votes are drop, otherwise keep (fail-open).
 
     Lesson: fail-closed drop permanently harms high-value memories under concurrent
@@ -149,7 +152,7 @@ def _quality_llm_review(reviews: list[dict]) -> tuple[list[dict], list[dict]]:
     aggregate layer's retain=false as a backstop.
     """
 
-    def vote(m: dict) -> tuple[dict, bool]:
+    def vote(m: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         text = str(m.get("memory") or m.get("content") or "")
         votes = [
             _quality_llm_judge_once(text) for _ in range(MEMORY_QUALITY_REVIEW_VOTES)
@@ -164,13 +167,13 @@ def _quality_llm_review(reviews: list[dict]) -> tuple[list[dict], list[dict]]:
     return kept, dropped
 
 
-def _filter_memory_quality(memories: list[dict]) -> list[dict]:
+def _filter_memory_quality(memories: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Memory input quality gate (Scheme E v5): deterministic drop at the rule layer + LLM 3-vote review of borderline cases.
 
     Dropped memories are not marked processed -- they keep a chance to be re-evaluated next time.
     """
-    kept: list[dict] = []
-    reviews: list[dict] = []
+    kept: list[dict[str, Any]] = []
+    reviews: list[dict[str, Any]] = []
     rule_dropped = 0
     for m in memories:
         text = str(m.get("memory") or m.get("content") or "")

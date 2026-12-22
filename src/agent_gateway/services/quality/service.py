@@ -6,12 +6,15 @@ import hashlib
 import json
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from typing import TypedDict
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.types import JsonValue
 from agent_gateway.core.prompt_loader import template as prompt_template
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.quality import config as quality_config
@@ -30,17 +33,23 @@ from agent_gateway.services.quality.types import (
     ERROR_UNKNOWN_PROFILE,
     EngineResult,
     QualityInput,
+    QualityProfile,
 )
 
 logger = setup_logging("quality", json_format=True)
 
 _STATE_LOCK = threading.RLock()
 _STORE: QualityStore | None = None
-_BREAKER: dict[str, dict] = {}
+_BREAKER: dict[str, _BreakerState] = {}
 
 
 class _DeadlineExceeded(Exception):
     pass
+
+
+class _BreakerState(TypedDict):
+    failures: int
+    open_until: float
 
 
 class _ConcurrencyLimiter:
@@ -49,7 +58,7 @@ class _ConcurrencyLimiter:
         self._active = 0
 
     @contextmanager
-    def slot(self, limit: int, deadline: float):
+    def slot(self, limit: int, deadline: float) -> Iterator[None]:
         limit = max(1, int(limit))
         with self._cond:
             while self._active >= limit:
@@ -125,7 +134,7 @@ def _result(
     trace_id: str,
     ok: bool,
     score: float | None = None,
-    dimensions: list[dict] | None = None,
+    dimensions: list[dict[str, JsonValue]] | None = None,
     reasons: list[str] | None = None,
     deduction: str = "",
     signals: list[str] | None = None,
@@ -141,7 +150,7 @@ def _result(
     error_code: str = "",
     chars: int = 0,
     elapsed_ms: int = 0,
-) -> dict:
+) -> dict[str, object]:
     return {
         "id": item_id,
         "ok": ok,
@@ -166,7 +175,9 @@ def _result(
     }
 
 
-def _emit(result: dict, profile: str, store: QualityStore, retention_days: int) -> dict:
+def _emit(
+    result: dict[str, object], profile: str, store: QualityStore, retention_days: int
+) -> dict[str, object]:
     try:
         store.record_event(result, profile=profile, retention_days=retention_days)
     except Exception as exc:  # noqa: BLE001 - observability never breaks scoring
@@ -194,7 +205,7 @@ def _emit(result: dict, profile: str, store: QualityStore, retention_days: int) 
     return result
 
 
-def _log_status(result: dict) -> str:
+def _log_status(result: dict[str, object]) -> str:
     if result.get("cached"):
         return "cached"
     if not result.get("ok"):
@@ -240,7 +251,7 @@ def _prompt_fingerprint(feature: str) -> str:
 
 
 def _cache_key(
-    profile: quality_config.QualityProfile,
+    profile: QualityProfile,
     clipped: str,
     *,
     title: str,
@@ -292,12 +303,14 @@ def _score_item(
     trace_id: str,
     truncated_hint: bool = False,
     filter_types: tuple[str, ...] = (),
-) -> dict:
+) -> dict[str, object]:
     started = time.perf_counter()
     raw = text if isinstance(text, str) else ""
     retention = cfg.observe.stats_retention_days
 
-    def fail(code: str, engine: str = "", signals: list[str] | None = None) -> dict:
+    def fail(
+        code: str, engine: str = "", signals: list[str] | None = None
+    ) -> dict[str, object]:
         result = _result(
             item_id=item_id,
             trace_id=trace_id,
@@ -498,7 +511,7 @@ def score_text(
     caller: str = "api",
     trace_id: str = "",
     filter_types: list[str] | tuple[str, ...] | None = None,
-) -> dict:
+) -> dict[str, object]:
     cfg = quality_config.load_quality_config()
     trace = trace_id or trace_context.new_id()
     if not cfg.enabled:
@@ -533,7 +546,7 @@ def score_text(
 
 
 def score_batch(
-    items: list[dict],
+    items: list[dict[str, object]],
     *,
     profile: str = "default",
     reason_language: str = "",
@@ -543,7 +556,7 @@ def score_batch(
     caller: str = "api",
     trace_id: str = "",
     filter_types: list[str] | tuple[str, ...] | None = None,
-) -> dict:
+) -> dict[str, object]:
     cfg = quality_config.load_quality_config()
     trace = trace_id or trace_context.new_id()
     started = time.perf_counter()
@@ -556,7 +569,7 @@ def score_batch(
         "elapsed_ms": 0,
     }
 
-    def reject(code: str) -> dict:
+    def reject(code: str) -> dict[str, object]:
         return {
             "ok": False,
             "trace_id": trace,
@@ -582,11 +595,13 @@ def score_batch(
         quality_config.MIN_CHARS_FLOOR,
         quality_config.MAX_CHARS_CAP,
     )
-    total_chars = sum(
-        min(len(item.get("text", "")), effective)
-        for item in items
-        if isinstance(item, dict) and isinstance(item.get("text", ""), str)
-    )
+    total_chars = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        text = item.get("text", "")
+        if isinstance(text, str):
+            total_chars += min(len(text), effective)
     if total_chars > quality_config.MAX_TOTAL_CHARS:
         return reject(ERROR_TOO_MANY_CHARS)
     budget = _clamp_float(
@@ -606,7 +621,7 @@ def score_batch(
     retention = cfg.observe.stats_retention_days
     normalized_filter_types = _filter_types(filter_types)
 
-    def work(index: int, item: object) -> dict:
+    def work(index: int, item: object) -> dict[str, object]:
         if not isinstance(item, dict):
             result = _result(
                 item_id=str(index),
@@ -646,7 +661,7 @@ def score_batch(
             filter_types=normalized_filter_types,
         )
 
-    results: list[dict | None] = [None] * len(items)
+    results: list[dict[str, object] | None] = [None] * len(items)
     with ThreadPoolExecutor(max_workers=min(width, len(items))) as pool:
         futures = [pool.submit(work, i, item) for i, item in enumerate(items)]
         for index, future in enumerate(futures):
@@ -696,7 +711,7 @@ def score_batch(
     }
 
 
-def stats(days: int = 7) -> dict:
+def stats(days: int = 7) -> dict[str, object]:
     clamped = max(1, min(90, int(days))) if isinstance(days, (int, float)) else 7
     cfg = quality_config.load_quality_config()
     store = _store_for(cfg)
@@ -706,7 +721,7 @@ def stats(days: int = 7) -> dict:
     return payload
 
 
-def health_snapshot() -> dict:
+def health_snapshot() -> dict[str, object]:
     cfg = quality_config.load_quality_config()
     store = _store_for(cfg)
     with _STATE_LOCK:

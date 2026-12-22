@@ -17,22 +17,23 @@ import urllib.request
 from collections import defaultdict
 from itertools import count
 from pathlib import Path
+from typing import Any
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9011/mcp"
 DEFAULT_SAMPLES = Path(__file__).with_name("e2e_recall_shapes_samples.json")
 COUNTER = count(910000)
 
 
-def load_samples(path: Path) -> list[dict]:
+def load_samples(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         raise SystemExit(f"samples fixture not found: {path}")
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".json":
         data = json.loads(text)
-        rows = data if isinstance(data, list) else data.get("samples", [])
+        rows: list[Any] = data if isinstance(data, list) else data.get("samples", [])
     else:
         rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-    samples = []
+    samples: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise SystemExit(f"sample #{index} must be an object")
@@ -55,10 +56,11 @@ def load_samples(path: Path) -> list[dict]:
     return samples
 
 
-def _jsonrpc_payload(raw: str) -> dict:
+def _jsonrpc_payload(raw: str) -> dict[str, Any]:
     """The JSON-RPC response, from a plain body or from an SSE event stream."""
     if not raw.lstrip().startswith("event:") and "\ndata:" not in raw:
-        return json.loads(raw)
+        payload: dict[str, Any] = json.loads(raw)
+        return payload
     candidates = []
     for event in raw.split("\n\n"):
         lines = [line[5:] for line in event.splitlines() if line.startswith("data:")]
@@ -76,7 +78,7 @@ def _jsonrpc_payload(raw: str) -> dict:
     raise ValueError(f"No JSON-RPC response in: {raw[:200]!r}")
 
 
-def call(endpoint: str, arguments: dict, retries: int = 1) -> dict:
+def call(endpoint: str, arguments: dict[str, Any], retries: int = 1) -> dict[str, Any]:
     body = {
         "jsonrpc": "2.0",
         "id": next(COUNTER),
@@ -100,7 +102,8 @@ def call(endpoint: str, arguments: dict, retries: int = 1) -> dict:
             text = (result.get("content") or [{}])[0].get("text", "")
             if result.get("isError"):
                 raise RuntimeError(text[:200])
-            return json.loads(text)
+            data: dict[str, Any] = json.loads(text)
+            return data
         except Exception:
             if attempt >= retries:
                 raise
@@ -108,7 +111,7 @@ def call(endpoint: str, arguments: dict, retries: int = 1) -> dict:
     return {}
 
 
-def shapes(sample: dict) -> list[tuple[str, dict]]:
+def shapes(sample: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     query = sample["query"]
     keywords = sample["keywords"]
     project = sample["project"]
@@ -140,7 +143,7 @@ def main() -> int:
     samples = load_samples(args.samples)
     if not samples:
         raise SystemExit("samples fixture is empty")
-    rows = []
+    rows: list[dict[str, Any]] = []
     for sample in samples:
         name = sample["name"]
         expect = sample["expect_hit"]
@@ -167,7 +170,9 @@ def main() -> int:
             )
             print(json.dumps(rows[-1], ensure_ascii=False))
 
-    by_shape = defaultdict(lambda: {"calls": 0, "hits": 0, "empty": 0})
+    by_shape: defaultdict[str, dict[str, int]] = defaultdict(
+        lambda: {"calls": 0, "hits": 0, "empty": 0}
+    )
     for row in rows:
         bucket = by_shape[row["shape"]]
         bucket["calls"] += 1

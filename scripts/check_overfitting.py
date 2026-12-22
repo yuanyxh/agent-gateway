@@ -345,8 +345,8 @@ def scan_file(repo: str, path: str, terms: list[str], report: ScanReport) -> Non
 
 
 def scan_truncation(rel: str, text: str, lines: list[str], report: ScanReport) -> None:
-    suspicious = ("summarize", "retrieval", "memory", "mcp", "read", "search")
-    if not any(part in rel for part in suspicious):
+    scopes = ("summarize", "retrieval", "memory", "mcp", "read", "search")
+    if not any(part in rel for part in scopes):
         return
     func_re = re.compile(r"^(\s*)(?:async\s+)?def\s+(\w+)\s*\(")
     starts = [i for i, line in enumerate(lines) if func_re.match(line)]
@@ -385,7 +385,9 @@ def scan_truncation(rel: str, text: str, lines: list[str], report: ScanReport) -
                 break
         if not suspicious:
             continue
-        name = func_re.match(lines[start]).group(2)
+        header = func_re.match(lines[start])
+        assert header is not None
+        name = header.group(2)
         report.add(
             "P2",
             "truncation-no-continuation",

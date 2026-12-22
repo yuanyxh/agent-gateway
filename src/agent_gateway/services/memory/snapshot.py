@@ -9,9 +9,11 @@ import os
 import sys
 import time
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, SparseVectorParams, VectorParams
@@ -33,6 +35,13 @@ from agent_gateway.core.conventions import (
     format_utc_timestamp,
 )
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.types import (
+    BoundaryError,
+    JsonValue,
+    require_int,
+    require_object,
+    require_string,
+)
 from agent_gateway.services.memory import schedule_status
 
 logger = setup_logging("server")
@@ -65,7 +74,7 @@ class SnapshotError(RuntimeError):
             self.http_status = int(status) if isinstance(status, int) else 400
 
 
-def _embedder_identity() -> dict:
+def _embedder_identity() -> dict[str, JsonValue]:
     from agent_gateway.core.embedder import (
         EMBEDDER_DIMS,
         EMBEDDER_MODEL,
@@ -83,7 +92,7 @@ def _embedder_identity() -> dict:
     }
 
 
-def _jsonable(value: Any) -> Any:
+def _jsonable(value: Any) -> JsonValue:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, dict):
@@ -96,7 +105,7 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-def _atomic_write_json(path: Path, payload: dict) -> None:
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     tmp.write_text(
@@ -105,7 +114,7 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
     os.replace(tmp, path)
 
 
-def _point_dict(point: Any) -> dict:
+def _point_dict(point: Any) -> dict[str, JsonValue]:
     point_id = getattr(point, "id", None)
     payload = getattr(point, "payload", None)
     vector = getattr(point, "vector", None)
@@ -124,7 +133,7 @@ def _payload_count(payload: Any) -> int:
     return 1 if isinstance(payload, dict) and payload else 0
 
 
-def _vector_spec_from_info(info: Any) -> dict:
+def _vector_spec_from_info(info: Any) -> dict[str, JsonValue]:
     vectors = getattr(getattr(info, "config", None), "params", None)
     vectors = getattr(vectors, "vectors", None)
     if vectors is None:
@@ -139,7 +148,7 @@ def _vector_spec_from_info(info: Any) -> dict:
             "distance": str(distance or "Cosine"),
         }
     if isinstance(vectors, dict):
-        named = {}
+        named: dict[str, JsonValue] = {}
         for name, cfg in vectors.items():
             item_size = getattr(cfg, "size", None)
             distance = getattr(cfg, "distance", None)
@@ -161,20 +170,27 @@ def _sparse_names(info: Any) -> list[str]:
     return []
 
 
-def _dims_from_spec(spec: dict) -> list[int]:
+def _int_of(value: JsonValue | None) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _dims_from_spec(spec: Mapping[str, Any]) -> list[int]:
     kind = spec.get("kind")
     if kind == "dense":
         return [int(spec.get("size") or 0)]
     if kind == "named":
+        vectors = spec.get("vectors")
+        if not isinstance(vectors, Mapping):
+            return []
         return [
             int(item.get("size") or 0)
-            for item in (spec.get("vectors") or {}).values()
-            if isinstance(item, dict)
+            for item in vectors.values()
+            if isinstance(item, Mapping)
         ]
     return []
 
 
-def _is_sparse_vector(value: dict) -> bool:
+def _is_sparse_vector(value: Mapping[str, Any]) -> bool:
     return "indices" in value and "values" in value
 
 
@@ -249,16 +265,22 @@ def _key_of(store: str, name: str) -> str:
 
 def _new_manifest(
     *,
-    embedder: dict,
-    collections: list[dict],
+    embedder: Mapping[str, JsonValue],
+    collections: list[dict[str, JsonValue]],
     batch_size: int,
     max_points: int | None,
     time_budget_seconds: float | None,
-) -> dict:
+) -> dict[str, JsonValue]:
     now = format_utc_timestamp(datetime.now(timezone.utc))
     total_expected = sum(
-        int(item.get("expected_point_count") or 0) for item in collections
+        _int_of(item.get("expected_point_count")) for item in collections
     )
+    names = [
+        _key_of(str(item.get("store") or ""), str(item.get("name") or ""))
+        for item in collections
+    ]
+    collections_payload: list[JsonValue] = [dict(item) for item in collections]
+    names_payload: list[JsonValue] = [*names]
     return {
         "package": "agent-gateway",
         "contract_version": CONTRACT_VERSION,
@@ -268,57 +290,69 @@ def _new_manifest(
         "updated_at": now,
         "status": "incomplete",
         "error_code": "",
-        "embedder": embedder,
+        "embedder": dict(embedder),
         "batch_size": batch_size,
         "max_points": max_points,
         "time_budget_seconds": time_budget_seconds,
-        "collections": collections,
-        "collection_names": [
-            _key_of(item["store"], item["name"]) for item in collections
-        ],
+        "collections": collections_payload,
+        "collection_names": names_payload,
         "point_count": 0,
         "payload_count": 0,
         "expected_point_count": total_expected,
         "shard_count": 0,
         "shards": [],
         "cursor": {
-            _key_of(item["store"], item["name"]): item.get("cursor")
+            _key_of(
+                str(item.get("store") or ""), str(item.get("name") or "")
+            ): item.get("cursor")
             for item in collections
         },
     }
 
 
-def _refresh_manifest_totals(manifest: dict) -> None:
-    collections = manifest.get("collections") or []
-    shards: list[dict] = []
-    cursor: dict[str, Any] = {}
+def _refresh_manifest_totals(manifest: dict[str, JsonValue]) -> None:
+    raw_collections = manifest.get("collections")
+    collections = (
+        [item for item in raw_collections if isinstance(item, dict)]
+        if isinstance(raw_collections, list)
+        else []
+    )
+    shards: list[JsonValue] = []
+    cursor: dict[str, JsonValue] = {}
     for collection in collections:
-        key = _key_of(collection["store"], collection["name"])
+        store = str(collection.get("store") or "")
+        name = str(collection.get("name") or "")
+        key = _key_of(store, name)
         cursor[key] = collection.get("cursor")
-        for shard in collection.get("shards") or []:
+        raw_shards = collection.get("shards")
+        if not isinstance(raw_shards, list):
+            continue
+        for shard in raw_shards:
+            if not isinstance(shard, dict):
+                continue
             shards.append(
                 {
-                    "store": collection["store"],
-                    "collection": collection["name"],
-                    "file": shard["file"],
-                    "point_count": int(shard.get("point_count") or 0),
-                    "payload_count": int(shard.get("payload_count") or 0),
+                    "store": store,
+                    "collection": name,
+                    "file": shard.get("file"),
+                    "point_count": _int_of(shard.get("point_count")),
+                    "payload_count": _int_of(shard.get("payload_count")),
                     "sha256": shard.get("sha256", ""),
                 }
             )
     manifest["shards"] = shards
     manifest["shard_count"] = len(shards)
     manifest["point_count"] = sum(
-        int(item.get("point_count") or 0) for item in collections
+        _int_of(item.get("point_count")) for item in collections
     )
     manifest["payload_count"] = sum(
-        int(item.get("payload_count") or 0) for item in collections
+        _int_of(item.get("payload_count")) for item in collections
     )
     manifest["cursor"] = cursor
     manifest["updated_at"] = format_utc_timestamp(datetime.now(timezone.utc))
 
 
-def _load_manifest(target: Path) -> dict | None:
+def _load_manifest(target: Path) -> dict[str, JsonValue] | None:
     path = target / MANIFEST_NAME
     if not path.is_file():
         return None
@@ -330,10 +364,13 @@ def _load_manifest(target: Path) -> dict | None:
         ) from exc
     if not isinstance(payload, dict):
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "manifest must be object")
-    return payload
+    try:
+        return require_object(payload, "manifest")
+    except BoundaryError as exc:
+        raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, str(exc)) from exc
 
 
-def _check_manifest_header(manifest: dict) -> None:
+def _check_manifest_header(manifest: Mapping[str, JsonValue]) -> None:
     if manifest.get("schema") != SNAPSHOT_SCHEMA:
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "snapshot schema mismatch")
     if manifest.get("schema_version") != SNAPSHOT_SCHEMA_VERSION:
@@ -384,12 +421,12 @@ def _is_nonneg_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _check_manifest_structure(manifest: dict) -> None:
-    for field in MANIFEST_REQUIRED_FIELDS:
-        if field not in manifest:
+def _check_manifest_structure(manifest: Mapping[str, JsonValue]) -> None:
+    for field_name in MANIFEST_REQUIRED_FIELDS:
+        if field_name not in manifest:
             raise SnapshotError(
                 ERROR_SNAPSHOT_INVALID_MANIFEST,
-                f"manifest missing required field: {field}",
+                f"manifest missing required field: {field_name}",
             )
     if not isinstance(manifest.get("embedder"), dict):
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "embedder must be object")
@@ -399,16 +436,16 @@ def _check_manifest_structure(manifest: dict) -> None:
         manifest.get("batch_size"), bool
     ):
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "batch_size must be int")
-    for field in (
+    for field_name in (
         "point_count",
         "payload_count",
         "expected_point_count",
         "shard_count",
     ):
-        if not _is_nonneg_int(manifest.get(field)):
+        if not _is_nonneg_int(manifest.get(field_name)):
             raise SnapshotError(
                 ERROR_SNAPSHOT_INVALID_MANIFEST,
-                f"manifest {field} must be non-negative integer",
+                f"manifest {field_name} must be non-negative integer",
             )
     max_points = manifest.get("max_points")
     if max_points is not None and not _is_nonneg_int(max_points):
@@ -441,17 +478,17 @@ def _check_manifest_structure(manifest: dict) -> None:
             raise SnapshotError(
                 ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection entry"
             )
-        for field in COLLECTION_REQUIRED_FIELDS:
-            if field not in collection:
+        for field_name in COLLECTION_REQUIRED_FIELDS:
+            if field_name not in collection:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_INVALID_MANIFEST,
-                    f"collection missing required field: {field}",
+                    f"collection missing required field: {field_name}",
                 )
-        for field in ("point_count", "payload_count", "expected_point_count"):
-            if not _is_nonneg_int(collection.get(field)):
+        for field_name in ("point_count", "payload_count", "expected_point_count"):
+            if not _is_nonneg_int(collection.get(field_name)):
                 raise SnapshotError(
                     ERROR_SNAPSHOT_INVALID_MANIFEST,
-                    f"collection {field} must be non-negative integer",
+                    f"collection {field_name} must be non-negative integer",
                 )
         if not isinstance(collection.get("status"), str):
             raise SnapshotError(
@@ -471,21 +508,21 @@ def _check_manifest_structure(manifest: dict) -> None:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid shard entry"
                 )
-            for field in SHARD_REQUIRED_FIELDS:
-                if field not in shard:
+            for field_name in SHARD_REQUIRED_FIELDS:
+                if field_name not in shard:
                     raise SnapshotError(
                         ERROR_SNAPSHOT_INVALID_MANIFEST,
-                        f"shard missing required field: {field}",
+                        f"shard missing required field: {field_name}",
                     )
             if not isinstance(shard.get("file"), str) or not shard["file"]:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_INVALID_MANIFEST, "shard file must be string"
                 )
-            for field in ("point_count", "payload_count"):
-                if not _is_nonneg_int(shard.get(field)):
+            for field_name in ("point_count", "payload_count"):
+                if not _is_nonneg_int(shard.get(field_name)):
                     raise SnapshotError(
                         ERROR_SNAPSHOT_INVALID_MANIFEST,
-                        f"shard {field} must be non-negative integer",
+                        f"shard {field_name} must be non-negative integer",
                     )
             if not isinstance(shard.get("sha256"), str) or not shard["sha256"]:
                 raise SnapshotError(
@@ -499,12 +536,345 @@ def _check_manifest_structure(manifest: dict) -> None:
             raise SnapshotError(
                 ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid top shard entry"
             )
-        for field in ("store", "collection", *SHARD_REQUIRED_FIELDS):
-            if field not in shard:
+        for field_name in ("store", "collection", *SHARD_REQUIRED_FIELDS):
+            if field_name not in shard:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_INVALID_MANIFEST,
-                    f"top shard missing required field: {field}",
+                    f"top shard missing required field: {field_name}",
                 )
+
+
+def _manifest_string(value: JsonValue | None, where: str) -> str:
+    try:
+        return require_string(value, where)
+    except BoundaryError as exc:
+        raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, str(exc)) from exc
+
+
+def _manifest_int(value: JsonValue | None, where: str) -> int:
+    try:
+        return require_int(value, where)
+    except BoundaryError as exc:
+        raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, str(exc)) from exc
+
+
+def _manifest_object(value: JsonValue | None, where: str) -> dict[str, JsonValue]:
+    try:
+        return require_object(value, where)
+    except BoundaryError as exc:
+        raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, str(exc)) from exc
+
+
+def _manifest_object_list(
+    value: JsonValue | None, where: str
+) -> list[dict[str, JsonValue]]:
+    if not isinstance(value, list):
+        raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, f"{where} must be a list")
+    items: list[dict[str, JsonValue]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST, f"invalid {where} entry"
+            )
+        items.append(item)
+    return items
+
+
+@dataclass(frozen=True)
+class SnapshotEmbedder:
+    model: str = ""
+    tag: str = ""
+    dims: int = 0
+    identity: str = ""
+    query_prefix: str = ""
+    doc_prefix: str = ""
+    max_tokens: int = 0
+    extra: dict[str, JsonValue] = field(default_factory=dict)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, JsonValue]) -> "SnapshotEmbedder":
+        raw = dict(value)
+
+        def take_str(key: str, default: str = "") -> str:
+            if key not in raw:
+                return default
+            return _manifest_string(raw.pop(key), f"embedder.{key}")
+
+        def take_int(key: str, default: int = 0) -> int:
+            if key not in raw:
+                return default
+            return _manifest_int(raw.pop(key), f"embedder.{key}")
+
+        return cls(
+            model=take_str("model"),
+            tag=take_str("tag"),
+            dims=take_int("dims"),
+            identity=take_str("identity"),
+            query_prefix=take_str("query_prefix"),
+            doc_prefix=take_str("doc_prefix"),
+            max_tokens=take_int("max_tokens"),
+            extra=raw,
+        )
+
+    def to_mapping(self) -> dict[str, JsonValue]:
+        out: dict[str, JsonValue] = {
+            "model": self.model,
+            "tag": self.tag,
+            "dims": self.dims,
+            "identity": self.identity,
+            "query_prefix": self.query_prefix,
+            "doc_prefix": self.doc_prefix,
+            "max_tokens": self.max_tokens,
+        }
+        out.update(self.extra)
+        return out
+
+
+@dataclass(frozen=True)
+class SnapshotShard:
+    file: str
+    point_count: int
+    payload_count: int
+    sha256: str
+    store: str | None = None
+    collection: str | None = None
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, JsonValue]) -> "SnapshotShard":
+        def optional_str(key: str) -> str | None:
+            if key not in value or value[key] is None:
+                return None
+            return _manifest_string(value[key], f"shard.{key}")
+
+        return cls(
+            file=_manifest_string(value.get("file"), "shard.file"),
+            point_count=_manifest_int(value.get("point_count"), "shard.point_count"),
+            payload_count=_manifest_int(
+                value.get("payload_count"), "shard.payload_count"
+            ),
+            sha256=_manifest_string(value.get("sha256"), "shard.sha256"),
+            store=optional_str("store"),
+            collection=optional_str("collection"),
+        )
+
+    def to_mapping(self) -> dict[str, JsonValue]:
+        out: dict[str, JsonValue] = {"file": self.file}
+        if self.store is not None:
+            out["store"] = self.store
+        if self.collection is not None:
+            out["collection"] = self.collection
+        out["point_count"] = self.point_count
+        out["payload_count"] = self.payload_count
+        out["sha256"] = self.sha256
+        return out
+
+
+@dataclass(frozen=True)
+class SnapshotCollection:
+    store: str
+    name: str
+    point_count: int
+    payload_count: int
+    expected_point_count: int
+    vector_config: dict[str, JsonValue]
+    shards: list[SnapshotShard]
+    status: str
+    cursor: JsonValue = None
+    sparse_vectors: list[JsonValue] = field(default_factory=list)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, JsonValue]) -> "SnapshotCollection":
+        raw_shards = value.get("shards")
+        if not isinstance(raw_shards, list):
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST, "collection shards must be list"
+            )
+        shards = [
+            SnapshotShard.from_mapping(_manifest_object(item, "shard"))
+            for item in raw_shards
+        ]
+        sparse = value.get("sparse_vectors")
+        if sparse is None:
+            sparse_vectors: list[JsonValue] = []
+        elif isinstance(sparse, list):
+            for index, item in enumerate(sparse):
+                if not isinstance(item, str):
+                    raise SnapshotError(
+                        ERROR_SNAPSHOT_INVALID_MANIFEST,
+                        f"collection.sparse_vectors[{index}] must be string",
+                    )
+            sparse_vectors = list(sparse)
+        else:
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST,
+                "collection sparse_vectors must be list",
+            )
+        return cls(
+            store=_manifest_string(value.get("store"), "collection.store"),
+            name=_manifest_string(value.get("name"), "collection.name"),
+            point_count=_manifest_int(
+                value.get("point_count"), "collection.point_count"
+            ),
+            payload_count=_manifest_int(
+                value.get("payload_count"), "collection.payload_count"
+            ),
+            expected_point_count=_manifest_int(
+                value.get("expected_point_count"), "collection.expected_point_count"
+            ),
+            vector_config=_manifest_object(
+                value.get("vector_config"), "collection.vector_config"
+            ),
+            shards=shards,
+            status=_manifest_string(value.get("status"), "collection.status"),
+            cursor=value.get("cursor"),
+            sparse_vectors=sparse_vectors,
+        )
+
+    def to_mapping(self) -> dict[str, JsonValue]:
+        return {
+            "store": self.store,
+            "name": self.name,
+            "point_count": self.point_count,
+            "payload_count": self.payload_count,
+            "expected_point_count": self.expected_point_count,
+            "vector_config": self.vector_config,
+            "sparse_vectors": self.sparse_vectors,
+            "status": self.status,
+            "cursor": self.cursor,
+            "shards": [shard.to_mapping() for shard in self.shards],
+        }
+
+
+@dataclass(frozen=True)
+class SnapshotCursor:
+    positions: dict[str, JsonValue]
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, JsonValue]) -> "SnapshotCursor":
+        return cls(positions=dict(value))
+
+    def to_mapping(self) -> dict[str, JsonValue]:
+        return dict(self.positions)
+
+
+@dataclass(frozen=True)
+class SnapshotManifest:
+    package: str
+    contract_version: int
+    schema: str
+    schema_version: int
+    created_at: str
+    updated_at: str
+    status: str
+    error_code: str
+    embedder: SnapshotEmbedder
+    batch_size: int
+    max_points: int | None
+    time_budget_seconds: float | None
+    collections: list[SnapshotCollection]
+    collection_names: list[str]
+    point_count: int
+    payload_count: int
+    expected_point_count: int
+    shard_count: int
+    shards: list[SnapshotShard]
+    cursor: SnapshotCursor
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, JsonValue]) -> "SnapshotManifest":
+        _check_manifest_structure(value)
+        raw_collections = value.get("collections")
+        assert isinstance(raw_collections, list)
+        collections = [
+            SnapshotCollection.from_mapping(_manifest_object(item, "collection"))
+            for item in raw_collections
+        ]
+        raw_shards = value.get("shards")
+        assert isinstance(raw_shards, list)
+        shards = [
+            SnapshotShard.from_mapping(_manifest_object(item, "shard"))
+            for item in raw_shards
+        ]
+        raw_cursor = value.get("cursor")
+        cursor = SnapshotCursor.from_mapping(_manifest_object(raw_cursor, "cursor"))
+        max_points_value = value.get("max_points")
+        max_points = (
+            max_points_value
+            if isinstance(max_points_value, int)
+            and not isinstance(max_points_value, bool)
+            else None
+        )
+        budget_value = value.get("time_budget_seconds")
+        budget = (
+            float(budget_value)
+            if isinstance(budget_value, (int, float))
+            and not isinstance(budget_value, bool)
+            else None
+        )
+        names_value = value.get("collection_names")
+        names = (
+            [str(item) for item in names_value] if isinstance(names_value, list) else []
+        )
+        embedder_value = value.get("embedder")
+        error_code_value = value.get("error_code")
+        error_code = error_code_value if isinstance(error_code_value, str) else ""
+        return cls(
+            package=_manifest_string(value.get("package"), "manifest.package"),
+            contract_version=_manifest_int(
+                value.get("contract_version"), "manifest.contract_version"
+            ),
+            schema=_manifest_string(value.get("schema"), "manifest.schema"),
+            schema_version=_manifest_int(
+                value.get("schema_version"), "manifest.schema_version"
+            ),
+            created_at=_manifest_string(value.get("created_at"), "manifest.created_at"),
+            updated_at=_manifest_string(value.get("updated_at"), "manifest.updated_at"),
+            status=_manifest_string(value.get("status"), "manifest.status"),
+            error_code=error_code,
+            embedder=SnapshotEmbedder.from_mapping(
+                _manifest_object(embedder_value, "embedder")
+            ),
+            batch_size=_manifest_int(value.get("batch_size"), "manifest.batch_size"),
+            max_points=max_points,
+            time_budget_seconds=budget,
+            collections=collections,
+            collection_names=names,
+            point_count=_manifest_int(value.get("point_count"), "manifest.point_count"),
+            payload_count=_manifest_int(
+                value.get("payload_count"), "manifest.payload_count"
+            ),
+            expected_point_count=_manifest_int(
+                value.get("expected_point_count"), "manifest.expected_point_count"
+            ),
+            shard_count=_manifest_int(value.get("shard_count"), "manifest.shard_count"),
+            shards=shards,
+            cursor=cursor,
+        )
+
+    def to_mapping(self) -> dict[str, JsonValue]:
+        collection_names: list[JsonValue] = [*self.collection_names]
+        return {
+            "package": self.package,
+            "contract_version": self.contract_version,
+            "schema": self.schema,
+            "schema_version": self.schema_version,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "status": self.status,
+            "error_code": self.error_code,
+            "embedder": self.embedder.to_mapping(),
+            "batch_size": self.batch_size,
+            "max_points": self.max_points,
+            "time_budget_seconds": self.time_budget_seconds,
+            "collections": [item.to_mapping() for item in self.collections],
+            "collection_names": collection_names,
+            "point_count": self.point_count,
+            "payload_count": self.payload_count,
+            "expected_point_count": self.expected_point_count,
+            "shard_count": self.shard_count,
+            "shards": [item.to_mapping() for item in self.shards],
+            "cursor": self.cursor.to_mapping(),
+        }
 
 
 def _check_batch_size(batch_size: int) -> None:
@@ -530,7 +900,7 @@ def export_snapshot(
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_points: int | None = None,
     time_budget_seconds: float | None = None,
-) -> dict:
+) -> dict[str, JsonValue]:
     """Export both Qdrant stores into target_dir with resumable shards."""
     _check_batch_size(batch_size)
     if max_points is not None and (
@@ -635,7 +1005,7 @@ def export_snapshot(
                     clients[store_id] = (None, False)
                 else:
                     clients[store_id] = (_open_client(path, store_id), True)
-            collections: list[dict] = []
+            collections: list[dict[str, JsonValue]] = []
             for store_id in STORE_IDS:
                 client = clients[store_id][0]
                 if client is None:
@@ -643,6 +1013,7 @@ def export_snapshot(
                 for name in _collection_names(client):
                     info = client.get_collection(name)
                     expected = int(client.count(name, exact=True).count)
+                    sparse_vectors: list[JsonValue] = [*_sparse_names(info)]
                     collections.append(
                         {
                             "store": store_id,
@@ -651,13 +1022,15 @@ def export_snapshot(
                             "payload_count": 0,
                             "expected_point_count": expected,
                             "vector_config": _vector_spec_from_info(info),
-                            "sparse_vectors": _sparse_names(info),
+                            "sparse_vectors": sparse_vectors,
                             "status": "pending",
                             "cursor": None,
                             "shards": [],
                         }
                     )
-            total_expected = sum(item["expected_point_count"] for item in collections)
+            total_expected = sum(
+                _int_of(item.get("expected_point_count")) for item in collections
+            )
             if max_points is not None and total_expected > max_points:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_QUOTA_EXCEEDED,
@@ -676,20 +1049,57 @@ def export_snapshot(
             )
             _atomic_write_json(target / MANIFEST_NAME, manifest)
 
-        budget = manifest.get("time_budget_seconds")
-        quota = manifest.get("max_points")
-        embedder_dims = int(embedder["dims"])
-        for collection in manifest["collections"]:
+        budget_value = manifest.get("time_budget_seconds")
+        budget = (
+            float(budget_value)
+            if isinstance(budget_value, (int, float))
+            and not isinstance(budget_value, bool)
+            else None
+        )
+        quota_value = manifest.get("max_points")
+        quota = (
+            quota_value
+            if isinstance(quota_value, int) and not isinstance(quota_value, bool)
+            else None
+        )
+        embedder_dims = _int_of(embedder.get("dims"))
+        raw_collections = manifest.get("collections")
+        if not isinstance(raw_collections, list):
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST, "collections must be a list"
+            )
+        export_collections: list[dict[str, JsonValue]] = []
+        for item in raw_collections:
+            if not isinstance(item, dict):
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection entry"
+                )
+            export_collections.append(item)
+        for collection in export_collections:
             if collection.get("status") == "complete":
                 continue
-            client = clients[collection["store"]][0]
+            store_value = collection.get("store")
+            if not isinstance(store_value, str) or store_value not in clients:
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection store"
+                )
+            store = store_value
+            client = clients[store][0]
             if client is None:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_MISSING_DIR,
                     f"hot qdrant directory missing: {hot_path}",
                 )
-            name = collection["name"]
-            spec_dims = _dims_from_spec(collection.get("vector_config") or {})
+            name_value = collection.get("name")
+            if not isinstance(name_value, str) or not name_value:
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection name"
+                )
+            name = name_value
+            vector_config = collection.get("vector_config")
+            spec_dims = _dims_from_spec(
+                vector_config if isinstance(vector_config, Mapping) else {}
+            )
             if spec_dims and any(dim != embedder_dims for dim in spec_dims if dim):
                 raise SnapshotError(
                     ERROR_SNAPSHOT_EMBEDDER_MISMATCH,
@@ -697,8 +1107,17 @@ def export_snapshot(
                 )
             shard_dir = target / SHARDS_DIR
             shard_dir.mkdir(parents=True, exist_ok=True)
-            cursor = collection.get("cursor")
-            seq = len(collection.get("shards") or [])
+            cursor_value = collection.get("cursor")
+            cursor: str | int | None = (
+                cursor_value
+                if isinstance(cursor_value, str)
+                or (
+                    isinstance(cursor_value, int) and not isinstance(cursor_value, bool)
+                )
+                else None
+            )
+            existing_shards = collection.get("shards")
+            seq = len(existing_shards) if isinstance(existing_shards, list) else 0
             while True:
                 points, next_offset = client.scroll(
                     collection_name=name,
@@ -711,16 +1130,13 @@ def export_snapshot(
                     collection["status"] = "complete"
                     collection["cursor"] = None
                     break
-                exported_peek = int(manifest.get("point_count") or 0) + len(points)
+                exported_peek = _int_of(manifest.get("point_count")) + len(points)
                 if quota is not None and exported_peek > quota:
                     raise SnapshotError(
                         ERROR_SNAPSHOT_QUOTA_EXCEEDED,
                         f"exported points exceed max_points {quota}",
                     )
-                shard_file = (
-                    f"{SHARDS_DIR}/{collection['store']}_"
-                    f"{_safe_name(name)}_{seq:06d}.jsonl"
-                )
+                shard_file = f"{SHARDS_DIR}/{store}_{_safe_name(name)}_{seq:06d}.jsonl"
                 shard_path = target / shard_file
                 tmp_path = shard_path.with_name(
                     f".{shard_path.name}.{uuid.uuid4().hex}.tmp"
@@ -737,22 +1153,33 @@ def export_snapshot(
                         point_count += 1
                         payload_count += _payload_count(record["payload"])
                 os.replace(tmp_path, shard_path)
-                shard = {
+                shard: dict[str, JsonValue] = {
                     "file": shard_file,
                     "point_count": point_count,
                     "payload_count": payload_count,
                     "sha256": digest.hexdigest(),
                 }
-                collection.setdefault("shards", []).append(shard)
+                shards_entry = collection.get("shards")
+                if not isinstance(shards_entry, list):
+                    shards_entry = []
+                    collection["shards"] = shards_entry
+                shards_entry.append(shard)
                 collection["point_count"] = (
-                    int(collection.get("point_count") or 0) + point_count
+                    _int_of(collection.get("point_count")) + point_count
                 )
                 collection["payload_count"] = (
-                    int(collection.get("payload_count") or 0) + payload_count
+                    _int_of(collection.get("payload_count")) + payload_count
                 )
                 seq += 1
-                cursor = next_offset
-                collection["cursor"] = next_offset
+                next_cursor: str | int | None
+                if isinstance(next_offset, bool) or next_offset is None:
+                    next_cursor = None
+                elif isinstance(next_offset, (str, int)):
+                    next_cursor = next_offset
+                else:
+                    next_cursor = str(next_offset)
+                cursor = next_cursor
+                collection["cursor"] = next_cursor
                 if next_offset is None:
                     collection["status"] = "complete"
                     break
@@ -761,7 +1188,7 @@ def export_snapshot(
                 manifest["status"] = "incomplete"
                 manifest["error_code"] = ""
                 _atomic_write_json(target / MANIFEST_NAME, manifest)
-                if budget is not None and time.monotonic() - started >= float(budget):
+                if budget is not None and time.monotonic() - started >= budget:
                     manifest["status"] = "incomplete"
                     manifest["error_code"] = ERROR_SNAPSHOT_TIMEOUT
                     _refresh_manifest_totals(manifest)
@@ -774,9 +1201,9 @@ def export_snapshot(
             collection["cursor"] = None
             _refresh_manifest_totals(manifest)
             _atomic_write_json(target / MANIFEST_NAME, manifest)
-        for collection in manifest["collections"]:
-            exported = int(collection.get("point_count") or 0)
-            expected = int(collection.get("expected_point_count") or 0)
+        for collection in export_collections:
+            exported = _int_of(collection.get("point_count"))
+            expected = _int_of(collection.get("expected_point_count"))
             if exported != expected:
                 manifest["status"] = "failed"
                 manifest["error_code"] = ERROR_SNAPSHOT_POINT_MISMATCH
@@ -784,11 +1211,11 @@ def export_snapshot(
                 _atomic_write_json(target / MANIFEST_NAME, manifest)
                 raise SnapshotError(
                     ERROR_SNAPSHOT_POINT_MISMATCH,
-                    f"collection {collection['name']} exported {exported} != expected {expected}",
+                    f"collection {collection.get('name')} exported {exported} != expected {expected}",
                 )
         manifest["status"] = "complete"
         manifest["error_code"] = ""
-        for collection in manifest["collections"]:
+        for collection in export_collections:
             collection["cursor"] = None
         _refresh_manifest_totals(manifest)
         _atomic_write_json(target / MANIFEST_NAME, manifest)
@@ -810,7 +1237,7 @@ def export_snapshot(
                     "operation": "export",
                     "trace_id": trace_id,
                     "status": "complete",
-                    "collections": len(manifest["collections"]),
+                    "collections": len(export_collections),
                     "point_count": manifest["point_count"],
                     "payload_count": manifest["payload_count"],
                     "shard_count": manifest["shard_count"],
@@ -864,10 +1291,20 @@ def export_snapshot(
                 _close_quietly(client)
 
 
-def _flatten_shards(manifest: dict) -> list[dict]:
-    shards: list[dict] = []
-    for collection in manifest.get("collections") or []:
-        for shard in collection.get("shards") or []:
+def _flatten_shards(manifest: Mapping[str, JsonValue]) -> list[dict[str, JsonValue]]:
+    raw_collections = manifest.get("collections")
+    if not isinstance(raw_collections, list):
+        return []
+    shards: list[dict[str, JsonValue]] = []
+    for collection in raw_collections:
+        if not isinstance(collection, dict):
+            continue
+        raw_shards = collection.get("shards")
+        if not isinstance(raw_shards, list):
+            continue
+        for shard in raw_shards:
+            if not isinstance(shard, dict):
+                continue
             shards.append(
                 {
                     "store": collection.get("store"),
@@ -883,13 +1320,18 @@ def _flatten_shards(manifest: dict) -> list[dict]:
 
 def _scan_shard(
     source: Path,
-    shard: dict,
+    shard: Mapping[str, JsonValue],
     collection_name: str,
     expected_dims: int,
     seen_ids: set[str],
     seen_files: set[Path],
 ) -> tuple[int, int]:
-    file_name = shard["file"]
+    file_name_value = shard.get("file")
+    if not isinstance(file_name_value, str) or not file_name_value:
+        raise SnapshotError(
+            ERROR_SNAPSHOT_INVALID_MANIFEST, "shard file must be string"
+        )
+    file_name = file_name_value
     shard_path = (source / file_name).resolve()
     if source.resolve() not in shard_path.parents:
         raise SnapshotError(
@@ -954,53 +1396,65 @@ def _scan_shard(
             )
         shard_points += 1
         shard_payloads += _payload_count(payload)
-    if shard_points != shard["point_count"]:
+    shard_point_count = _int_of(shard.get("point_count"))
+    shard_payload_count = _int_of(shard.get("payload_count"))
+    if shard_points != shard_point_count:
         raise SnapshotError(
             ERROR_SNAPSHOT_POINT_MISMATCH,
-            f"shard {file_name} points {shard_points} != {shard['point_count']}",
+            f"shard {file_name} points {shard_points} != {shard_point_count}",
         )
-    if shard_payloads != shard["payload_count"]:
+    if shard_payloads != shard_payload_count:
         raise SnapshotError(
             ERROR_SNAPSHOT_POINT_MISMATCH,
-            f"shard {file_name} payloads {shard_payloads} != {shard['payload_count']}",
+            f"shard {file_name} payloads {shard_payloads} != {shard_payload_count}",
         )
     return shard_points, shard_payloads
 
 
-def _verify_resume_state(source: Path, manifest: dict) -> None:
-    saved = manifest.get("embedder") or {}
-    dims = saved.get("dims")
+def _verify_resume_state(source: Path, manifest: dict[str, JsonValue]) -> None:
+    saved = manifest.get("embedder")
+    dims = saved.get("dims") if isinstance(saved, dict) else None
     expected_dims = (
         int(dims) if isinstance(dims, int) and not isinstance(dims, bool) else 0
     )
     seen_files: set[Path] = set()
-    for collection in manifest["collections"]:
-        store = collection.get("store")
-        name = collection.get("name")
-        if store not in STORE_IDS or not isinstance(name, str) or not name:
+    for collection in _manifest_object_list(manifest.get("collections"), "collections"):
+        store_value = collection.get("store")
+        name_value = collection.get("name")
+        if (
+            store_value not in STORE_IDS
+            or not isinstance(name_value, str)
+            or not name_value
+        ):
             raise SnapshotError(
-                ERROR_SNAPSHOT_INVALID_MANIFEST, f"invalid collection: {store}:{name}"
+                ERROR_SNAPSHOT_INVALID_MANIFEST,
+                f"invalid collection: {store_value}:{name_value}",
             )
+        name = name_value
         seen_ids: set[str] = set()
         point_sum = 0
         payload_sum = 0
-        for shard in collection.get("shards") or []:
+        for shard in _manifest_object_list(
+            collection.get("shards"), "collection.shards"
+        ):
             points, payloads = _scan_shard(
                 source, shard, name, expected_dims, seen_ids, seen_files
             )
             point_sum += points
             payload_sum += payloads
-        if point_sum != collection["point_count"]:
+        point_count = _int_of(collection.get("point_count"))
+        payload_count = _int_of(collection.get("payload_count"))
+        if point_sum != point_count:
             raise SnapshotError(
                 ERROR_SNAPSHOT_POINT_MISMATCH,
-                f"collection {name} points {point_sum} != {collection['point_count']}",
+                f"collection {name} points {point_sum} != {point_count}",
             )
-        if payload_sum != collection["payload_count"]:
+        if payload_sum != payload_count:
             raise SnapshotError(
                 ERROR_SNAPSHOT_POINT_MISMATCH,
-                f"collection {name} payloads {payload_sum} != {collection['payload_count']}",
+                f"collection {name} payloads {payload_sum} != {payload_count}",
             )
-        expected = collection["expected_point_count"]
+        expected = _int_of(collection.get("expected_point_count"))
         if point_sum > expected:
             raise SnapshotError(
                 ERROR_SNAPSHOT_POINT_MISMATCH,
@@ -1026,7 +1480,7 @@ def _verify_resume_state(source: Path, manifest: dict) -> None:
     _refresh_manifest_totals(manifest)
 
 
-def validate_snapshot(source_dir: str) -> dict:
+def validate_snapshot(source_dir: str) -> dict[str, JsonValue]:
     """Validate manifest, embedder identity/dims, shards, and point counts."""
     source = Path(os.path.abspath(os.path.expanduser(str(source_dir))))
     if not source.is_dir():
@@ -1053,23 +1507,20 @@ def validate_snapshot(source_dir: str) -> dict:
     saved_embedder = manifest.get("embedder")
     if not isinstance(saved_embedder, dict):
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "embedder missing")
-    for field in ("model", "tag", "dims", "identity"):
-        if saved_embedder.get(field) != embedder.get(field):
+    for field_name in ("model", "tag", "dims", "identity"):
+        if saved_embedder.get(field_name) != embedder.get(field_name):
             raise SnapshotError(
                 ERROR_SNAPSHOT_EMBEDDER_MISMATCH,
-                f"embedder {field} mismatch: {saved_embedder.get(field)!r} != {embedder.get(field)!r}",
+                f"embedder {field_name} mismatch: {saved_embedder.get(field_name)!r} != {embedder.get(field_name)!r}",
             )
-    try:
-        expected_dims = int(embedder["dims"])
-    except (TypeError, ValueError) as exc:
+    embedder_dims = embedder.get("dims")
+    if not isinstance(embedder_dims, int) or isinstance(embedder_dims, bool):
         raise SnapshotError(
             ERROR_SNAPSHOT_INVALID_MANIFEST, "embedder dims must be integer"
-        ) from exc
-    collections = manifest.get("collections")
-    if not isinstance(collections, list):
-        raise SnapshotError(
-            ERROR_SNAPSHOT_INVALID_MANIFEST, "collections must be a list"
         )
+    expected_dims = embedder_dims
+    SnapshotManifest.from_mapping(manifest)
+    collections = _manifest_object_list(manifest.get("collections"), "collections")
     total_points = 0
     total_payloads = 0
     total_shards = 0
@@ -1078,16 +1529,19 @@ def validate_snapshot(source_dir: str) -> dict:
     seen_keys: set[str] = set()
     seen_files: set[Path] = set()
     for collection in collections:
-        if not isinstance(collection, dict):
+        store_value = collection.get("store")
+        name_value = collection.get("name")
+        if (
+            store_value not in STORE_IDS
+            or not isinstance(name_value, str)
+            or not name_value
+        ):
             raise SnapshotError(
-                ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection entry"
+                ERROR_SNAPSHOT_INVALID_MANIFEST,
+                f"invalid collection: {store_value}:{name_value}",
             )
-        store = collection.get("store")
-        name = collection.get("name")
-        if store not in STORE_IDS or not isinstance(name, str) or not name:
-            raise SnapshotError(
-                ERROR_SNAPSHOT_INVALID_MANIFEST, f"invalid collection: {store}:{name}"
-            )
+        store = str(store_value)
+        name = name_value
         key = _key_of(store, name)
         if key in seen_keys:
             raise SnapshotError(
@@ -1099,13 +1553,18 @@ def validate_snapshot(source_dir: str) -> dict:
             raise SnapshotError(
                 ERROR_SNAPSHOT_INVALID_STATE, f"collection incomplete: {name}"
             )
-        spec_dims = _dims_from_spec(collection.get("vector_config") or {})
+        vector_config = collection.get("vector_config")
+        spec_dims = _dims_from_spec(
+            vector_config if isinstance(vector_config, Mapping) else {}
+        )
         if spec_dims and any(dim != expected_dims for dim in spec_dims if dim):
             raise SnapshotError(
                 ERROR_SNAPSHOT_EMBEDDER_MISMATCH,
                 f"collection {name} dims {spec_dims} != embedder {expected_dims}",
             )
-        shard_rows = collection.get("shards") or []
+        shard_rows = _manifest_object_list(
+            collection.get("shards"), "collection.shards"
+        )
         point_sum = 0
         payload_sum = 0
         seen_ids: set[str] = set()
@@ -1116,17 +1575,19 @@ def validate_snapshot(source_dir: str) -> dict:
             point_sum += shard_points
             payload_sum += shard_payloads
             total_shards += 1
-        if point_sum != collection["point_count"]:
+        point_count = _int_of(collection.get("point_count"))
+        payload_count = _int_of(collection.get("payload_count"))
+        if point_sum != point_count:
             raise SnapshotError(
                 ERROR_SNAPSHOT_POINT_MISMATCH,
-                f"collection {name} points {point_sum} != {collection['point_count']}",
+                f"collection {name} points {point_sum} != {point_count}",
             )
-        if payload_sum != collection["payload_count"]:
+        if payload_sum != payload_count:
             raise SnapshotError(
                 ERROR_SNAPSHOT_POINT_MISMATCH,
-                f"collection {name} payloads {payload_sum} != {collection['payload_count']}",
+                f"collection {name} payloads {payload_sum} != {payload_count}",
             )
-        expected = collection["expected_point_count"]
+        expected = _int_of(collection.get("expected_point_count"))
         if expected != point_sum:
             raise SnapshotError(
                 ERROR_SNAPSHOT_POINT_MISMATCH,
@@ -1172,8 +1633,11 @@ def validate_snapshot(source_dir: str) -> dict:
     return manifest
 
 
-def _create_collection(client: QdrantClient, name: str, collection: dict) -> None:
-    spec = collection.get("vector_config") or {}
+def _create_collection(
+    client: QdrantClient, name: str, collection: Mapping[str, Any]
+) -> None:
+    raw_spec = collection.get("vector_config")
+    spec: Mapping[str, Any] = raw_spec if isinstance(raw_spec, Mapping) else {}
     kind = spec.get("kind")
     if kind == "dense":
         vectors_config: Any = VectorParams(
@@ -1181,17 +1645,26 @@ def _create_collection(client: QdrantClient, name: str, collection: dict) -> Non
             distance=Distance(str(spec.get("distance") or "Cosine")),
         )
     elif kind == "named":
+        raw_vectors = spec.get("vectors")
+        vectors: Mapping[str, Any] = (
+            raw_vectors if isinstance(raw_vectors, Mapping) else {}
+        )
         vectors_config = {
             vector_name: VectorParams(
                 size=int(item.get("size") or 0),
                 distance=Distance(str(item.get("distance") or "Cosine")),
             )
-            for vector_name, item in (spec.get("vectors") or {}).items()
-            if isinstance(item, dict)
+            for vector_name, item in vectors.items()
+            if isinstance(item, Mapping)
         }
     else:
         vectors_config = None
-    sparse_names = collection.get("sparse_vectors") or []
+    raw_sparse_names = collection.get("sparse_vectors")
+    sparse_names = (
+        [str(item) for item in raw_sparse_names]
+        if isinstance(raw_sparse_names, list)
+        else []
+    )
     sparse_config = (
         {sparse_name: SparseVectorParams() for sparse_name in sparse_names}
         if sparse_names
@@ -1205,28 +1678,41 @@ def _create_collection(client: QdrantClient, name: str, collection: dict) -> Non
 
 
 def _restore_store(
-    manifest: dict,
+    manifest: Mapping[str, JsonValue],
     store: str,
     source: Path,
     staging: Path,
     batch_size: int,
 ) -> list[str]:
-    items = [
-        collection
-        for collection in manifest["collections"]
-        if collection.get("store") == store
-    ]
+    raw_collections = manifest.get("collections")
+    items: list[dict[str, JsonValue]] = []
+    if isinstance(raw_collections, list):
+        for collection in raw_collections:
+            if isinstance(collection, dict) and collection.get("store") == store:
+                items.append(collection)
     if not items:
         return []
     client = QdrantClient(path=str(staging), force_disable_check_same_thread=True)
     restored: list[str] = []
     try:
         for collection in items:
-            name = collection["name"]
+            name_value = collection.get("name")
+            if not isinstance(name_value, str) or not name_value:
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection name"
+                )
+            name = name_value
             _create_collection(client, name, collection)
-            pending: list[dict] = []
-            for shard in collection.get("shards") or []:
-                shard_path = source / shard["file"]
+            pending: list[dict[str, Any]] = []
+            for shard in _manifest_object_list(
+                collection.get("shards"), "collection.shards"
+            ):
+                shard_file = shard.get("file")
+                if not isinstance(shard_file, str) or not shard_file:
+                    raise SnapshotError(
+                        ERROR_SNAPSHOT_INVALID_MANIFEST, "shard file must be string"
+                    )
+                shard_path = source / shard_file
                 for raw_line in shard_path.read_text(encoding="utf-8").split("\n"):
                     if not raw_line.strip():
                         continue
@@ -1237,7 +1723,7 @@ def _restore_store(
             if pending:
                 _upsert_points(client, name, pending)
             actual = int(client.count(name, exact=True).count)
-            if actual != int(collection.get("point_count") or 0):
+            if actual != _int_of(collection.get("point_count")):
                 raise SnapshotError(
                     ERROR_SNAPSHOT_POINT_MISMATCH,
                     f"restored collection {name} count {actual} != {collection.get('point_count')}",
@@ -1248,7 +1734,7 @@ def _restore_store(
     return restored
 
 
-def _upsert_points(client: QdrantClient, name: str, rows: list[dict]) -> None:
+def _upsert_points(client: QdrantClient, name: str, rows: list[dict[str, Any]]) -> None:
     points = []
     for record in rows:
         points.append(
@@ -1327,7 +1813,7 @@ def restore_snapshot(
     cold_path: str,
     hot_path: str,
     batch_size: int = DEFAULT_BATCH_SIZE,
-) -> dict:
+) -> dict[str, Any]:
     """Validate a snapshot and restore both Qdrant stores after full verification."""
     _check_batch_size(batch_size)
     schedule_status.start("snapshot_restore")
@@ -1382,9 +1868,9 @@ def restore_snapshot(
             "collections": cold_collections + hot_collections,
             "cold_collections": cold_collections,
             "hot_collections": hot_collections,
-            "point_count": int(manifest.get("point_count") or 0),
-            "payload_count": int(manifest.get("payload_count") or 0),
-            "shard_count": int(manifest.get("shard_count") or 0),
+            "point_count": _int_of(manifest.get("point_count")),
+            "payload_count": _int_of(manifest.get("payload_count")),
+            "shard_count": _int_of(manifest.get("shard_count")),
             "backups": backups,
         }
         schedule_status.finish("snapshot_restore", "ok", result=result)
@@ -1408,7 +1894,7 @@ def default_store_paths() -> tuple[str, str]:
 
 
 class _SnapshotParser(argparse.ArgumentParser):
-    def error(self, message: str):  # type: ignore[override]
+    def error(self, message: str) -> NoReturn:
         raise SnapshotError(ERROR_INVALID_REQUEST, message, namespace="rest")
 
 
@@ -1444,7 +1930,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _emit(payload: dict) -> None:
+def _emit(payload: Mapping[str, Any]) -> None:
     stream = sys.stdout if payload.get("ok") else sys.stderr
     stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
     stream.flush()
@@ -1503,6 +1989,9 @@ def main(argv: list[str] | None = None) -> int:
                     ERROR_INVALID_REQUEST, "--source-dir is required", namespace="rest"
                 )
             manifest = validate_snapshot(source_dir)
+            collections = _manifest_object_list(
+                manifest.get("collections"), "collections"
+            )
             result = {
                 "status": "validated",
                 "source_dir": os.path.abspath(os.path.expanduser(source_dir)),
@@ -1511,13 +2000,13 @@ def main(argv: list[str] | None = None) -> int:
                 "embedder": manifest.get("embedder"),
                 "collections": [
                     {
-                        "store": item["store"],
-                        "name": item["name"],
+                        "store": item.get("store"),
+                        "name": item.get("name"),
                         "vector_config": item.get("vector_config"),
                         "point_count": item.get("point_count"),
                         "payload_count": item.get("payload_count"),
                     }
-                    for item in manifest.get("collections") or []
+                    for item in collections
                 ],
                 "point_count": manifest.get("point_count"),
                 "payload_count": manifest.get("payload_count"),

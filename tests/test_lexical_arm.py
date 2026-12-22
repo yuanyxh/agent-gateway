@@ -18,7 +18,7 @@ from agent_gateway.services.retrieval.types import Query  # noqa: E402
 
 
 class LexicalMemoryArmTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         now = "2026-06-01T00:00:00"
@@ -40,11 +40,13 @@ class LexicalMemoryArmTests(unittest.TestCase):
                     ),
                 )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
     @staticmethod
-    def _seed(now):
+    def _seed(
+        now: str,
+    ) -> tuple[tuple[str, str, str, str, dict[str, str]], ...]:
         return (
             (
                 "wife",
@@ -100,7 +102,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
             ),
         )
 
-    def test_synonym_query_hits_low_coverage_memories(self):
+    def test_synonym_query_hits_low_coverage_memories(self) -> None:
         arm = LexicalMemoryArm(db_path=self.db)
         query = Query(
             text="老婆 妻子 配偶 wife",
@@ -116,7 +118,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
         self.assertTrue(all(item.score <= 0.60 for item in result.items))
         self.assertTrue(all(item.match_kind == "lexical" for item in result.items))
 
-    def test_excludes_archived_deleted_hidden_and_other_layers(self):
+    def test_excludes_archived_deleted_hidden_and_other_layers(self) -> None:
         arm = LexicalMemoryArm(db_path=self.db, layers=("hot",))
         result = arm.retrieve(
             Query(text="林晓", language="cjk", root_text="林晓", terms=("林晓",)),
@@ -130,7 +132,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
         self.assertNotIn("deleted", ids)
         self.assertNotIn("private", ids)
 
-    def test_include_archived_and_layer_filter(self):
+    def test_include_archived_and_layer_filter(self) -> None:
         arm = LexicalMemoryArm(db_path=self.db, include_archived=True, layers=("cold",))
         result = arm.retrieve(
             Query(text="林晓", language="cjk", root_text="林晓", terms=("林晓",)),
@@ -139,7 +141,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
         )
         self.assertEqual([item.id for item in result.items], ["cold"])
 
-    def test_single_char_cjk_query_is_supported(self):
+    def test_single_char_cjk_query_is_supported(self) -> None:
         arm = LexicalMemoryArm(db_path=self.db)
         result = arm.retrieve(
             Query(text="我", language="cjk", root_text="我", terms=("我",)),
@@ -149,7 +151,7 @@ class LexicalMemoryArmTests(unittest.TestCase):
         self.assertGreater(len(result.items), 0)
         self.assertIn("love", [item.id for item in result.items])
 
-    def test_missing_database_returns_empty(self):
+    def test_missing_database_returns_empty(self) -> None:
         arm = LexicalMemoryArm(db_path=os.path.join(self._tmp.name, "missing.sqlite"))
         result = arm.retrieve(Query(text="林晓", terms=("林晓",)), 5)
         self.assertEqual(result.items, [])

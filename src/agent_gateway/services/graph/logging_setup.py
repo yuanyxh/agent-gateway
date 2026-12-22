@@ -51,7 +51,7 @@ def log_file() -> str | None:
         return None
 
 
-def graph_logger():
+def graph_logger() -> logging.Logger:
     """Return the shared graph logger, creating the per-project handler once."""
     return setup_logging("graph", json_format=True, path=log_file())
 

@@ -20,18 +20,18 @@ import os
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-try:
-    from _eval_env import isolate_cache  # noqa: E402
-except ModuleNotFoundError:
-    from scripts._eval_env import isolate_cache  # noqa: E402
+from scripts._eval_env import isolate_cache  # noqa: E402
 
 isolate_cache(__file__)
 
 from qdrant_client import QdrantClient  # noqa: E402
+from qdrant_client.models import Record  # noqa: E402
 
 from agent_gateway.services.memory import graph, store  # noqa: E402
 from agent_gateway.services.retrieval.config import index_name, model_tag  # noqa: E402
@@ -57,8 +57,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def scroll_all(client: QdrantClient, collection: str, batch: int) -> list:
-    points, offset = [], None
+def scroll_all(client: QdrantClient, collection: str, batch: int) -> list[Record]:
+    points: list[Record] = []
+    offset: Any = None
     while True:
         chunk, offset = client.scroll(
             collection,
@@ -72,7 +73,9 @@ def scroll_all(client: QdrantClient, collection: str, batch: int) -> list:
             return points
 
 
-def open_mem0(qdrant_root: str, batch: int, model: str) -> tuple[QdrantClient, list]:
+def open_mem0(
+    qdrant_root: str, batch: int, model: str
+) -> tuple[QdrantClient, list[Record]]:
     tag = model_tag(model)
     path = os.path.join(qdrant_root, index_name("mem0", tag))
     client = QdrantClient(path=path)
@@ -89,7 +92,7 @@ def open_mem0(qdrant_root: str, batch: int, model: str) -> tuple[QdrantClient, l
 
 def open_cold(
     qdrant_root: str, batch: int, model: str
-) -> tuple[QdrantClient | None, list]:
+) -> tuple[QdrantClient | None, list[Record]]:
     tag = model_tag(model)
     collection = index_name("knowledge_base", tag)
     client = QdrantClient(path=qdrant_root)
@@ -100,14 +103,18 @@ def open_cold(
     return client, scroll_all(client, collection, batch)
 
 
-def _meta(payload: dict) -> dict:
-    return payload.get("metadata") or {}
+def _meta(payload: dict[str, Any]) -> dict[str, Any]:
+    meta: dict[str, Any] = payload.get("metadata") or {}
+    return meta
 
 
-def hot_entries(points: list) -> tuple[list[dict], list[tuple]]:
-    nodes, edges = [], []
+def hot_entries(
+    points: list[Record],
+) -> tuple[list[dict[str, Any]], list[tuple[str, str, str]]]:
+    nodes: list[dict[str, Any]] = []
+    edges: list[tuple[str, str, str]] = []
     for point in points:
-        payload = point.payload or {}
+        payload: dict[str, Any] = point.payload or {}
         meta = _meta(payload)
         content = str(payload.get("data") or payload.get("memory") or "")
         node_id = str(point.id)
@@ -144,10 +151,13 @@ def hot_entries(points: list) -> tuple[list[dict], list[tuple]]:
     return nodes, edges
 
 
-def cold_entries(points: list) -> tuple[list[dict], list[tuple], list[str]]:
-    nodes, edges = [], []
+def cold_entries(
+    points: list[Record],
+) -> tuple[list[dict[str, Any]], list[tuple[str, str, str]], list[str]]:
+    nodes: list[dict[str, Any]] = []
+    edges: list[tuple[str, str, str]] = []
     for point in points:
-        payload = point.payload or {}
+        payload: dict[str, Any] = point.payload or {}
         content = str(payload.get("content") or "")
         source_file = str(payload.get("source_file") or "")
         point_id = str(point.id)
@@ -178,14 +188,14 @@ def cold_entries(points: list) -> tuple[list[dict], list[tuple], list[str]]:
     return nodes, edges, [node["node_id"] for node in nodes]
 
 
-def episode_edges(nodes: list[dict]) -> list[tuple]:
+def episode_edges(nodes: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
     """Star per episode group: one hub keeps the edge count linear."""
     groups: dict[str, list[str]] = defaultdict(list)
     for node in nodes:
         episode = str((node.get("metadata") or {}).get("episode_id") or "")
         if episode:
             groups[episode].append(node["node_id"])
-    edges = []
+    edges: list[tuple[str, str, str]] = []
     for members in groups.values():
         hub = members[0]
         edges.extend(
@@ -218,7 +228,7 @@ def main() -> int:
 
     nodes = hot_nodes + cold_nodes
     edges = hot_edges + cold_edges + episode_edges(nodes)
-    stats = {
+    stats: dict[str, Any] = {
         "hot_points": len(hot_points),
         "cold_points": len(cold_points),
         "nodes": len(nodes),

@@ -27,7 +27,9 @@ CREATE TABLE memory_edges (
 """
 
 
-def _columns(connection, table: str) -> dict[str, tuple]:
+def _columns(
+    connection: sqlite3.Connection, table: str
+) -> dict[str, tuple[object, object, object]]:
     return {
         row[1]: (row[2], row[3], row[4])
         for row in connection.execute(f"PRAGMA table_info({table})")
@@ -35,14 +37,14 @@ def _columns(connection, table: str) -> dict[str, tuple]:
 
 
 class SchemaV6Test(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _make_v5_db(self):
+    def _make_v5_db(self) -> None:
         connection = sqlite3.connect(self.db)
         connection.executescript(V5_EDGE_TABLE)
         connection.execute(
@@ -54,7 +56,7 @@ class SchemaV6Test(unittest.TestCase):
         connection.commit()
         connection.close()
 
-    def test_new_db_has_v6_schema(self):
+    def test_new_db_has_v6_schema(self) -> None:
         with store.connect(self.db) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             columns = _columns(connection, "memory_edges")
@@ -74,7 +76,7 @@ class SchemaV6Test(unittest.TestCase):
         self.assertIsNotNone(index_sql)
         self.assertIn("WHERE type='fact'", index_sql[0])
 
-    def test_v5_upgrade_backs_up_and_fills_defaults(self):
+    def test_v5_upgrade_backs_up_and_fills_defaults(self) -> None:
         self._make_v5_db()
         with store.connect(self.db) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -92,7 +94,7 @@ class SchemaV6Test(unittest.TestCase):
         backups = list(Path(self._tmp.name).glob("graph.pre-v6-*.sqlite"))
         self.assertEqual(len(backups), 1)
 
-    def test_old_column_insert_uses_defaults(self):
+    def test_old_column_insert_uses_defaults(self) -> None:
         self._make_v5_db()
         with store.connect(self.db) as connection:
             connection.execute(
@@ -106,7 +108,7 @@ class SchemaV6Test(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, ("other", "", "", None))
 
-    def test_readonly_connection_sees_uncheckpointed_wal_rows(self):
+    def test_readonly_connection_sees_uncheckpointed_wal_rows(self) -> None:
         with store.connect(self.db) as connection:
             connection.execute("PRAGMA wal_autocheckpoint=0")
             connection.execute(

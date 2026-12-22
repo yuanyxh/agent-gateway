@@ -18,6 +18,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="utility-proxy-test-")
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from aiohttp import web  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
+from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.proxy import (  # noqa: E402
     proxy_config,
     proxy_models,
@@ -36,7 +38,8 @@ from agent_gateway.services.proxy import (  # noqa: E402
     proxy_response_note,
     proxy_rewrite,
     proxy_state,
-    proxy_usage,
+    usage_constants,
+    usage_db,
     token_proxy,
 )
 
@@ -45,10 +48,10 @@ class _FakeUpstream:
     """Records every request and replays queued responses."""
 
     def __init__(self) -> None:
-        self.requests: list[dict] = []
+        self.requests: list[dict[str, Any]] = []
         self._responses: list[tuple[int, bytes, str]] = []
 
-    def enqueue_json(self, payload: dict, status: int = 200) -> None:
+    def enqueue_json(self, payload: dict[str, Any], status: int = 200) -> None:
         self._responses.append(
             (status, json.dumps(payload).encode(), "application/json")
         )
@@ -95,17 +98,17 @@ class ProxyTestBase(unittest.IsolatedAsyncioTestCase):
         ]
         # Each split module keeps its own imported copy of the config values.
         for module in (proxy_config, proxy_state, proxy_models):
-            module.PROVIDERS = providers
+            setattr(module, "PROVIDERS", providers)
         proxy_config.UPSTREAM_URL = ""
-        proxy_state.UPSTREAM_URL = ""
-        proxy_rewrite.TOOL_OUTPUT_DEDUP_ENABLED = False
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = False
-        proxy_rewrite._logged_first_body = True
+        setattr(proxy_state, "UPSTREAM_URL", "")
+        setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", False)
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", False)
+        setattr(proxy_state, "_logged_first_body", True)
 
         self.proxy = TestClient(TestServer(token_proxy.create_app()))
         await self.proxy.start_server()
-        proxy_usage.init_db()
-        proxy_usage.init_tool_output_db()
+        usage_db.init_db()
+        usage_db.init_tool_output_db()
 
     async def asyncTearDown(self) -> None:
         await self.proxy.close()
@@ -115,8 +118,10 @@ class ProxyTestBase(unittest.IsolatedAsyncioTestCase):
         deadline = asyncio.get_running_loop().time() + timeout
         count = 0
         while asyncio.get_running_loop().time() < deadline:
-            with sqlite3.connect(proxy_usage.DB_PATH) as conn:
-                count = conn.execute("SELECT COUNT(*) FROM api_usage").fetchone()[0]
+            with sqlite3.connect(usage_constants.DB_PATH) as conn:
+                count = int(
+                    conn.execute("SELECT COUNT(*) FROM api_usage").fetchone()[0]
+                )
             if count >= expected:
                 return count
             await asyncio.sleep(0.05)
@@ -183,7 +188,7 @@ class RoutingRecordTests(ProxyTestBase):
         )
         self.assertEqual(resp.status, 200)
         self.assertGreaterEqual(await self._wait_for_usage(1), 1)
-        with sqlite3.connect(proxy_usage.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.DB_PATH) as conn:
             row = conn.execute(
                 "SELECT route_tier, route_reason, route_detail FROM api_usage "
                 "ORDER BY id DESC LIMIT 1"
@@ -213,7 +218,7 @@ class RoutingRecordTests(ProxyTestBase):
         self.assertEqual(resp.status, 200)
         self.assertEqual(self.upstream.requests[0]["body"]["model"], "test-model")
         self.assertGreaterEqual(await self._wait_for_usage(1), 1)
-        with sqlite3.connect(proxy_usage.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.DB_PATH) as conn:
             row = conn.execute(
                 "SELECT route_tier, route_reason, route_detail FROM api_usage "
                 "ORDER BY id DESC LIMIT 1"
@@ -237,7 +242,7 @@ class UpstreamErrorLogTests(ProxyTestBase):
             },
         )
         self.assertEqual(resp.status, 400)
-        with sqlite3.connect(proxy_usage.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.DB_PATH) as conn:
             row = conn.execute(
                 "SELECT error_type, error_message, upstream FROM gateway_log "
                 "WHERE path='/v1/messages' AND status_code=400 "
@@ -266,7 +271,7 @@ class UpstreamErrorLogTests(ProxyTestBase):
             },
         )
         self.assertEqual(resp.status, 502)
-        with sqlite3.connect(proxy_usage.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.DB_PATH) as conn:
             row = conn.execute(
                 "SELECT error_type, error_message, upstream FROM gateway_log "
                 "WHERE path='/v1/messages' AND status_code=502 "
@@ -331,7 +336,7 @@ class NoteTests(ProxyTestBase):
     )
 
     async def test_stream_note_is_appended(self) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
         self.upstream.enqueue_sse(self.SSE)
         resp = await self.proxy.post(
             "/v1/messages",
@@ -377,7 +382,12 @@ class NoteTests(ProxyTestBase):
         {"role": "user", "content": "again"},
     ]
 
-    async def _call(self, messages=None, stream=False, headers=None) -> str:
+    async def _call(
+        self,
+        messages: list[dict[str, Any]] | None = None,
+        stream: bool = False,
+        headers: dict[str, str] | None = None,
+    ) -> str:
         resp = await self.proxy.post(
             "/v1/messages",
             headers=headers,
@@ -391,7 +401,7 @@ class NoteTests(ProxyTestBase):
         return await resp.text()
 
     async def test_stream_note_is_skipped_for_json_reply(self) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
         self.upstream.enqueue_sse(self._sse('{"ok": true, "reason": "done"}'))
 
         text = await self._call(stream=True)
@@ -400,7 +410,7 @@ class NoteTests(ProxyTestBase):
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_stream_note_is_skipped_for_json_split_across_deltas(self) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
         self.upstream.enqueue_sse(self._sse('{"ok":', ' true, "reason": "done"}'))
 
         text = await self._call(stream=True)
@@ -408,7 +418,7 @@ class NoteTests(ProxyTestBase):
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_non_stream_note_is_skipped_for_json_reply(self) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
         self.upstream.enqueue_json(
             {
                 "model": "test-model",
@@ -422,7 +432,7 @@ class NoteTests(ProxyTestBase):
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_non_stream_note_is_appended_for_prose(self) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
         self.upstream.enqueue_json(
             {
                 "model": "test-model",
@@ -436,7 +446,7 @@ class NoteTests(ProxyTestBase):
         self.assertIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_non_stream_classifier_verdict_gets_no_note(self) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
         self.upstream.enqueue_json(
             {
                 "model": "upstream-model",
@@ -457,7 +467,7 @@ class NoteTests(ProxyTestBase):
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_assistant_note_echo_is_stripped_before_upstream(self) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
         note = (
             "upstream-model"
             + proxy_response_note.SEG_JOIN
@@ -494,8 +504,8 @@ class RetryTests(ProxyTestBase):
     provider_format = "openai"
 
     async def test_503_is_retried(self) -> None:
-        token_proxy.llm_client.DEFAULT_RETRY_503_MAX = 1
-        token_proxy.llm_client.DEFAULT_RETRY_503_DELAY = 0
+        llm_client.DEFAULT_RETRY_503_MAX = 1
+        llm_client.DEFAULT_RETRY_503_DELAY = 0
         self.upstream.enqueue_empty(503)
         self.upstream.enqueue_json(
             {
@@ -544,7 +554,7 @@ class ClassifierInjectionTests(ProxyTestBase):
             },
         ]
         for module in (proxy_config, proxy_state, proxy_models):
-            module.PROVIDERS = providers
+            setattr(module, "PROVIDERS", providers)
         self._orig_classifier_model = proxy_config.CLASSIFIER_MODEL
         proxy_config.CLASSIFIER_MODEL = "test-flash"
         fd, self.prompt_path = tempfile.mkstemp(suffix=".md")
@@ -571,7 +581,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         await super().asyncTearDown()
 
     @staticmethod
-    def _enqueue_response() -> dict:
+    def _enqueue_response() -> dict[str, Any]:
         return {
             "id": "msg_1",
             "type": "message",
@@ -585,8 +595,8 @@ class ClassifierInjectionTests(ProxyTestBase):
     async def test_classifier_request_skips_all_rewrites_and_overrides_model(
         self,
     ) -> None:
-        proxy_rewrite.RESPONSE_NOTE_ENABLED = True
-        proxy_rewrite.TOOL_OUTPUT_DEDUP_ENABLED = True
+        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", True)
         self.upstream.enqueue_json(self._enqueue_response())
         duplicate = "same-output"
         long_output = "L" * 12000
@@ -667,7 +677,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         deadline = asyncio.get_running_loop().time() + 2
         row = None
         while asyncio.get_running_loop().time() < deadline:
-            with sqlite3.connect(proxy_usage.DB_PATH) as conn:
+            with sqlite3.connect(usage_constants.DB_PATH) as conn:
                 row = conn.execute(
                     "SELECT route_tier, route_reason, route_detail FROM api_usage "
                     "WHERE route_detail LIKE 'requested=test-sonnet-5%' "
@@ -686,7 +696,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         )
 
     async def test_unlisted_client_keeps_rewrites(self) -> None:
-        proxy_rewrite.TOOL_OUTPUT_DEDUP_ENABLED = True
+        setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", True)
         self.upstream.enqueue_json(self._enqueue_response())
         duplicate = "same-output"
         resp = await self.proxy.post(
@@ -757,7 +767,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         self.assertIn("RULE-BODY", messages[2]["content"])
 
     async def test_custom_profile_is_extensible(self) -> None:
-        def _matches(body, headers):
+        def _matches(body: dict[str, Any], headers: Any) -> bool:
             return bool(headers.get("x-custom-profile"))
 
         custom = proxy_request_profiles.RequestProfile(
@@ -797,7 +807,7 @@ class RequestProfileUnitTests(unittest.TestCase):
         allowlisted = {"x-anthropic-billing-header": "1"}
         with mock.patch.object(proxy_config, "CLASSIFIER_MODEL", "configured-model"):
             policy = proxy_request_profiles.resolve_request_policy(body, allowlisted)
-        self.assertIsNotNone(policy)
+        assert policy is not None
         self.assertEqual(policy.name, "claude-classifier")
         self.assertTrue(policy.bypass_rewrites)
         self.assertEqual(policy.model, "configured-model")
@@ -806,7 +816,7 @@ class RequestProfileUnitTests(unittest.TestCase):
             empty_policy = proxy_request_profiles.resolve_request_policy(
                 body, allowlisted
             )
-        self.assertIsNotNone(empty_policy)
+        assert empty_policy is not None
         self.assertIsNone(empty_policy.model)
         self.assertIsNone(proxy_request_profiles.resolve_request_policy(body, {}))
         stream_body = {**body, "stream": True}
@@ -871,7 +881,7 @@ class InjectionTests(unittest.TestCase):
         os.unlink(self.prompt_path)
 
     @staticmethod
-    def _conversation() -> dict:
+    def _conversation() -> dict[str, Any]:
         return {
             "messages": [
                 {"role": "user", "content": "u1"},
@@ -966,7 +976,7 @@ class InjectionTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
     def test_rule_goes_after_the_last_tool_result(self) -> None:
-        body = {
+        body: dict[str, Any] = {
             "messages": [
                 {
                     "role": "user",
@@ -1143,12 +1153,12 @@ class TraceHeaderTests(ProxyTestBase):
     async def _latest_trace_row(self) -> str | None:
         deadline = asyncio.get_running_loop().time() + 2.0
         while asyncio.get_running_loop().time() < deadline:
-            with sqlite3.connect(proxy_usage.DB_PATH) as conn:
+            with sqlite3.connect(usage_constants.DB_PATH) as conn:
                 row = conn.execute(
                     "SELECT trace_id FROM api_usage ORDER BY rowid DESC LIMIT 1"
                 ).fetchone()
             if row and row[0]:
-                return row[0]
+                return str(row[0])
             await asyncio.sleep(0.05)
         return None
 
@@ -1194,9 +1204,12 @@ class BalanceAlertTests(unittest.TestCase):
 
     def setUp(self) -> None:
         proxy_rewrite._balance_alerts.clear()
-        self.state = SimpleNamespace(
-            provider={"name": "deepseek"},
-            upstream="https://api.deepseek.com/anthropic/v1/messages",
+        self.state = cast(
+            proxy_state._ProxyState,
+            SimpleNamespace(
+                provider={"name": "deepseek"},
+                upstream="https://api.deepseek.com/anthropic/v1/messages",
+            ),
         )
 
     def tearDown(self) -> None:
@@ -1204,14 +1217,14 @@ class BalanceAlertTests(unittest.TestCase):
 
     def test_repeated_402_logs_once(self) -> None:
         body = b'{"error":"Insufficient Balance"}'
-        with mock.patch.object(proxy_rewrite.logger, "error") as log:
+        with mock.patch.object(proxy_config.logger, "error") as log:
             proxy_rewrite._note_balance_exhausted(self.state, 402, body)
             proxy_rewrite._note_balance_exhausted(self.state, 402, body)
         log.assert_called_once()
         self.assertIn("upstream_balance_exhausted", log.call_args.args[0])
 
     def test_non_402_is_ignored(self) -> None:
-        with mock.patch.object(proxy_rewrite.logger, "error") as log:
+        with mock.patch.object(proxy_config.logger, "error") as log:
             proxy_rewrite._note_balance_exhausted(self.state, 502, b"boom")
         log.assert_not_called()
 
@@ -1219,7 +1232,7 @@ class BalanceAlertTests(unittest.TestCase):
         body = b'{"error":"Insufficient Balance"}'
         with mock.patch.object(proxy_rewrite, "time") as clock:
             clock.monotonic.side_effect = [100.0, 100.0, 161.0]
-            with mock.patch.object(proxy_rewrite.logger, "error") as log:
+            with mock.patch.object(proxy_config.logger, "error") as log:
                 proxy_rewrite._note_balance_exhausted(self.state, 402, body)
                 proxy_rewrite._note_balance_exhausted(self.state, 402, body)
                 proxy_rewrite._note_balance_exhausted(self.state, 402, body)

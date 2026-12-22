@@ -49,7 +49,7 @@ PROMPTS = ROOT / "src" / "agent_gateway" / "prompts"
 
 
 class MemoryContractTest(unittest.TestCase):
-    def test_memory_contract_matches_runtime_constants(self):
+    def test_memory_contract_matches_runtime_constants(self) -> None:
         payload = memory_contract()
         self.assertEqual(payload["contract_version"], conventions.CONTRACT_VERSION)
         self.assertEqual(
@@ -121,7 +121,7 @@ class MemoryContractTest(unittest.TestCase):
             payload["embedder"]["catalog"], payload["embedder"]["known_models"]
         )
 
-    def test_retrieval_and_schedule_contract(self):
+    def test_retrieval_and_schedule_contract(self) -> None:
         payload = memory_contract()
         self.assertIn("floors_path_field", payload["retrieval"]["floors"])
         self.assertTrue(payload["retrieval"]["config_keys"])
@@ -140,7 +140,7 @@ class MemoryContractTest(unittest.TestCase):
         )
         self.assertEqual(payload["schedules"]["endpoint"], "/api/memory/schedules")
 
-    def test_snapshot_section_and_cli_contract(self):
+    def test_snapshot_section_and_cli_contract(self) -> None:
         payload = memory_contract()["snapshot"]
         self.assertEqual(payload["schema"], snapshot.SNAPSHOT_SCHEMA)
         self.assertEqual(payload["schema_version"], snapshot.SNAPSHOT_SCHEMA_VERSION)
@@ -184,7 +184,7 @@ class MemoryContractTest(unittest.TestCase):
         self.assertIn("archive_relative_dir", payload)
         self.assertEqual(payload["cli"]["exit_codes"], snapshot.CLI_EXIT_CODES)
 
-    def test_data_contract_extended_sections_and_files(self):
+    def test_data_contract_extended_sections_and_files(self) -> None:
         payload = contracts.data_contract()
         self.assertEqual(payload["schema_version"], storage.MEMORY_SCHEMA_VERSION)
         self.assertEqual(payload["schema_version"], store.SCHEMA_VERSION)
@@ -222,7 +222,7 @@ class MemoryContractTest(unittest.TestCase):
             payload["snapshots"]["relative_dir"],
         )
 
-    def test_entries_contract_contains_memory_snapshot_module(self):
+    def test_entries_contract_contains_memory_snapshot_module(self) -> None:
         entries = json.loads((CONTRACTS_DIR / "entries.json").read_text("utf-8"))
         self.assertEqual(
             entries["entries"]["memorySnapshot"],
@@ -234,7 +234,7 @@ class MemoryContractTest(unittest.TestCase):
 
 
 class ProxyContractTest(unittest.TestCase):
-    def test_proxy_routes_match_specs_and_aiohttp_app(self):
+    def test_proxy_routes_match_specs_and_aiohttp_app(self) -> None:
         payload = proxy_contract()
         route_specs = [
             (
@@ -252,8 +252,10 @@ class ProxyContractTest(unittest.TestCase):
             route_specs,
         )
         app = token_proxy.create_app()
-        actual = {}
+        actual: dict[str, set[str]] = {}
         for route in app.router.routes():
+            if route.resource is None:
+                continue
             path = route.resource.canonical.replace("{path}", "{path:.*}")
             actual.setdefault(path, set()).update(
                 ["*"] if route.method == "*" else [route.method]
@@ -263,7 +265,7 @@ class ProxyContractTest(unittest.TestCase):
             self.assertIn(spec["path"], actual)
             self.assertTrue(expected_methods.issubset(actual[spec["path"]]))
 
-    def test_proxy_provider_and_errors_registered(self):
+    def test_proxy_provider_and_errors_registered(self) -> None:
         payload = proxy_contract()
         self.assertEqual(
             payload["provider_schema"]["required_keys"],
@@ -293,7 +295,7 @@ class ProxyContractTest(unittest.TestCase):
 
 
 class QualityContractTest(unittest.TestCase):
-    def test_quality_contract_matches_runtime(self):
+    def test_quality_contract_matches_runtime(self) -> None:
         payload = quality_contract()
         self.assertEqual(
             payload["categories"]["contents"], list(quality_types.CONTENT_CATEGORIES)
@@ -329,7 +331,7 @@ class QualityContractTest(unittest.TestCase):
 
 
 class SummarizeContractTest(unittest.TestCase):
-    def test_summarize_contract_matches_constants(self):
+    def test_summarize_contract_matches_constants(self) -> None:
         payload = summarize_contract()
         self.assertEqual(
             payload["entry"]["module"], "agent_gateway.services.summarize.summarize"
@@ -372,7 +374,7 @@ class SummarizeContractTest(unittest.TestCase):
 
 
 class MeshContractTest(unittest.TestCase):
-    def test_mesh_contract_matches_models_and_registry(self):
+    def test_mesh_contract_matches_models_and_registry(self) -> None:
         payload = mesh_contract()
         schema = mesh_models.ServiceCard.model_json_schema()
         self.assertEqual(
@@ -426,7 +428,7 @@ class MeshContractTest(unittest.TestCase):
         self.assertTrue(payload["auth"]["loopback_hosts"])
         self.assertEqual(payload["gateway_card"]["name"], "agent-gateway")
 
-    def test_mesh_conventions_enums_match(self):
+    def test_mesh_conventions_enums_match(self) -> None:
         payload = mesh_contract()
         self.assertEqual(
             payload["enums"]["service_statuses"],
@@ -439,7 +441,7 @@ class MeshContractTest(unittest.TestCase):
 
 
 class PromptAndRuntimeContractTest(unittest.TestCase):
-    def test_prompts_contract_has_real_sha256_and_loader_llm_locales(self):
+    def test_prompts_contract_has_real_sha256_and_loader_llm_locales(self) -> None:
         payload = contracts.prompts_contract()
         self.assertTrue(payload["prompts"])
         self.assertTrue(payload["files"])
@@ -473,7 +475,7 @@ class PromptAndRuntimeContractTest(unittest.TestCase):
         )
         self.assertEqual(payload["locales"]["baseline_language"], l10n.BASELINE_LANG)
 
-    def test_runtime_and_conventions_p8_fields(self):
+    def test_runtime_and_conventions_p8_fields(self) -> None:
         runtime = runtime_contract()
         mcp = runtime["services"]["mcp"]
         self.assertEqual(
@@ -505,7 +507,7 @@ class PromptAndRuntimeContractTest(unittest.TestCase):
 
 
 class ConfigSchemaMetaTest(unittest.TestCase):
-    def test_notes_exclude_tags_and_p8_keys(self):
+    def test_notes_exclude_tags_and_p8_keys(self) -> None:
         from agent_gateway.core import config_schema
 
         keys = config_schema.CONFIG_KEYS

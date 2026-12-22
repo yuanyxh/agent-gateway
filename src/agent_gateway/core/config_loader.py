@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
+from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 from agent_gateway.core import paths
 from agent_gateway.core.conventions import CONFIG_FILE_ENV, CONFIG_FILE_NAME
+from agent_gateway.core.types import BoundaryError, JsonValue
 
 try:
     import yaml
@@ -19,7 +22,7 @@ logger = logging.getLogger("gateway.config_loader")
 
 
 #: (path, mtime_ns, size) -> parsed mapping. A config reload is picked up on the next read.
-_cache: tuple[tuple[str, int, int], dict[str, Any]] | None = None
+_cache: tuple[tuple[str, int, int], dict[str, JsonValue]] | None = None
 
 
 def config_file() -> Path:
@@ -30,8 +33,49 @@ def config_file() -> Path:
     return paths.gateway_home() / CONFIG_FILE_NAME
 
 
-def load(path: Path | None = None) -> dict[str, Any]:
-    """Parsed config mapping; empty when the file is missing or unreadable."""
+def _to_json_value(
+    node: object, where: str, active: set[int] | None = None
+) -> JsonValue:
+    if node is None or isinstance(node, (bool, int, str)):
+        return node
+    if isinstance(node, float):
+        if not math.isfinite(node):
+            raise BoundaryError(where, "non-finite number")
+        return node
+    if isinstance(node, (datetime, date)):
+        return node.isoformat()
+    stack = set() if active is None else active
+    if isinstance(node, list):
+        ident = id(node)
+        if ident in stack:
+            raise BoundaryError(where, "cyclic YAML alias")
+        stack.add(ident)
+        try:
+            return [
+                _to_json_value(item, f"{where}[{index}]", stack)
+                for index, item in enumerate(node)
+            ]
+        finally:
+            stack.discard(ident)
+    if isinstance(node, dict):
+        ident = id(node)
+        if ident in stack:
+            raise BoundaryError(where, "cyclic YAML alias")
+        stack.add(ident)
+        try:
+            converted: dict[str, JsonValue] = {}
+            for key, value in node.items():
+                if not isinstance(key, str):
+                    raise BoundaryError(where, "object keys must be strings")
+                converted[key] = _to_json_value(value, f"{where}.{key}", stack)
+            return converted
+        finally:
+            stack.discard(ident)
+    raise BoundaryError(where, f"unsupported YAML value type {type(node).__name__}")
+
+
+def load_document(path: Path | None = None) -> dict[str, JsonValue]:
+    """Typed config mapping; raises `BoundaryError` for invalid nodes."""
     global _cache
     target = path or config_file()
     try:
@@ -43,23 +87,30 @@ def load(path: Path | None = None) -> dict[str, Any]:
     if _cache is not None and _cache[0] == key:
         return _cache[1]
 
-    data: Any = {}
+    parsed: dict[str, JsonValue] = {}
     if yaml is None:
         logger.warning("PyYAML missing, cannot read %s", target)
     else:
         try:
-            data = yaml.safe_load(target.read_text(encoding="utf-8"))
+            loaded: object = yaml.safe_load(target.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
             logger.warning("config read failed: %s: %s", target, exc)
-    parsed = data if isinstance(data, dict) else {}
+        else:
+            if isinstance(loaded, dict):
+                parsed = cast(dict[str, JsonValue], _to_json_value(loaded, "config"))
 
     _cache = (key, parsed)
     return parsed
 
 
-def value(dotted: str, default: Any = None) -> Any:
+def load(path: Path | None = None) -> dict[str, JsonValue]:
+    """Backward-compatible alias for `load_document`."""
+    return load_document(path)
+
+
+def value(dotted: str, default: JsonValue | None = None) -> JsonValue | None:
     """Read a dotted key (`llm.apiKey`); any missing level yields `default`."""
-    node: Any = load()
+    node: JsonValue = load_document()
     for part in dotted.split("."):
         if not isinstance(node, dict) or part not in node:
             return default

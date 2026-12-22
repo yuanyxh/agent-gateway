@@ -7,6 +7,7 @@ same values for standalone `minod --serve` child processes.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import config, config_loader, paths
@@ -25,7 +26,7 @@ from agent_gateway.core.config import (
 )
 
 
-def config_root():
+def config_root() -> Path:
     return paths.gateway_home()
 
 
@@ -38,7 +39,8 @@ def proxy_enabled() -> bool:
 
 
 def _dumps(value: Any) -> str:
-    return __import__("json").dumps(value, ensure_ascii=False)
+    rendered: str = __import__("json").dumps(value, ensure_ascii=False)
+    return rendered
 
 
 def mcp_environment(port: int) -> dict[str, str]:

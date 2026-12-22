@@ -7,9 +7,11 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from agent_gateway.core import prompt_template
+from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import (
     anchor_validation,
     anchors,
@@ -23,6 +25,7 @@ PROMPTS = ROOT / "src" / "agent_gateway" / "prompts"
 _SPEC = importlib.util.spec_from_file_location(
     "backfill_memory_facts", ROOT / "scripts" / "backfill_memory_facts.py"
 )
+assert _SPEC is not None and _SPEC.loader is not None
 backfill = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(backfill)
 
@@ -40,13 +43,13 @@ class AnchorPromptContractTest(unittest.TestCase):
         "anchor_reason",
     )
 
-    def test_schema_defines_gate_fields(self):
+    def test_schema_defines_gate_fields(self) -> None:
         for lang in ("zh-Hans", "en"):
             schema = facts.schema_text(lang)
             for token in self.GATE_FIELDS + ("functional",):
                 self.assertIn(token, schema)
 
-    def test_anchor_validate_prompt_contract(self):
+    def test_anchor_validate_prompt_contract(self) -> None:
         for lang in ("zh-Hans", "en"):
             path = PROMPTS / lang / "anchor_validate.md"
             template = prompt_template.parse_template(
@@ -57,7 +60,7 @@ class AnchorPromptContractTest(unittest.TestCase):
             for token in self.GATE_FIELDS:
                 self.assertIn(token, template.text)
 
-    def test_other_prompts_reference_shared_schema(self):
+    def test_other_prompts_reference_shared_schema(self) -> None:
         expected = {
             "fact_classify": {"facts_text", "schema"},
             "entity_extract": {"memories_text", "schema"},
@@ -75,7 +78,7 @@ class AnchorPromptContractTest(unittest.TestCase):
 
 
 class AnchorValidationUnitTest(unittest.TestCase):
-    def test_fact_columns_requires_grounded_reason_and_ignores_category(self):
+    def test_fact_columns_requires_grounded_reason_and_ignores_category(self) -> None:
         self.assertIsNone(
             facts.fact_columns(
                 {"anchor_worthy": True, "anchor_reason": "", "category": "新维度"}
@@ -94,7 +97,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
 
     def test_apply_verdict_accepts_new_dimension_and_rejects_task_or_missing_gates(
         self,
-    ):
+    ) -> None:
         source = {
             "subject": "合成主体",
             "predicate": "持有",
@@ -206,7 +209,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
         )
         self.assertEqual(false_columns["anchor_worthy"], 0)
 
-    def test_parse_verdicts_reads_new_profile_gates(self):
+    def test_parse_verdicts_reads_new_profile_gates(self) -> None:
         raw = json.dumps(
             {
                 "facts": [
@@ -226,6 +229,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
             }
         )
         parsed = anchor_validation.parse_verdicts(raw, {"7"})
+        assert parsed is not None
         self.assertEqual(parsed["7"]["source_about_subject"], 1)
         self.assertEqual(parsed["7"]["personal_attribute"], 1)
         self.assertEqual(parsed["7"]["stable_general"], 0)
@@ -233,12 +237,19 @@ class AnchorValidationUnitTest(unittest.TestCase):
         missing = anchor_validation.parse_verdicts(
             json.dumps({"facts": [{"id": "7", "anchor_worthy": True}]}), {"7"}
         )
+        assert missing is not None
         self.assertIsNone(missing["7"]["source_about_subject"])
         self.assertIsNone(missing["7"]["personal_attribute"])
         self.assertIsNone(missing["7"]["stable_general"])
         self.assertIsNone(missing["7"]["profile_value"])
 
-    def _store_with_validator(self, facts_list, response, *, memory_texts=None):
+    def _store_with_validator(
+        self,
+        facts_list: list[dict[str, Any]],
+        response: str,
+        *,
+        memory_texts: dict[str, str] | None = None,
+    ) -> tuple[str, mock.Mock]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -248,11 +259,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
             memory_texts = {"m1": "来源记忆直接记录合成主体自身的状态：这是直接陈述。"}
         with (
             mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_validation.llm_client,
+                llm_client,
                 "chat",
                 new=mock.Mock(return_value=response),
             ) as chat,
@@ -264,7 +273,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
             )
         return db, chat
 
-    def test_store_facts_runs_independent_validation_and_fails_closed(self):
+    def test_store_facts_runs_independent_validation_and_fails_closed(self) -> None:
         facts_list = [
             {
                 "subject": "合成主体",
@@ -373,7 +382,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertIsNone(worthy)
 
-    def test_store_facts_fails_closed_when_validator_unconfigured(self):
+    def test_store_facts_fails_closed_when_validator_unconfigured(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -389,9 +398,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
         }
         with (
             mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
-            mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=False
-            ),
+            mock.patch.object(llm_client, "is_configured", return_value=False),
         ):
             entities.store_facts(
                 {"m1": {"entities": [], "facts": [fact]}},
@@ -404,7 +411,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertIsNone(worthy)
 
-    def test_store_facts_rejects_instructions_and_internal_metadata(self):
+    def test_store_facts_rejects_instructions_and_internal_metadata(self) -> None:
         facts_list = [
             {
                 "subject": "主体甲",
@@ -481,7 +488,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
         self.assertEqual(rows["合成稳定属性"][0], 1)
         self.assertIn("主体", rows["合成稳定属性"][1])
 
-    def test_store_facts_checks_source_memory_directness(self):
+    def test_store_facts_checks_source_memory_directness(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -602,11 +609,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
         )
         with (
             mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_validation.llm_client,
+                llm_client,
                 "chat",
                 new=mock.Mock(return_value=response),
             ) as chat,
@@ -631,7 +636,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
         self.assertEqual(rows["合成属性丁"][0], 1)
         self.assertIn("来源", rows["合成属性丁"][1])
 
-    def test_validation_handles_synthetic_profile_and_non_profile_cases(self):
+    def test_validation_handles_synthetic_profile_and_non_profile_cases(self) -> None:
         cases = [
             ("稳定属性甲", "值甲", "新维度甲", True, "合成主体长期稳定属性"),
             ("任务步骤", "步骤甲", "任务类", False, "任务一次步骤"),
@@ -684,7 +689,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
         for predicate, _obj, _category, expected, _reason in cases:
             self.assertEqual(rows[predicate], 1 if expected else 0, predicate)
 
-    def test_task_event_log_can_state_stable_profile_and_open_new_dimension(self):
+    def test_task_event_log_can_state_stable_profile_and_open_new_dimension(
+        self,
+    ) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -772,11 +779,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
         )
         with (
             mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_validation.llm_client,
+                llm_client,
                 "chat",
                 new=mock.Mock(return_value=response),
             ),
@@ -793,7 +798,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
         self.assertEqual(rows["resides_in"], 1)
         self.assertEqual(rows["exam_result"], 1)
 
-    def test_source_about_subject_gate_rejects_incidental_example_and_keeps_focus(self):
+    def test_source_about_subject_gate_rejects_incidental_example_and_keeps_focus(
+        self,
+    ) -> None:
         cases = [
             (
                 "incidental",
@@ -889,7 +896,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
                     ).fetchone()
                 self.assertEqual(row[0], expected, label)
 
-    def test_synthetic_second_hand_reference_and_direct_personal_attributes(self):
+    def test_synthetic_second_hand_reference_and_direct_personal_attributes(
+        self,
+    ) -> None:
         cases = [
             (
                 "second_hand",
@@ -1102,7 +1111,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
                     ).fetchone()
                 self.assertEqual(row[0], expected, label)
 
-    def test_store_facts_missing_source_fails_closed_without_llm(self):
+    def test_store_facts_missing_source_fails_closed_without_llm(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -1137,11 +1146,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
         )
         with (
             mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_validation.llm_client,
+                llm_client,
                 "chat",
                 new=mock.Mock(return_value=response),
             ) as chat,
@@ -1158,7 +1165,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
         self.assertIsNone(row[0])
         self.assertEqual(row[1], "")
 
-    def test_validate_sync_splits_large_input_without_truncation(self):
+    def test_validate_sync_splits_large_input_without_truncation(self) -> None:
         long_source = "合成来源记忆直接陈述主体自身状态" * 100
         items = [
             anchor_validation.validation_item(
@@ -1173,9 +1180,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
             )
             for index in range(3)
         ]
-        prompts = []
+        prompts: list[str] = []
 
-        def fake_chat(prompt, **kwargs):
+        def fake_chat(prompt: str, **kwargs: Any) -> str:
             prompts.append(prompt)
             ids = []
             for line in prompt.splitlines():
@@ -1198,11 +1205,10 @@ class AnchorValidationUnitTest(unittest.TestCase):
 
         with (
             mock.patch.object(anchor_validation, "VALIDATION_PROMPT_BUDGET", 500),
-            mock.patch.object(
-                anchor_validation.llm_client, "chat", side_effect=fake_chat
-            ),
+            mock.patch.object(llm_client, "chat", side_effect=fake_chat),
         ):
             verdicts = anchor_validation.validate_sync(items)
+        assert verdicts is not None
         self.assertEqual(set(verdicts), {"0", "1", "2"})
         self.assertEqual(len(prompts), 3)
         for index in range(3):
@@ -1212,7 +1218,7 @@ class AnchorValidationUnitTest(unittest.TestCase):
 
 
 class AnchorRejudgeValidationTest(unittest.TestCase):
-    def _seed(self, db):
+    def _seed(self, db: str) -> dict[str, Any]:
         anchors.ensure_default_anchors("u", db_path=db, refresh_embedding=False)
         now = "2026-12-17T10:00:00"
         with store.connect(db) as connection:
@@ -1220,7 +1226,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
             obj_score = entities._ensure_entity(connection, "合成等级", now)
             obj_plan = entities._ensure_entity(connection, "方案甲", now)
             obj_other = entities._ensure_entity(connection, "其他事项", now)
-            rows = [
+            rows: list[dict[str, Any]] = [
                 {
                     "predicate": "评测等级",
                     "to_id": obj_score,
@@ -1274,7 +1280,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
                     },
                 },
             ]
-            edge_ids = []
+            edge_ids: list[tuple[Any, int]] = []
             for index, row in enumerate(rows, start=1):
                 source_id = f"src_{index}"
                 source = row["source"]
@@ -1337,7 +1343,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
                 ).fetchall()
             }
 
-    def test_rejudge_filters_active_worthy_and_runs_second_validation(self):
+    def test_rejudge_filters_active_worthy_and_runs_second_validation(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -1355,17 +1361,17 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
         )
         self.assertEqual(dry["rejudge_anchors"]["examined"], 2)
         self.assertEqual(dry["rejudge_anchors"]["remaining"], 0)
-        calls = []
+        calls: list[tuple[str, str]] = []
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             calls.append((prompt, str(kwargs.get("label", ""))))
-            ids = []
+            ids: list[str] = []
             for line in prompt.splitlines():
                 parts = line.split(" | ")
                 if len(parts) >= 4 and parts[0].strip().isdigit():
                     ids.append(parts[0].strip())
             if "validation" in str(kwargs.get("label", "")).lower():
-                facts_out = []
+                facts_out: list[dict[str, Any]] = []
                 for edge_id in ids:
                     if int(edge_id) == edge_ids["评测等级"]:
                         facts_out.append(
@@ -1459,7 +1465,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
         self.assertEqual(rows["旧决定"][0], 1)
         self.assertEqual(rows["记录"][0], 0)
 
-    def test_rejudge_classification_failure_clears_old_true_and_metadata(self):
+    def test_rejudge_classification_failure_clears_old_true_and_metadata(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -1467,7 +1473,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
             connection.commit()
         self._seed(db)
 
-        async def failing_achat(prompt, **kwargs):
+        async def failing_achat(prompt: str, **kwargs: Any) -> None:
             raise RuntimeError("classification failed")
 
         with mock.patch.object(
@@ -1508,7 +1514,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
         self.assertEqual(rows["旧决定"][0], 1)
         self.assertEqual(rows["记录"][0], 0)
 
-    def test_rejudge_validation_failure_clears_old_true(self):
+    def test_rejudge_validation_failure_clears_old_true(self) -> None:
         for response in (None, "not-json"):
             with self.subTest(response=response):
                 tmp = tempfile.TemporaryDirectory()
@@ -1518,8 +1524,8 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
                     connection.commit()
                 self._seed(db)
 
-                async def fake_achat(prompt, **kwargs):
-                    ids = []
+                async def fake_achat(prompt: str, **kwargs: Any) -> str | None:
+                    ids: list[str] = []
                     for line in prompt.splitlines():
                         parts = line.split(" | ")
                         if len(parts) >= 4 and parts[0].strip().isdigit():
@@ -1579,7 +1585,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
                 self.assertEqual(rows["旧决定"][0], 1)
                 self.assertEqual(rows["记录"][0], 0)
 
-    def test_rejudge_missing_source_fails_closed_without_validation(self):
+    def test_rejudge_missing_source_fails_closed_without_validation(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -1587,11 +1593,11 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
             connection.commit()
         self._seed(db)
         with store.connect(db) as connection:
-            rows = connection.execute(
+            source_rows = connection.execute(
                 "SELECT edge_id, metadata FROM memory_edges "
                 "WHERE predicate IN ('评测等级', '决定')"
             ).fetchall()
-            for edge_id, raw in rows:
+            for edge_id, raw in source_rows:
                 metadata = json.loads(raw)
                 metadata["evidence"] = ["missing_source_node"]
                 connection.execute(
@@ -1599,9 +1605,9 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
                     (json.dumps(metadata, ensure_ascii=False), edge_id),
                 )
             connection.commit()
-        calls = []
+        calls: list[tuple[str, str]] = []
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             calls.append((prompt, str(kwargs.get("label", ""))))
             ids = []
             for line in prompt.splitlines():
@@ -1659,7 +1665,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
             self.assertNotIn("anchor_reason", metadata)
             self.assertFalse(metadata.get("anchor_judged"))
 
-    def test_rejudge_source_direct_false_rejects_true_verdict(self):
+    def test_rejudge_source_direct_false_rejects_true_verdict(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = os.path.join(tmp.name, "graph.sqlite")
@@ -1667,8 +1673,8 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
             connection.commit()
         self._seed(db)
 
-        async def fake_achat(prompt, **kwargs):
-            ids = []
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
+            ids: list[str] = []
             for line in prompt.splitlines():
                 parts = line.split(" | ")
                 if len(parts) >= 4 and parts[0].strip().isdigit():

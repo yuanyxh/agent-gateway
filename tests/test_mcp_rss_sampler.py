@@ -10,10 +10,10 @@ from agent_gateway.services.mcp import server
 
 
 class RssSamplerTest(unittest.TestCase):
-    def test_peak_reported_in_mib(self):
+    def test_peak_reported_in_mib(self) -> None:
         self.assertGreater(server.rss_peak_mb(), 1.0)
 
-    def test_zero_interval_disables_sampling(self):
+    def test_zero_interval_disables_sampling(self) -> None:
         os.environ["MCP_RSS_SAMPLE_SECONDS"] = "0"
         try:
             self.assertIsNone(asyncio.run(server.rss_sampler()))

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
 from collections import OrderedDict
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from functools import lru_cache
+from typing import Any
 
 import numpy as np
 
@@ -44,12 +47,14 @@ RELEVANCE_MAX_CANDIDATES = 20
 RELEVANCE_TIMEOUT = 2.5
 RELEVANCE_CACHE_SIZE = 128
 RELEVANCE_CACHE_TTL = 600
-_RELEVANCE_CACHE: "OrderedDict[tuple, tuple[float, list[int]]]" = OrderedDict()
+_RELEVANCE_CACHE: "OrderedDict[tuple[Any, ...], tuple[float, list[int]]]" = (
+    OrderedDict()
+)
 _UNJUDGED_WARNED: set[str] = set()
 SQLITE_CHUNK = 500
 
 
-def _sql_chunks(items: list[str], size: int = SQLITE_CHUNK):
+def _sql_chunks(items: list[str], size: int = SQLITE_CHUNK) -> Iterator[list[str]]:
     for start in range(0, len(items), size):
         yield items[start : start + size]
 
@@ -58,7 +63,7 @@ def is_reserved_self_name(name: str) -> bool:
     return normalize_alias(name) in {SELF_ENTITY_NAME, SELF_ROLE}
 
 
-def is_self_role(value) -> bool:
+def is_self_role(value: Any) -> bool:
     return str(value or "").strip().lower() == SELF_ROLE
 
 
@@ -88,7 +93,7 @@ def _now() -> str:
     return datetime.now().isoformat()
 
 
-def _parse_iso(value) -> datetime | None:
+def _parse_iso(value: Any) -> datetime | None:
     text = str(value or "").strip()
     if not text:
         return None
@@ -99,7 +104,7 @@ def _parse_iso(value) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.astimezone()
 
 
-def _is_current(valid_from, valid_to, now_dt: datetime | None = None) -> bool:
+def _is_current(valid_from: Any, valid_to: Any, now_dt: datetime | None = None) -> bool:
     if valid_to not in (None, ""):
         return False
     start = _parse_iso(valid_from)
@@ -110,9 +115,9 @@ def _is_current(valid_from, valid_to, now_dt: datetime | None = None) -> bool:
 
 
 def record_aliases(
-    connection,
+    connection: sqlite3.Connection,
     entity_id: str,
-    aliases,
+    aliases: Iterable[str] | None,
     *,
     scope: str = "",
     now: str | None = None,
@@ -145,7 +150,7 @@ def record_aliases(
 
 
 def record_self_alias(
-    connection,
+    connection: sqlite3.Connection,
     entity_id: str,
     alias: str,
     *,
@@ -188,7 +193,9 @@ def record_self_alias(
     return True
 
 
-def _sync_entity_aliases(connection, entity_id: str, now: str) -> int:
+def _sync_entity_aliases(
+    connection: sqlite3.Connection, entity_id: str, now: str
+) -> int:
     row = connection.execute(
         "SELECT name, aliases FROM entities WHERE entity_id=?", (entity_id,)
     ).fetchone()
@@ -300,8 +307,10 @@ def ensure_default_anchors(
     return canonical
 
 
-def _entity_metrics(connection, entity_ids: set[str] | None = None) -> dict[str, dict]:
-    metrics: dict[str, dict] = {}
+def _entity_metrics(
+    connection: sqlite3.Connection, entity_ids: set[str] | None = None
+) -> dict[str, dict[str, int]]:
+    metrics: dict[str, dict[str, int]] = {}
     if entity_ids is not None:
         ids = sorted(str(item) for item in entity_ids if item)
         if not ids:
@@ -355,16 +364,16 @@ def _entity_metrics(connection, entity_ids: set[str] | None = None) -> dict[str,
     return metrics
 
 
-def _meets_threshold(metric: dict) -> bool:
+def _meets_threshold(metric: dict[str, int]) -> bool:
     if metric["mentions"] < config.memory_anchors_min_mentions():
         return False
-    return (
+    return bool(
         metric["degree"] >= config.memory_anchors_min_fact_degree()
         or metric["importance"] >= config.memory_anchors_min_importance()
     )
 
 
-def _score(metric: dict) -> float:
+def _score(metric: dict[str, int]) -> float:
     mentions_weight = config.yaml_value("memory.anchors.score.mentionsWeight", 1.0)
     degree_weight = config.yaml_value("memory.anchors.score.degreeWeight", 0.5)
     importance_weight = config.yaml_value("memory.anchors.score.importanceWeight", 0.1)
@@ -425,7 +434,7 @@ def auto_promote(
     db_path: str | None = None,
     now: str | None = None,
     refresh_embedding: bool = True,
-) -> dict:
+) -> dict[str, Any]:
     now = now or _now()
     promoted_ids: list[str] = []
     self_id = SELF_ENTITY_ID
@@ -518,8 +527,8 @@ def auto_promote(
     }
 
 
-def _merge_evidence_metadata(first, second) -> str:
-    merged: dict = {}
+def _merge_evidence_metadata(first: Any, second: Any) -> str:
+    merged: dict[str, Any] = {}
     for raw in (first, second):
         try:
             loaded = json.loads(raw) if raw else {}
@@ -550,10 +559,10 @@ def merge_anchors(
     *,
     db_path: str | None = None,
     refresh_embedding: bool = True,
-) -> dict:
+) -> dict[str, Any]:
     from agent_gateway.services.memory import entity_merge
 
-    return entity_merge.merge_entities(
+    merged: dict[str, Any] = entity_merge.merge_entities(
         source_entity_id,
         target_entity_id,
         decision="auto",
@@ -562,10 +571,13 @@ def merge_anchors(
         refresh_embedding=refresh_embedding,
         allow_blocked_target=True,
     )
+    return merged
 
 
-def _fetch_alias_rows(connection, user_id: str) -> list[tuple]:
-    return connection.execute(
+def _fetch_alias_rows(
+    connection: sqlite3.Connection, user_id: str
+) -> list[tuple[Any, ...]]:
+    rows: list[tuple[Any, ...]] = connection.execute(
         "SELECT ea.alias_key, ea.alias, ea.entity_id, e.name, a.kind, "
         "a.priority, a.use_count, a.implicit, a.role, ea.role "
         "FROM entity_aliases ea "
@@ -584,6 +596,7 @@ def _fetch_alias_rows(connection, user_id: str) -> list[tuple]:
             ),
         ),
     ).fetchall()
+    return rows
 
 
 def _has_cjk_char(text: str) -> bool:
@@ -662,7 +675,7 @@ def resolve_anchors(
     fuzzy_floor: float | None = None,
     recall: bool = False,
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     if fuzzy_floor is None:
         fuzzy_floor = config.memory_anchors_fuzzy_floor()
     raw = str(text or "").strip()
@@ -670,7 +683,7 @@ def resolve_anchors(
         return []
     limit = max(1, min(20, int(limit)))
     normalized = normalize_alias(raw)
-    best: dict[str, dict] = {}
+    best: dict[str, dict[str, Any]] = {}
     with store.connect(db_path) as connection:
         rows = _fetch_alias_rows(connection, user_id)
         for (
@@ -737,14 +750,14 @@ def resolve_anchors(
 
 
 def _fuzzy_matches(
-    connection,
+    connection: sqlite3.Connection,
     text: str,
-    existing: list[dict],
+    existing: list[dict[str, Any]],
     limit: int,
     fuzzy_floor: float,
     *,
     recall: bool = False,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     try:
         from agent_gateway.core import embedder as server_embed
 
@@ -769,7 +782,7 @@ def _fuzzy_matches(
         "LIMIT ?",
         (candidate_limit,),
     ).fetchall()
-    scored: list[dict] = []
+    scored: list[dict[str, Any]] = []
     mismatched = 0
     for (
         entity_id,
@@ -832,12 +845,14 @@ def _fuzzy_matches(
     return scored[: max(0, limit - len(existing))]
 
 
-def _resolve_anchor_row(connection, anchor: str, user_id: str):
+def _resolve_anchor_row(
+    connection: sqlite3.Connection, anchor: str, user_id: str
+) -> tuple[Any, ...] | None:
     text = str(anchor or "").strip()
     if not text:
         return None
     key = normalize_alias(text)
-    return connection.execute(
+    row: tuple[Any, ...] | None = connection.execute(
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.status, "
         "a.role, a.implicit FROM anchors a "
         "JOIN entities e ON e.entity_id=a.entity_id WHERE a.status='active' AND ("
@@ -848,9 +863,10 @@ def _resolve_anchor_row(connection, anchor: str, user_id: str):
         "a.priority DESC, a.use_count DESC, a.entity_id ASC LIMIT 1",
         (text, text, key, str(user_id or ""), text),
     ).fetchone()
+    return row
 
 
-def _json_dict(raw) -> dict:
+def _json_dict(raw: Any) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
     try:
@@ -860,7 +876,7 @@ def _json_dict(raw) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _evidence_ids(raw) -> list[str]:
+def _evidence_ids(raw: Any) -> list[str]:
     meta = _json_dict(raw)
     items = meta.get("evidence")
     if not isinstance(items, list):
@@ -875,7 +891,7 @@ def anchor_profile(
     max_related: int = 3,
     touch: bool = False,
     db_path: str | None = None,
-) -> dict | None:
+) -> dict[str, Any] | None:
     with store.connect(db_path) as connection:
         row = _resolve_anchor_row(connection, anchor, user_id)
         if row is None:
@@ -891,9 +907,9 @@ def anchor_profile(
             str(row[2] or ""),
             int(row[3] or 0),
         )
-        facts: list[dict] = []
+        facts: list[dict[str, Any]] = []
         evidence: list[str] = []
-        related: list[dict] = []
+        related: list[dict[str, Any]] = []
         unjudged_count = 0
         non_anchor_count = 0
         now_dt = datetime.now().astimezone()
@@ -988,7 +1004,7 @@ def anchor_profile(
         ).fetchall()
         seen_related: set[tuple[str, str]] = set()
         limit_related = max(0, int(max_related))
-        valid_related: list[dict] = []
+        valid_related: list[dict[str, Any]] = []
         for (
             rel_id,
             rel_name,
@@ -1019,7 +1035,7 @@ def anchor_profile(
         related_total = len(valid_related)
         related = valid_related[:limit_related] if limit_related else []
         related_truncated = related_total > len(related)
-        memories: list[dict] = []
+        memories: list[dict[str, Any]] = []
         if evidence:
             nodes = []
             for chunk in _sql_chunks(evidence):
@@ -1048,7 +1064,7 @@ def anchor_profile(
                 "WHERE entity_id=?",
                 (_now(), entity_id),
             )
-    profile = {
+    profile: dict[str, Any] = {
         "entity_id": entity_id,
         "name": name,
         "kind": kind,
@@ -1072,10 +1088,10 @@ def list_anchors(
     limit: int = 20,
     include_implicit: bool = False,
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     limit = max(1, min(100, int(limit)))
     filters = ["a.status='active'"]
-    params: list = []
+    params: list[object] = []
     if not include_implicit:
         filters.append("a.implicit=0")
     text = str(query or "").strip()
@@ -1130,7 +1146,7 @@ def list_anchors(
     ]
 
 
-def _fact_line(fact: dict) -> str:
+def _fact_line(fact: dict[str, Any]) -> str:
     return " | ".join(
         (
             str(fact.get("edge_id")),
@@ -1143,7 +1159,9 @@ def _fact_line(fact: dict) -> str:
     )
 
 
-def _relevance_cache_key(query_text: str, facts: list[dict]) -> tuple:
+def _relevance_cache_key(
+    query_text: str, facts: list[dict[str, Any]]
+) -> tuple[Any, ...]:
     signature = tuple(
         (fact.get("edge_id"), fact.get("predicate"), fact.get("object"))
         for fact in facts
@@ -1151,7 +1169,9 @@ def _relevance_cache_key(query_text: str, facts: list[dict]) -> tuple:
     return (str(query_text or "").strip(), signature)
 
 
-def _judge_relevant_facts(query_text: str, candidates: list[dict]) -> list[int] | None:
+def _judge_relevant_facts(
+    query_text: str, candidates: list[dict[str, Any]]
+) -> list[int] | None:
     key = _relevance_cache_key(query_text, candidates)
     now = time.monotonic()
     cached = _RELEVANCE_CACHE.get(key)
@@ -1185,19 +1205,23 @@ def _judge_relevant_facts(query_text: str, candidates: list[dict]) -> list[int] 
         logger.warning(f"[anchors] relevance judge failed: {e}")
         return None
     parsed = llm_client.parse_json(raw)
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("relevant"), list):
+    if not isinstance(parsed, dict):
+        logger.warning("[anchors] relevance judge returned invalid JSON")
+        return None
+    relevant = parsed.get("relevant")
+    if not isinstance(relevant, list):
         logger.warning("[anchors] relevance judge returned invalid JSON")
         return None
     allowed = {int(fact["edge_id"]) for fact in candidates}
-    ids: list[int] = []
-    for value in parsed["relevant"]:
+    matched: list[int] = []
+    for value in relevant:
         try:
             edge_id = int(str(value).strip())
         except (TypeError, ValueError):
             continue
-        if edge_id in allowed and edge_id not in ids:
-            ids.append(edge_id)
-    _RELEVANCE_CACHE[key] = (now, ids)
+        if edge_id in allowed and edge_id not in matched:
+            matched.append(edge_id)
+    _RELEVANCE_CACHE[key] = (now, matched)
     cache_size = max(
         1,
         int(
@@ -1208,16 +1232,16 @@ def _judge_relevant_facts(query_text: str, candidates: list[dict]) -> list[int] 
     )
     while len(_RELEVANCE_CACHE) > cache_size:
         _RELEVANCE_CACHE.popitem(last=False)
-    return list(ids)
+    return list(matched)
 
 
 def select_relevant_facts(
-    facts: list[dict],
+    facts: list[dict[str, Any]],
     query_text: str,
     *,
     limit: int,
-    meta: dict | None = None,
-) -> tuple[list[dict], bool]:
+    meta: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     if meta is not None:
         meta["relevance_filtered"] = 0
         meta["limit_remaining"] = 0
@@ -1244,7 +1268,9 @@ def select_relevant_facts(
         meta["candidates_remaining"] = candidates_remaining
     fallback = candidates[:limit]
 
-    def fallback_result(degraded: bool) -> tuple[list[dict], bool]:
+    def fallback_result(
+        degraded: bool,
+    ) -> tuple[list[dict[str, Any]], bool]:
         limit_remaining = max(0, len(candidates) - len(fallback))
         if meta is not None:
             meta["facts_remaining"] = candidates_remaining + limit_remaining
@@ -1284,8 +1310,8 @@ def recall_anchors(
     touch: bool = True,
     query_text: str = "",
     db_path: str | None = None,
-    meta: dict | None = None,
-) -> tuple[list[dict], int]:
+    meta: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], int]:
     resolved = resolve_anchors(
         text,
         user_id=user_id,
@@ -1309,7 +1335,7 @@ def recall_anchors(
                 judgment.get("ratio", 0.0),
             )
     max_facts = config.memory_anchors_recall_max_facts()
-    profiles: list[dict] = []
+    profiles: list[dict[str, Any]] = []
     facts_remaining = 0
     candidates_truncated = False
     candidates_remaining = 0
@@ -1334,7 +1360,7 @@ def recall_anchors(
             for fact in profile.get("facts") or []
             if int(fact.get("evidence_count") or 0) > 0
         ]
-        selection_meta: dict = {}
+        selection_meta: dict[str, Any] = {}
         profile["facts"], degraded = select_relevant_facts(
             profile["facts"],
             query_text,
@@ -1404,16 +1430,18 @@ def recall_anchors(
     return trimmed, used
 
 
-def _json_len(value) -> int:
+def _json_len(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False))
 
 
-def _trim_profiles(profiles: list[dict], max_chars: int) -> tuple[list[dict], int]:
+def _trim_profiles(
+    profiles: list[dict[str, Any]], max_chars: int
+) -> tuple[list[dict[str, Any]], int]:
     if not profiles:
         return [], 0
     if max_chars <= 0:
         return profiles, _json_len(profiles)
-    result = []
+    result: list[dict[str, Any]] = []
     for item in profiles:
         copy = dict(item)
         copy["facts"] = []
@@ -1464,7 +1492,9 @@ def _trim_profiles(profiles: list[dict], max_chars: int) -> tuple[list[dict], in
     return result, final_len
 
 
-def _anchor_text(connection, entity_id: str) -> tuple[str, list[str]]:
+def _anchor_text(
+    connection: sqlite3.Connection, entity_id: str
+) -> tuple[str, list[str]]:
     row = connection.execute(
         "SELECT e.name, e.aliases FROM entities e WHERE e.entity_id=?",
         (entity_id,),
@@ -1476,10 +1506,10 @@ def _anchor_text(connection, entity_id: str) -> tuple[str, list[str]]:
         if str(entity_id) == SELF_ENTITY_ID
         else str(row[0] or "").strip()
     )
-    aliases = []
+    aliases: list[str] = []
     if name:
         aliases.append(name)
-    raw_aliases = []
+    raw_aliases: list[str] = []
     try:
         parsed = json.loads(row[1]) if row[1] else []
     except (TypeError, ValueError):
@@ -1499,8 +1529,12 @@ def _anchor_text(connection, entity_id: str) -> tuple[str, list[str]]:
 
 
 def _store_embedding(
-    connection, entity_id: str, vector: np.ndarray, model: str, now: str
-):
+    connection: sqlite3.Connection,
+    entity_id: str,
+    vector: np.ndarray,
+    model: str,
+    now: str,
+) -> None:
     blob = np.asarray(vector, dtype=np.float32).tobytes()
     connection.execute(
         "UPDATE anchors SET embedding=?, embedding_model=?, updated_at=? "
@@ -1565,7 +1599,7 @@ def backfill_anchor_embeddings(
     limit: int = 0,
     db_path: str | None = None,
     batch_size: int = 0,
-) -> dict:
+) -> dict[str, int]:
     created = _now()
     size = int(batch_size) if int(batch_size) > 0 else EMBED_BATCH
     with store.connect(db_path) as connection:

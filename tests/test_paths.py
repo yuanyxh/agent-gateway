@@ -12,26 +12,26 @@ def _resolved(value: str) -> Path:
 
 
 class PathsTest(unittest.TestCase):
-    def test_gateway_home(self):
+    def test_gateway_home(self) -> None:
         with patch.dict(os.environ, {"GATEWAY_HOME": "/tmp/gh"}, clear=True):
             self.assertEqual(paths.gateway_home(), _resolved("/tmp/gh"))
 
-    def test_default_home_is_agent_gateway(self):
+    def test_default_home_is_agent_gateway(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
             expected = Path.home() / ".config" / "agent-gateway"
             self.assertEqual(paths.gateway_home(), expected.resolve())
 
-    def test_gateway_cache_env_wins(self):
+    def test_gateway_cache_env_wins(self) -> None:
         with patch.dict(os.environ, {"GATEWAY_CACHE": "/tmp/gc"}, clear=True):
             self.assertEqual(paths.gateway_cache(), _resolved("/tmp/gc"))
 
-    def test_data_dir_prefers_gateway_home(self):
+    def test_data_dir_prefers_gateway_home(self) -> None:
         with patch.dict(os.environ, {"GATEWAY_HOME": "/tmp/gh"}, clear=True):
             self.assertEqual(config.data_dir(), "/tmp/gh")
 
 
 class ConfigFileTest(unittest.TestCase):
-    def test_defaults_to_home_config(self):
+    def test_defaults_to_home_config(self) -> None:
         with tempfile.TemporaryDirectory(prefix="gateway-home-") as home:
             with patch.dict(os.environ, {"GATEWAY_HOME": home}, clear=True):
                 self.assertEqual(
@@ -39,7 +39,7 @@ class ConfigFileTest(unittest.TestCase):
                     _resolved(home) / "agent-gateway.yaml",
                 )
 
-    def test_gateway_config_wins(self):
+    def test_gateway_config_wins(self) -> None:
         env = {"GATEWAY_CONFIG": "/tmp/x/custom.yaml", "GATEWAY_HOME": "/tmp/gh"}
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(

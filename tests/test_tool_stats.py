@@ -9,7 +9,10 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from typing import Any
 from unittest import mock
+
+from aiohttp.test_utils import make_mocked_request
 
 from agent_gateway.services.proxy import proxy_models, usage_db, usage_record
 from agent_gateway.services.proxy.proxy_protocol import (
@@ -20,7 +23,7 @@ from agent_gateway.services.proxy.usage_extract import extract_response_tool_nam
 
 
 class ResponseToolNamesTest(unittest.TestCase):
-    def test_anthropic_parallel_calls(self):
+    def test_anthropic_parallel_calls(self) -> None:
         body = {
             "content": [
                 {"type": "text", "text": "working"},
@@ -30,7 +33,7 @@ class ResponseToolNamesTest(unittest.TestCase):
         }
         self.assertEqual(extract_response_tool_names(body), ["Read", "Grep"])
 
-    def test_openai_parallel_calls(self):
+    def test_openai_parallel_calls(self) -> None:
         body = {
             "choices": [
                 {
@@ -45,12 +48,12 @@ class ResponseToolNamesTest(unittest.TestCase):
         }
         self.assertEqual(extract_response_tool_names(body, "openai"), ["Read", "Grep"])
 
-    def test_no_tool_calls(self):
+    def test_no_tool_calls(self) -> None:
         self.assertEqual(extract_response_tool_names({"content": []}), [])
 
 
 class SSEToolNamesTest(unittest.TestCase):
-    def test_anthropic_collects_every_block(self):
+    def test_anthropic_collects_every_block(self) -> None:
         sse = b"\n".join(
             [
                 b'data: {"type":"content_block_start","content_block":'
@@ -63,7 +66,7 @@ class SSEToolNamesTest(unittest.TestCase):
         self.assertEqual(_extract_tool_names_from_sse(sse), ["Read", "Grep"])
         self.assertEqual(_extract_tool_name_from_sse(sse), "Read")
 
-    def test_openai_dedupes_per_call_index(self):
+    def test_openai_dedupes_per_call_index(self) -> None:
         sse = b"\n".join(
             [
                 b'data: {"choices":[{"delta":{"tool_calls":['
@@ -79,13 +82,13 @@ class SSEToolNamesTest(unittest.TestCase):
 
 
 class ToolOutputDedupeTest(unittest.TestCase):
-    def _patch_paths(self, path: str):
+    def _patch_paths(self, path: str) -> tuple[mock._patch[Any], mock._patch[Any]]:
         return (
             mock.patch.object(usage_db, "TOOL_OUTPUT_DB_PATH", path),
             mock.patch.object(usage_record, "TOOL_OUTPUT_DB_PATH", path),
         )
 
-    def test_same_tool_call_id_written_once(self):
+    def test_same_tool_call_id_written_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "tool_output.sqlite")
             patches = self._patch_paths(path)
@@ -115,7 +118,7 @@ class ToolOutputDedupeTest(unittest.TestCase):
 
         self.assertEqual(rows, (1, 1))
 
-    def test_init_dedupes_existing_rows(self):
+    def test_init_dedupes_existing_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "tool_output.sqlite")
             conn = sqlite3.connect(path)
@@ -163,7 +166,7 @@ class ToolOutputDedupeTest(unittest.TestCase):
 
 
 class UsageToolsEndpointTest(unittest.TestCase):
-    def test_counts_every_call_and_legacy_rows_once(self):
+    def test_counts_every_call_and_legacy_rows_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "token_usage.sqlite")
             with (
@@ -188,11 +191,14 @@ class UsageToolsEndpointTest(unittest.TestCase):
                 conn.commit()
                 conn.close()
 
-                class Request:
-                    query = {"days": "1"}
-
-                response = asyncio.run(proxy_models.handle_usage_tools(Request()))
-                data = json.loads(response.text)
+                request = make_mocked_request(
+                    "GET", "/api/usage/tools?days=1", headers={}
+                )
+                response = asyncio.run(proxy_models.handle_usage_tools(request))
+                text = response.text
+                self.assertIsNotNone(text)
+                assert text is not None
+                data = json.loads(text)
 
         counts = {t["name"]: (t["calls"], t["legacy_calls"]) for t in data["tools"]}
         self.assertEqual(counts, {"Read": (1, 0), "Grep": (2, 1)})

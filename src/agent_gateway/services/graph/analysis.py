@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Iterator
 from fnmatch import fnmatchcase
 
 from agent_gateway.services.graph.logging_setup import graph_logger
-from agent_gateway.services.graph.model import FileAnalysis, ParseError
+from agent_gateway.services.graph.model import FileAnalysis, ParseError, SymbolDef
 from agent_gateway.services.graph.parsers import EXTENSIONS, PARSERS
 
 logger = graph_logger()
@@ -59,7 +60,7 @@ def sha1(data: bytes) -> str:
 GENERIC_SKIP_DIRS = frozenset({"out", "target", "vendor"})
 
 
-def walk_files(root: str):
+def walk_files(root: str) -> Iterator[str]:
     reported: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         kept = []
@@ -87,7 +88,7 @@ class ProjectIndex:
     def __init__(self, root: str) -> None:
         self.root = root
         self.analyses: dict[str, FileAnalysis] = {}
-        self.by_name: dict[str, list] = {}
+        self.by_name: dict[str, list[SymbolDef]] = {}
         self.file_paths: set[str] = set()
         self.exports: dict[str, list[str]] = {}
         self.failed_files: list[str] = []

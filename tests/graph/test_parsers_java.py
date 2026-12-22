@@ -8,7 +8,7 @@ from agent_gateway.services.graph.parsers import java as java_parser
 
 
 class JavaParserTest(unittest.TestCase):
-    def test_extracts_symbols_and_references(self):
+    def test_extracts_symbols_and_references(self) -> None:
         source = b"""package com.example.demo;
 
 import java.util.List;
@@ -64,7 +64,7 @@ record Point(int x, int y) {}
         self.assertEqual(analysis.imports[0].module, "java.util.List")
         self.assertEqual(analysis.imports[0].names, ())
 
-    def test_imports_keep_full_module_name(self):
+    def test_imports_keep_full_module_name(self) -> None:
         source = b"""import java.util.List;
 import java.util.*;
 import static java.util.Collections.sort;
@@ -77,7 +77,7 @@ import static java.util.Collections.sort;
         for item in analysis.imports:
             self.assertEqual(item.names, ())
 
-    def test_builtin_types_are_excluded(self):
+    def test_builtin_types_are_excluded(self) -> None:
         source = b"""class Foo implements Runnable {
     String label = new String();
     void run() {
@@ -89,7 +89,7 @@ import static java.util.Collections.sort;
         names = {ref.raw_name for ref in analysis.references}
         self.assertFalse(names & {"String", "List", "Map", "Runnable"})
 
-    def test_error_nodes_are_tolerated(self):
+    def test_error_nodes_are_tolerated(self) -> None:
         analysis = java_parser.parse(b"class {", "src/A.java")
         self.assertEqual(analysis.path, "src/A.java")
         self.assertEqual(analysis.lang, "java")

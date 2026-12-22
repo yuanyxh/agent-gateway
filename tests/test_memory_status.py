@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
@@ -13,12 +14,12 @@ from agent_gateway.services.memory import hot as server_memory  # noqa: E402
 
 
 class SetMemoryStatusTest(unittest.TestCase):
-    def _run(self, metadata, status):
+    def _run(self, metadata: dict[str, Any], status: str) -> dict[str, Any]:
         hot = mock.Mock()
         hot.get.return_value = {"metadata": metadata}
-        written = {}
+        written: dict[str, Any] = {}
 
-        def capture(memory_id, meta):
+        def capture(memory_id: str, meta: dict[str, Any]) -> bool:
             written.update(meta)
             return True
 
@@ -33,7 +34,7 @@ class SetMemoryStatusTest(unittest.TestCase):
         self.assertEqual(result["failed"], 0)
         return written
 
-    def test_restore_clears_deleted_at(self):
+    def test_restore_clears_deleted_at(self) -> None:
         written = self._run(
             {
                 lc.STATUS_FIELD: lc.STATUS_DELETED,
@@ -47,7 +48,7 @@ class SetMemoryStatusTest(unittest.TestCase):
         self.assertEqual(written[lc.DELETED_AT_FIELD], "")
         self.assertEqual(written[lc.PROCESSED_FIELD], lc.PROCESSED_SUMMARIZED_MASK)
 
-    def test_restore_clears_supersede_fields(self):
+    def test_restore_clears_supersede_fields(self) -> None:
         written = self._run(
             {
                 lc.STATUS_FIELD: lc.STATUS_SUPERSEDED,
@@ -62,7 +63,7 @@ class SetMemoryStatusTest(unittest.TestCase):
         self.assertEqual(written[lc.SUPERSEDED_AT_FIELD], "")
         self.assertEqual(written[lc.PROCESSED_FIELD], lc.PROCESSED_SUMMARIZED_MASK)
 
-    def test_delete_stamps_deleted_at_and_retires(self):
+    def test_delete_stamps_deleted_at_and_retires(self) -> None:
         written = self._run(
             {
                 lc.STATUS_FIELD: lc.STATUS_ACTIVE,

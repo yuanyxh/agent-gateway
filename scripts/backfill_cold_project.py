@@ -7,6 +7,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from qdrant_client import QdrantClient
 
@@ -23,7 +24,7 @@ def main() -> int:
     args = parser.parse_args()
 
     client = QdrantClient(path=args.qdrant)
-    updated: list[dict] = []
+    updated: list[dict[str, Any]] = []
     offset = None
     while True:
         points, offset = client.scroll(
@@ -58,7 +59,7 @@ def main() -> int:
     if not args.apply:
         return 0
 
-    by_project: dict[str, list[str]] = {}
+    by_project: dict[str, list[Any]] = {}
     for row in updated:
         by_project.setdefault(row["project"], []).append(row["id"])
     for project, ids in by_project.items():

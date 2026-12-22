@@ -21,16 +21,22 @@ logger = _log_setup("summarize")
 
 
 def _cfg_int(path: str, default: int) -> int:
+    raw = config.raw(path, default)
+    if not isinstance(raw, (int, float, str)):
+        return default
     try:
-        return int(config.raw(path, default))
+        return int(raw)
     except (TypeError, ValueError):
         return default
 
 
 def _cfg_float(path: str, default: float) -> float:
+    raw = config.raw(path, default)
+    if not isinstance(raw, (int, float, str)):
+        return default
     try:
-        return float(config.raw(path, default))
-    except (TypeError, ValueError):
+        return float(raw)
+    except ValueError:
         return default
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Literal
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from agent_gateway.core.types import JsonValue
 from agent_gateway.core.conventions import (
     ERROR_DELIVERY_FAILED,
     ERROR_INVALID_CARD,
@@ -104,3 +106,39 @@ class MeshMessage(BaseModel):
         if size > MAX_PAYLOAD_BYTES:
             raise ValueError(f"payload exceeds {MAX_PAYLOAD_BYTES} bytes")
         return value
+
+
+def parse_service_card(payload: Mapping[str, JsonValue]) -> ServiceCard:
+    """Validate the registration body, accepting either `{card: ...}` or a flat card."""
+    source: object = payload.get("card", payload)
+    return ServiceCard.model_validate(source)
+
+
+def parse_mesh_message(payload: Mapping[str, JsonValue]) -> MeshMessage:
+    """Validate the send body, accepting either `{message: ...}` or a flat message."""
+    source: object = payload.get("message", payload)
+    return MeshMessage.model_validate(source)
+
+
+def optional_sender_card(payload: Mapping[str, JsonValue]) -> ServiceCard | None:
+    sender = payload.get("sender_card")
+    if not isinstance(sender, dict):
+        return None
+    try:
+        return ServiceCard.model_validate(sender)
+    except ValueError:
+        return None
+
+
+def service_id_from(payload: Mapping[str, JsonValue]) -> str:
+    value = payload.get("service_id")
+    return str(value) if value else ""
+
+
+def heartbeat_status_from(payload: Mapping[str, JsonValue]) -> str | None:
+    value = payload.get("status")
+    if value is None:
+        return None
+    if isinstance(value, str) and value in SERVICE_STATUSES:
+        return value
+    raise ValueError("bad status")

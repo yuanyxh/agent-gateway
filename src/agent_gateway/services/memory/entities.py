@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import uuid
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
@@ -26,14 +28,15 @@ def entity_id(name: str) -> str:
     return str(uuid.uuid5(_NAMESPACE, normalize(name)))
 
 
-def _anchors_module():
+def _anchors_module() -> Any:
     from agent_gateway.services.memory import anchors
 
     return anchors
 
 
 def _canonical_entity_id(name: str) -> str:
-    return _anchors_module().canonical_entity_id(name)
+    canonical: str = _anchors_module().canonical_entity_id(name)
+    return canonical
 
 
 def _refresh_changed_anchors(entity_ids: set[str], db_path: str | None) -> None:
@@ -47,12 +50,13 @@ def _refresh_changed_anchors(entity_ids: set[str], db_path: str | None) -> None:
             logger.warning(f"[anchors] alias refresh failed for {entity_id}: {e}")
 
 
-def parse_batch(raw: str) -> dict[str, dict]:
+def parse_batch(raw: str) -> dict[str, dict[str, Any]]:
     parsed = llm_client.parse_json(raw)
     if not isinstance(parsed, dict):
         return {}
-    out: dict[str, dict] = {}
-    for item in parsed.get("memories") or []:
+    data: dict[str, Any] = parsed
+    out: dict[str, dict[str, Any]] = {}
+    for item in data.get("memories") or []:
         if not isinstance(item, dict) or not item.get("id"):
             continue
         entities = [
@@ -71,8 +75,8 @@ def parse_batch(raw: str) -> dict[str, dict]:
     return out
 
 
-def render_memories(memories: list[dict]) -> str:
-    lines = []
+def render_memories(memories: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
     for item in memories:
         body = str(item.get("text") or "").strip()
         if body:
@@ -80,7 +84,9 @@ def render_memories(memories: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
-async def extract_batch(memories: list[dict], *, lang: str = "") -> dict[str, dict]:
+async def extract_batch(
+    memories: list[dict[str, Any]], *, lang: str = ""
+) -> dict[str, dict[str, Any]]:
     if not memories or not llm_client.is_configured():
         return {}
     from agent_gateway.services.memory import facts as fact_rules
@@ -104,9 +110,9 @@ async def extract_batch(memories: list[dict], *, lang: str = "") -> dict[str, di
 
 
 def upsert_entities(
-    connection,
+    connection: sqlite3.Connection,
     memory_id: str,
-    parsed: dict,
+    parsed: dict[str, Any],
     *,
     now: str | None = None,
     changed: set[str] | None = None,
@@ -207,7 +213,7 @@ def upsert_entities(
     return written
 
 
-def _evidence_ids(metadata) -> list[str]:
+def _evidence_ids(metadata: Any) -> list[str]:
     if not metadata:
         return []
     try:
@@ -218,7 +224,7 @@ def _evidence_ids(metadata) -> list[str]:
     return [str(item) for item in items] if isinstance(items, list) else []
 
 
-def _node_statuses(connection, ids: list[str]) -> dict[str, str]:
+def _node_statuses(connection: sqlite3.Connection, ids: list[str]) -> dict[str, str]:
     unique = sorted({str(item) for item in ids if str(item)})
     statuses: dict[str, str] = {}
     for start in range(0, len(unique), 500):
@@ -241,7 +247,7 @@ _PENDING_RECONCILE_KEY = "reconcile_pending"
 MAX_PENDING_RECONCILE_ATTEMPTS = 3
 
 
-def _pending_entries(connection) -> list[dict]:
+def _pending_entries(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     try:
         row = connection.execute(
             "SELECT value FROM network_meta WHERE key=?", (_PENDING_RECONCILE_KEY,)
@@ -261,7 +267,9 @@ def _pending_entries(connection) -> list[dict]:
     )
 
 
-def _store_pending_entries(connection, entries: list[dict]) -> None:
+def _store_pending_entries(
+    connection: sqlite3.Connection, entries: list[dict[str, Any]]
+) -> None:
     now = datetime.now().isoformat()
     if not entries:
         connection.execute(
@@ -303,7 +311,7 @@ def record_pending_reconcile(
         return False
 
 
-def pending_reconciles(db_path: str | None = None) -> list[dict]:
+def pending_reconciles(db_path: str | None = None) -> list[dict[str, Any]]:
     try:
         with store.connect(db_path) as connection:
             return _pending_entries(connection)
@@ -318,7 +326,9 @@ def node_statuses(
         return _node_statuses(connection, list(memory_ids))
 
 
-def _clear_pending_reconcile(connection, memory_ids: set[str]) -> None:
+def _clear_pending_reconcile(
+    connection: sqlite3.Connection, memory_ids: set[str]
+) -> None:
     if not memory_ids:
         return
     entries = _pending_entries(connection)
@@ -331,7 +341,7 @@ def _clear_pending_reconcile(connection, memory_ids: set[str]) -> None:
         _store_pending_entries(connection, remaining)
 
 
-def _load_fact_meta(existing) -> dict:
+def _load_fact_meta(existing: Any) -> dict[str, Any]:
     if not existing:
         return {}
     try:
@@ -341,7 +351,7 @@ def _load_fact_meta(existing) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _apply_fact_meta(meta: dict, columns: dict) -> dict:
+def _apply_fact_meta(meta: dict[str, Any], columns: dict[str, Any]) -> dict[str, Any]:
     if columns["polarity"]:
         meta["polarity"] = columns["polarity"]
     if columns["confidence"] is not None:
@@ -357,7 +367,12 @@ def _apply_fact_meta(meta: dict, columns: dict) -> dict:
     return meta
 
 
-def _fact_meta(fact: dict, evidence: str, existing=None, columns=None) -> str:
+def _fact_meta(
+    fact: dict[str, Any],
+    evidence: str,
+    existing: Any = None,
+    columns: dict[str, Any] | None = None,
+) -> str:
     from agent_gateway.services.memory import facts as fact_rules
 
     meta = _load_fact_meta(existing)
@@ -373,15 +388,15 @@ def _fact_meta(fact: dict, evidence: str, existing=None, columns=None) -> str:
 
 
 def _reopen_fact_meta(
-    existing,
+    existing: Any,
     evidence_items: list[str],
-    columns: dict,
+    columns: dict[str, Any],
     now: str,
     dropped: list[str] | None = None,
 ) -> str:
     meta = _load_fact_meta(existing)
     seen = list(dict.fromkeys(str(item) for item in evidence_items if str(item)))
-    archived: dict = {}
+    archived: dict[str, Any] = {}
     for key in ("closed_reason", "closed_at"):
         value = meta.pop(key, None)
         if value not in (None, ""):
@@ -408,7 +423,10 @@ def _reopen_fact_meta(
 
 
 def _ensure_entity(
-    connection, name: str, now: str, changed: set[str] | None = None
+    connection: sqlite3.Connection,
+    name: str,
+    now: str,
+    changed: set[str] | None = None,
 ) -> str:
     """Return an existing entity id, inserting a bare row when the fact names it first."""
     from agent_gateway.services.memory import entity_merge
@@ -449,7 +467,9 @@ def _ensure_entity(
     return str(row[0]) if row is not None else key
 
 
-def _merge_fact_columns(existing: tuple, incoming: dict) -> dict:
+def _merge_fact_columns(
+    existing: tuple[Any, ...], incoming: dict[str, Any]
+) -> dict[str, Any]:
     (
         category,
         slot,
@@ -479,18 +499,18 @@ def _merge_fact_columns(existing: tuple, incoming: dict) -> dict:
 
 
 def _close_fact_edge(
-    connection,
+    connection: sqlite3.Connection,
     edge_id: int,
     now: str,
     reason: str,
     *,
     increment_contradicts: bool = False,
-    extra_meta: dict | None = None,
+    extra_meta: dict[str, Any] | None = None,
 ) -> None:
     row = connection.execute(
         "SELECT metadata FROM memory_edges WHERE edge_id=?", (edge_id,)
     ).fetchone()
-    meta = {}
+    meta: dict[str, Any] = {}
     if row and row[0]:
         try:
             loaded = json.loads(row[0])
@@ -516,13 +536,13 @@ def _close_fact_edge(
 
 
 def close_conflicting_facts(
-    connection,
+    connection: sqlite3.Connection,
     from_id: str,
     keep_edge_id: int | None,
     to_id: str,
     predicate: str,
     slot: str,
-    functional,
+    functional: Any,
     now: str,
     *,
     reason: str = "contradicted",
@@ -567,8 +587,8 @@ def close_conflicting_facts(
 
 
 def merge_fact(
-    connection,
-    fact: dict,
+    connection: sqlite3.Connection,
+    fact: dict[str, Any],
     evidence_memory_id: str,
     *,
     now: str | None = None,
@@ -721,10 +741,10 @@ def reconcile_superseded_memories(
     db_path: str | None = None,
     now: str | None = None,
     reason: str = "superseded",
-) -> dict:
+) -> dict[str, int]:
     """Close facts supported only by retired memories; recompute mixed support."""
     retired = {str(item) for item in memory_ids or [] if str(item)}
-    result = {"examined": 0, "closed": 0, "updated_support": 0}
+    result: dict[str, int] = {"examined": 0, "closed": 0, "updated_support": 0}
     if not retired:
         return result
     now = now or datetime.now().isoformat()
@@ -735,7 +755,7 @@ def reconcile_superseded_memories(
             "WHERE type='fact' AND valid_to IS NULL ORDER BY edge_id"
         ).fetchall()
         statuses: dict[str, str] = {}
-        evidence_ids = set()
+        evidence_ids: set[str] = set()
         for _edge_id, _from_id, _to_id, raw, _supports in rows:
             evidence_ids.update(_evidence_ids(raw))
         statuses = _node_statuses(connection, list(evidence_ids))
@@ -744,8 +764,8 @@ def reconcile_superseded_memories(
             if not any(item in retired for item in evidence):
                 continue
             result["examined"] += 1
-            active = []
-            removed = []
+            active: list[str] = []
+            removed: list[str] = []
             for item in evidence:
                 if item in retired or not _is_active_status(statuses.get(item)):
                     removed.append(item)
@@ -763,7 +783,7 @@ def reconcile_superseded_memories(
                 )
                 result["closed"] += 1
                 continue
-            meta = {}
+            meta: dict[str, Any] = {}
             try:
                 loaded = json.loads(raw) if raw else {}
                 if isinstance(loaded, dict):
@@ -791,11 +811,11 @@ def reconcile_superseded_memories(
 
 
 def _restore_edge_meta(
-    existing, evidence_items: list[str], now: str, dropped: list[str]
+    existing: Any, evidence_items: list[str], now: str, dropped: list[str]
 ) -> str:
     meta = _load_fact_meta(existing)
     seen = list(dict.fromkeys(str(item) for item in evidence_items if str(item)))
-    archived: dict = {}
+    archived: dict[str, Any] = {}
     for key in ("closed_reason", "closed_at"):
         value = meta.pop(key, None)
         if value not in (None, ""):
@@ -819,7 +839,7 @@ def _restore_edge_meta(
     return json.dumps(meta, ensure_ascii=False)
 
 
-def _meta_list(raw, key: str) -> list[str]:
+def _meta_list(raw: Any, key: str) -> list[str]:
     meta = _load_fact_meta(raw)
     value = meta.get(key)
     if not isinstance(value, list):
@@ -832,10 +852,10 @@ def restore_fact_evidence(
     *,
     db_path: str | None = None,
     now: str | None = None,
-) -> dict:
+) -> dict[str, int]:
     """Restore facts whose evidence was retired and now is active again."""
     requested = {str(item) for item in memory_ids or [] if str(item)}
-    result = {"restored": 0, "updated_support": 0}
+    result: dict[str, int] = {"restored": 0, "updated_support": 0}
     if not requested:
         return result
     now = now or datetime.now().isoformat()
@@ -854,7 +874,7 @@ def restore_fact_evidence(
             reason = str(meta.get("closed_reason") or "")
             if reason in ("contradicted", "reconciled_conflict"):
                 continue
-            candidates = []
+            candidates: list[str] = []
             for source in (
                 _evidence_ids(raw),
                 _meta_list(raw, "superseded_memory_ids"),
@@ -924,10 +944,10 @@ def restore_fact_evidence(
 
 def replay_pending_reconciles(
     db_path: str | None = None, *, now: str | None = None
-) -> dict:
+) -> dict[str, int]:
     """Replay the pending ledger; unknown ids are retried then dropped with a warning."""
     entries = pending_reconciles(db_path)
-    result = {
+    result: dict[str, int] = {
         "pending": len(entries),
         "replayed": 0,
         "restored": 0,
@@ -979,7 +999,7 @@ def replay_pending_reconciles(
         stamp = now or datetime.now().isoformat()
         try:
             with store.connect(db_path) as connection:
-                kept: list[dict] = []
+                kept: list[dict[str, Any]] = []
                 for item in _pending_entries(connection):
                     mid = str(item.get("memory_id") or "")
                     if mid in unknown_set:
@@ -1006,7 +1026,7 @@ def replay_pending_reconciles(
     return result
 
 
-def current_facts(connection, subject: str) -> list[dict]:
+def current_facts(connection: sqlite3.Connection, subject: str) -> list[dict[str, Any]]:
     rows = connection.execute(
         "SELECT to_id, predicate, supports, contradicts, valid_from FROM memory_edges "
         "WHERE from_id=? AND type='fact' AND valid_to IS NULL "
@@ -1026,7 +1046,7 @@ def current_facts(connection, subject: str) -> list[dict]:
 
 
 def store_facts(
-    parsed: dict[str, dict],
+    parsed: dict[str, dict[str, Any]],
     *,
     db_path: str | None = None,
     now: str | None = None,
@@ -1051,7 +1071,7 @@ def store_facts(
 
 
 def consolidate_facts(
-    connection, *, min_support: int = 2, now: str | None = None
+    connection: sqlite3.Connection, *, min_support: int = 2, now: str | None = None
 ) -> int:
     """Promote supported, non-conflicting facts to full weight."""
     now = now or datetime.now().isoformat()
@@ -1068,7 +1088,10 @@ def consolidate_facts(
 
 
 def store_batch(
-    results: dict[str, dict], *, db_path: str | None = None, now: str | None = None
+    results: dict[str, dict[str, Any]],
+    *,
+    db_path: str | None = None,
+    now: str | None = None,
 ) -> int:
     if not results:
         return 0

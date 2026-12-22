@@ -12,11 +12,12 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.memory import graph_index, replay, store  # noqa: E402
 
 
 class _ReplayCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         self.now = "2026-06-01T00:00:00"
@@ -36,16 +37,16 @@ class _ReplayCase(unittest.TestCase):
                     (left, right, self.now, self.now),
                 )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
 
 class SamplingTests(_ReplayCase):
-    def test_seeds_only_include_active_neurons(self):
+    def test_seeds_only_include_active_neurons(self) -> None:
         seeds = replay.sample_seeds(limit=5, db_path=self.db)
         self.assertEqual({seed["neuron_id"] for seed in seeds}, {"a", "b", "c"})
 
-    def test_seeds_skip_neurons_without_synapses(self):
+    def test_seeds_skip_neurons_without_synapses(self) -> None:
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT OR IGNORE INTO neurons (neuron_id, title, member_count, "
@@ -58,33 +59,33 @@ class SamplingTests(_ReplayCase):
 
         self.assertNotIn("isolated", {seed["neuron_id"] for seed in seeds})
 
-    def test_walk_produces_paths(self):
+    def test_walk_produces_paths(self) -> None:
         index = graph_index.GraphIndex.load(self.db)
         sequences = replay.walk_sequences(index, "a")
         self.assertTrue(sequences)
         self.assertTrue(all(path[0] == "a" for path in sequences))
 
-    def test_parse_rejects_bad_json(self):
+    def test_parse_rejects_bad_json(self) -> None:
         self.assertTrue(replay.parse_replay("nope")["parse_failed"])
 
-    def test_parse_keeps_two_step_paths(self):
+    def test_parse_keeps_two_step_paths(self) -> None:
         raw = json.dumps({"reinforce": [["a", "b"], ["x"]]})
         self.assertEqual(replay.parse_replay(raw)["reinforce"], [["a", "b"]])
 
 
 class RunTests(_ReplayCase):
-    def test_no_llm_short_circuits(self):
-        with mock.patch.object(replay.llm_client, "is_configured", return_value=False):
+    def test_no_llm_short_circuits(self) -> None:
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
             result = asyncio.run(replay.run_replay(db_path=self.db))
         self.assertEqual(result["stopped"], "no_llm")
         self.assertEqual(result["sampled"], 0)
 
-    def test_budget_stops_after_one_call(self):
+    def test_budget_stops_after_one_call(self) -> None:
         raw = json.dumps({"reinforce": [["a", "b"]]})
         with (
-            mock.patch.object(replay.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                replay.llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
             ),
         ):
             result = asyncio.run(
@@ -93,12 +94,12 @@ class RunTests(_ReplayCase):
         self.assertEqual(result["calls"], 1)
         self.assertEqual(result["stopped"], "budget")
 
-    def test_reinforces_existing_synapse(self):
+    def test_reinforces_existing_synapse(self) -> None:
         raw = json.dumps({"reinforce": [["a", "b"]]})
         with (
-            mock.patch.object(replay.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                replay.llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
             ),
         ):
             result = asyncio.run(
@@ -113,12 +114,12 @@ class RunTests(_ReplayCase):
         self.assertGreater(weight, 0.8)
         self.assertEqual(runs, 1)
 
-    def test_inference_stays_low_weight_and_audited(self):
+    def test_inference_stays_low_weight_and_audited(self) -> None:
         raw = json.dumps({"reinforce": [["a", "b", "c"]]})
         with (
-            mock.patch.object(replay.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                replay.llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
             ),
         ):
             result = asyncio.run(
@@ -134,7 +135,7 @@ class RunTests(_ReplayCase):
         self.assertEqual((row[1], row[2]), (1, "inferred"))
         self.assertIn(result["run_id"], row[3])
 
-    def test_daily_budget_counts_earlier_runs(self):
+    def test_daily_budget_counts_earlier_runs(self) -> None:
         from datetime import datetime
 
         with store.connect(self.db) as connection:
@@ -149,15 +150,16 @@ class RunTests(_ReplayCase):
                     '{"calls": 40}',
                 ),
             )
-        with mock.patch.object(replay.llm_client, "is_configured", return_value=True):
+        with mock.patch.object(llm_client, "is_configured", return_value=True):
             result = asyncio.run(replay.run_replay(db_path=self.db, budget_calls=40))
         self.assertEqual(result["stopped"], "daily_budget")
         self.assertEqual(result["spent"], 40)
 
-    def test_propose_rejects_short_paths(self):
+    def test_propose_rejects_short_paths(self) -> None:
         self.assertIsNone(replay.propose_inference(["a", "b"]))
         self.assertIsNone(replay.propose_inference(["a", "b", "a"]))
         proposal = replay.propose_inference(["c", "b", "a"])
+        assert proposal is not None
         self.assertEqual((proposal["left"], proposal["right"]), ("a", "c"))
 
 

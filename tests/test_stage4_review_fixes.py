@@ -10,19 +10,25 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
+
+from mcp.types import TextContent
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from agent_gateway.core import settings as core_settings
+from agent_gateway.core import config, settings as core_settings
+from agent_gateway.llm import client as llm_client
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag
 from agent_gateway.services.mcp import server as mcp_server
 from agent_gateway.services.mcp import server_memory
@@ -34,6 +40,7 @@ from agent_gateway.services.mesh.transport import DirectoryTransport
 from agent_gateway.services.retrieval import rebuild
 from agent_gateway.services.summarize import refine as summarize_refine
 from agent_gateway.services.summarize import storage as summarize_storage
+from agent_gateway.services.summarize import summary_llm
 from agent_gateway.services.summarize import summarize as summarize_main
 from agent_gateway.services.summarize import writer as summarize_writer
 from scripts import check_overfitting, reconcile_memory_facts
@@ -41,7 +48,11 @@ from scripts import check_overfitting, reconcile_memory_facts
 ALT_MODEL_ID = "jinaai/jina-embeddings-v2-base-zh"  # overfit-allow: 测试异模型重建路径
 
 
-def _point(point_id, payload, vector=None):
+def _point(
+    point_id: str,
+    payload: dict[str, Any],
+    vector: list[float] | None = None,
+) -> SimpleNamespace:
     point = SimpleNamespace(id=point_id, payload=payload)
     if vector is not None:
         point.vector = vector
@@ -51,11 +62,11 @@ def _point(point_id, payload, vector=None):
 class _UnitEncoder:
     embedding_size = 2
 
-    def __init__(self, fail=False):
-        self.inputs = []
+    def __init__(self, fail: bool = False) -> None:
+        self.inputs: list[str] = []
         self.fail = fail
 
-    def embed(self, documents):
+    def embed(self, documents: Iterable[str]) -> Iterator[list[float]]:
         docs = list(documents)
         self.inputs.extend(docs)
         if self.fail:
@@ -65,16 +76,16 @@ class _UnitEncoder:
 
 
 class _Response:
-    def __init__(self, status_code, body=None, text=""):
+    def __init__(self, status_code: int, body: Any = None, text: str = "") -> None:
         self.status_code = status_code
         self._body = body
         self.text = text
 
-    def json(self):
+    def json(self) -> Any:
         return self._body
 
 
-def _v6_db(path: str, rows: list[tuple]) -> None:
+def _v6_db(path: str, rows: list[tuple[str, str, str, str, str]]) -> None:
     connection = sqlite3.connect(path)
     connection.executescript(
         """
@@ -111,7 +122,7 @@ def _v6_db(path: str, rows: list[tuple]) -> None:
 
 
 class RebuildStage4Tests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.spec = SimpleNamespace(
@@ -122,12 +133,18 @@ class RebuildStage4Tests(unittest.TestCase):
         self.spec_patch.start()
         self.state = dict(rebuild._STATE)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         rebuild._set(**self.state)
         self.spec_patch.stop()
         self._tmp.cleanup()
 
-    def _make_collection(self, client, name, point_id=1, payload=None):
+    def _make_collection(
+        self,
+        client: QdrantClient,
+        name: str,
+        point_id: int = 1,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
         client.create_collection(
             name, vectors_config=VectorParams(size=2, distance=Distance.COSINE)
         )
@@ -142,7 +159,7 @@ class RebuildStage4Tests(unittest.TestCase):
             ],
         )
 
-    def test_default_model_cold_rebuild_runs_end_to_end(self):
+    def test_default_model_cold_rebuild_runs_end_to_end(self) -> None:
         client = QdrantClient(path=str(self.root / "cold"))
         try:
             old_source = index_name("knowledge_base", model_tag(ALT_MODEL_ID))
@@ -168,13 +185,15 @@ class RebuildStage4Tests(unittest.TestCase):
             self.assertEqual(result["target"], "knowledge_base")
             self.assertEqual(result["source"], old_source)
             target_points, _ = client.scroll("knowledge_base")
+            assert target_points[0].payload is not None
             self.assertEqual(target_points[0].payload["content"], "legacy")
             source_points, _ = client.scroll(old_source)
+            assert source_points[0].payload is not None
             self.assertEqual(source_points[0].payload["content"], "legacy")
         finally:
             client.close()
 
-    def test_non_default_target_all_keeps_old_hot_index(self):
+    def test_non_default_target_all_keeps_old_hot_index(self) -> None:
         cold_client = QdrantClient(path=str(self.root / "cold"))
         hot_qdrant = self.root / "hot"
         hot_qdrant.mkdir()
@@ -219,14 +238,18 @@ class RebuildStage4Tests(unittest.TestCase):
             self.assertEqual(hot_result["source"], str(live_path))
             self.assertTrue(str(hot_result["target_path"]).endswith("mem0_jinazh768"))
             cold_points, _ = cold_client.scroll("knowledge_base_jinazh768")
+            assert cold_points[0].payload is not None
             self.assertEqual(cold_points[0].payload["content"], "cold")
             old_points, _ = cold_client.scroll("knowledge_base")
+            assert old_points[0].payload is not None
             self.assertEqual(old_points[0].payload["content"], "cold")
             live_points, _ = live_client.scroll("mem0")
+            assert live_points[0].payload is not None
             self.assertEqual(live_points[0].payload["data"], "hot-old")
             target = QdrantClient(path=str(hot_result["target_path"]))
             try:
                 new_points, _ = target.scroll("mem0", with_vectors=True)
+                assert new_points[0].payload is not None
                 self.assertEqual(new_points[0].payload["data"], "hot-old")
                 self.assertEqual(new_points[0].vector, [0.4, 0.5])
             finally:
@@ -235,7 +258,7 @@ class RebuildStage4Tests(unittest.TestCase):
             live_client.close()
             cold_client.close()
 
-    def test_cold_source_excludes_target_temp_and_alias(self):
+    def test_cold_source_excludes_target_temp_and_alias(self) -> None:
         client = QdrantClient(path=str(self.root / "source-exclusion"))
         try:
             target = "knowledge_base_jinazh768"
@@ -261,7 +284,7 @@ class RebuildStage4Tests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_first_rebuild_alias_failure_restores_target(self):
+    def test_first_rebuild_alias_failure_restores_target(self) -> None:
         client = QdrantClient(path=str(self.root / "rollback"))
         try:
             self._make_collection(client, "old", payload={"content": "old"})
@@ -274,6 +297,7 @@ class RebuildStage4Tests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     rebuild._replace_collection(client, "old", "new")
             points, _ = client.scroll("old")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
             self.assertFalse(
                 [n for n in rebuild._collection_names(client) if "__rebuild_prev_" in n]
@@ -281,7 +305,7 @@ class RebuildStage4Tests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_run_supports_only_target_as_in_place_source(self):
+    def test_run_supports_only_target_as_in_place_source(self) -> None:
         client = QdrantClient(path=str(self.root / "same"))
         try:
             target = "knowledge_base_jinazh768"
@@ -299,20 +323,21 @@ class RebuildStage4Tests(unittest.TestCase):
             self.assertEqual(state["stage"], "done", state.get("error"))
             self.assertEqual(state["results"][0]["source"], target)
             points, _ = client.scroll(target)
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
         finally:
             client.close()
 
 
 class V7MigrationTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self._tmp.name) / "memory_graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_v6_preference_slot_becomes_multi_value_and_keeps_anchor_null(self):
+    def test_v6_preference_slot_becomes_multi_value_and_keeps_anchor_null(self) -> None:
         _v6_db(
             self.db,
             [
@@ -335,7 +360,7 @@ class V7MigrationTests(unittest.TestCase):
             len(list(Path(self._tmp.name).glob("memory_graph.pre-v7-*.sqlite"))), 1
         )
 
-    def test_functional_flag_controls_slot_closing(self):
+    def test_functional_flag_controls_slot_closing(self) -> None:
         with store.connect(self.db) as connection:
             entities.merge_fact(
                 connection,
@@ -408,7 +433,7 @@ class V7MigrationTests(unittest.TestCase):
             rows = connection.execute(
                 "SELECT predicate, valid_to FROM memory_edges ORDER BY edge_id"
             ).fetchall()
-        by_predicate = {}
+        by_predicate: dict[str, list[str | None]] = {}
         for predicate, valid_to in rows:
             by_predicate.setdefault(predicate, []).append(valid_to)
         self.assertEqual(by_predicate["likes"], [None, None])
@@ -417,7 +442,7 @@ class V7MigrationTests(unittest.TestCase):
             sorted(x is None for x in by_predicate["live_in"]), [False, True]
         )
 
-    def test_merge_and_reconcile_respect_multi_value_slots(self):
+    def test_merge_and_reconcile_respect_multi_value_slots(self) -> None:
         with store.connect(self.db) as connection:
             now = "2026-12-01T00:00:00"
             for eid, name in (
@@ -475,7 +500,7 @@ class V7MigrationTests(unittest.TestCase):
 
 
 class SummarizeStage4Tests(unittest.TestCase):
-    def test_failure_and_terminal_skip_semantics(self):
+    def test_failure_and_terminal_skip_semantics(self) -> None:
         stats = {
             "groups_total": 4,
             "ok": 0,
@@ -499,7 +524,7 @@ class SummarizeStage4Tests(unittest.TestCase):
             )
         )
 
-    def test_refine_kw_fail_is_terminal_but_gen_fail_retries(self):
+    def test_refine_kw_fail_is_terminal_but_gen_fail_retries(self) -> None:
         with (
             mock.patch.object(summarize_refine, "EXTRACTS_DIR", Path("/tmp")),
             mock.patch.object(
@@ -560,7 +585,7 @@ class SummarizeStage4Tests(unittest.TestCase):
         self.assertEqual(stats["gen_fail"], 1)
         self.assertEqual(stats["failed_groups"], 1)
 
-    def test_main_cold_failure_blocks_then_retry_marks_processed(self):
+    def test_main_cold_failure_blocks_then_retry_marks_processed(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="summarize-stage4-"))
         extracts = root / "Extracts"
         extracts.mkdir()
@@ -569,7 +594,7 @@ class SummarizeStage4Tests(unittest.TestCase):
         sync_db = root / "cold_sync.sqlite"
         marked: list[list[str]] = []
 
-        def make_write():
+        def make_write() -> list[dict[str, Any]]:
             return [
                 {
                     "topic": "t",
@@ -580,10 +605,10 @@ class SummarizeStage4Tests(unittest.TestCase):
                 }
             ]
 
-        def stats():
+        def stats() -> dict[str, Any]:
             return {"groups_total": 1, "ok": 1, "completed": 1, "failed_groups": 0}
 
-        def run_main(response):
+        def run_main(response: _Response) -> None:
             with (
                 mock.patch.object(summarize_main, "AI_API_KEY", "test-key"),
                 mock.patch.object(
@@ -633,13 +658,11 @@ class SummarizeStage4Tests(unittest.TestCase):
                 mock.patch.object(summarize_storage, "EXTRACTS_DIR", extracts),
                 mock.patch.object(summarize_storage, "COLD_SYNC_DB", sync_db),
                 mock.patch.object(summarize_storage, "GATEWAY_HOME_DIR", cache_home),
-                mock.patch.object(
-                    summarize_storage._HTTP, "post", return_value=response
-                ),
+                mock.patch.object(summary_llm._HTTP, "post", return_value=response),
             ):
                 summarize_main.main()
 
-        def pending():
+        def pending() -> list[dict[str, Any]]:
             with mock.patch.object(summarize_storage, "COLD_SYNC_DB", sync_db):
                 return summarize_storage.pending_cold_syncs()
 
@@ -662,14 +685,16 @@ class SummarizeStage4Tests(unittest.TestCase):
 
 
 class EntitiesStage4Tests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self._tmp.name) / "memory_graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _node(self, connection, node_id: str, status: str = "active"):
+    def _node(
+        self, connection: sqlite3.Connection, node_id: str, status: str = "active"
+    ) -> None:
         connection.execute(
             "INSERT OR REPLACE INTO memory_nodes "
             "(node_id, layer, type, status, content_hash, title, source_file, "
@@ -678,7 +703,7 @@ class EntitiesStage4Tests(unittest.TestCase):
             (node_id, status, node_id),
         )
 
-    def test_reopen_filters_retired_evidence_and_archives_closed_flags(self):
+    def test_reopen_filters_retired_evidence_and_archives_closed_flags(self) -> None:
         fact = {"subject": "用户", "predicate": "likes", "object": "茶"}
         with store.connect(self.db) as connection:
             self._node(connection, "m1")
@@ -715,7 +740,7 @@ class EntitiesStage4Tests(unittest.TestCase):
         self.assertEqual(meta["reopen_count"], 1)
         self.assertEqual(meta["reopen_history"][-1]["inactive_evidence"], ["m1", "m2"])
 
-    def test_set_memory_status_active_restores_fact_evidence(self):
+    def test_set_memory_status_active_restores_fact_evidence(self) -> None:
         fact = {"subject": "用户", "predicate": "likes", "object": "茶"}
         with store.connect(self.db) as connection:
             self._node(connection, "m1")
@@ -749,7 +774,9 @@ class EntitiesStage4Tests(unittest.TestCase):
         self.assertEqual(meta["evidence"], ["m1"])
         self.assertIn("reopen_history", meta)
 
-    def test_hot_status_reconcile_failure_is_recorded_without_failing_write(self):
+    def test_hot_status_reconcile_failure_is_recorded_without_failing_write(
+        self,
+    ) -> None:
         fact = {"subject": "用户", "predicate": "likes", "object": "茶"}
         with store.connect(self.db) as connection:
             self._node(connection, "m1")
@@ -761,7 +788,7 @@ class EntitiesStage4Tests(unittest.TestCase):
             mock.patch.object(hot, "_update_metadata", return_value=True),
             mock.patch.object(hot, "_mark_cold_stale", return_value=0),
             mock.patch.object(
-                hot.memory_entities,
+                entities,
                 "reconcile_superseded_memories",
                 side_effect=RuntimeError("graph locked"),
             ),
@@ -772,7 +799,9 @@ class EntitiesStage4Tests(unittest.TestCase):
         self.assertEqual([item["memory_id"] for item in pending], ["m1"])
         self.assertEqual(pending[0]["reason"], "deleted")
 
-    def test_entity_merge_rebuilds_active_evidence_and_cleans_closed_flags(self):
+    def test_entity_merge_rebuilds_active_evidence_and_cleans_closed_flags(
+        self,
+    ) -> None:
         now = "2026-12-01T00:00:00"
         with store.connect(self.db) as connection:
             self._node(connection, "a1")
@@ -821,7 +850,7 @@ class EntitiesStage4Tests(unittest.TestCase):
         ):
             self.assertNotIn(key, meta)
 
-    def test_reconcile_and_anchor_chunk_helpers_cover_large_ids(self):
+    def test_reconcile_and_anchor_chunk_helpers_cover_large_ids(self) -> None:
         self.assertEqual(
             [
                 len(chunk)
@@ -855,7 +884,7 @@ class EntitiesStage4Tests(unittest.TestCase):
 
 
 class LoopbackSecurityTests(unittest.TestCase):
-    def test_derive_remote_security_covers_loopback_hosts_and_ipv6(self):
+    def test_derive_remote_security_covers_loopback_hosts_and_ipv6(self) -> None:
         hosts, origins = mcp_server._derive_remote_security(
             "http://127.0.0.1:9001", "127.0.0.1", 9001
         )
@@ -869,8 +898,8 @@ class LoopbackSecurityTests(unittest.TestCase):
         self.assertIn("http://[::1]:9001", origins6)
         self.assertFalse(any("[[::1]]" in item for item in hosts6 + origins6))
 
-    def test_loopback_middleware_requires_trusted_host_and_origin(self):
-        async def ping(request):
+    def test_loopback_middleware_requires_trusted_host_and_origin(self) -> None:
+        async def ping(request: Request) -> JSONResponse:
             return JSONResponse({"ok": True})
 
         app = Starlette(routes=[Route("/api/ping", ping, methods=["GET"])])
@@ -918,7 +947,7 @@ class LoopbackSecurityTests(unittest.TestCase):
             local.close()
             remote.close()
 
-    def test_mesh_routes_apply_trusted_host_origin_to_local_requests(self):
+    def test_mesh_routes_apply_trusted_host_origin_to_local_requests(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="mesh-stage4-"))
         try:
             registry = FileRegistry(root / "mesh", "gw")
@@ -965,7 +994,7 @@ class LoopbackSecurityTests(unittest.TestCase):
 
 
 class RecentMemoriesTests(unittest.TestCase):
-    def test_scroll_returns_more_than_5000_and_skips_bad_records(self):
+    def test_scroll_returns_more_than_5000_and_skips_bad_records(self) -> None:
         now = datetime.now().isoformat()
         points = [
             _point(
@@ -983,10 +1012,10 @@ class RecentMemoriesTests(unittest.TestCase):
         )
 
         class Client:
-            def __init__(self):
+            def __init__(self) -> None:
                 self.calls = 0
 
-            def scroll(self, **kwargs):
+            def scroll(self, **kwargs: Any) -> tuple[list[SimpleNamespace], int | None]:
                 self.calls += 1
                 offset = int(kwargs.get("offset") or 0)
                 limit = int(kwargs.get("limit") or 1000)
@@ -1016,7 +1045,7 @@ class RecentMemoriesTests(unittest.TestCase):
         self.assertEqual(tail["count"], 1)
         self.assertFalse(tail["has_more"])
 
-    def test_recent_memories_tolerates_bad_created_at_with_log(self):
+    def test_recent_memories_tolerates_bad_created_at_with_log(self) -> None:
         now = (datetime.now() - timedelta(hours=1)).isoformat()
         hot = SimpleNamespace(
             vector_store=SimpleNamespace(
@@ -1040,10 +1069,10 @@ class RecentMemoriesTests(unittest.TestCase):
 
 
 class AnchorTruncationStage4Tests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         anchors._RELEVANCE_CACHE.clear()
 
-    def test_relevance_filtered_is_separate_from_remaining_and_reasons(self):
+    def test_relevance_filtered_is_separate_from_remaining_and_reasons(self) -> None:
         facts = [
             {
                 "edge_id": i,
@@ -1055,11 +1084,11 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
             }
             for i in range(1, 6)
         ]
-        meta = {}
+        meta: dict[str, Any] = {}
         with (
-            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchors.llm_client,
+                llm_client,
                 "chat",
                 return_value=json.dumps({"relevant": ["1", "2"]}),
             ),
@@ -1073,7 +1102,7 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         self.assertEqual(meta["limit_remaining"], 1)
         self.assertEqual(meta["facts_remaining"], 1)
 
-    def test_recall_meta_aggregates_related_and_multi_reasons(self):
+    def test_recall_meta_aggregates_related_and_multi_reasons(self) -> None:
         profile = {
             "entity_id": "e1",
             "name": "用户",
@@ -1099,7 +1128,7 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         db = str(Path(tmp.name) / "g.sqlite")
         with store.connect(db):
             pass
-        meta = {}
+        meta: dict[str, Any] = {}
         with (
             mock.patch.object(
                 anchors,
@@ -1116,14 +1145,14 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
             ),
             mock.patch.object(anchors, "anchor_profile", return_value=profile),
             mock.patch.object(
-                anchors.config, "memory_anchors_recall_max_facts", return_value=1
+                config, "memory_anchors_recall_max_facts", return_value=1
             ),
             mock.patch.object(
-                anchors.config, "memory_anchors_recall_relevance", return_value=True
+                config, "memory_anchors_recall_relevance", return_value=True
             ),
-            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchors.llm_client,
+                llm_client,
                 "chat",
                 return_value=json.dumps({"relevant": ["1", "2"]}),
             ),
@@ -1139,9 +1168,9 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         self.assertEqual(meta["remaining"], 3)
         self.assertEqual(set(meta["truncated_by"].split(",")), {"limit", "relevance"})
 
-    def test_server_recall_payload_exposes_multiple_truncation_reasons(self):
+    def test_server_recall_payload_exposes_multiple_truncation_reasons(self) -> None:
         class FakePipeline:
-            def run_query(self, *args, **kwargs):
+            def run_query(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
                 return {
                     "results": [],
                     "related": [],
@@ -1152,8 +1181,9 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
                     "trace_id": "t",
                 }
 
-        def fake_recall(*args, **kwargs):
+        def fake_recall(*args: Any, **kwargs: Any) -> tuple[list[dict[str, Any]], int]:
             meta = kwargs.get("meta")
+            assert isinstance(meta, dict)
             meta.update(
                 {
                     "relevance_filtered": 2,
@@ -1176,22 +1206,20 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
             mock.patch.object(
                 server_memory, "_build_recall_pipeline", return_value=FakePipeline()
             ),
-            mock.patch.object(
-                server_memory.config, "memory_anchors_enabled", return_value=True
-            ),
-            mock.patch.object(
-                server_memory.config, "memory_anchors_fuzzy_match", return_value=False
-            ),
+            mock.patch.object(config, "memory_anchors_enabled", return_value=True),
+            mock.patch.object(config, "memory_anchors_fuzzy_match", return_value=False),
             mock.patch.object(
                 server_memory, "memory_neuron_eval_freeze", return_value=True
             ),
-            mock.patch.object(
-                server_memory.memory_anchors, "recall_anchors", side_effect=fake_recall
-            ),
+            mock.patch.object(anchors, "recall_anchors", side_effect=fake_recall),
         ):
-            blocks = asyncio.run(
-                server_memory._handle_recall({"keywords": ["x"], "max_chars": 24000})
-            )
+
+            async def call_recall() -> list[TextContent]:
+                return await server_memory._handle_recall(
+                    {"keywords": ["x"], "max_chars": 24000}
+                )
+
+            blocks = asyncio.run(call_recall())
         payload = json.loads(blocks[0].text)
         self.assertEqual(payload["truncated_by"], "limit,relevance")
         self.assertEqual(payload["remaining"], 1)
@@ -1200,7 +1228,7 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
 
 
 class AnchorBackfillStage4Tests(unittest.TestCase):
-    def test_v6_upgrade_without_rejudge_keeps_facts_unjudged(self):
+    def test_v6_upgrade_without_rejudge_keeps_facts_unjudged(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         db = str(Path(tmp.name) / "memory_graph.sqlite")
@@ -1243,9 +1271,10 @@ class AnchorBackfillStage4Tests(unittest.TestCase):
         self.assertEqual(stats["unjudged"], 2)
         self.assertTrue(stats["needs_backfill"])
         profile = anchors.anchor_profile("用户", user_id="u", db_path=db)
+        assert profile is not None
         self.assertEqual(profile["facts"], [])
         self.assertEqual(profile["unjudged_count"], 2)
-        meta = {}
+        meta: dict[str, Any] = {}
         with self.assertLogs("server", level="WARNING") as logs:
             anchors.recall_anchors(
                 "我",
@@ -1267,7 +1296,7 @@ class AnchorBackfillStage4Tests(unittest.TestCase):
 
 
 class AnchorWarningCopyTests(unittest.TestCase):
-    def test_startup_warning_points_to_auto_rejudge(self):
+    def test_startup_warning_points_to_auto_rejudge(self) -> None:
         with self.assertLogs("server", level="WARNING") as logs:
             mcp_server._warn_unjudged_facts(
                 {"unjudged": 57, "total": 39552, "ratio": 0.0014}
@@ -1283,7 +1312,7 @@ class AnchorWarningCopyTests(unittest.TestCase):
 
 
 class TestIsolationTests(unittest.TestCase):
-    def test_import_tests_overrides_external_production_paths(self):
+    def test_import_tests_overrides_external_production_paths(self) -> None:
         env = dict(os.environ)
         env["GATEWAY_HOME"] = "/tmp/fake-production-home"
         env["QDRANT_PATH"] = "/tmp/fake-production-home/qdrant"
@@ -1306,7 +1335,7 @@ class TestIsolationTests(unittest.TestCase):
         self.assertNotEqual(data["home"], "/tmp/fake-production-home")
         self.assertNotEqual(data["qdrant"], "/tmp/fake-production-home/qdrant")
 
-    def test_direct_test_script_entry_uses_isolation(self):
+    def test_direct_test_script_entry_uses_isolation(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="direct-test-entry-"))
         try:
             tests_dir = root / "tests"
@@ -1343,7 +1372,9 @@ class TestIsolationTests(unittest.TestCase):
 
 
 class OverfittingCheckerTests(unittest.TestCase):
-    def _scan(self, root: Path, rel: str, content: str, terms=()):
+    def _scan(
+        self, root: Path, rel: str, content: str, terms: tuple[str, ...] = ()
+    ) -> list[check_overfitting.Finding]:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
@@ -1351,7 +1382,7 @@ class OverfittingCheckerTests(unittest.TestCase):
         check_overfitting.scan_file(str(root), str(path), list(terms), report)
         return report.findings
 
-    def test_p0_cannot_be_suppressed_by_allow_comment(self):
+    def test_p0_cannot_be_suppressed_by_allow_comment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bad_path = "/".join(
@@ -1376,7 +1407,9 @@ class OverfittingCheckerTests(unittest.TestCase):
                 )
             )
 
-    def test_allow_only_applies_to_same_line_and_source_config_models_are_checked(self):
+    def test_allow_only_applies_to_same_line_and_source_config_models_are_checked(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             findings = self._scan(

@@ -7,6 +7,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from agent_gateway.core.conventions import (
     DOMAIN_STATUSES,
@@ -19,14 +20,14 @@ logger = logging.getLogger("gateway.schedule")
 TASK_NAMES = ("archive", "consolidation", "replay", "pending_reconcile")
 STATUS_VALUES = tuple(DOMAIN_STATUSES["schedule_run_status"])
 _lock = threading.RLock()
-_state: dict[str, dict] = {}
+_state: dict[str, dict[str, Any]] = {}
 
 
 def _now_iso() -> str:
     return format_utc_timestamp()
 
 
-def _blank(name: str) -> dict:
+def _blank(name: str) -> dict[str, Any]:
     return {
         "task": name,
         "status": "idle",
@@ -42,7 +43,7 @@ def _blank(name: str) -> dict:
     }
 
 
-def _entry(name: str) -> dict:
+def _entry(name: str) -> dict[str, Any]:
     entry = _state.get(name)
     if entry is None:
         entry = _blank(name)
@@ -73,10 +74,10 @@ def finish(
     name: str,
     status: str,
     *,
-    result: dict | None = None,
+    result: dict[str, Any] | None = None,
     error: str = "",
     trace_id: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     if status not in STATUS_VALUES:
         status = "error"
     with _lock:
@@ -135,11 +136,11 @@ def configure(
             entry["next_run_at"] = format_utc_timestamp(moment)
 
 
-def mark_skipped(name: str, reason: str) -> dict:
+def mark_skipped(name: str, reason: str) -> dict[str, Any]:
     return finish(name, "skipped", result={"reason": reason})
 
 
-def snapshot() -> dict:
+def snapshot() -> dict[str, Any]:
     with _lock:
         return {
             name: {

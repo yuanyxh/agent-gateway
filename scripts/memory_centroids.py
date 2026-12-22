@@ -5,6 +5,7 @@ import argparse
 import json
 import sqlite3
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 
@@ -12,21 +13,23 @@ from agent_gateway.services.memory import network, network_build, store
 from agent_gateway.core import embedder as server_embed
 
 
-def _text(item):
+def _text(item: dict[str, Any]) -> str:
     fact = str((item.get("metadata") or {}).get("fact") or "").strip()
     return fact or str(item.get("title") or "").strip()
 
 
-def recompute(db_path, *, batch=64, dry_run=False):
+def recompute(
+    db_path: str, *, batch: int = 64, dry_run: bool = False
+) -> dict[str, Any]:
     groups = network_build._group_nodes(db_path)
-    texts = {}
+    texts: dict[str, str] = {}
     for members in groups.values():
         for item in members:
             text = _text(item)
             if text:
                 texts[item["node_id"]] = text
     node_ids = list(texts)
-    vectors = {}
+    vectors: dict[str, np.ndarray] = {}
     for start in range(0, len(node_ids), batch):
         chunk = node_ids[start : start + batch]
         embedded = server_embed.embed_texts([texts[node] for node in chunk])
@@ -38,7 +41,7 @@ def recompute(db_path, *, batch=64, dry_run=False):
         )
     if not vectors:
         raise SystemExit("embedder unavailable: no vectors produced")
-    centroids = {}
+    centroids: dict[str, np.ndarray] = {}
     for neuron_id, members in groups.items():
         totals = [
             vectors[item["node_id"]] for item in members if item["node_id"] in vectors
@@ -50,7 +53,7 @@ def recompute(db_path, *, batch=64, dry_run=False):
         if norm > 0:
             center = center / norm
         centroids[neuron_id] = center.astype(np.float32)
-    summary = {
+    summary: dict[str, Any] = {
         "neurons": len(groups),
         "centroids": len(centroids),
         "dims": sorted({int(vec.shape[0]) for vec in centroids.values()}),
@@ -86,7 +89,7 @@ def recompute(db_path, *, batch=64, dry_run=False):
     return summary
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=str(store.graph_db_path()))
     parser.add_argument("--batch", type=int, default=64)

@@ -59,14 +59,14 @@ def _v4_db(path: str) -> None:
 
 
 class AnchorMigrationTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "memory_graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_new_database_has_v5_tables_and_columns(self):
+    def test_new_database_has_v5_tables_and_columns(self) -> None:
         with store.connect(self.db):
             pass
         connection = sqlite3.connect(self.db)
@@ -85,7 +85,7 @@ class AnchorMigrationTest(unittest.TestCase):
         for name in ("implicit", "embedding", "embedding_model", "scope"):
             self.assertIn(name, columns)
 
-    def test_v4_upgrade_backups_and_backfills_aliases(self):
+    def test_v4_upgrade_backups_and_backfills_aliases(self) -> None:
         _v4_db(self.db)
         with store.connect(self.db) as connection:
             count = connection.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
@@ -111,7 +111,7 @@ class AnchorMigrationTest(unittest.TestCase):
             len(list(Path(self._tmp.name).glob("memory_graph.pre-v5-*.sqlite"))), 1
         )
 
-    def test_backfill_reports_only_new_rows(self):
+    def test_backfill_reports_only_new_rows(self) -> None:
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
@@ -123,7 +123,7 @@ class AnchorMigrationTest(unittest.TestCase):
         self.assertEqual(first, 1)
         self.assertEqual(second, 0)
 
-    def test_v4_upgrade_then_direct_store_facts_after_commit(self):
+    def test_v4_upgrade_then_direct_store_facts_after_commit(self) -> None:
         _v4_db(self.db)
         parsed = {
             "m1": {

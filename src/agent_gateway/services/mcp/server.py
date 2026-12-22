@@ -29,7 +29,9 @@ import logging
 import resource
 import socket
 import sys
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timedelta
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from qdrant_client import QdrantClient
@@ -45,6 +47,7 @@ from mcp.types import (
     TextContent,
 )
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -131,7 +134,7 @@ from agent_gateway.services.mcp.server_rest import (
     REST_ROUTES,
     read_args,
 )
-from agent_gateway.services.mcp.server_utils import dumps, int_arg
+from agent_gateway.services.mcp.server_utils import ToolHandler, dumps, int_arg
 from agent_gateway.core.settings import (
     COLD_COLLECTION,
     COLD_SOURCE_MEMORY_IDS_FIELD,
@@ -170,7 +173,7 @@ for _handler in logger.handlers:
 logger.propagate = False
 
 
-def _cleanup_qdrant_locks(roots: list[str] | None = None) -> list[dict]:
+def _cleanup_qdrant_locks(roots: list[str] | None = None) -> list[dict[str, Any]]:
     """Archive a lock file only after proving no live owner holds its flock."""
     import portalocker
 
@@ -183,7 +186,7 @@ def _cleanup_qdrant_locks(roots: list[str] | None = None) -> list[dict]:
             os.path.expanduser("~/.mem0/migrations_qdrant"),
         ]
     )
-    cleaned: list[dict] = []
+    cleaned: list[dict[str, Any]] = []
     busy: list[str] = []
     for root_dir in targets:
         if not root_dir:
@@ -242,7 +245,7 @@ SERVER_NAME = MCP_SERVICE_NAME
 SERVER_VERSION = "1.0.0"
 
 
-def _collection_vector_size(client, collection_name: str) -> int | None:
+def _collection_vector_size(client: QdrantClient, collection_name: str) -> int | None:
     """Read a collection's vector dims; returns None if unreadable (the caller treats it
     as "cannot determine" and skips validation).
 
@@ -266,7 +269,7 @@ def _collection_vector_size(client, collection_name: str) -> int | None:
     return None
 
 
-def _collection_present(client, name: str) -> bool:
+def _collection_present(client: QdrantClient, name: str) -> bool:
     checker = getattr(client, "collection_exists", None)
     if callable(checker):
         try:
@@ -288,7 +291,7 @@ def _collection_present(client, name: str) -> bool:
     return False
 
 
-def _prepare_cold_layer(client) -> bool:
+def _prepare_cold_layer(client: QdrantClient) -> bool:
     if not _collection_present(client, COLD_COLLECTION):
         client.create_collection(
             collection_name=COLD_COLLECTION,
@@ -307,8 +310,9 @@ def _prepare_cold_layer(client) -> bool:
 
 try:
     _cleanup_qdrant_locks([QDRANT_PATH, MEM0_QDRANT_PATH])
-    client = QdrantClient(path=QDRANT_PATH, force_disable_check_same_thread=True)
-    if not _prepare_cold_layer(client):
+    cold_client = QdrantClient(path=QDRANT_PATH, force_disable_check_same_thread=True)
+    client: QdrantClient | None = cold_client
+    if not _prepare_cold_layer(cold_client):
         client = None
     set_qdrant(client)
     if client is not None:
@@ -349,7 +353,7 @@ _RECENT_PROMOTED_KEYS = (
 )
 
 
-def _parse_created_ts(value) -> float | None:
+def _parse_created_ts(value: Any) -> float | None:
     text = str(value or "").strip()
     if not text:
         return None
@@ -359,7 +363,7 @@ def _parse_created_ts(value) -> float | None:
         return None
 
 
-def _normalize_scroll_point(point) -> dict:
+def _normalize_scroll_point(point: Any) -> dict[str, Any]:
     if (
         isinstance(point, dict)
         and "payload" not in point
@@ -387,7 +391,7 @@ def _normalize_scroll_point(point) -> dict:
     return row
 
 
-def _scroll_hot_rows(hot) -> tuple[list[dict], dict]:
+def _scroll_hot_rows(hot: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     store = getattr(hot, "vector_store", None)
     client = getattr(store, "client", None)
     collection = getattr(store, "collection_name", None)
@@ -399,10 +403,10 @@ def _scroll_hot_rows(hot) -> tuple[list[dict], dict]:
         data = hot.get_all(filters={"user_id": DEFAULT_USER_ID}, top_k=5000)
         if isinstance(data, dict):
             data = data.get("results", [])
-        rows = list(data or [])
-        return rows, {
+        fallback_rows = list(data or [])
+        return fallback_rows, {
             "mode": "get_all_fallback",
-            "truncated": len(rows) >= 5000,
+            "truncated": len(fallback_rows) >= 5000,
             "pages": 1,
         }
     scroll_filter = None
@@ -412,7 +416,7 @@ def _scroll_hot_rows(hot) -> tuple[list[dict], dict]:
             scroll_filter = create_filter({"user_id": DEFAULT_USER_ID})
         except Exception:
             scroll_filter = None
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     offset = None
     seen_offsets: set[str] = set()
     pages = 0
@@ -445,8 +449,8 @@ def _scroll_hot_rows(hot) -> tuple[list[dict], dict]:
 
 
 def _recent_memories_payload(
-    hot, since_str: str = "", limit: int = 200, offset: int = 0
-) -> dict:
+    hot: Any, since_str: str = "", limit: int = 200, offset: int = 0
+) -> dict[str, Any]:
     limit = max(1, min(int(limit), 1000))
     offset = max(0, int(offset))
     try:
@@ -463,7 +467,7 @@ def _recent_memories_payload(
     else:
         since_ts = (datetime.now() - timedelta(days=3)).timestamp()
     invalid_created_at = 0
-    stamped: list[tuple[float, dict]] = []
+    stamped: list[tuple[float, dict[str, Any]]] = []
     for item in data:
         if not isinstance(item, dict):
             invalid_created_at += 1
@@ -492,7 +496,7 @@ def _recent_memories_payload(
     has_more = next_offset < total
     scan_truncated = bool(paging.get("truncated"))
     truncated = has_more or scan_truncated
-    payload = {
+    payload: dict[str, Any] = {
         "results": window,
         "count": len(window),
         "total": total,
@@ -517,10 +521,16 @@ def _recent_memories_payload(
 
 mcp = MCPServer(SERVER_NAME, version=SERVER_VERSION)
 
+_HealthHandler = Callable[[Request], Awaitable[JSONResponse]]
+_register_health_route = cast(
+    Callable[[_HealthHandler], _HealthHandler],
+    mcp.custom_route("/health", methods=["GET"]),
+)
 
-@mcp.custom_route("/health", methods=["GET"])
-async def health_check(request):
-    payload = {"status": HEALTH_STATUS_OK, "service": SERVER_NAME}
+
+@_register_health_route
+async def health_check(request: Request) -> JSONResponse:
+    payload: dict[str, Any] = {"status": HEALTH_STATUS_OK, "service": SERVER_NAME}
     try:
         from agent_gateway.services.memory import network
 
@@ -536,10 +546,10 @@ async def health_check(request):
     return JSONResponse(payload)
 
 
-HANDLERS: dict[str, callable] = dict(MEMORY_HANDLERS)
+HANDLERS: dict[str, ToolHandler] = dict(MEMORY_HANDLERS)
 
 
-async def _dispatch_tool(name: str, arguments: dict) -> list[TextContent]:
+async def _dispatch_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     """Single dispatch point so every tool call keeps its timing log."""
     started = time.perf_counter()
     ok = True
@@ -560,8 +570,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> list[TextContent]:
         trace_context.reset(token)
 
 
-def _register(name: str):
-    def decorator(func):
+def _register(name: str) -> Callable[[ToolHandler], ToolHandler]:
+    def decorator(func: ToolHandler) -> ToolHandler:
         HANDLERS[name] = func
         return func
 
@@ -569,22 +579,22 @@ def _register(name: str):
 
 
 @_register("memory_get")
-async def _handle_memory_get(arguments: dict) -> list[TextContent]:
+async def _handle_memory_get(arguments: dict[str, Any]) -> list[TextContent]:
     return await handle_memory_get(arguments)
 
 
 @_register("memory_graph")
-async def _handle_memory_graph(arguments: dict) -> list[TextContent]:
+async def _handle_memory_graph(arguments: dict[str, Any]) -> list[TextContent]:
     return await handle_memory_graph(arguments)
 
 
 @_register("memory_expand")
-async def _handle_memory_expand(arguments: dict) -> list[TextContent]:
+async def _handle_memory_expand(arguments: dict[str, Any]) -> list[TextContent]:
     return await handle_memory_expand(arguments)
 
 
 async def _schedule_project_refresh(path: str) -> None:
-    def _schedule():
+    def _schedule() -> bool:
         from agent_gateway.services.graph.refresh import (
             schedule_project_graph_refresh,
         )
@@ -598,7 +608,7 @@ async def _schedule_project_refresh(path: str) -> None:
 
 
 @_register("project_lookup")
-async def _handle_project_lookup(arguments: dict) -> list[TextContent]:
+async def _handle_project_lookup(arguments: dict[str, Any]) -> list[TextContent]:
     path = arguments["path"]
     query = str(arguments.get("query", "")).strip()
     kind = arguments.get("kind", "")
@@ -634,7 +644,7 @@ async def _handle_project_lookup(arguments: dict) -> list[TextContent]:
         }
         for row in out["results"]
     ]
-    payload = {
+    payload: dict[str, Any] = {
         "status": out["status"],
         "query": query,
         "results": results,
@@ -656,7 +666,7 @@ async def _handle_project_lookup(arguments: dict) -> list[TextContent]:
 
 
 @_register("project_impact")
-async def _handle_project_impact(arguments: dict) -> list[TextContent]:
+async def _handle_project_impact(arguments: dict[str, Any]) -> list[TextContent]:
     path = arguments["path"]
     await _schedule_project_refresh(path)
     result = await asyncio.to_thread(
@@ -672,7 +682,7 @@ async def _handle_project_impact(arguments: dict) -> list[TextContent]:
 
 
 @_register("tool_resource")
-async def _handle_tool_resource(arguments: dict) -> list[TextContent]:
+async def _handle_tool_resource(arguments: dict[str, Any]) -> list[TextContent]:
     parent_name = str(arguments.get("parentName", "")).strip()
     rel_path = str(arguments.get("path", "")).strip()
     if not parent_name or not rel_path:
@@ -750,18 +760,24 @@ async def _handle_tool_resource(arguments: dict) -> list[TextContent]:
 
 
 def _record_web_trace(
-    tool: str, query: str, payload: dict, started: float, *, status: str
+    tool: str,
+    query: str,
+    payload: Mapping[str, Any],
+    started: float,
+    *,
+    status: str,
 ) -> str:
     """Trace a web call; returned ids match the ids in the tool payload."""
     trace_id = retrieval_trace.current_or_new()
-    rows = []
+    rows: list[dict[str, Any]] = []
     for key in ("results", "pages"):
         value = payload.get(key)
         if isinstance(value, list):
             rows.extend(row for row in value if isinstance(row, dict))
     if not rows and payload.get("id"):
-        rows = [payload]
-    items, seen = [], set()
+        rows = [dict(payload)]
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for row in rows:
         item_id = str(row.get("id") or "")
         if item_id and item_id not in seen:
@@ -789,14 +805,14 @@ def _record_web_trace(
     return trace_id
 
 
-def _consume_future(future: concurrent.futures.Future) -> None:
+def _consume_future(future: concurrent.futures.Future[Any]) -> None:
     """Retrieve a progress result; a cancelled future raises on exception()."""
     if not future.cancelled():
         future.exception()
 
 
 @_register("websearch_engine")
-async def _handle_websearch_engine(arguments: dict) -> list[TextContent]:
+async def _handle_websearch_engine(arguments: dict[str, Any]) -> list[TextContent]:
     ctx = arguments.pop("_ctx", None)
     query = str(arguments.get("query", "")).strip()
     if not query:
@@ -843,7 +859,7 @@ async def _handle_websearch_engine(arguments: dict) -> list[TextContent]:
 
 
 @_register("read_url")
-async def _handle_read_url(arguments: dict) -> list[TextContent]:
+async def _handle_read_url(arguments: dict[str, Any]) -> list[TextContent]:
     url, max_chars, use_proxy, render = read_args(arguments)
     started = time.perf_counter()
     result = await asyncio.to_thread(read_url, url, max_chars, use_proxy, render)
@@ -897,7 +913,7 @@ def _warn_advertise_url_if_needed(bind_host: str, advertised: str) -> bool:
     return True
 
 
-def _warn_dead_letters_if_needed() -> dict:
+def _warn_dead_letters_if_needed() -> dict[str, Any]:
     try:
         from agent_gateway.services.summarize import storage as summarize_storage
 
@@ -907,7 +923,7 @@ def _warn_dead_letters_if_needed() -> dict:
         return {}
 
 
-def _warn_unjudged_facts(judgment: dict) -> None:
+def _warn_unjudged_facts(judgment: dict[str, Any]) -> None:
     logger.warning(
         "[anchors] anchor_worthy is NULL for %s/%s active fact edges "
         "(ratio=%s); automatic rejudge will process them with "
@@ -983,7 +999,11 @@ def build_asgi(
     )
     # Scripts under scripts/ default to /mcp; the v1 transport accepted every path,
     # so the same endpoint is mounted there to keep them working.
-    root = next(route for route in app.router.routes if route.path == "/")
+    root = next(
+        route
+        for route in app.router.routes
+        if isinstance(route, Route) and route.path == "/"
+    )
     app.router.routes.append(Route("/mcp", endpoint=root.endpoint))
     app.router.routes[:0] = rest_app.routes
     return app
@@ -1018,7 +1038,7 @@ def main() -> None:
     asyncio.run(serve())
 
 
-async def _replay_pending_reconciles_once() -> dict:
+async def _replay_pending_reconciles_once() -> dict[str, Any]:
     try:
         result = await asyncio.to_thread(memory_entities.replay_pending_reconciles)
     except Exception as e:  # noqa: BLE001 - replay must not break serving
@@ -1059,7 +1079,7 @@ async def pending_reconcile_scheduler() -> None:
         await asyncio.sleep(interval)
 
 
-async def serve():
+async def serve() -> None:
     asyncio.create_task(
         archive_scheduler(lambda: (get_hot_memory(), get_qdrant()), ensure_hot_memory)
     )
@@ -1067,7 +1087,7 @@ async def serve():
     asyncio.create_task(rss_sampler())
     asyncio.create_task(pending_reconcile_scheduler())
 
-    async def warm_hot_layer():
+    async def warm_hot_layer() -> None:
         """Load the hot layer before the first recall triggers a lazy init.
 
         A first recall racing a concurrent notes prewarm used to get an empty
@@ -1077,7 +1097,7 @@ async def serve():
 
     asyncio.create_task(warm_hot_layer())
 
-    async def auto_calibrate_on_start():
+    async def auto_calibrate_on_start() -> None:
         """Calibrate an unfamiliar embedder before callers judge its results."""
         from agent_gateway.core.embedder import EMBEDDER_SPEC
         from agent_gateway.services.retrieval import autocalibrate
@@ -1091,7 +1111,7 @@ async def serve():
 
     asyncio.create_task(auto_calibrate_on_start())
 
-    async def api_memory_add_knowledge(request):
+    async def api_memory_add_knowledge(request: Request) -> JSONResponse:
         body = await request.json()
         if not get_qdrant():
             return JSONResponse(
@@ -1166,7 +1186,7 @@ async def serve():
         spawn_contradiction_check(contradiction_check_cold(content, point_id))
         return JSONResponse({"success": True, "layer": "cold"})
 
-    async def api_memories_recent(request):
+    async def api_memories_recent(request: Request) -> JSONResponse:
         if not await ensure_hot_memory():
             return JSONResponse({"error": ERR_HOT_LAYER_NOT_READY}, status_code=503)
         since_str = request.query_params.get("since", "")
@@ -1192,7 +1212,7 @@ async def serve():
             logger.warning(f"Recent memories endpoint failed: {e}")
             return JSONResponse({"error": str(e)}, status_code=500)
 
-    async def api_memories_processed(request):
+    async def api_memories_processed(request: Request) -> JSONResponse:
         """Batch set/reset memory processed bits (bit0=summarized), idempotent; used by summarize write-back and test restoration."""
         if not await ensure_hot_memory():
             return JSONResponse({"error": ERR_HOT_LAYER_NOT_READY}, status_code=503)
@@ -1233,7 +1253,7 @@ async def serve():
             }
         )
 
-    async def api_memories_status(request):
+    async def api_memories_status(request: Request) -> JSONResponse:
         """Set memory lifecycle status (active/superseded/deleted); maintenance entry point."""
         if not await ensure_hot_memory():
             return JSONResponse({"error": ERR_HOT_LAYER_NOT_READY}, status_code=503)
@@ -1266,7 +1286,7 @@ async def serve():
         except Exception as e:
             return JSONResponse({"error": str(e)}, status_code=500)
 
-    async def api_memories_archive(request):
+    async def api_memories_archive(request: Request) -> JSONResponse:
         """Inspect or trigger physical relocation of archived hot points."""
         if request.method == "GET":
             if get_hot_memory() is None:
@@ -1309,9 +1329,9 @@ async def serve():
             }
         )
 
-    async def api_consolidation_run(request):
+    async def api_consolidation_run(request: Request) -> JSONResponse:
         """Maintenance entry: run one consolidation job with an explicit clock."""
-        body = {}
+        body: Any = {}
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001 - an empty body is the common case
@@ -1333,7 +1353,7 @@ async def serve():
         logger.info(f"[consolidate] manual run done: job={job} result={result}")
         return JSONResponse({**result, "job": job, "now": now.isoformat()})
 
-    async def api_retrieval_rebuild(request):
+    async def api_retrieval_rebuild(request: Request) -> JSONResponse:
         body = await request.json()
         target = str(body.get("target") or "all")
         model_id = str(body.get("model") or EMBEDDER_MODEL)
@@ -1348,21 +1368,21 @@ async def serve():
         )
         return JSONResponse({"started": started, "status": rebuild.status()})
 
-    async def api_retrieval_rebuild_status(request):
+    async def api_retrieval_rebuild_status(request: Request) -> JSONResponse:
         return JSONResponse(rebuild.status())
 
-    async def api_retrieval_stats(request):
+    async def api_retrieval_stats(request: Request) -> JSONResponse:
         limit = int(request.query_params.get("limit", "50"))
         return JSONResponse(
             {"stats": retrieval_trace.stats(), "recent": retrieval_trace.recent(limit)}
         )
 
-    async def api_retrieval_calibrate(request):
+    async def api_retrieval_calibrate(request: Request) -> JSONResponse:
         """Measure this model's floors from the store; writes the override file."""
         from agent_gateway.core.embedder import EMBEDDER_SPEC
         from agent_gateway.services.retrieval import autocalibrate
 
-        body = {}
+        body: Any = {}
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001 - an empty body is the common case
@@ -1376,14 +1396,14 @@ async def serve():
             result = {"tag": tag, "written": None, **measured}
         return JSONResponse(result)
 
-    async def api_retrieval_diagnose(request):
+    async def api_retrieval_diagnose(request: Request) -> JSONResponse:
         """Probe each hot-layer search stage to locate an empty-result cause."""
         from agent_gateway.core import embedder as server_embed
 
         body = await request.json()
         query = str(body.get("query") or "")
         hot = get_hot_memory()
-        out: dict = {"query": query, "hot_ready": hot is not None}
+        out: dict[str, Any] = {"query": query, "hot_ready": hot is not None}
         if hot is None:
             return JSONResponse(out)
         store = hot.vector_store
@@ -1461,7 +1481,7 @@ async def serve():
             out["floors"] = f"{type(e).__name__}: {e}"
         return JSONResponse(out)
 
-    async def api_memory_schedules(request):
+    async def api_memory_schedules(request: Request) -> JSONResponse:
         """Read-only archive/consolidation/replay scheduler status."""
         return JSONResponse(
             success_envelope(
@@ -1488,7 +1508,7 @@ async def serve():
             )
         )
 
-    async def api_memory_snapshot_export(request):
+    async def api_memory_snapshot_export(request: Request) -> JSONResponse:
         try:
             body = await request.json()
         except Exception:
@@ -1535,7 +1555,7 @@ async def serve():
             )
         return JSONResponse({"ok": True, **manifest})
 
-    def _release_qdrant_clients():
+    def _release_qdrant_clients() -> None:
         hot = get_hot_memory()
         if hot is not None:
             client = getattr(getattr(hot, "vector_store", None), "client", None)
@@ -1562,7 +1582,7 @@ async def serve():
         except Exception:
             pass
 
-    def _reopen_cold_qdrant():
+    def _reopen_cold_qdrant() -> None:
         try:
             _cleanup_qdrant_locks([QDRANT_PATH])
             client = QdrantClient(
@@ -1577,7 +1597,7 @@ async def serve():
             logger.error(f"Cold layer reopen failed after restore: {exc}")
             set_qdrant(None)
 
-    async def api_memory_snapshot_restore(request):
+    async def api_memory_snapshot_restore(request: Request) -> JSONResponse:
         try:
             body = await request.json()
         except Exception:
@@ -1713,12 +1733,12 @@ async def serve():
         raise RuntimeError(
             "server.mesh.token is required when server.mcp.bind is not loopback"
         )
-    app = remote_token_middleware(
+    asgi_app = remote_token_middleware(
         app, token, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins
     )
     # Bounded shutdown: idle MCP clients keep a stream open and would block SIGTERM.
     config = uvicorn.Config(
-        app,
+        asgi_app,
         host=bind_host,
         port=MCP_PORT,
         log_level="info",

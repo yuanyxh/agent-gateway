@@ -18,7 +18,7 @@ HOST_PATH_TOKENS = (
 
 
 class HostCouplingTest(unittest.TestCase):
-    def test_no_host_coupling(self):
+    def test_no_host_coupling(self) -> None:
         hits: list[str] = []
         for path in sorted(SRC.rglob("*.py")):
             rel = path.relative_to(SRC).as_posix()

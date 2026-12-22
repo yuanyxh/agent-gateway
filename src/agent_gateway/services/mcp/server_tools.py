@@ -7,12 +7,15 @@ from `arg_default`, so schema and handler fallback stay on one source.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Callable, Literal
+from collections.abc import Callable
+from typing import Annotated, Any, Literal, ParamSpec, TypeVar
 
+from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
 from agent_gateway.core.tool_text import param_text
+from agent_gateway.services.mcp.server_utils import ToolHandler
 from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_CATCH_UP_LIMIT,
     DEFAULT_CATCH_UP_MAX_CHARS,
@@ -40,10 +43,14 @@ from agent_gateway.services.graph.tools import (
 )
 
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
 async def _run(
-    handlers: dict[str, Callable],
+    handlers: dict[str, ToolHandler],
     name: str,
-    arguments: dict,
+    arguments: dict[str, Any],
     ctx: Context | None = None,
 ) -> str:
     if ctx is not None:
@@ -56,8 +63,10 @@ def _compact(arguments: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in arguments.items() if v is not None}
 
 
-def register_tools(mcp, handlers: dict[str, Callable]) -> None:
-    def tool(**kwargs):
+def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
+    def tool(
+        **kwargs: Any,
+    ) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
         """Keep the v1 result shape: content blocks only, no structuredContent."""
         return mcp.tool(structured_output=False, **kwargs)
 

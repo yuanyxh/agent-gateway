@@ -34,7 +34,7 @@ def state_path(service: str) -> Path:
 
 
 def write_state(
-    service: str, port: int, pid: int | None = None, **extra: Any
+    service: str, port: int, pid: int | None = None, **extra: object
 ) -> Path | None:
     """Record `{service, port, pid, startedAt}` for a running service."""
     path = state_path(service)
@@ -75,7 +75,8 @@ def health_ok(url: str, timeout: float = 1.5) -> bool:
     """HTTP 2xx probe; any transport error counts as unhealthy."""
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
-            return 200 <= response.status < 300
+            status: int = response.status
+            return 200 <= status < 300
     except (urllib.error.URLError, OSError, ValueError):
         return False
 

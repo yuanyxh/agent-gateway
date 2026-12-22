@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
+from agent_gateway.core.types import JsonValue
+
 from agent_gateway.core.conventions import (
     ERROR_CIRCUIT_OPEN as ERROR_CIRCUIT_OPEN,
     ERROR_DEADLINE_EXCEEDED as ERROR_DEADLINE_EXCEEDED,
@@ -63,7 +65,7 @@ class EngineResult:
     engine: str
     ok: bool
     score: float | None = None
-    dimensions: list[dict] = field(default_factory=list)
+    dimensions: list[dict[str, JsonValue]] = field(default_factory=list)
     signals: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     deduction: str = ""

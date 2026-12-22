@@ -7,15 +7,19 @@ import os
 import tempfile
 import time
 import unittest
+from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
+from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import (
     anchor_rejudge,
     anchor_validation,
     anchors,
     consolidate,
     entities,
+    schedule_status,
     store,
 )
 
@@ -24,6 +28,7 @@ _SPEC = importlib.util.spec_from_file_location(
     "backfill_memory_facts",
     ROOT / "scripts" / "backfill_memory_facts.py",
 )
+assert _SPEC is not None and _SPEC.loader is not None
 backfill = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(backfill)
 
@@ -37,7 +42,7 @@ def _prompt_rows(prompt: str) -> list[tuple[str, str]]:
     return rows
 
 
-def _classify_reply(prompt: str, *, worthy_predicates=()) -> str:
+def _classify_reply(prompt: str, *, worthy_predicates: Collection[str] = ()) -> str:
     facts = []
     for edge_id, predicate in _prompt_rows(prompt):
         worthy = predicate in worthy_predicates
@@ -76,8 +81,8 @@ def _seed_edge(
     predicate: str,
     obj: str,
     *,
-    anchor_worthy=None,
-    metadata: dict | None = None,
+    anchor_worthy: int | None = None,
+    metadata: dict[str, Any] | None = None,
     valid_to: str | None = None,
     evidence: tuple[str, ...] = ("src",),
 ) -> int:
@@ -128,10 +133,11 @@ def _seed_edge(
             ),
         )
         connection.commit()
+        assert cursor.lastrowid is not None
         return int(cursor.lastrowid)
 
 
-def _edge_state(db_path: str, edge_id: int) -> tuple:
+def _edge_state(db_path: str, edge_id: int) -> tuple[Any, Any, dict[str, Any]]:
     with store.connect(db_path) as connection:
         row = connection.execute(
             "SELECT anchor_worthy, anchor_reason, metadata FROM memory_edges "
@@ -143,25 +149,21 @@ def _edge_state(db_path: str, edge_id: int) -> tuple:
 
 
 class AutoAnchorRejudgeTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         with store.connect(self.db) as connection:
             connection.commit()
 
-    def test_skips_llm_when_no_pending_or_unconfigured(self):
+    def test_skips_llm_when_no_pending_or_unconfigured(self) -> None:
         _seed_edge(self.db, "已判定", "甲", anchor_worthy=0)
         _seed_edge(
             self.db, "历史", "乙", anchor_worthy=None, valid_to="2026-12-20T10:00:00"
         )
         with (
-            mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client, "achat", new=mock.AsyncMock()
-            ) as chat,
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", new=mock.AsyncMock()) as chat,
         ):
             result = asyncio.run(
                 anchor_rejudge.run_auto_rejudge(db_path=self.db, now=1000)
@@ -172,12 +174,8 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             self.db, "未判", "丙", anchor_worthy=None, metadata={"custom": "keep"}
         )
         with (
-            mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=False
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client, "achat", new=mock.AsyncMock()
-            ) as chat,
+            mock.patch.object(llm_client, "is_configured", return_value=False),
+            mock.patch.object(llm_client, "achat", new=mock.AsyncMock()) as chat,
         ):
             result = asyncio.run(
                 anchor_rejudge.run_auto_rejudge(db_path=self.db, now=1000)
@@ -190,7 +188,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         self.assertNotIn(anchor_rejudge.RETRY_ATTEMPTS_KEY, meta)
         self.assertNotIn(anchor_rejudge.RETRY_NEXT_AT_KEY, meta)
 
-    def test_null_to_zero_and_one_clears_retry_keys_and_keeps_metadata(self):
+    def test_null_to_zero_and_one_clears_retry_keys_and_keeps_metadata(self) -> None:
         like = _seed_edge(
             self.db, "喜欢", "苦瓜", anchor_worthy=None, metadata={"custom": "like"}
         )
@@ -198,17 +196,15 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             self.db, "等级", "甲等", anchor_worthy=None, metadata={"custom": "level"}
         )
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             if "validation" in str(kwargs.get("label", "")).lower():
                 return _validation_reply(prompt)
             return _classify_reply(prompt, worthy_predicates={"等级"})
 
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=fake_achat),
             ),
@@ -238,20 +234,18 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         self.assertEqual(like_meta.get("custom"), "like")
         self.assertEqual(level_meta.get("custom"), "level")
 
-    def test_failure_keeps_null_backs_off_and_recovers_idempotently(self):
+    def test_failure_keeps_null_backs_off_and_recovers_idempotently(self) -> None:
         edge_id = _seed_edge(
             self.db, "会失败", "戊", anchor_worthy=None, metadata={"custom": "keep"}
         )
 
-        async def failing_achat(prompt, **kwargs):
+        async def failing_achat(prompt: str, **kwargs: Any) -> None:
             raise RuntimeError("classification failed")
 
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=failing_achat),
             ) as first_chat,
@@ -276,11 +270,9 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         self.assertEqual(meta.get("custom"), "keep")
 
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client, "achat", new=mock.AsyncMock()
+                llm_client, "achat", new=mock.AsyncMock()
             ) as skipped_chat,
         ):
             again = asyncio.run(
@@ -291,11 +283,9 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
 
         due = 10000 + anchor_rejudge.AUTO_REJUDGE_BASE_BACKOFF_SECONDS
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(
                     side_effect=lambda prompt, **kwargs: _classify_reply(prompt)
@@ -316,12 +306,8 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         self.assertNotIn(anchor_rejudge.RETRY_NEXT_AT_KEY, meta)
         self.assertEqual(meta.get("custom"), "keep")
         with (
-            mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client, "achat", new=mock.AsyncMock()
-            ) as idle_chat,
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", new=mock.AsyncMock()) as idle_chat,
         ):
             idle = asyncio.run(
                 anchor_rejudge.run_auto_rejudge(db_path=self.db, now=due)
@@ -329,7 +315,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         self.assertEqual(idle["examined"], 0)
         self.assertEqual(idle_chat.await_count, 0)
 
-    def test_retry_delay_is_exponential_and_capped(self):
+    def test_retry_delay_is_exponential_and_capped(self) -> None:
         base = anchor_rejudge.AUTO_REJUDGE_BASE_BACKOFF_SECONDS
         self.assertEqual(anchor_rejudge.retry_delay(1), base)
         self.assertEqual(anchor_rejudge.retry_delay(2), base * 2)
@@ -339,7 +325,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             anchor_rejudge.AUTO_REJUDGE_MAX_BACKOFF_SECONDS,
         )
 
-    def test_new_edges_first_and_due_retries_are_not_starved(self):
+    def test_new_edges_first_and_due_retries_are_not_starved(self) -> None:
         old = _seed_edge(
             self.db,
             "旧重试",
@@ -354,16 +340,14 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         new = _seed_edge(self.db, "新未判", "庚", anchor_worthy=None)
         prompts = []
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             prompts.append(prompt)
             return _classify_reply(prompt)
 
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=fake_achat),
             ),
@@ -388,7 +372,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         self.assertNotIn(anchor_rejudge.RETRY_ATTEMPTS_KEY, meta)
         self.assertNotIn(anchor_rejudge.RETRY_NEXT_AT_KEY, meta)
 
-    def test_batch_failure_is_isolated(self):
+    def test_batch_failure_is_isolated(self) -> None:
         ids = [
             _seed_edge(self.db, predicate, obj, anchor_worthy=None)
             for predicate, obj in (
@@ -399,18 +383,16 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             )
         ]
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             rows = _prompt_rows(prompt)
             if any(predicate.startswith("失败") for _id, predicate in rows):
                 raise RuntimeError("batch failed")
             return _classify_reply(prompt)
 
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=fake_achat),
             ),
@@ -445,7 +427,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
                 9000 + anchor_rejudge.AUTO_REJUDGE_BASE_BACKOFF_SECONDS,
             )
 
-    def test_tick_bounds_rows_batches_and_concurrency(self):
+    def test_tick_bounds_rows_batches_and_concurrency(self) -> None:
         ids = [
             _seed_edge(self.db, f"批量{index}", f"值{index}", anchor_worthy=None)
             for index in range(82)
@@ -454,7 +436,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         peak = 0
         prompts = []
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
@@ -464,11 +446,9 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             return _classify_reply(prompt)
 
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=fake_achat),
             ),
@@ -504,7 +484,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         for edge_id in ids[80:]:
             self.assertIsNone(_edge_state(self.db, edge_id)[0])
 
-    def test_old_and_corrupt_metadata_are_compatible(self):
+    def test_old_and_corrupt_metadata_are_compatible(self) -> None:
         old = _seed_edge(
             self.db,
             "旧元数据",
@@ -522,15 +502,13 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             )
             connection.commit()
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             return _classify_reply(prompt)
 
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=fake_achat),
             ),
@@ -546,7 +524,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
         self.assertTrue(meta.get("anchor_judged"))
         self.assertEqual(_edge_state(self.db, corrupt)[0], 0)
 
-    def test_script_and_auto_share_rejudge_semantics(self):
+    def test_script_and_auto_share_rejudge_semantics(self) -> None:
         db_one = os.path.join(self._tmp.name, "one.sqlite")
         db_two = os.path.join(self._tmp.name, "two.sqlite")
         db_three = os.path.join(self._tmp.name, "three.sqlite")
@@ -567,10 +545,10 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             db_four, "共享失败", "子", anchor_worthy=None, metadata={"custom": "y"}
         )
 
-        async def success_achat(prompt, **kwargs):
+        async def success_achat(prompt: str, **kwargs: Any) -> str:
             return _classify_reply(prompt)
 
-        async def failure_achat(prompt, **kwargs):
+        async def failure_achat(prompt: str, **kwargs: Any) -> None:
             raise RuntimeError("shared failure")
 
         with mock.patch.object(
@@ -588,11 +566,9 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             )
         self.assertEqual(script_ok["rejudge_anchors"]["judged"], 1)
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=success_achat),
             ),
@@ -626,11 +602,9 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             )
         self.assertEqual(script_fail["rejudge_anchors"]["failed"], 1)
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(side_effect=failure_achat),
             ),
@@ -648,7 +622,7 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
             self.assertEqual(state[2].get(anchor_rejudge.RETRY_ATTEMPTS_KEY), 1)
             self.assertIn(anchor_rejudge.RETRY_NEXT_AT_KEY, state[2])
 
-    def test_rejudge_verdict_distinguishes_false_inconclusive_and_true(self):
+    def test_rejudge_verdict_distinguishes_false_inconclusive_and_true(self) -> None:
         base = {
             "anchor_worthy": True,
             "subject_bound": True,
@@ -684,7 +658,9 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
                     evidence=("src",) if has_source else (),
                 )
 
-                async def fake_achat(prompt, *, verdict=verdict, **kwargs):
+                async def fake_achat(
+                    prompt: str, *, verdict: dict[str, Any] = verdict, **kwargs: Any
+                ) -> str:
                     if "validation" in str(kwargs.get("label", "")).lower():
                         ids = [edge for edge, _pred in _prompt_rows(prompt)]
                         return json.dumps(
@@ -695,12 +671,12 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
 
                 with (
                     mock.patch.object(
-                        anchor_rejudge.llm_client,
+                        llm_client,
                         "is_configured",
                         return_value=True,
                     ),
                     mock.patch.object(
-                        anchor_rejudge.llm_client,
+                        llm_client,
                         "achat",
                         new=mock.AsyncMock(side_effect=fake_achat),
                     ),
@@ -723,18 +699,18 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
                     if expected == 1:
                         self.assertEqual(reason, "独立复核通过")
 
-    def test_consolidation_scheduler_runs_auto_rejudge_each_tick(self):
+    def test_consolidation_scheduler_runs_auto_rejudge_each_tick(self) -> None:
         ensure = mock.AsyncMock()
         rejudge = mock.AsyncMock(return_value={"examined": 0})
         sleep = mock.AsyncMock(side_effect=[None, asyncio.CancelledError()])
         state = {"daily": time.time(), "weekly": time.time()}
         with (
-            mock.patch.object(consolidate.anchor_rejudge, "run_auto_rejudge", rejudge),
+            mock.patch.object(anchor_rejudge, "run_auto_rejudge", rejudge),
             mock.patch.object(consolidate, "read_state", return_value=state),
             mock.patch.object(consolidate, "run_daily", mock.AsyncMock()) as daily,
             mock.patch.object(consolidate, "run_weekly", mock.AsyncMock()) as weekly,
-            mock.patch.object(consolidate.asyncio, "sleep", sleep),
-            mock.patch.object(consolidate.schedule_status, "configure"),
+            mock.patch.object(asyncio, "sleep", sleep),
+            mock.patch.object(schedule_status, "configure"),
         ):
             with self.assertRaises(asyncio.CancelledError):
                 asyncio.run(
@@ -749,14 +725,14 @@ class AutoAnchorRejudgeTest(unittest.TestCase):
 
 
 class WriteSideAnchorNullTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         with store.connect(self.db) as connection:
             connection.commit()
 
-    def _store(self, fact: dict, **kwargs):
+    def _store(self, fact: dict[str, Any], **kwargs: Any) -> dict[str, int]:
         with (
             mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
         ):
@@ -766,7 +742,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
                 **kwargs,
             )
 
-    def test_omitted_anchor_worthy_stays_null_without_llm(self):
+    def test_omitted_anchor_worthy_stays_null_without_llm(self) -> None:
         fact = {
             "subject": "合成主体",
             "predicate": "未提供判定",
@@ -774,12 +750,8 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             "category": "profile",
         }
         with (
-            mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_validation.llm_client, "chat", new=mock.Mock()
-            ) as chat,
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "chat", new=mock.Mock()) as chat,
         ):
             self._store(fact, memory_texts={"m1": "来源直接陈述主体长期属性"})
         chat.assert_not_called()
@@ -789,7 +761,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(row[0])
 
-    def test_true_without_reason_and_unconfigured_validator_stays_null(self):
+    def test_true_without_reason_and_unconfigured_validator_stays_null(self) -> None:
         fact = {
             "subject": "合成主体",
             "predicate": "缺理由",
@@ -798,9 +770,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             "anchor_worthy": True,
             "anchor_reason": "",
         }
-        with mock.patch.object(
-            anchor_validation.llm_client, "is_configured", return_value=False
-        ):
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
             self._store(fact, memory_texts={"m1": "来源直接陈述主体长期属性"})
         with store.connect(self.db) as connection:
             row = connection.execute(
@@ -808,7 +778,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(row[0])
 
-    def test_write_side_null_is_discovered_and_judged_by_auto_tick(self):
+    def test_write_side_null_is_discovered_and_judged_by_auto_tick(self) -> None:
         fact = {
             "subject": "合成主体",
             "predicate": "写入待判",
@@ -817,9 +787,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             "anchor_worthy": True,
             "anchor_reason": "首次理由",
         }
-        with mock.patch.object(
-            anchor_validation.llm_client, "is_configured", return_value=False
-        ):
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
             self._store(fact, memory_texts={"m1": "来源直接陈述主体长期属性"})
         with store.connect(self.db) as connection:
             row = connection.execute(
@@ -827,11 +795,9 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(row[0])
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_rejudge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_rejudge.llm_client,
+                llm_client,
                 "achat",
                 new=mock.AsyncMock(
                     side_effect=lambda prompt, **kwargs: _classify_reply(prompt)
@@ -856,7 +822,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
         self.assertNotIn(anchor_rejudge.RETRY_ATTEMPTS_KEY, meta)
         self.assertNotIn(anchor_rejudge.RETRY_NEXT_AT_KEY, meta)
 
-    def test_write_verdict_consistent_with_rejudge_for_all_outcomes(self):
+    def test_write_verdict_consistent_with_rejudge_for_all_outcomes(self) -> None:
         base = {
             "anchor_worthy": True,
             "subject_bound": True,
@@ -895,22 +861,20 @@ class WriteSideAnchorNullTest(unittest.TestCase):
                 response = json.dumps(
                     {"facts": [{"id": "0", **verdict}]}, ensure_ascii=False
                 )
-                kwargs = (
-                    {"memory_texts": {"m1": "来源直接陈述主体长期属性"}}
-                    if has_source
-                    else {}
+                memory_texts = (
+                    {"m1": "来源直接陈述主体长期属性"} if has_source else None
                 )
                 with (
                     mock.patch.object(
                         anchors, "refresh_anchor_embedding", return_value=False
                     ),
                     mock.patch.object(
-                        anchor_validation.llm_client,
+                        llm_client,
                         "is_configured",
                         return_value=True,
                     ),
                     mock.patch.object(
-                        anchor_validation.llm_client,
+                        llm_client,
                         "chat",
                         new=mock.Mock(return_value=response),
                     ),
@@ -918,7 +882,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
                     entities.store_facts(
                         {"m1": {"entities": [], "facts": [fact]}},
                         db_path=db,
-                        **kwargs,
+                        memory_texts=memory_texts,
                     )
                 with store.connect(db) as connection:
                     row = connection.execute(
@@ -931,7 +895,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
                 elif expected == 1:
                     self.assertEqual(row[1], "独立复核通过")
 
-    def test_unknown_verdict_and_validation_exception_stay_null(self):
+    def test_unknown_verdict_and_validation_exception_stay_null(self) -> None:
         fact = {
             "subject": "合成主体",
             "predicate": "未知判定",
@@ -945,11 +909,9 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             ensure_ascii=False,
         )
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                anchor_validation.llm_client,
+                llm_client,
                 "chat",
                 new=mock.Mock(return_value=response),
             ),
@@ -970,9 +932,7 @@ class WriteSideAnchorNullTest(unittest.TestCase):
             "anchor_reason": "首次理由",
         }
         with (
-            mock.patch.object(
-                anchor_validation.llm_client, "is_configured", return_value=True
-            ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
                 anchor_validation,
                 "validate_sync",

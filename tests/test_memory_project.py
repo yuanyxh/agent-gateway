@@ -11,14 +11,14 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.memory import hot as server_memory  # noqa: E402
 from agent_gateway.services.memory.project_infer import infer_project  # noqa: E402
 
 _PROJECTS = ("sample-alpha", "sample-beta", "sample-wms-app")
 
 
 class InferProjectTest(unittest.TestCase):
-    def test_configured_projects_match_path_segments(self):
+    def test_configured_projects_match_path_segments(self) -> None:
         configured = json.dumps(list(_PROJECTS))
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": configured}):
             self.assertEqual(
@@ -35,14 +35,14 @@ class InferProjectTest(unittest.TestCase):
                 "sample-wms-app",
             )
 
-    def test_unknown_or_empty_paths_return_empty(self):
+    def test_unknown_or_empty_paths_return_empty(self) -> None:
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": "[]"}):
             self.assertEqual(infer_project([]), "")
             self.assertEqual(infer_project(["/tmp/random/file.md"]), "")
             self.assertEqual(infer_project([""]), "")
             self.assertEqual(infer_project(["my-sample-alpha-scripts/x.py"]), "")
 
-    def test_generic_roots_and_git_roots_infer_without_config(self):
+    def test_generic_roots_and_git_roots_infer_without_config(self) -> None:
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": "[]"}):
             self.assertEqual(infer_project(["/repos/demo-app/file.py"]), "demo-app")
             self.assertEqual(infer_project(["/home/me/projects/notes.md"]), "")
@@ -60,7 +60,7 @@ class InferProjectTest(unittest.TestCase):
                 target.write_text("", encoding="utf-8")
                 self.assertEqual(infer_project([str(target)]), "demo")
 
-    def test_cross_project_paths_take_the_first_match(self):
+    def test_cross_project_paths_take_the_first_match(self) -> None:
         configured = json.dumps(list(_PROJECTS))
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": configured}):
             self.assertEqual(
@@ -83,19 +83,19 @@ class InferProjectTest(unittest.TestCase):
 
 
 class WritePathTest(unittest.TestCase):
-    def test_explicit_project_wins_over_inference(self):
+    def test_explicit_project_wins_over_inference(self) -> None:
         dimensions = server_memory._dimensions_of(
             {"project": "custom", "source_files": ["/repos/sample-alpha/a.swift"]}
         )
         self.assertEqual(dimensions["project"], "custom")
 
-    def test_empty_project_is_inferred_from_source_files(self):
+    def test_empty_project_is_inferred_from_source_files(self) -> None:
         dimensions = server_memory._dimensions_of(
             {"source_files": ["/repos/sample-beta/a.py"]}
         )
         self.assertEqual(dimensions["project"], "sample-beta")
 
-    def test_empty_project_stays_empty_when_paths_are_unknown(self):
+    def test_empty_project_stays_empty_when_paths_are_unknown(self) -> None:
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": "[]"}):
             dimensions = server_memory._dimensions_of(
                 {"source_files": ["/tmp/random/file.md"]}

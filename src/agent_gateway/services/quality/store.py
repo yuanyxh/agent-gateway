@@ -6,12 +6,16 @@ import json
 import os
 import sqlite3
 import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, TypeVar
 
 from agent_gateway.core.log_utils import setup_logging
 
 logger = setup_logging("quality")
+
+_T = TypeVar("_T")
 
 MAX_EVENT_ROWS = 100000
 PRUNE_EVERY_WRITES = 500
@@ -108,7 +112,7 @@ class QualityStore:
             except OSError:
                 pass
 
-    def _execute(self, fn):
+    def _execute(self, fn: Callable[[sqlite3.Connection], _T]) -> _T | None:
         with self._lock:
             try:
                 conn = self._connect()
@@ -128,10 +132,10 @@ class QualityStore:
 
         return bool(self._execute(op))
 
-    def cache_get(self, key: str) -> dict | None:
+    def cache_get(self, key: str) -> dict[str, object] | None:
         now = _now_iso()
 
-        def op(conn: sqlite3.Connection) -> dict | None:
+        def op(conn: sqlite3.Connection) -> dict[str, object] | None:
             row = conn.execute(
                 "SELECT result_json, expires_at FROM quality_cache WHERE cache_key = ?",
                 (key,),
@@ -150,7 +154,7 @@ class QualityStore:
     def cache_put(
         self,
         key: str,
-        result: dict,
+        result: dict[str, Any],
         *,
         ttl_days: int = 30,
         max_entries: int = 20000,
@@ -184,7 +188,7 @@ class QualityStore:
         self._execute(op)
 
     def record_event(
-        self, result: dict, *, profile: str = "", retention_days: int = 30
+        self, result: dict[str, Any], *, profile: str = "", retention_days: int = 30
     ) -> None:
         def op(conn: sqlite3.Connection) -> None:
             conn.execute(
@@ -218,13 +222,13 @@ class QualityStore:
         if self._writes % PRUNE_EVERY_WRITES == 0:
             self.prune(retention_days=retention_days)
 
-    def prune(self, *, retention_days: int = 30) -> dict:
+    def prune(self, *, retention_days: int = 30) -> dict[str, int]:
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=retention_days)
         ).isoformat()
         now = _now_iso()
 
-        def op(conn: sqlite3.Connection) -> dict:
+        def op(conn: sqlite3.Connection) -> dict[str, int]:
             cache_deleted = conn.execute(
                 "DELETE FROM quality_cache WHERE expires_at <= ?", (now,)
             ).rowcount
@@ -248,12 +252,12 @@ class QualityStore:
 
         return self._execute(op) or {"cache_deleted": 0, "events_deleted": 0}
 
-    def stats(self, *, days: int = 7) -> dict:
+    def stats(self, *, days: int = 7) -> dict[str, Any]:
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=max(1, min(90, days)))
         ).isoformat()
 
-        def op(conn: sqlite3.Connection) -> dict:
+        def op(conn: sqlite3.Connection) -> dict[str, Any]:
             rows = conn.execute(
                 "SELECT profile, status, ok, degraded, score, dimensions_json,"
                 " error_code, elapsed_ms, cached FROM quality_events"
@@ -355,7 +359,7 @@ class QualityStore:
                 self._conn = None
 
 
-def _status(result: dict) -> str:
+def _status(result: dict[str, Any]) -> str:
     if result.get("cached"):
         return "cached"
     if not result.get("ok"):

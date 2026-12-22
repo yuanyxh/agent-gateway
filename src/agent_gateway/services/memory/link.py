@@ -8,6 +8,7 @@ chain that cannot be traced.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import OWNER_AGENT_FIELD, VISIBILITY_FIELD
@@ -30,21 +31,21 @@ def fact_from_data(data: str) -> str:
     return str(data or "").rsplit("\nContext: ", 1)[0]
 
 
-def _int(value, default: int) -> int:
+def _int(value: Any, default: int) -> int:
     try:
         return int(value)
     except (TypeError, ValueError):
         return default
 
 
-def _float(value, default: float) -> float:
+def _float(value: Any, default: float) -> float:
     try:
         return float(value)
     except (TypeError, ValueError):
         return default
 
 
-def _tags(value) -> list[str]:
+def _tags(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(tag) for tag in value if tag]
@@ -53,7 +54,7 @@ def _tags(value) -> list[str]:
 def record_hot_memory(
     memory_id: str,
     content: str,
-    metadata: dict,
+    metadata: dict[str, Any],
     *,
     supersedes: tuple[str, ...] = (),
     created_at: str = "",

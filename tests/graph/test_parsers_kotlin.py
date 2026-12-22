@@ -8,7 +8,7 @@ from agent_gateway.services.graph.parsers import kotlin as kotlin_parser
 
 
 class KotlinParserTest(unittest.TestCase):
-    def test_extracts_symbols_and_references(self):
+    def test_extracts_symbols_and_references(self) -> None:
         source = b"""import com.example.util.Helper
 import com.other.*
 
@@ -75,7 +75,7 @@ fun top(x: Int): Int = helper(x)
         )
         self.assertTrue(all(item.names == () for item in analysis.imports))
 
-    def test_builtin_types_are_excluded(self):
+    def test_builtin_types_are_excluded(self) -> None:
         source = b"""class Holder {
     val items: List<String> = listOf()
     fun map(values: Map<String, Int>): Set<Long> = setOf()
@@ -86,7 +86,7 @@ fun top(x: Int): Int = helper(x)
         for builtin in ("String", "Int", "Long", "List", "Map", "Set"):
             self.assertNotIn(builtin, raw_names)
 
-    def test_nested_call_uses_root_receiver(self):
+    def test_nested_call_uses_root_receiver(self) -> None:
         source = b"""fun walk() {
     a.b.c.d()
 }
@@ -96,7 +96,7 @@ fun top(x: Int): Int = helper(x)
         self.assertEqual(call.raw_name, "d")
         self.assertEqual(call.receiver, "a")
 
-    def test_property_getter_signature_stops_before_getter(self):
+    def test_property_getter_signature_stops_before_getter(self) -> None:
         source = b"""class Holder {
     val derived: List<String> get() = listOf("a")
 }
@@ -106,7 +106,7 @@ fun top(x: Int): Int = helper(x)
         self.assertEqual(symbol.kind, "property")
         self.assertEqual(symbol.signature, "val derived: List<String>")
 
-    def test_nested_class_encloses_methods(self):
+    def test_nested_class_encloses_methods(self) -> None:
         source = b"""class Outer {
     class Inner {
         fun m() {}
@@ -119,7 +119,7 @@ fun top(x: Int): Int = helper(x)
         self.assertEqual(symbols["m"].kind, "method")
         self.assertEqual(symbols["m"].start_line, 3)
 
-    def test_error_nodes_are_tolerated(self):
+    def test_error_nodes_are_tolerated(self) -> None:
         analysis = kotlin_parser.parse(b"class { fun broken(:\n", "src/a.kt")
         self.assertEqual(analysis.path, "src/a.kt")
         self.assertEqual(analysis.lang, "kotlin")

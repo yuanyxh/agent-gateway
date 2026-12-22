@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from agent_gateway.core import models as model_mod  # noqa: E402
 from agent_gateway.core.embedder import resolve_embedder_dims  # noqa: E402
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag  # noqa: E402
+from agent_gateway.services.proxy.proxy_client import ClientAccel, ClientText  # noqa: E402
 
 ALT_MODEL_ID = sorted(
     model_id
@@ -167,8 +169,37 @@ server:
 """
 
 
+class ProxyClientMappingTest(unittest.TestCase):
+    def test_client_accel_invalid_mapping_falls_back_to_defaults(self) -> None:
+        accel = ClientAccel.from_mapping(["not", "a", "mapping"])
+        self.assertTrue(accel.enabled)
+        self.assertTrue(accel.clients)
+        partial = ClientAccel.from_mapping(
+            {"enabled": False, "replace_defaults": True, "clients": "bad"}
+        )
+        self.assertFalse(partial.enabled)
+        self.assertEqual(partial.clients, ())
+
+    def test_client_text_invalid_mapping_and_fields(self) -> None:
+        text = ClientText.from_mapping("bad")
+        self.assertTrue(text.injected_tags)
+        partial = ClientText.from_mapping(
+            {
+                "replace_defaults": True,
+                "continuation_prefixes": "not-a-list",
+                "summary_prefixes": [1, "keep", ""],
+                "injected_tags": None,
+            }
+        )
+        self.assertEqual(partial.continuation_prefixes, ())
+        self.assertEqual(partial.summary_prefixes, ("1", "keep"))
+        self.assertEqual(partial.injected_tags, ())
+
+
 class UnifiedConfigTest(unittest.TestCase):
-    def _probe(self, yaml_text: str | None, extra_env: dict[str, str] | None = None):
+    def _probe(
+        self, yaml_text: str | None, extra_env: dict[str, str] | None = None
+    ) -> tuple[dict[str, Any], Path, Path, Path]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             home = root / "home"
@@ -212,7 +243,7 @@ class UnifiedConfigTest(unittest.TestCase):
             payload = json.loads(line[len("PROBE_JSON=") :])
             return payload, root, home, cache
 
-    def test_defaults_without_p8_env_or_yaml(self):
+    def test_defaults_without_p8_env_or_yaml(self) -> None:
         payload, root, home, cache = self._probe(None)
         acc = payload["accessors"]
         self.assertEqual(acc["qdrant_path"], str(home / "data" / "qdrant"))
@@ -258,7 +289,7 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertFalse(loader["text_replace_defaults"])
         self.assertIn("claude-code:user-agent", loader["accel_clients"])
 
-    def test_yaml_only_values_flow_to_all_consumers(self):
+    def test_yaml_only_values_flow_to_all_consumers(self) -> None:
         payload, root, _, _ = self._probe(YAML)
         acc = payload["accessors"]
         custom_qdrant = str(root / "custom" / "qdrant")
@@ -362,7 +393,7 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertEqual(proxy_env["MODEL_PROXY_RESPONSE_NOTE"], "0")
         self.assertEqual(proxy_env["MODEL_PROXY_CONTEXT_WARN"], "12345")
 
-    def test_no_direct_p8_env_reads_in_source(self):
+    def test_no_direct_p8_env_reads_in_source(self) -> None:
         hits: list[str] = []
         for path in sorted((ROOT / "src" / "agent_gateway").rglob("*.py")):
             rel = path.relative_to(ROOT).as_posix()
@@ -373,11 +404,12 @@ class UnifiedConfigTest(unittest.TestCase):
                 func = node.func
                 attr = getattr(func, "attr", None)
                 name = getattr(func, "id", None)
+                receiver = getattr(func, "value", None)
                 is_env_call = attr in ("get", "setdefault") and (
-                    isinstance(func.value, ast.Attribute)
-                    and func.value.attr == "environ"
-                    or isinstance(func.value, ast.Name)
-                    and func.value.id == "environ"
+                    isinstance(receiver, ast.Attribute)
+                    and receiver.attr == "environ"
+                    or isinstance(receiver, ast.Name)
+                    and receiver.id == "environ"
                 )
                 if name == "getenv":
                     is_env_call = True
@@ -390,7 +422,7 @@ class UnifiedConfigTest(unittest.TestCase):
                     hits.append(f"{rel}:{node.lineno}: {arg.value}")
         self.assertEqual(hits, [])
 
-    def test_yaml_replace_defaults_maps_to_proxy_client(self):
+    def test_yaml_replace_defaults_maps_to_proxy_client(self) -> None:
         yaml_text = """
 server:
   proxy:
@@ -421,7 +453,7 @@ server:
         )
         self.assertTrue(text_payload["replace_defaults"])
 
-    def test_explicit_env_overrides_yaml(self):
+    def test_explicit_env_overrides_yaml(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env_qdrant = str(Path(tmp) / "env-qdrant")
             env_cache = str(Path(tmp) / "env-cache")

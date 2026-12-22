@@ -41,10 +41,12 @@ def record_call(
     return trace_id
 
 
-def traced(tool: str, query_arg: int | str = "query") -> Callable:
+def traced(
+    tool: str, query_arg: int | str = "query"
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Record one trace line per call; always returns the wrapped result."""
 
-    def decorator(fn: Callable) -> Callable:
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             started = time.perf_counter()

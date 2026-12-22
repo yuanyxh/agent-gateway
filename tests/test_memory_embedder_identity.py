@@ -19,13 +19,13 @@ def _insert_centroid(db: str, dims: int) -> None:
 
 
 class EmbedderIdentityTest(unittest.TestCase):
-    def test_empty_build_does_not_claim_tag(self):
+    def test_empty_build_does_not_claim_tag(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             db = os.path.join(root, "memory_graph.sqlite")
             asyncio.run(network_build.build_synapse_candidates(db_path=db))
             self.assertEqual(network.get_meta(network.EMBEDDER_TAG_KEY, db), "")
 
-    def test_build_refuses_mismatched_centroid_space(self):
+    def test_build_refuses_mismatched_centroid_space(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             db = os.path.join(root, "memory_graph.sqlite")
             network.set_meta(network.EMBEDDER_TAG_KEY, "other-model", db)
@@ -34,7 +34,7 @@ class EmbedderIdentityTest(unittest.TestCase):
             self.assertIn("other-model", str(caught.exception))
             self.assertIn(EMBEDDER_SPEC.identity, str(caught.exception))
 
-    def test_legacy_bare_tag_is_accepted(self):
+    def test_legacy_bare_tag_is_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             db = os.path.join(root, "memory_graph.sqlite")
             network.set_meta(network.EMBEDDER_TAG_KEY, EMBEDDER_SPEC.tag, db)
@@ -43,7 +43,7 @@ class EmbedderIdentityTest(unittest.TestCase):
             )
             self.assertTrue(ok)
 
-    def test_untagged_legacy_centroids_require_matching_dims(self):
+    def test_untagged_legacy_centroids_require_matching_dims(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             db = os.path.join(root, "memory_graph.sqlite")
             _insert_centroid(db, EMBEDDER_SPEC.dims + 1)
@@ -54,7 +54,7 @@ class EmbedderIdentityTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 asyncio.run(network_build.build_synapse_candidates(db_path=db))
 
-    def test_untagged_legacy_centroids_with_matching_dims_are_accepted(self):
+    def test_untagged_legacy_centroids_with_matching_dims_are_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             db = os.path.join(root, "memory_graph.sqlite")
             _insert_centroid(db, EMBEDDER_SPEC.dims)

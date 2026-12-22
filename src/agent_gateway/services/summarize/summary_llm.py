@@ -40,7 +40,7 @@ logger = setup_logging("summarize")
 _HTTP = httpx.Client(timeout=SUMMARY_API_TIMEOUT)
 
 
-def write_error_log(msg: str, code: str = "UNKNOWN"):
+def write_error_log(msg: str, code: str = "UNKNOWN") -> None:
     try:
         _shared_write_error_log(
             str(ERROR_LOG),

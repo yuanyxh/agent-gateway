@@ -5,7 +5,7 @@ from __future__ import annotations
 from agent_gateway.services.summarize.summarize import main
 
 
-def run() -> int:
+def run() -> None:
     """Run one summary pass; the module entry prints the same report."""
     return main()
 

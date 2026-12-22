@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 
@@ -72,18 +73,18 @@ def _now(now: datetime | str | None = None) -> str:
     return str(now or datetime.now().isoformat())
 
 
-def _payload(value: dict | None) -> str:
+def _payload(value: dict[str, Any] | None) -> str:
     return json.dumps(value or {}, ensure_ascii=False, sort_keys=True)
 
 
-def _metadata(raw: str | None) -> dict:
+def _metadata(raw: Any) -> dict[str, Any]:
     try:
         return json.loads(raw) if raw else {}
     except (TypeError, ValueError):
         return {}
 
 
-def encode_centroid(values) -> bytes:
+def encode_centroid(values: Any) -> bytes:
     if values is None:
         return b""
     return np.asarray(values, dtype=np.float32).reshape(-1).tobytes()
@@ -95,7 +96,7 @@ def decode_centroid(raw: bytes | None) -> list[float]:
     return np.frombuffer(raw, dtype=np.float32).tolist()
 
 
-def _decode_neuron(row) -> dict | None:
+def _decode_neuron(row: Any) -> dict[str, Any] | None:
     if row is None:
         return None
     neuron = dict(zip(NEURON_FIELDS, tuple(row)))
@@ -104,13 +105,13 @@ def _decode_neuron(row) -> dict | None:
     return neuron
 
 
-def _decode_synapse(row) -> dict:
+def _decode_synapse(row: Any) -> dict[str, Any]:
     link = dict(zip(SYNAPSE_FIELDS, tuple(row)))
     link["metadata"] = _metadata(link.get("metadata"))
     return link
 
 
-def upsert_neuron(neuron: dict, db_path: str | None = None) -> bool:
+def upsert_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
     neuron_id = str(neuron.get("neuron_id") or "").strip()
     if not neuron_id:
         return False
@@ -187,7 +188,7 @@ def neuron_sparse(
     return row[0], str(row[1] or "")
 
 
-def ensure_neuron(neuron: dict, db_path: str | None = None) -> bool:
+def ensure_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
     neuron_id = str(neuron.get("neuron_id") or "").strip()
     if not neuron_id:
         return False
@@ -236,7 +237,7 @@ def activation_ids(db_path: str | None = None) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
-def get_neuron(neuron_id: str, db_path: str | None = None) -> dict | None:
+def get_neuron(neuron_id: str, db_path: str | None = None) -> dict[str, Any] | None:
     with store.connect(db_path) as connection:
         row = connection.execute(
             f"SELECT {', '.join(NEURON_FIELDS)} FROM neurons WHERE neuron_id=?",
@@ -252,7 +253,7 @@ def list_neurons(
     limit: int = 500,
     offset: int = 0,
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     sql = f"SELECT {', '.join(NEURON_FIELDS)} FROM neurons WHERE 1=1"
     params: list[object] = []
     if tier:
@@ -324,7 +325,7 @@ _MEMBER_FIELDS = (
 )
 
 
-def _decode_member(row) -> dict:
+def _decode_member(row: Any) -> dict[str, Any]:
     return {
         "node_id": row[0],
         "layer": row[1],
@@ -342,7 +343,7 @@ def _decode_member(row) -> dict:
 
 def members_of(
     neuron_id: str, *, limit: int = 200, db_path: str | None = None
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     if not neuron_id:
         return []
     with store.connect(db_path) as connection:
@@ -366,10 +367,10 @@ def members_of_many(
     limit: int = 5,
     db_path: str | None = None,
     readonly: bool = False,
-) -> dict[str, list[dict]]:
+) -> dict[str, list[dict[str, Any]]]:
     """One query for many neurons; avoids a connection per expanded neuron."""
     ids = sorted({str(value) for value in neuron_ids if value})
-    out: dict[str, list[dict]] = {value: [] for value in ids}
+    out: dict[str, list[dict[str, Any]]] = {value: [] for value in ids}
     if not ids:
         return out
     marks = ",".join("?" * len(ids))
@@ -435,14 +436,14 @@ def refresh_importance(db_path: str | None = None) -> int:
         return cursor.rowcount
 
 
-def _float(value, default: float) -> float:
+def _float(value: Any, default: float) -> float:
     try:
         return float(value)
     except (TypeError, ValueError):
         return default
 
 
-def upsert_synapse(link: dict, db_path: str | None = None) -> bool:
+def upsert_synapse(link: dict[str, Any], db_path: str | None = None) -> bool:
     left = str(link.get("from_neuron") or "").strip()
     right = str(link.get("to_neuron") or "").strip()
     if not left or not right or left == right:
@@ -498,7 +499,7 @@ def synapses_of(
     limit: int = 20,
     status: str = "active",
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     if not neuron_id:
         return []
     sql = (
@@ -513,7 +514,7 @@ def synapses_of(
     params.append(limit)
     with store.connect(db_path) as connection:
         rows = connection.execute(sql, params).fetchall()
-    out = []
+    out: list[dict[str, Any]] = []
     for row in rows:
         link = _decode_synapse(row)
         link["other"] = (
@@ -531,10 +532,10 @@ def synapses_of_many(
     min_weight: float = 0.0,
     limit: int = 8,
     db_path: str | None = None,
-) -> dict[str, list[dict]]:
+) -> dict[str, list[dict[str, Any]]]:
     """One query for many neurons; avoids a connection per frontier neuron."""
     ids = sorted({str(value) for value in neuron_ids if value})
-    out: dict[str, list[dict]] = {value: [] for value in ids}
+    out: dict[str, list[dict[str, Any]]] = {value: [] for value in ids}
     if not ids:
         return out
     marks = ",".join("?" * len(ids))
@@ -568,7 +569,7 @@ def synapses_of_many(
     return out
 
 
-def get_activation(node_id: str, db_path: str | None = None) -> dict | None:
+def get_activation(node_id: str, db_path: str | None = None) -> dict[str, Any] | None:
     with store.connect(db_path) as connection:
         row = connection.execute(
             f"SELECT {', '.join(ACTIVATION_FIELDS)} FROM memory_activation "
@@ -582,7 +583,9 @@ def get_activation(node_id: str, db_path: str | None = None) -> dict | None:
     return activation
 
 
-def upsert_activation(node_id: str, patch: dict, db_path: str | None = None) -> bool:
+def upsert_activation(
+    node_id: str, patch: dict[str, Any], db_path: str | None = None
+) -> bool:
     if not node_id:
         return False
     current = get_activation(node_id, db_path=db_path) or {
@@ -628,11 +631,13 @@ def upsert_activation(node_id: str, patch: dict, db_path: str | None = None) -> 
     return True
 
 
-def activations(node_ids: list[str], db_path: str | None = None) -> dict[str, dict]:
+def activations(
+    node_ids: list[str], db_path: str | None = None
+) -> dict[str, dict[str, Any]]:
     ids = [node_id for node_id in dict.fromkeys(node_ids) if node_id]
     if not ids:
         return {}
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     with store.connect(db_path) as connection:
         for start in range(0, len(ids), 500):
             batch = ids[start : start + 500]
@@ -679,7 +684,7 @@ def tier_counts(db_path: str | None = None) -> dict[str, int]:
     return counts
 
 
-def stats(db_path: str | None = None) -> dict:
+def stats(db_path: str | None = None) -> dict[str, Any]:
     with store.connect(db_path) as connection:
         neurons = int(connection.execute("SELECT COUNT(*) FROM neurons").fetchone()[0])
         synapses = int(

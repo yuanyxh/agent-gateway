@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -15,7 +16,7 @@ from agent_gateway.services.memory import network, network_build, store  # noqa:
 
 
 class BridgeTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         now = "2026-06-01T00:00:00"
@@ -47,17 +48,17 @@ class BridgeTests(unittest.TestCase):
             db_path=self.db,
         )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def bridges(self):
+    def bridges(self) -> list[tuple[Any, ...]]:
         with store.connect(self.db) as connection:
             return connection.execute(
                 "SELECT from_neuron, to_neuron, weight, kind FROM synapses "
                 "WHERE kind='bridge'"
             ).fetchall()
 
-    def test_connects_small_component_to_main(self):
+    def test_connects_small_component_to_main(self) -> None:
         proposed = network_build.bridge_components(self.db)
         self.assertEqual(len(proposed), 1)
         self.assertEqual(
@@ -69,13 +70,13 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(row[3], "bridge")
         self.assertAlmostEqual(row[2], 1.0, places=2)
 
-    def test_write_is_idempotent(self):
+    def test_write_is_idempotent(self) -> None:
         proposed = network_build.bridge_components(self.db)
         network_build.write_bridges(proposed, db_path=self.db)
         self.assertEqual(network_build.write_bridges(proposed, db_path=self.db), 0)
         self.assertEqual(len(self.bridges()), 1)
 
-    def test_archived_bridge_is_revived(self):
+    def test_archived_bridge_is_revived(self) -> None:
         proposed = network_build.bridge_components(self.db)
         network_build.write_bridges(proposed, db_path=self.db)
         with store.connect(self.db) as connection:
@@ -89,7 +90,7 @@ class BridgeTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(status, "active")
 
-    def test_single_component_needs_no_bridge(self):
+    def test_single_component_needs_no_bridge(self) -> None:
         network.upsert_synapse(
             {"from_neuron": "b", "to_neuron": "c", "weight": 0.9, "relation": "x"},
             db_path=self.db,
