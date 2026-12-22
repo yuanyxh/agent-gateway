@@ -150,7 +150,7 @@
 
 ## 数据升级说明
 
-- schema v7 升级旧 `memory_graph.sqlite` 后，历史活跃事实边的 `anchor_worthy` 保持 NULL，由 `consolidation_scheduler` 小时 tick 调用 `anchor_rejudge.run_auto_rejudge` 自动有界重判（每轮上限 80 条、批 ≤40、并发 ≤2、单次超时 60s；失败保持 NULL 并按指数退避重试，新边优先；无待判或 LLM 未配置不调用）。需要手动批量恢复或游标续跑时可选运行 `scripts/backfill_memory_facts.py --db <memory_graph.sqlite> --rejudge-anchors --dry-run`，确认后去掉 `--dry-run` 执行（脚本会先用 `VACUUM INTO` 备份）。
+- schema v7 升级旧 `memory_graph.sqlite` 后，历史活跃事实边的 `anchor_worthy` 保持 NULL，由 `consolidation_scheduler` 小时 tick 调用 `anchor_rejudge.run_auto_rejudge` 自动有界重判（每轮上限 80 条、批 ≤40、并发 ≤2、单次调用超时走 `llm.timeout` 且后台重试总尝试 ≤2；失败保持 NULL 并按指数退避重试，新边优先；无待判或 LLM 未配置不调用）。需要手动批量恢复或游标续跑时可选运行 `scripts/backfill_memory_facts.py --db <memory_graph.sqlite> --rejudge-anchors --dry-run`，确认后去掉 `--dry-run` 执行（脚本会先用 `VACUUM INTO` 备份）。
 - 自动重判处理前：锚点画像、`anchor_list` 与锚点召回不展示这些事实，只计入 `unjudged_count`；普通非锚点召回与事实冲突处理仍可用；首次召回与启动日志会告警 NULL 占比并提示自动重判按退避处理。
 - 启用 `EMBEDDER_DOC_PREFIX` 或 `EMBEDDER_QUERY_PREFIX` 的部署升级后，热层此前写入的向量未带前缀；部署后需调用 `POST /api/retrieval/rebuild` 且 `target=hot` 重建热索引。两者均未启用的部署不受影响。
 - 质量评分 invalid_response 日志新增固定字段 `reason`（`json_not_object`/`missing_json_keys`/`invalid_fields`/`evidence_unverified`）、`attempt/attempts` 与安全细节（缺失键/字段/gate 名），不记录正文或原始响应；`memory` extra 使用 `mem0ai[nlp]>=2.2,<3.0` 稳定带入 spaCy，`requirements.lock` 同步解析结果。
