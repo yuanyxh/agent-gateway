@@ -45,16 +45,16 @@ quality:
   security_level: high
   format: ruff
   lint: ruff
-  typecheck: none
+  typecheck: mypy
   perf_budget: ""
   compliance: []
 
 verify:
-  install: pip install -e ".[proxy,memory,server]"
+  install: pip install -e ".[dev,proxy,memory,server]"
   build: python -m build
   format: ruff format --check src tests scripts
   lint: ruff check src tests scripts
-  typecheck: ""
+  typecheck: .venv/bin/mypy
   test: PYTHONPATH=src python -m unittest discover -s tests -t .
   run: agent-gateway --check
   outdated: "pip list --outdated"

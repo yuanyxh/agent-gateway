@@ -139,7 +139,7 @@ extra 相互独立，按需安装：
 | `server` | MCP 服务、HTTP 层、页面抽取 |
 | `memory` | `mem0ai[nlp]`（稳定带入 spaCy）、fastembed、numpy、Qdrant 客户端 |
 | `proxy` | aiohttp 与 Brotli/zstd 解码器 |
-| `dev` | pip-audit（仅审计用） |
+| `dev` | mypy 与 pip-audit（仅开发用） |
 
 构建分发用 wheel：
 
@@ -450,11 +450,12 @@ agent-gateway --export-contracts --contracts-out contracts
 ## 开发
 
 ```bash
-pip install -e ".[proxy,memory,server]"
+pip install -e ".[dev,proxy,memory,server]"
 pip install ruff build
 
 ruff format --check src tests scripts
 ruff check src tests scripts
+mypy
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .
 python -m build
 agent-gateway --check
@@ -466,7 +467,7 @@ GitHub Actions 运行同一组命令。本地钩子启用一次即可：
 git config core.hooksPath .githooks
 ```
 
-`pre-commit` 执行格式化与 lint 检查，`commit-msg` 校验 `type(scope): summary`。宿主保存 gateway 提示词覆盖文件后会调用 `POST /api/prompts/reload` 清除 `prompt_loader` 进程内缓存。
+`pre-commit` 执行格式化、lint 与 mypy 检查，`commit-msg` 校验 `type(scope): summary`。宿主保存 gateway 提示词覆盖文件后会调用 `POST /api/prompts/reload` 清除 `prompt_loader` 进程内缓存。
 
 测试必须通过带 `PYTHONPATH=src` 的模块入口运行，使 `src/sitecustomize.py` 与 `tests/__init__.py` 生效并隔离 `GATEWAY_HOME`、`QDRANT_PATH` 与缓存；`-t .` 不可省略。单文件可运行 `PYTHONPATH=src .venv/bin/python -m unittest tests.test_x` 或 `PYTHONPATH=src .venv/bin/python tests/test_x.py`。不带 `PYTHONPATH=src` 直接执行 `python tests/test_x.py` 会跳过引导，禁止使用。
 
