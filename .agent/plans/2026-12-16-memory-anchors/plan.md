@@ -4,7 +4,7 @@
 **背景：** 现有 `entities` / `entity_mentions` / `memory_edges(fact)` 只写不读，同名实体无法消歧，没有「我」这类默认隐式锚点，也没有按锚点拉取上下文的检索入口；用户希望通过锚点让 Agent 跨会话记住「我在示例区」这类事实。
 **架构：** 在 v5 schema 新增 `anchors` 与 `entity_aliases` 表，复用现有 `entities`/`entity_mentions`/`memory_edges(type='fact', predicate)` 存身份、提及、属性与时间有效性；写入后自动晋升，recall 前按别名精确匹配 + 锚点向量余弦兜底解析锚点并注入有字符预算的画像，另提供 `anchor_get` / `anchor_list` 两个 MCP 工具。
 **技术栈：** Python ≥3.12、SQLite（WAL、`PRAGMA user_version=5`）、mcp 2.3.0、复用 `server_embed.embed_query`/`embed_texts` 与当前 `EMBEDDER_MODEL`，无新增第三方依赖。
-**计划状态：** 已实施（2026-12-16，待用户验收）
+**计划状态：** 已实施并提交（ca2ae47、3d1743e 等；已上线并由 12-17 事实迭代接续）
 **依据：** 用户 2026-12-16 三轮决策（消费方式 A+B、不考虑降级、自动晋升 + recall 自动注入、独立 anchors 表 + 复用 fact 边、优先实现合理与稳定、模糊匹配一并实现、「我」「用户」为同一事物的两种视角并默认隐式存在、去除每锚点事实/证据记忆数量限制、兼容性可为架构与稳定性让步）；架构文档 `utility/.claude/docs/architecture/memory-brain.md`；代码 `agent-gateway/src/agent_gateway/services/memory/entities.py:60-284`、`store.py:26-409`、`services/mcp/server_memory.py:807-835,1331-1467`、`services/mcp/server_embed.py:249-305`、`services/retrieval/pipeline.py:107-240`。
 
 ## 非目标
@@ -212,4 +212,4 @@ flowchart TD
 - 状态：已批准并实施
 - 批准人：用户
 - 批准时间：2026-12-16
-- 验收状态：待用户验收
+- 验收状态：已上线，由 12-17 事实迭代接续
