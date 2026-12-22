@@ -307,8 +307,8 @@ def embed_query(text: str) -> np.ndarray | None:
     Within one agent turn, several search tools are often called concurrently with the
     same query and each used to embed it independently. Query
     embedding is a pure function, ~45ms per call, so the cache eliminates this
-    duplicated work. Note that mem0 internally uses its own embedder and does not go
-    through this function, so that path cannot be shared.
+    duplicated work. mem0 search/query also calls this function via hot.py, so it
+    shares the cache.
 
     Returns a float32 ndarray. **Read-only for callers** — the object itself is stored
     in the cache.

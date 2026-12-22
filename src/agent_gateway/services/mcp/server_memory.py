@@ -339,24 +339,25 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
             "recall",
         )
 
-    out = await asyncio.to_thread(_run)
     anchors_payload: list[dict[str, Any]] = []
     anchors_truncated = False
     anchor_meta: dict[str, Any] = {}
     anchors_budget_skipped = False
-    if config.memory_anchors_enabled():
+
+    def _run_anchors() -> tuple[list[dict[str, Any]], bool, dict[str, Any], bool]:
+        payload: list[dict[str, Any]] = []
+        truncated = False
+        meta: dict[str, Any] = {}
+        skipped = False
         try:
-            await asyncio.to_thread(
-                memory_anchors.ensure_default_anchors, DEFAULT_USER_ID
-            )
+            memory_anchors.ensure_default_anchors(DEFAULT_USER_ID)
             anchor_limit = config.memory_anchors_recall_max_chars()
             anchor_budget = (
                 min(anchor_limit, max_chars // 4) if max_chars > 0 else anchor_limit
             )
             if anchor_budget >= 64:
                 anchor_text = " ".join(part for part in (text, semantic) if part)
-                anchors_payload, _ = await asyncio.to_thread(
-                    memory_anchors.recall_anchors,
+                payload, _ = memory_anchors.recall_anchors(
                     anchor_text,
                     user_id=DEFAULT_USER_ID,
                     limit=config.memory_anchors_recall_max_anchors(),
@@ -366,26 +367,35 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
                     fuzzy_floor=config.memory_anchors_fuzzy_floor(),
                     touch=not memory_neuron_eval_freeze(),
                     query_text=anchor_text,
-                    meta=anchor_meta,
+                    meta=meta,
                 )
-                anchors_truncated = (
-                    bool(anchor_meta.get("all_dropped"))
-                    or bool(anchor_meta.get("truncated"))
-                    or any(bool(item.get("truncated")) for item in anchors_payload)
+                truncated = (
+                    bool(meta.get("all_dropped"))
+                    or bool(meta.get("truncated"))
+                    or any(bool(item.get("truncated")) for item in payload)
                 )
             else:
-                anchors_budget_skipped = True
-                anchors_truncated = True
-                anchor_meta = {
+                skipped = True
+                truncated = True
+                meta = {
                     "budget_skipped": True,
                     "remaining": None,
                     "reason": "budget_below_minimum",
                 }
         except Exception as e:  # noqa: BLE001 - anchors must not break recall
             logger.warning(f"[anchors] recall anchors failed: {e}")
-            anchors_payload = []
-            anchors_truncated = False
-            anchor_meta = {}
+            return [], False, {}, skipped
+        return payload, truncated, meta, skipped
+
+    if config.memory_anchors_enabled():
+        pipeline_future = asyncio.to_thread(_run)
+        anchors_future = asyncio.to_thread(_run_anchors)
+        out, anchor_state = await asyncio.gather(pipeline_future, anchors_future)
+        anchors_payload, anchors_truncated, anchor_meta, anchors_budget_skipped = (
+            anchor_state
+        )
+    else:
+        out = await asyncio.to_thread(_run)
     anchor_chars = len(dumps(anchors_payload)) if anchors_payload else 0
     result_budget = max(1, max_chars - anchor_chars) if max_chars > 0 else max_chars
     top = out["results"]

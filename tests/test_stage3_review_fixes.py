@@ -1366,9 +1366,16 @@ class EmbedderPrefixTests(unittest.TestCase):
                 return [np.array([1.0, 2.0])]
 
         obj = SimpleNamespace(dense_model=Dense())
-        vector = FastEmbedEmbedding.embed(obj, "a\nb", "search")
-        self.assertEqual(seen, {"docs": ["a b"], "action": "search"})
+        with mock.patch.object(
+            memory_hot, "embed_query", return_value=np.array([1.0, 2.0])
+        ) as cached:
+            vector = FastEmbedEmbedding.embed(obj, "a\nb", "search")
+        cached.assert_called_once_with("a b")
+        self.assertEqual(seen, {})
         self.assertEqual(vector, [1.0, 2.0])
+        added = FastEmbedEmbedding.embed(obj, "c\nd", "add")
+        self.assertEqual(seen, {"docs": ["c d"], "action": "add"})
+        self.assertEqual(added, [1.0, 2.0])
 
     def test_hot_autocalibrate_uses_query_prefix(self) -> None:
         vec = np.array([0.5, 0.5], dtype=np.float32)

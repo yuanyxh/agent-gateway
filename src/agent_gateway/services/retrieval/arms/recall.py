@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 import numpy as np
@@ -559,6 +560,25 @@ def _edge_expand_per_seed() -> int:
     )
 
 
+_EXPAND_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="recall-expand")
+
+
+def _associative_expand(
+    query: Query,
+    items: list[RetrievedItem],
+    filters: dict[str, Any] | None,
+) -> list[RetrievedItem]:
+    try:
+        from agent_gateway.services.retrieval.arms.associative import (
+            associative_expand,
+        )
+
+        return associative_expand(query, items, filters)
+    except Exception as e:  # noqa: BLE001 - association is optional context
+        logger.warning(f"Associative expansion failed: {e}")
+        return []
+
+
 def expand_episodes(
     query: Query,
     items: list[RetrievedItem],
@@ -574,24 +594,24 @@ def expand_episodes(
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
     query_vec = server_embed.embed_query(query.text)
     min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
-    hot = (
-        _expand_hot(items, query_vec, min_score, reader_agent)
+    hot_future = (
+        _EXPAND_POOL.submit(_expand_hot, items, query_vec, min_score, reader_agent)
         if server_state.get_hot_memory()
-        else []
+        else None
     )
-    cold = (
-        _expand_cold(items, query_vec, min_score) if server_state.get_qdrant() else []
+    cold_future = (
+        _EXPAND_POOL.submit(_expand_cold, items, query_vec, min_score)
+        if server_state.get_qdrant()
+        else None
     )
-    edges = _expand_edges(items, query_vec, min_score, reader_agent)
-    associated: list[RetrievedItem] = []
-    try:
-        from agent_gateway.services.retrieval.arms.associative import (
-            associative_expand,
-        )
-
-        associated = associative_expand(query, items, filters)
-    except Exception as e:  # noqa: BLE001 - association is optional context
-        logger.warning(f"Associative expansion failed: {e}")
+    edges_future = _EXPAND_POOL.submit(
+        _expand_edges, items, query_vec, min_score, reader_agent
+    )
+    associated_future = _EXPAND_POOL.submit(_associative_expand, query, items, filters)
+    hot = hot_future.result() if hot_future is not None else []
+    cold = cold_future.result() if cold_future is not None else []
+    edges = edges_future.result()
+    associated = associated_future.result()
     combined = hot + cold + edges + associated
     base = tuning.float_value("recall.heatBase", 0.8)
     weight = tuning.float_value("recall.heatWeight", 0.2)

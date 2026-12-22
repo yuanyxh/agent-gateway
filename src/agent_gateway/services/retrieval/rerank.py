@@ -71,7 +71,7 @@ class CrossEncoderReranker:
         self._tok.enable_truncation(max_length=MAX_TOKENS)
         options = ort.SessionOptions()
         options.enable_cpu_mem_arena = False
-        options.intra_op_num_threads = 4
+        options.intra_op_num_threads = max(1, min(8, os.cpu_count() or 4))
         self._session = ort.InferenceSession(
             os.path.join(root, "onnx", "model_int8.onnx"),
             options,

@@ -365,19 +365,15 @@ class ColdStaleConsolidationTests(unittest.TestCase):
                     ],
                 )
 
-                class FakeHot:
-                    def get(self, memory_id: str) -> dict[str, Any]:
-                        return {"memory": memory_id, "metadata": {"status": "active"}}
+                hot = mock.Mock()
 
-                    def update(
-                        self, memory_id: str, metadata: dict[str, Any] | None = None
-                    ) -> bool:
-                        return True
+                def _hot_get(memory_id: str) -> dict[str, Any]:
+                    return {"memory": memory_id, "metadata": {"status": "active"}}
 
+                hot.get.side_effect = _hot_get
+                hot.vector_store.get.return_value = object()
                 with (
-                    mock.patch.object(
-                        memory_hot, "get_hot_memory", return_value=FakeHot()
-                    ),
+                    mock.patch.object(memory_hot, "get_hot_memory", return_value=hot),
                     mock.patch.object(memory_hot, "get_qdrant", return_value=client),
                 ):
                     result1 = memory_hot.set_memory_status(
