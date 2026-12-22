@@ -28,6 +28,7 @@
 
 - 稠密热记忆、稠密冷记忆、全量词面记忆臂、笔记关键词兜底与关联臂经同一管线融合并过门控。
 - `LexicalMemoryArm` 全量扫描活跃 `memory_nodes`，使用 IDF 加权原始关键词与 CJK bigram，分数封顶 0.60，只填补语义候选留下的缺口。`SemanticArm` 同时匹配 `entity_aliases`。
+- 召回延迟路径：热层元数据更新直接合并 Qdrant payload（过滤身份键并写 UTC `updated_at`），不调用 mem0 `update` 重嵌入全文；mem0 查询嵌入复用 `embed_query` 缓存，重排线程数取 `min(8, CPU)`，锚点阶段与检索管线并行，episode 扩展四路子阶段并行；不改变召回阈值、融合权重与排序语义。
 - 相关性下限按嵌入模型分别校准，换模型后可重新校准。
 - 管线限额、词面评分、召回扩展、关联扩散、attractor 权重、网络门槛与搜索排序阈值都在 `agent-gateway.yaml` 的 `retrieval.*` 下；每个信号有独立开关，省略的键沿用基线值。
 - 召回响应分层返回：`results` 只放确认命中（可为空），`candidates` 放未确认的入口并附 `reason`（`below_floor` 或 `filter_miss`），`status` 为 `ok`、`weak_match`、`candidates_only` 或 `empty`。被 reranker 拒绝的行会被丢弃。低于下限但被 reranker 接受的近邻占据空闲槽位并标记 `promoted_candidate`，同时报告 `weak_match`；没有空闲槽位时保留为 `below_floor` 候选。被 reranker 拒绝的词面记忆命中以 `rerank_rescued` 回到 `results`，救回的行不会排在 rerank 通过的行之前。追踪元数据可把结果关联回来源臂；网页读取失败时会把 `error_code` 记入追踪的 `error`。
