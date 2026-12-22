@@ -358,6 +358,341 @@ class EntityMergeTest(unittest.TestCase):
             ).fetchall()
         self.assertEqual(rows, [("retry", 0.7)])
 
+    def test_blocked_reason_records_rejection_and_stays_rejected(self) -> None:
+        with store.connect(self.db) as connection:
+            a = _add_entity(connection, "甲")
+            b = _add_entity(connection, "乙")
+            c = _add_entity(connection, "丙")
+            d = _add_entity(connection, "丁")
+            connection.commit()
+        self.assertTrue(
+            entity_merge.record_merge_candidate(
+                a, b, reason="type_mismatch", db_path=self.db
+            )
+        )
+        self.assertFalse(
+            entity_merge.record_merge_candidate(
+                a, b, reason="low", score=0.6, db_path=self.db
+            )
+        )
+        self.assertFalse(
+            entity_merge.record_merge_rejection(
+                a, b, reason="type_mismatch", db_path=self.db
+            )
+        )
+        self.assertTrue(
+            entity_merge.record_merge_candidate(
+                c, d, reason="low", score=0.3, db_path=self.db
+            )
+        )
+        self.assertTrue(
+            entity_merge.record_merge_rejection(
+                c,
+                d,
+                reason="not_same_entity",
+                score=0.9,
+                db_path=self.db,
+                metadata={"llm_reason": "different"},
+            )
+        )
+        self.assertFalse(
+            entity_merge.record_merge_candidate(
+                c, d, reason="low", score=0.4, db_path=self.db
+            )
+        )
+        with store.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT source_id, target_id, decision, reason FROM entity_merges "
+                "ORDER BY merge_id"
+            ).fetchall()
+        self.assertEqual(
+            rows,
+            [
+                (a, b, "rejected", "type_mismatch"),
+                (c, d, "rejected", "not_same_entity"),
+            ],
+        )
+
+    def test_rejected_pair_is_not_rejudged(self) -> None:
+        with store.connect(self.db) as connection:
+            target = _add_entity(connection, "星野 A2 Pro", "device")
+            source = _add_entity(connection, "星野 A3", "device")
+            _add_alias(connection, target, "星野 A2 Pro")
+            connection.commit()
+        raw = json.dumps(
+            {"same_entity": False, "confidence": 0.9, "reason": "different"}
+        )
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+            ),
+        ):
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [source],
+                    {source: "星野 A3"},
+                    {source: "device"},
+                    db_path=self.db,
+                )
+            )
+        with mock.patch.object(
+            llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+        ) as second_chat:
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [source],
+                    {source: "星野 A3"},
+                    {source: "device"},
+                    db_path=self.db,
+                )
+            )
+        self.assertEqual(second_chat.await_count, 0)
+        with store.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT decision, reason, score, metadata FROM entity_merges"
+            ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "rejected")
+        self.assertEqual(rows[0][1], "not_same_entity")
+        self.assertEqual(rows[0][2], 0.9)
+        self.assertEqual(json.loads(rows[0][3]), {"llm_reason": "different"})
+
+    def test_judge_unavailable_candidate_is_retried_once(self) -> None:
+        with store.connect(self.db) as connection:
+            target = _add_entity(connection, "星野 A2 Pro", "device")
+            source = _add_entity(connection, "星野 A3", "device")
+            _add_alias(connection, target, "星野 A2 Pro")
+            connection.commit()
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [source],
+                    {source: "星野 A3"},
+                    {source: "device"},
+                    db_path=self.db,
+                )
+            )
+        raw = json.dumps({"same_entity": True, "confidence": 0.5, "reason": "maybe"})
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+            ),
+        ):
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [source],
+                    {source: "星野 A3"},
+                    {source: "device"},
+                    db_path=self.db,
+                )
+            )
+        with mock.patch.object(
+            llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+        ) as third_chat:
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [source],
+                    {source: "星野 A3"},
+                    {source: "device"},
+                    db_path=self.db,
+                )
+            )
+        self.assertEqual(third_chat.await_count, 0)
+        with store.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT decision, reason, score FROM entity_merges"
+            ).fetchall()
+        self.assertEqual(rows, [("candidate", "maybe", 0.5)])
+
+    def test_review_summary_list_approve_and_reject(self) -> None:
+        with store.connect(self.db) as connection:
+            s1 = _add_entity(connection, "甲")
+            t1 = _add_entity(connection, "乙")
+            s2 = _add_entity(connection, "丙")
+            t2 = _add_entity(connection, "丁")
+            s3 = _add_entity(connection, "戊")
+            t3 = _add_entity(connection, "己")
+            connection.commit()
+        entity_merge.record_merge_candidate(
+            s1, t1, reason="maybe", score=0.6, db_path=self.db
+        )
+        with store.connect(self.db) as connection:
+            entity_merge._insert_merge_record(
+                connection,
+                s2,
+                t2,
+                decision="candidate",
+                reason="path_target",
+                score=None,
+                now="t",
+            )
+            connection.commit()
+        entity_merge.record_merge_candidate(
+            s3, t3, reason="judge_unavailable", db_path=self.db
+        )
+        summary = entity_merge.merge_candidate_summary(self.db)
+        self.assertEqual(summary["candidates"], 3)
+        self.assertEqual(summary["low_confidence"], 1)
+        self.assertEqual(summary["blocked"], 1)
+        self.assertEqual(summary["judge_unavailable"], 1)
+        self.assertEqual(summary["blocked_reasons"], {"path_target": 1})
+        actionable = entity_merge.list_merge_candidates(self.db, kind="actionable")
+        self.assertEqual(actionable["total"], 2)
+        self.assertEqual(
+            {item["kind"] for item in actionable["items"]},
+            {"low_confidence", "judge_unavailable"},
+        )
+        low = entity_merge.list_merge_candidates(
+            self.db, kind="low_confidence", min_score=0.5
+        )
+        self.assertEqual(low["total"], 1)
+        blocked = entity_merge.list_merge_candidates(self.db, kind="blocked")
+        self.assertEqual(blocked["total"], 1)
+        id1 = low["items"][0]["merge_id"]
+        id2 = blocked["items"][0]["merge_id"]
+        id3 = entity_merge.list_merge_candidates(self.db, kind="judge_unavailable")[
+            "items"
+        ][0]["merge_id"]
+        rejected = entity_merge.reject_merge_candidate(
+            id1, note="nope", db_path=self.db
+        )
+        self.assertTrue(rejected["ok"])
+        self.assertFalse(
+            entity_merge.reject_merge_candidate(id1, db_path=self.db)["ok"]
+        )
+        blocked_result = entity_merge.approve_merge_candidate(id2, db_path=self.db)
+        self.assertFalse(blocked_result["ok"])
+        self.assertEqual(blocked_result["error"], "blocked_requires_flag")
+        allowed = entity_merge.approve_merge_candidate(
+            id2, allow_blocked=True, db_path=self.db
+        )
+        self.assertTrue(allowed["ok"])
+        approved = entity_merge.approve_merge_candidate(id3, db_path=self.db)
+        self.assertTrue(approved["ok"])
+        self.assertFalse(
+            entity_merge.approve_merge_candidate(id3, db_path=self.db)["ok"]
+        )
+        with store.connect(self.db) as connection:
+            decisions = connection.execute(
+                "SELECT merge_id, decision FROM entity_merges "
+                "WHERE merge_id IN (?, ?, ?) ORDER BY merge_id",
+                (id1, id2, id3),
+            ).fetchall()
+            manual = connection.execute(
+                "SELECT COUNT(*) FROM entity_merges WHERE decision='manual'"
+            ).fetchone()[0]
+            merged = connection.execute(
+                "SELECT metadata FROM entities WHERE entity_id IN (?, ?)",
+                (s2, s3),
+            ).fetchall()
+            s1_meta = json.loads(
+                connection.execute(
+                    "SELECT metadata FROM entities WHERE entity_id=?", (s1,)
+                ).fetchone()[0]
+            )
+        self.assertEqual(
+            decisions,
+            [(id1, "rejected"), (id2, "approved"), (id3, "approved")],
+        )
+        self.assertEqual(manual, 2)
+        self.assertTrue(all(json.loads(row[0]).get("merged_into") for row in merged))
+        self.assertNotIn("merged_into", s1_meta)
+        self.assertEqual(
+            entity_merge.list_merge_candidates(self.db, kind="rejected")["total"], 1
+        )
+        rejected_list = entity_merge.list_merge_candidates(self.db, kind="rejected")
+        self.assertEqual(rejected_list["items"][0]["metadata"]["note"], "nope")
+
+    def test_reject_blocked_candidates_dry_run_and_apply(self) -> None:
+        with store.connect(self.db) as connection:
+            a = _add_entity(connection, "甲")
+            b = _add_entity(connection, "乙")
+            c = _add_entity(connection, "丙")
+            d = _add_entity(connection, "丁")
+            connection.commit()
+        with store.connect(self.db) as connection:
+            entity_merge._insert_merge_record(
+                connection,
+                a,
+                b,
+                decision="candidate",
+                reason="url_target",
+                score=None,
+                now="t",
+            )
+            connection.commit()
+        entity_merge.record_merge_candidate(
+            c, d, reason="maybe", score=0.4, db_path=self.db
+        )
+        dry = entity_merge.reject_blocked_candidates(db_path=self.db)
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual((dry["matched"], dry["updated"]), (1, 0))
+        self.assertEqual(dry["reasons"], {"url_target": 1})
+        applied = entity_merge.reject_blocked_candidates(db_path=self.db, dry_run=False)
+        self.assertEqual((applied["matched"], applied["updated"]), (1, 1))
+        with store.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT decision, reason, metadata FROM entity_merges ORDER BY merge_id"
+            ).fetchall()
+        self.assertEqual(rows[0][0], "rejected")
+        self.assertEqual(rows[0][1], "url_target")
+        self.assertEqual(json.loads(rows[0][2])["note"], "blocked_reason")
+        self.assertEqual((rows[1][0], rows[1][1]), ("candidate", "maybe"))
+        summary = entity_merge.merge_candidate_summary(self.db)
+        self.assertEqual(summary["blocked"], 0)
+        self.assertEqual(summary["low_confidence"], 1)
+        self.assertEqual(summary["rejected"], 1)
+
+    def test_unavailable_candidate_auto_merge_resolves_candidate(self) -> None:
+        with store.connect(self.db) as connection:
+            target = _add_entity(connection, "星野 A2 Pro", "device")
+            source = _add_entity(connection, "星野 A3", "device")
+            _add_alias(connection, target, "星野 A2 Pro")
+            connection.commit()
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [source],
+                    {source: "星野 A3"},
+                    {source: "device"},
+                    db_path=self.db,
+                )
+            )
+        raw = json.dumps({"same_entity": True, "confidence": 0.9, "reason": "same"})
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+            ),
+        ):
+            asyncio.run(
+                entity_merge.resolve_entity_async(
+                    [source],
+                    {source: "星野 A3"},
+                    {source: "device"},
+                    db_path=self.db,
+                )
+            )
+        with store.connect(self.db) as connection:
+            meta = json.loads(
+                connection.execute(
+                    "SELECT metadata FROM entities WHERE entity_id=?", (source,)
+                ).fetchone()[0]
+            )
+            rows = connection.execute(
+                "SELECT decision, reason, score FROM entity_merges ORDER BY merge_id"
+            ).fetchall()
+        self.assertEqual(meta["merged_into"], target)
+        self.assertEqual(
+            rows,
+            [
+                ("approved", "judge_unavailable", None),
+                ("auto", "same", 0.9),
+            ],
+        )
+
     def test_auto_merge_target_quality_rules(self) -> None:
         allowed_cases = [
             ("TCP/IP 协议栈", "concept", "TCP/IP", "other"),

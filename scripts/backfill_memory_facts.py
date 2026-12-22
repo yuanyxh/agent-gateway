@@ -42,7 +42,13 @@ def _summary(dry_run: bool) -> dict[str, Any]:
             "limit_reached": False,
             "remaining": 0,
         },
-        "entity_merges": {"examined": 0, "merged": 0, "candidates": 0, "skipped": 0},
+        "entity_merges": {
+            "examined": 0,
+            "merged": 0,
+            "candidates": 0,
+            "rejected": 0,
+            "skipped": 0,
+        },
         "rollback": {
             "examined": 0,
             "suspicious": 0,
@@ -396,8 +402,9 @@ def _active_entity_rows(
             continue
         if not force and has_merges:
             judged = connection.execute(
-                "SELECT 1 FROM entity_merges WHERE source_id=? "
-                "AND decision='candidate' LIMIT 1",
+                "SELECT 1 FROM entity_merges WHERE source_id=? AND "
+                "(decision='rejected' OR (decision='candidate' "
+                "AND reason!='judge_unavailable')) LIMIT 1",
                 (str(entity_id),),
             ).fetchone()
             if judged is not None:
@@ -468,7 +475,8 @@ async def _judge_entities(
                 if not force and has_merges:
                     judged = connection.execute(
                         "SELECT 1 FROM entity_merges WHERE source_id=? AND target_id=? "
-                        "AND decision='candidate' LIMIT 1",
+                        "AND (decision='rejected' OR (decision='candidate' "
+                        "AND reason!='judge_unavailable')) LIMIT 1",
                         (entity_id, target),
                     ).fetchone()
                     if judged is not None:
@@ -484,18 +492,18 @@ async def _judge_entities(
             result["skipped"] += 1
             continue
         if dry_run:
-            result["candidates"] += len(pending) + len(invalid)
+            result["candidates"] += len(pending)
+            result["rejected"] += len(invalid)
             continue
         for candidate, blocked_reason in invalid:
-            if entity_merge.record_merge_candidate(
+            if entity_merge.record_merge_rejection(
                 entity_id,
                 str(candidate["entity_id"]),
                 reason=blocked_reason or "invalid_target",
                 score=None,
                 db_path=db_path,
-                overwrite=force,
             ):
-                result["candidates"] += 1
+                result["rejected"] += 1
         if not pending:
             continue
         for candidate in pending:
@@ -504,15 +512,15 @@ async def _judge_entities(
                 name, kind, candidate["name"], candidate.get("kind", "")
             )
             if judgment is None:
-                entity_merge.record_merge_candidate(
+                if entity_merge.record_merge_candidate(
                     entity_id,
                     target,
                     reason="judge_unavailable",
                     score=None,
                     db_path=db_path,
                     overwrite=force,
-                )
-                result["candidates"] += 1
+                ):
+                    result["candidates"] += 1
                 continue
             confidence = float(judgment.get("confidence") or 0.0)
             if (
@@ -526,16 +534,22 @@ async def _judge_entities(
                     candidate.get("kind", ""),
                 )
                 if not allowed:
-                    if entity_merge.record_merge_candidate(
+                    if entity_merge.record_merge_rejection(
                         entity_id,
                         target,
                         reason=blocked_reason or "invalid_target",
                         score=confidence,
                         db_path=db_path,
-                        overwrite=force,
                     ):
-                        result["candidates"] += 1
+                        result["rejected"] += 1
                     continue
+                with store.connect(db_path) as connection:
+                    candidate_row = connection.execute(
+                        "SELECT merge_id FROM entity_merges WHERE source_id=? "
+                        "AND target_id=? AND decision='candidate' "
+                        "ORDER BY merge_id LIMIT 1",
+                        (entity_id, target),
+                    ).fetchone()
                 entity_merge.merge_entities(
                     entity_id,
                     target,
@@ -544,16 +558,35 @@ async def _judge_entities(
                     score=confidence,
                     db_path=db_path,
                     refresh_embedding=True,
+                    mark_merge_id=int(candidate_row[0]) if candidate_row else None,
                 )
                 result["merged"] += 1
                 break
+            if not judgment.get("same_entity") and confidence >= (
+                entity_merge.ENTITY_MERGE_AUTO_CONFIDENCE
+            ):
+                if entity_merge.record_merge_rejection(
+                    entity_id,
+                    target,
+                    reason="not_same_entity",
+                    score=confidence,
+                    db_path=db_path,
+                    metadata={"llm_reason": str(judgment.get("reason") or "")},
+                ):
+                    result["rejected"] += 1
+                continue
             if entity_merge.record_merge_candidate(
                 entity_id,
                 target,
-                reason=str(judgment.get("reason") or "low_confidence"),
+                reason=str(
+                    judgment.get("reason")
+                    or (
+                        "low_confidence" if judgment.get("same_entity") else "uncertain"
+                    )
+                ),
                 score=confidence,
                 db_path=db_path,
-                overwrite=force,
+                overwrite=True,
             ):
                 result["candidates"] += 1
 
