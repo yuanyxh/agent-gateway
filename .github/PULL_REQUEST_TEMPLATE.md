@@ -6,6 +6,7 @@
 
 - [ ] `ruff format --check src tests scripts`
 - [ ] `ruff check src tests scripts`
+- [ ] `.venv/bin/mypy`
 - [ ] `PYTHONPATH=src python -m unittest discover -s tests -t .`
 - [ ] `agent-gateway --check`
 - [ ] 涉及跨仓契约时已执行 `agent-gateway --export-contracts`

@@ -42,5 +42,5 @@
 ## 未采纳清单
 
 - 不引入 uv 作为构建前端（收益不足，现有 hatchling 链路已验证）。
-- 不引入 mypy/pyright（`typecheck: none`，现有注解密度不足以产生价值）。
+- ~~不引入 mypy/pyright（`typecheck: none`，现有注解密度不足以产生价值）~~ → 2026-12-22 已采纳 mypy `strict` 全仓 `src`/`tests`/`scripts`（`typecheck: mypy`），仅对 `yaml`/`mem0`/`jieba`/`onnxruntime` 四项无 stub 第三方设局部 overrides。
 - 不引入容器化开发环境（本机无 Docker，画像 `deploy_target: none`）。

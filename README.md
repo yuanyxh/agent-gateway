@@ -139,7 +139,7 @@ Extras are additive; install the ones for the features you use:
 | `server` | MCP server, HTTP layer, page extraction |
 | `memory` | `mem0ai[nlp]` (pulls in spaCy), fastembed, numpy, Qdrant client |
 | `proxy` | aiohttp and Brotli/zstd decoders |
-| `dev` | pip-audit (audit only) |
+| `dev` | mypy and pip-audit (development only) |
 
 Build a wheel for distribution:
 
@@ -450,11 +450,12 @@ agent-gateway --export-contracts --contracts-out contracts
 ## Development
 
 ```bash
-pip install -e ".[proxy,memory,server]"
+pip install -e ".[dev,proxy,memory,server]"
 pip install ruff build
 
 ruff format --check src tests scripts
 ruff check src tests scripts
+mypy
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .
 python -m build
 agent-gateway --check
@@ -466,7 +467,7 @@ The same commands run in GitHub Actions. Enable the local hooks once:
 git config core.hooksPath .githooks
 ```
 
-`pre-commit` runs formatting and lint checks; `commit-msg` enforces `type(scope): summary`. After the host saves a gateway prompt override it calls `POST /api/prompts/reload` to clear the `prompt_loader` in-process cache.
+`pre-commit` runs formatting, lint, and mypy checks; `commit-msg` enforces `type(scope): summary`. After the host saves a gateway prompt override it calls `POST /api/prompts/reload` to clear the `prompt_loader` in-process cache.
 
 Run tests through the module entry with `PYTHONPATH=src` so `src/sitecustomize.py` and `tests/__init__.py` apply the isolated `GATEWAY_HOME`, `QDRANT_PATH`, and cache overrides; `-t .` is required. A single file can be run as `PYTHONPATH=src .venv/bin/python -m unittest tests.test_x` or `PYTHONPATH=src .venv/bin/python tests/test_x.py`. Bare `python tests/test_x.py` without `PYTHONPATH=src` skips the bootstrap and must not be used.
 

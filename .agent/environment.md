@@ -34,9 +34,16 @@
 | tree-sitter | 可用 | 0.27.0（`pyproject.toml` 约束 `>=0.27,<0.28`） | 2026-12-21 依赖升级 |
 | 运行依赖 | 可用 | trafilatura 2.4.0、fastembed 0.10.0、mcp 2.4.0 | 开发 `.venv` 已升级；justext 已移入废纸篓 |
 
+## 2026-12-22（刷新）
+
+| 项 | 状态 | 版本 / 说明 | 替代或影响 |
+| --- | --- | --- | --- |
+| 类型检查 | 可用 | mypy strict 全仓 `src`、`tests`、`scripts`（dev extra） | 依赖安装改为 `.venv/bin/pip install -e ".[dev,proxy,memory,server]"` |
+| 第三方类型存根 | 部分缺失 | `yaml`、`mem0`、`jieba`、`onnxruntime` 无 stub | `pyproject.toml` 仅对这四项设局部 `ignore_missing_imports` |
+
 ## 判定
 
-- 质量门 `ruff`、`unittest`、`python -m build` 在当前环境可执行。
+- 质量门 `ruff`、`mypy`、`unittest`、`python -m build` 在当前环境可执行。
 - 全部路径均为纯 Python；图形解析走 tree-sitter。
 - 容器化与远程发布暂不可验证，已登记，不作为当前阶段阻塞。
 

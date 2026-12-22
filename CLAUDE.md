@@ -34,6 +34,7 @@
 ## 架构边界
 
 - 依赖方向 `core/ ← services/* ← services/mcp/`：禁止 `core` import `services`，禁止领域服务 import `services.mcp`（AST 测试 `tests/test_architecture.py` 守卫）
+- 类型边界统一走 `core/types.py` 的 `JsonValue`、`BoundaryError` 与 `require_*`/`optional_object`：配置、REST/MCP、快照与 mesh/proxy 入参不得保留未解释的 `cast(Any)` 或 `type: ignore`；`config_loader` 将 YAML 日期/时间转 ISO 字符串，非有限数、循环 alias、非字符串 key 抛 `BoundaryError`；mypy `strict` 覆盖 `src`/`tests`/`scripts`，仅 `yaml`/`mem0`/`jieba`/`onnxruntime` 设第三方局部 overrides，脚本本地导入统一 `scripts.*`
 - 配置读取唯一入口是 `core.config.raw`，禁止服务层直接调用 `config_loader`；P8 起 `QDRANT_PATH`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL`、`EMBEDDER_IDLE_UNLOAD_SECONDS`、`MCP_SYNONYMS`、`MCP_TOOL_DEFAULTS` 与全部 `MODEL_PROXY_*` 统一经 `core.config` accessor 按 env→yaml→default 解析（默认 `<GATEWAY_HOME>/data/qdrant`、`<GATEWAY_CACHE>/fastembed`），`core.settings` 不因缺少 env 抛错，`cli/env_builder.py` 共用同一入口；模型规格在 `core.models`，运行态单例在 `core.runtime_state`，嵌入器在 `core.embedder`，设置常量在 `core.settings`
 - 记忆领域实现在 `services/memory/hot.py`，`services/mcp/server_memory.py` 只保留 MCP handlers 与重导出；归档在 `services/memory/archive.py`，图工具在 `services/graph/tools.py`
 - 归档物理迁出：归档 pass 始终按“复制到热层同存储的 `<hot>_archive` collection → 校验 payload → 删除热层点”迁出，`GET/POST /api/memories/archive` 支持 `run` 与 `rollback`（无开关、无配置文件键）；`memory_get` 与状态恢复/删除感知归档层，恢复为 active 时带向量搬回热层并校验，`rollback` 将归档点原样搬回热层
@@ -132,6 +133,7 @@
 | --- | --- |
 | 格式化 | `ruff format --check src tests scripts` |
 | 静态检查 | `ruff check src tests scripts` |
+| 类型检查 | `.venv/bin/mypy`（strict 全仓 `src`、`tests`、`scripts`，配置见 `pyproject.toml` `[tool.mypy]`） |
 | 测试 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .`（系统 `python3` 是 Xcode 3.9，缺依赖） |
 | 构建 | `python -m build` |
 | 自检 | `agent-gateway --check` |
@@ -140,7 +142,7 @@
 
 本地与 CI 执行同一组命令；CI 见 `.github/workflows/ci.yml`（Actions 由用户关闭，质量门当前以本地命令为准）。
 
-本地钩子：`git config core.hooksPath .githooks`。`pre-commit` 执行 ruff format/check，`commit-msg` 校验 `类型(范围): 摘要`。
+本地钩子：`git config core.hooksPath .githooks`。`pre-commit` 执行 ruff format/check 与 mypy，`commit-msg` 校验 `类型(范围): 摘要`。
 
 ## 断点规则
 
@@ -150,10 +152,11 @@
 
 | 用途 | 命令 |
 | --- | --- |
-| 安装 | `pip install -e ".[proxy,memory,server]"` |
+| 安装 | `pip install -e ".[dev,proxy,memory,server]"` |
 | 构建 | `python -m build` |
 | 格式化检查 | `ruff format --check src tests scripts` |
 | 静态检查 | `ruff check src tests scripts` |
+| 类型检查 | `.venv/bin/mypy` |
 | 测试 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .`（系统 `python3` 是 Xcode 3.9，缺依赖） |
 | 运行 | `agent-gateway --check` |
 | 版本检测 | `pip list --outdated` |
