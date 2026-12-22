@@ -14,7 +14,10 @@ sys.path.insert(0, str(ROOT / "src"))
 from agent_gateway.core import models as model_mod  # noqa: E402
 from agent_gateway.core.embedder import resolve_embedder_dims  # noqa: E402
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag  # noqa: E402
-from agent_gateway.services.proxy.proxy_client import ClientAccel, ClientText  # noqa: E402
+from agent_gateway.services.proxy.proxy_claude_classifier import (  # noqa: E402
+    ClientAccel,
+)
+from agent_gateway.services.proxy.proxy_client import ClientText  # noqa: E402
 
 ALT_MODEL_ID = sorted(
     model_id
@@ -51,7 +54,8 @@ from agent_gateway.core.synonyms import load_synonyms
 from agent_gateway.core.tool_defaults import load_defaults
 from agent_gateway.services.proxy import proxy_config
 from agent_gateway.services.proxy import usage_constants
-from agent_gateway.services.proxy.proxy_client import load_client_accel, load_client_text
+from agent_gateway.services.proxy.proxy_claude_classifier import load_client_accel
+from agent_gateway.services.proxy.proxy_client import load_client_text
 from agent_gateway.cli import env_builder
 
 accel_loaded = load_client_accel(config.proxy_client_accel_text())

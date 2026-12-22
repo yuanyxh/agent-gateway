@@ -9,9 +9,6 @@ import aiohttp
 from aiohttp import web
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.services.proxy.proxy_client import (
-    load_client_accel,
-)
 from agent_gateway.services.proxy.proxy_provider import (
     missing_keys,
 )
@@ -154,9 +151,6 @@ PROVIDERS = _load_providers()
 
 #: Model override for the safety-classifier request profile (empty = keep the requested model).
 CLASSIFIER_MODEL = config.proxy_classifier_model()
-
-#: classifier acceleration allowlist (the sole source of client identity; the criterion comes from a configurable allowlist rather than a hard-coded client fingerprint)
-CLIENT_ACCEL = load_client_accel(CLIENT_ACCEL_JSON)
 
 
 def _resolve_provider(model: str) -> tuple[dict[str, Any], str]:
