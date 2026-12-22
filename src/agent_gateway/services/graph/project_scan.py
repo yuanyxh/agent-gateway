@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any, Protocol
 
 from agent_gateway.core import config as gateway_config, project_paths
+from agent_gateway.core.types import JsonValue
 from agent_gateway.services.graph import resolver, store
 from agent_gateway.services.graph.analysis import (
     MAX_FILE_BYTES,
@@ -25,9 +28,13 @@ from agent_gateway.services.graph.parsers import PARSERS
 logger = graph_logger()
 
 try:
-    import pathspec
+    pathspec: Any = importlib.import_module("pathspec")
 except ImportError:  # pragma: no cover - declared dependency
     pathspec = None
+
+
+class _PathSpec(Protocol):
+    def match_file(self, path: str) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -39,21 +46,22 @@ class DiscoveredFile:
     mtime: float
 
 
-def _config(root: str) -> dict:
+def _config(root: str) -> dict[str, JsonValue]:
     target = project_paths.project_state_dir(root) / "config.json"
     try:
         with open(target, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
+            data: JsonValue = json.load(handle)
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def _spec(patterns: object):
+def _spec(patterns: object) -> _PathSpec | None:
     if not isinstance(patterns, list) or not patterns or pathspec is None:
         return None
     lines = [str(item) for item in patterns if isinstance(item, str)]
-    return pathspec.PathSpec.from_lines("gitwildmatch", lines)
+    spec: _PathSpec = pathspec.PathSpec.from_lines("gitwildmatch", lines)
+    return spec
 
 
 def _discover(root: str) -> dict[str, DiscoveredFile]:
@@ -97,7 +105,7 @@ def _discover(root: str) -> dict[str, DiscoveredFile]:
     return found
 
 
-def _source_key(analysis: FileAnalysis, edge: dict) -> str:
+def _source_key(analysis: FileAnalysis, edge: resolver.EdgeDict) -> str:
     path = analysis.path
     name = edge.get("from_name")
     if not name:
@@ -120,7 +128,7 @@ def _source_key(analysis: FileAnalysis, edge: dict) -> str:
     return store.file_key(path)
 
 
-def _target_key(edge: dict) -> str | None:
+def _target_key(edge: resolver.EdgeDict) -> str | None:
     path = edge.get("to_path")
     if not path:
         return None
@@ -141,7 +149,9 @@ def _target_key(edge: dict) -> str | None:
     )
 
 
-def _edge_rows(analysis: FileAnalysis, edges: list[dict]) -> list[store.EdgeRow]:
+def _edge_rows(
+    analysis: FileAnalysis, edges: list[resolver.EdgeDict]
+) -> list[store.EdgeRow]:
     rows: list[store.EdgeRow] = []
     for edge in edges:
         to_key = _target_key(edge)
@@ -166,7 +176,7 @@ def _edge_rows(analysis: FileAnalysis, edges: list[dict]) -> list[store.EdgeRow]
 
 
 def _unresolved_rows(
-    analysis: FileAnalysis, unresolved: list[dict]
+    analysis: FileAnalysis, unresolved: list[resolver.UnresolvedDict]
 ) -> list[store.UnresolvedRow]:
     return [
         store.UnresolvedRow(
@@ -301,7 +311,7 @@ def stamp_freshness(db: store.GraphStore, root: str) -> None:
     db.set_meta("updated_at", datetime.now(timezone.utc).isoformat())
 
 
-def sync(root: str, engine: str, schema: str) -> dict:
+def sync(root: str, engine: str, schema: str) -> dict[str, object]:
     """Reconcile the project graph; a changed project is rebuilt atomically."""
     root = os.path.realpath(root)
     if not os.path.isdir(root):
@@ -324,11 +334,11 @@ def sync(root: str, engine: str, schema: str) -> dict:
             if not head_changed:
                 changed = False
                 for rel, item in discovered.items():
-                    meta = known.get(rel)
+                    file_meta = known.get(rel)
                     if (
-                        meta is not None
-                        and meta[0] == item.size
-                        and abs(meta[1] - item.mtime) < 0.001
+                        file_meta is not None
+                        and file_meta[0] == item.size
+                        and abs(file_meta[1] - item.mtime) < 0.001
                     ):
                         continue
                     changed = True

@@ -17,13 +17,15 @@ from agent_gateway.services.memory import network, network_build, store  # noqa:
 spec = importlib.util.spec_from_file_location(
     "memory_network_backfill", ROOT / "scripts/memory_network_backfill.py"
 )
+assert spec is not None
+assert spec.loader is not None
 backfill = importlib.util.module_from_spec(spec)
 sys.modules["memory_network_backfill"] = backfill
 spec.loader.exec_module(backfill)
 
 
 class AnchorFilterTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         self._neuron(
@@ -56,10 +58,10 @@ class AnchorFilterTest(unittest.TestCase):
                 "VALUES ('ep_aug_linked','ep_other',0.9,'2026-11-21','2026-11-21','active')"
             )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _neuron(self, neuron_id, members):
+    def _neuron(self, neuron_id: str, members: list[tuple[str, str]]) -> None:
         network.ensure_neuron({"neuron_id": neuron_id}, db_path=self.db)
         for memory_id, created_at in members:
             store.upsert_node(
@@ -73,7 +75,7 @@ class AnchorFilterTest(unittest.TestCase):
             )
             network.upsert_member(neuron_id, memory_id, db_path=self.db)
 
-    def test_filters_isolated_single_member_by_month(self):
+    def test_filters_isolated_single_member_by_month(self) -> None:
         picked = backfill.anchor_ids(
             self.db,
             only_isolated=True,
@@ -82,7 +84,7 @@ class AnchorFilterTest(unittest.TestCase):
         )
         self.assertEqual(picked, ["ep_aug", "ep_nov"])
 
-    def test_month_filter_narrows_to_one_month(self):
+    def test_month_filter_narrows_to_one_month(self) -> None:
         picked = backfill.anchor_ids(
             self.db,
             only_isolated=True,
@@ -91,7 +93,7 @@ class AnchorFilterTest(unittest.TestCase):
         )
         self.assertEqual(picked, ["ep_nov"])
 
-    def test_limit_keeps_oldest_first(self):
+    def test_limit_keeps_oldest_first(self) -> None:
         picked = backfill.anchor_ids(
             self.db,
             only_isolated=True,
@@ -101,17 +103,17 @@ class AnchorFilterTest(unittest.TestCase):
         )
         self.assertEqual(picked, ["ep_aug"])
 
-    def test_only_isolated_without_other_filters(self):
+    def test_only_isolated_without_other_filters(self) -> None:
         picked = backfill.anchor_ids(self.db, only_isolated=True)
         self.assertEqual(picked, ["ep_aug", "ep_nov", "ep_nov_multi"])
 
-    def test_all_groups_respects_limit(self):
+    def test_all_groups_respects_limit(self) -> None:
         self.assertEqual(
             backfill.anchor_ids(self.db, all_groups=True, limit=2),
             ["ep_aug", "ep_aug_linked"],
         )
 
-    def test_default_path_is_unchanged(self):
+    def test_default_path_is_unchanged(self) -> None:
         self.assertEqual(backfill.anchor_ids(self.db), ["ep_nov_multi"])
         self.assertEqual(
             backfill.anchor_ids(self.db, all_groups=True),
@@ -120,16 +122,16 @@ class AnchorFilterTest(unittest.TestCase):
 
 
 class RunTagTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         network.ensure_neuron({"neuron_id": "a"}, db_path=self.db)
         network.ensure_neuron({"neuron_id": "b"}, db_path=self.db)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _write(self, run_tag=""):
+    def _write(self, run_tag: str = "") -> int:
         return network_build.write_synapses(
             [
                 {
@@ -143,7 +145,7 @@ class RunTagTest(unittest.TestCase):
             run_tag=run_tag,
         )
 
-    def test_run_tag_is_stored(self):
+    def test_run_tag_is_stored(self) -> None:
         self.assertEqual(self._write("pilot-20261207"), 1)
         with store.connect(self.db) as connection:
             raw = connection.execute("SELECT metadata FROM synapses").fetchone()[0]
@@ -151,13 +153,13 @@ class RunTagTest(unittest.TestCase):
         self.assertEqual(metadata["run"], "pilot-20261207")
         self.assertEqual(metadata["method"], "centroid+llm")
 
-    def test_empty_run_tag_keeps_old_shape(self):
+    def test_empty_run_tag_keeps_old_shape(self) -> None:
         self.assertEqual(self._write(), 1)
         with store.connect(self.db) as connection:
             raw = connection.execute("SELECT metadata FROM synapses").fetchone()[0]
         self.assertNotIn("run", json.loads(raw))
 
-    def test_run_tag_survives_untagged_rewrite(self):
+    def test_run_tag_survives_untagged_rewrite(self) -> None:
         self.assertEqual(self._write("pilot-20261207"), 1)
         self.assertEqual(self._write(), 1)
         with store.connect(self.db) as connection:

@@ -9,45 +9,46 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 
 from agent_gateway.services.mcp import server
 from agent_gateway.services.read import read_service
+from agent_gateway.services.retrieval import trace as retrieval_trace
 
 
 class ReadFailureTraceTest(unittest.TestCase):
-    def test_invalid_url_returns_error_code(self):
+    def test_invalid_url_returns_error_code(self) -> None:
         result = read_service.read_url("")
         self.assertFalse(result["ok"])
         self.assertEqual(result["error_code"], "invalid_url")
 
-    def test_failure_error_code_reaches_trace(self):
+    def test_failure_error_code_reaches_trace(self) -> None:
         result = read_service.read_url("not a url")
         self.assertEqual(result["error_code"], "invalid_url")
-        with mock.patch.object(server.retrieval_trace, "record") as record:
+        with mock.patch.object(retrieval_trace, "record") as record:
             server._record_web_trace(
                 "read_url", "not a url", result, 0.0, status="error"
             )
         self.assertEqual(record.call_args[0][0]["error"], "invalid_url")
 
-    def test_success_trace_has_no_error_key(self):
+    def test_success_trace_has_no_error_key(self) -> None:
         payload = {
             "ok": True,
             "id": "d" * 16,
             "url": "https://d.example",
             "title": "D",
         }
-        with mock.patch.object(server.retrieval_trace, "record") as record:
+        with mock.patch.object(retrieval_trace, "record") as record:
             server._record_web_trace(
                 "read_url", "https://d.example", payload, 0.0, status="ok"
             )
         self.assertNotIn("error", record.call_args[0][0])
 
-    def test_all_tiers_failed_maps_its_code(self):
+    def test_all_tiers_failed_maps_its_code(self) -> None:
         payload = {"ok": False, "error_code": "all_tiers_failed", "attempts": []}
-        with mock.patch.object(server.retrieval_trace, "record") as record:
+        with mock.patch.object(retrieval_trace, "record") as record:
             server._record_web_trace(
                 "read_url", "https://x", payload, 0.0, status="error"
             )
         self.assertEqual(record.call_args[0][0]["error"], "all_tiers_failed")
 
-    def test_paywall_exception_is_terminal_and_classified(self):
+    def test_paywall_exception_is_terminal_and_classified(self) -> None:
         from agent_gateway.services.fetch import http
 
         with mock.patch.object(
@@ -61,7 +62,7 @@ class ReadFailureTraceTest(unittest.TestCase):
             read_service._exception_code(http.Paywall("p")), ("paywall", True)
         )
 
-    def test_paywall_markers_detected_in_assess_and_http(self):
+    def test_paywall_markers_detected_in_assess_and_http(self) -> None:
         from agent_gateway.services.fetch import http
 
         page = "Subscription required. This article is for subscribers only."

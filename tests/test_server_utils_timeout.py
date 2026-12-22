@@ -19,14 +19,14 @@ def _slow(delay: float, value: str) -> str:
 
 
 class RunWithTimeoutTest(unittest.TestCase):
-    def test_returns_the_result_when_inside_budget(self):
+    def test_returns_the_result_when_inside_budget(self) -> None:
         result, timed_out = asyncio.run(
             run_with_timeout(_slow, 0.01, "ok", timeout=1.0)
         )
         self.assertEqual(result, "ok")
         self.assertFalse(timed_out)
 
-    def test_reports_timeout_and_discards_the_result(self):
+    def test_reports_timeout_and_discards_the_result(self) -> None:
         result, timed_out = asyncio.run(
             run_with_timeout(_slow, 0.2, "late", timeout=0.01)
         )

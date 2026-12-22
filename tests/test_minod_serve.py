@@ -20,11 +20,11 @@ PYTHON = sys.executable
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+        return int(sock.getsockname()[1])
 
 
 class CheckTest(unittest.TestCase):
-    def test_check_passes_with_valid_config(self):
+    def test_check_passes_with_valid_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "agent-gateway.yaml").write_text(
@@ -41,7 +41,7 @@ class CheckTest(unittest.TestCase):
                     self.assertEqual(minod.check(), 0)
                 config_loader.reset_cache()
 
-    def test_check_passes_without_config(self):
+    def test_check_passes_without_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env = {"GATEWAY_HOME": tmp, "GATEWAY_CACHE": f"{tmp}/cache"}
             with mock.patch.dict(os.environ, env):
@@ -70,7 +70,7 @@ class EnvBuilderTest(unittest.TestCase):
         "MODEL_PROXY_TOOL_OUTPUT_DEDUP",
     )
 
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self._saved_env = {
@@ -89,7 +89,7 @@ class EnvBuilderTest(unittest.TestCase):
             os.environ.pop(key, None)
         config_loader.reset_cache()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._env.stop()
         for key, value in self._saved_env.items():
             if value is None:
@@ -99,11 +99,11 @@ class EnvBuilderTest(unittest.TestCase):
         config_loader.reset_cache()
         self._tmp.cleanup()
 
-    def _write(self, text):
+    def _write(self, text: str) -> None:
         (self.root / "agent-gateway.yaml").write_text(text, encoding="utf-8")
         config_loader.reset_cache()
 
-    def test_mcp_environment_defaults(self):
+    def test_mcp_environment_defaults(self) -> None:
         self._write("server:\n  mcp:\n    enabled: true\n")
         env = env_builder.mcp_environment(9123)
         self.assertEqual(env["MCP_PORT"], "9123")
@@ -116,7 +116,7 @@ class EnvBuilderTest(unittest.TestCase):
         )
         self.assertNotIn("EMBEDDER_MODEL", env)
 
-    def test_mcp_environment_tables(self):
+    def test_mcp_environment_tables(self) -> None:
         self._write(
             "memory:\n"
             "  qdrantPath: /tmp/qd\n"
@@ -138,7 +138,7 @@ class EnvBuilderTest(unittest.TestCase):
         self.assertEqual(json.loads(env["MCP_SYNONYMS"]), {"部署": "deploy"})
         self.assertEqual(json.loads(env["MCP_TOOL_DEFAULTS"]), {"recall": {"limit": 3}})
 
-    def test_proxy_environment_uses_snake_case_payloads(self):
+    def test_proxy_environment_uses_snake_case_payloads(self) -> None:
         self._write(
             "server:\n"
             "  proxy:\n"
@@ -175,7 +175,7 @@ class EnvBuilderTest(unittest.TestCase):
         self.assertEqual(flt["max_bytes"], 500)
         self.assertEqual(flt["rules"][0]["command"], "npm")
 
-    def test_proxy_environment_falls_back_to_single_url(self):
+    def test_proxy_environment_falls_back_to_single_url(self) -> None:
         self._write(
             "server:\n  proxy:\n    enabled: true\n    url: 'http://legacy/v1'\n"
         )
@@ -183,14 +183,14 @@ class EnvBuilderTest(unittest.TestCase):
         self.assertEqual(env["MODEL_PROXY_URL"], "http://legacy/v1")
         self.assertNotIn("MODEL_PROXY_PROVIDERS", env)
 
-    def test_switches_are_always_injected(self):
+    def test_switches_are_always_injected(self) -> None:
         self._write("server:\n  proxy:\n    enabled: false\n")
         env = env_builder.proxy_environment(8613)
         self.assertIn("MODEL_PROXY_TOOL_OUTPUT_DEDUP", env)
         self.assertIn("MODEL_PROXY_RESPONSE_NOTE", env)
         self.assertGreater(int(env["MODEL_PROXY_CONTEXT_WARN"]), 0)
 
-    def test_context_warn_honours_config_value(self):
+    def test_context_warn_honours_config_value(self) -> None:
         self._write(
             "server:\n  proxy:\n    enabled: false\n    contextWarnTokens: 123456\n"
         )
@@ -199,7 +199,7 @@ class EnvBuilderTest(unittest.TestCase):
 
 
 class ServeTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.port = _free_port()
@@ -222,9 +222,9 @@ class ServeTest(unittest.TestCase):
             GATEWAY_CACHE=str(self.root / "cache"),
             PYTHONPATH=str(ROOT / "src"),
         )
-        self.proc = None
+        self.proc: subprocess.Popen[str] | None = None
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         if self.proc is not None:
             if self.proc.poll() is None:
                 self.proc.kill()
@@ -233,8 +233,8 @@ class ServeTest(unittest.TestCase):
                 self.proc.stdout.close()
         self._tmp.cleanup()
 
-    def test_serve_records_state_and_cleans_up(self):
-        self.proc = subprocess.Popen(
+    def test_serve_records_state_and_cleans_up(self) -> None:
+        proc = subprocess.Popen(
             [PYTHON, "-m", "agent_gateway.cli.minod", "--serve", "--service", "proxy"],
             env=self.env,
             cwd=str(ROOT),
@@ -242,6 +242,7 @@ class ServeTest(unittest.TestCase):
             stderr=subprocess.STDOUT,
             text=True,
         )
+        self.proc = proc
         try:
             self.assertTrue(
                 daemon.wait_until(
@@ -254,8 +255,8 @@ class ServeTest(unittest.TestCase):
             self.assertEqual(state["port"], self.port)
             self.assertGreater(state["pid"], 0)
         finally:
-            self.proc.terminate()
-            self.proc.wait(timeout=30)
+            proc.terminate()
+            proc.wait(timeout=30)
         self.assertFalse((self.root / "runtime" / "proxy.json").exists())
 
 

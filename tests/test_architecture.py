@@ -38,7 +38,7 @@ def _imports(path: Path) -> list[tuple[int, str]]:
 
 
 class ArchitectureTest(unittest.TestCase):
-    def test_core_does_not_depend_on_services(self):
+    def test_core_does_not_depend_on_services(self) -> None:
         offenders = []
         for path in (SRC / "core").rglob("*.py"):
             for line, module in _imports(path):
@@ -46,7 +46,7 @@ class ArchitectureTest(unittest.TestCase):
                     offenders.append(f"{path.relative_to(SRC)}:{line} -> {module}")
         self.assertEqual(offenders, [])
 
-    def test_domains_do_not_depend_on_mcp_transport(self):
+    def test_domains_do_not_depend_on_mcp_transport(self) -> None:
         offenders = []
         for path in SERVICES.rglob("*.py"):
             if path.is_relative_to(SERVICES / "mcp"):
@@ -56,7 +56,7 @@ class ArchitectureTest(unittest.TestCase):
                     offenders.append(f"{path.relative_to(SRC)}:{line} -> {module}")
         self.assertEqual(offenders, [])
 
-    def test_config_loader_is_reached_through_core_config(self):
+    def test_config_loader_is_reached_through_core_config(self) -> None:
         offenders = []
         for path in SRC.rglob("*.py"):
             rel = path.relative_to(SRC).as_posix()

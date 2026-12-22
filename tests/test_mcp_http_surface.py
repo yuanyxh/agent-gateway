@@ -1,12 +1,15 @@
 import json
 import os
 import tempfile
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
+import httpx2
 import unittest
 
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
@@ -27,18 +30,24 @@ INITIALIZE = {
 ACCEPT = {"Accept": "application/json, text/event-stream"}
 
 
-def _payload(response):
+def _as_object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise AssertionError("expected JSON object")
+    return {str(key): item for key, item in value.items()}
+
+
+def _payload(response: httpx2.Response) -> dict[str, Any]:
     """Read the JSON-RPC body from a plain JSON or an SSE response."""
     if response.headers.get("content-type", "").startswith("text/event-stream"):
         for line in response.text.splitlines():
             if line.startswith("data:"):
-                return json.loads(line[5:].strip())
+                return _as_object(json.loads(line[5:].strip()))
         raise AssertionError("no SSE data event")
-    return response.json()
+    return _as_object(response.json())
 
 
-def _app():
-    async def api_ping(request):
+def _app() -> Starlette:
+    async def api_ping(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True})
 
     rest = Starlette(routes=[Route("/api/ping", api_ping, methods=["GET"])])
@@ -46,18 +55,18 @@ def _app():
 
 
 class McpHttpSurfaceTest(unittest.TestCase):
-    def test_health_endpoint(self):
+    def test_health_endpoint(self) -> None:
         with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "ok")
 
-    def test_api_route_precedes_mcp_route(self):
+    def test_api_route_precedes_mcp_route(self) -> None:
         with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
             response = client.get("/api/ping")
         self.assertEqual(response.json(), {"ok": True})
 
-    def test_root_serves_json_rpc_initialize(self):
+    def test_root_serves_json_rpc_initialize(self) -> None:
         with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
             response = client.post("/", json=INITIALIZE, headers=ACCEPT)
         self.assertEqual(response.status_code, 200)
@@ -65,13 +74,13 @@ class McpHttpSurfaceTest(unittest.TestCase):
         self.assertEqual(body["jsonrpc"], "2.0")
         self.assertIn("result", body)
 
-    def test_mcp_endpoint_alias(self):
+    def test_mcp_endpoint_alias(self) -> None:
         with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
             response = client.post("/mcp", json=INITIALIZE, headers=ACCEPT)
         self.assertEqual(response.status_code, 200)
         self.assertIn("result", _payload(response))
 
-    def test_oversized_body_is_rejected(self):
+    def test_oversized_body_is_rejected(self) -> None:
         with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
             response = client.post(
                 "/",

@@ -8,13 +8,16 @@ import tempfile
 import unittest
 
 from agent_gateway.services.graph import resolver
-from agent_gateway.services.graph.indexer import ProjectIndex
+from agent_gateway.services.graph.analysis import ProjectIndex
+from agent_gateway.services.graph.model import FileAnalysis
 from agent_gateway.services.graph.parsers import EXTENSIONS, PARSERS
 
 
-def _index(root: str, files: dict[str, bytes]) -> tuple[ProjectIndex, dict]:
+def _index(
+    root: str, files: dict[str, bytes]
+) -> tuple[ProjectIndex, dict[str, FileAnalysis]]:
     index = ProjectIndex(root)
-    analyses = {}
+    analyses: dict[str, FileAnalysis] = {}
     for rel_path, source in files.items():
         lang = EXTENSIONS[os.path.splitext(rel_path)[1].lower()]
         analysis = PARSERS[lang](source, rel_path)
@@ -24,7 +27,7 @@ def _index(root: str, files: dict[str, bytes]) -> tuple[ProjectIndex, dict]:
 
 
 class ResolverLayerTest(unittest.TestCase):
-    def test_resolves_each_layer_and_reports_ambiguity(self):
+    def test_resolves_each_layer_and_reports_ambiguity(self) -> None:
         files = {
             "pkg/a.py": b"""from pkg.b import Shared
 
@@ -57,7 +60,7 @@ class Dup:
             index, analyses = _index(root, files)
             edges, unresolved = resolver.resolve_file(analyses["pkg/a.py"], index)
 
-        by_name = {}
+        by_name: dict[str, list[resolver.EdgeDict]] = {}
         for edge in edges:
             by_name.setdefault(edge["raw_name"], []).append(edge)
         self.assertEqual(by_name["helper"][0]["resolver"], "local")
@@ -72,7 +75,7 @@ class Dup:
         reasons = {(item["raw_name"], item["reason"]) for item in unresolved}
         self.assertIn(("Dup", "ambiguous"), reasons)
 
-    def test_missing_binding_is_unresolved(self):
+    def test_missing_binding_is_unresolved(self) -> None:
         files = {"pkg/a.py": b"def f():\n    return MissingName()\n"}
         with tempfile.TemporaryDirectory() as root:
             index, analyses = _index(root, files)
@@ -80,7 +83,7 @@ class Dup:
         self.assertEqual(edges, [])
         self.assertEqual(unresolved[0]["reason"], "no_binding")
 
-    def test_member_call_does_not_bind_same_file_function(self):
+    def test_member_call_does_not_bind_same_file_function(self) -> None:
         files = {
             "src/a.swift": b"""func run() {}
 func spawn() {
@@ -97,7 +100,7 @@ func spawn() {
             ("run", "external"), {(u["raw_name"], u["reason"]) for u in unresolved}
         )
 
-    def test_import_scope_with_multiple_files_is_ambiguous(self):
+    def test_import_scope_with_multiple_files_is_ambiguous(self) -> None:
         files = {
             "pkg/a.py": b"from pkg import one, two\n\ndef f():\n    Shared()\n",
             "pkg/one.py": b"class Shared:\n    pass\n",
@@ -113,7 +116,7 @@ func spawn() {
 
 
 class ReExportTest(unittest.TestCase):
-    def test_module_receiver_follows_re_export(self):
+    def test_module_receiver_follows_re_export(self) -> None:
         files = {
             "pkg/core.py": b"def run():\n    pass\n",
             "pkg/facade.py": b"from pkg.core import run\n",
@@ -126,7 +129,7 @@ class ReExportTest(unittest.TestCase):
         self.assertEqual(run_edges[0]["resolver"], "re_export")
         self.assertEqual(run_edges[0]["to_path"], "pkg/core.py")
 
-    def test_module_receiver_finds_direct_definition(self):
+    def test_module_receiver_finds_direct_definition(self) -> None:
         files = {
             "pkg/core.py": b"def run():\n    pass\n",
             "pkg/use.py": b"from pkg import core\n\ndef go():\n    core.run()\n",
@@ -140,7 +143,7 @@ class ReExportTest(unittest.TestCase):
 
 
 class ProtocolConformanceTest(unittest.TestCase):
-    def test_protocol_base_becomes_implements(self):
+    def test_protocol_base_becomes_implements(self) -> None:
         files = {
             "src/p.swift": b"protocol P {}\n",
             "src/a.swift": b"class Foo: P {}\n",
@@ -158,7 +161,7 @@ if __name__ == "__main__":
 
 
 class PackageImportTest(unittest.TestCase):
-    def test_java_import_maps_to_project_file(self):
+    def test_java_import_maps_to_project_file(self) -> None:
         files = {
             "src/main/java/com/example/model/Pet.java": (
                 b"package com.example.model;\npublic class Pet {}\n"
@@ -179,7 +182,7 @@ class PackageImportTest(unittest.TestCase):
 
 
 class JsAliasTest(unittest.TestCase):
-    def test_at_alias_maps_to_project_file(self):
+    def test_at_alias_maps_to_project_file(self) -> None:
         files = {
             "src/utils/request.js": b"export function get(url) { return url; }\n",
             "src/pages/home.js": (
@@ -197,7 +200,7 @@ class JsAliasTest(unittest.TestCase):
 
 
 class CommonJsRequireTest(unittest.TestCase):
-    def test_require_alias_resolves_to_module_export(self):
+    def test_require_alias_resolves_to_module_export(self) -> None:
         files = {
             "lib/app.js": (
                 b"function createApplication() {}\n"
@@ -215,7 +218,7 @@ class CommonJsRequireTest(unittest.TestCase):
 
 
 class LanguageFamilyTest(unittest.TestCase):
-    def test_global_unique_does_not_cross_language_families(self):
+    def test_global_unique_does_not_cross_language_families(self) -> None:
         files = {
             "src/a.ts": b"function go() { foo(); }\n",
             "pkg/b.py": b"def foo():\n    pass\n",
@@ -230,7 +233,7 @@ class LanguageFamilyTest(unittest.TestCase):
 
 
 class ExternalReasonTest(unittest.TestCase):
-    def test_receiver_call_is_external(self):
+    def test_receiver_call_is_external(self) -> None:
         files = {"a.py": b"def run(items):\n    items.append(1)\n"}
         with tempfile.TemporaryDirectory() as root:
             index, analyses = _index(root, files)
@@ -238,7 +241,7 @@ class ExternalReasonTest(unittest.TestCase):
 
         self.assertEqual([row["reason"] for row in unresolved], ["external"])
 
-    def test_unknown_function_stays_no_binding(self):
+    def test_unknown_function_stays_no_binding(self) -> None:
         files = {"a.py": b"def run():\n    missing_helper()\n"}
         with tempfile.TemporaryDirectory() as root:
             index, analyses = _index(root, files)
@@ -246,7 +249,7 @@ class ExternalReasonTest(unittest.TestCase):
 
         self.assertEqual([row["reason"] for row in unresolved], ["no_binding"])
 
-    def test_project_type_receiver_stays_no_binding(self):
+    def test_project_type_receiver_stays_no_binding(self) -> None:
         files = {"src/a.swift": b"class Helper {}\nfunc go() {\n    Helper.run()\n}\n"}
         with tempfile.TemporaryDirectory() as root:
             index, analyses = _index(root, files)

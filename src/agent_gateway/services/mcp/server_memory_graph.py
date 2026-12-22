@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from typing import Any
 
 from mcp.types import TextContent
 
@@ -24,7 +25,7 @@ logger = setup_logging("server")
 MAX_GRAPH_NODES = 500
 
 
-def _reply(payload: dict) -> list[TextContent]:
+def _reply(payload: dict[str, Any]) -> list[TextContent]:
     return [TextContent(type="text", text=dumps(payload))]
 
 
@@ -46,7 +47,7 @@ def _hot_content(node_id: str) -> str:
     )
 
 
-def _cold_content(node: dict) -> str:
+def _cold_content(node: dict[str, Any]) -> str:
     point_id = str((node.get("metadata") or {}).get("point_id") or "")
     qdrant = get_qdrant()
     if not qdrant or not point_id:
@@ -59,7 +60,7 @@ def _cold_content(node: dict) -> str:
     return str((points[0].payload or {}).get("content") or "")
 
 
-def _note_content(node: dict) -> str:
+def _note_content(node: dict[str, Any]) -> str:
     rel = str(node.get("source_file") or "")
     if not rel or not NOTES_DIR:
         return ""
@@ -74,7 +75,7 @@ def _note_content(node: dict) -> str:
         return ""
 
 
-def read_node_content(node: dict) -> str:
+def read_node_content(node: dict[str, Any]) -> str:
     layer = str(node.get("layer") or "")
     if layer == "hot":
         return _hot_content(str(node.get("node_id") or ""))
@@ -85,12 +86,12 @@ def read_node_content(node: dict) -> str:
     return ""
 
 
-def _resolve(node_id: str) -> dict | None:
+def _resolve(node_id: str) -> dict[str, Any] | None:
     """A tool caller may hand back the Qdrant point id instead of the node id."""
     return store.get_node(node_id) or store.find_node_by_point_id(node_id)
 
 
-async def handle_memory_get(arguments: dict) -> list[TextContent]:
+async def handle_memory_get(arguments: dict[str, Any]) -> list[TextContent]:
     node_id = str(arguments.get("node_id") or "").strip()
     if not node_id:
         return _reply({"error": "node_id is required"})
@@ -110,7 +111,7 @@ async def handle_memory_get(arguments: dict) -> list[TextContent]:
     return _reply({"found": True, "node": node, "content": content})
 
 
-async def handle_memory_expand(arguments: dict) -> list[TextContent]:
+async def handle_memory_expand(arguments: dict[str, Any]) -> list[TextContent]:
     node_id = str(arguments.get("node_id") or "").strip()
     if not node_id:
         return _reply({"error": "node_id is required"})
@@ -133,7 +134,7 @@ async def handle_memory_expand(arguments: dict) -> list[TextContent]:
     )
 
 
-async def handle_memory_graph(arguments: dict) -> list[TextContent]:
+async def handle_memory_graph(arguments: dict[str, Any]) -> list[TextContent]:
     node_id = str(arguments.get("node_id") or "").strip()
     if not node_id:
         return _reply({"error": "node_id is required"})

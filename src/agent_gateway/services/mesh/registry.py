@@ -146,7 +146,7 @@ class FileRegistry:
         card = self._read(target) if target.is_file() else None
         if card is None:
             return False
-        updates: dict = {"heartbeat_at": now or datetime.now(timezone.utc)}
+        updates: dict[str, object] = {"heartbeat_at": now or datetime.now(timezone.utc)}
         if status is not None:
             updates["status"] = status
         try:

@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core.db import conn as sqlite_conn
 from agent_gateway.core.log_utils import setup_logging
@@ -691,7 +692,7 @@ def readonly_connect(db_path: str) -> Iterator[sqlite3.Connection]:
         connection.close()
 
 
-def _decode(row: sqlite3.Row | tuple | None) -> dict | None:
+def _decode(row: sqlite3.Row | tuple[Any, ...] | None) -> dict[str, Any] | None:
     if row is None:
         return None
     node = dict(zip(NODE_FIELDS, tuple(row)))
@@ -715,7 +716,7 @@ def upsert_node(
     source_file: str = "",
     created_at: str = "",
     updated_at: str = "",
-    metadata: dict | None = None,
+    metadata: dict[str, Any] | None = None,
     db_path: str | None = None,
 ) -> None:
     """Insert or refresh one node; an empty created_at keeps the stored value."""
@@ -739,7 +740,7 @@ def upsert_node(
         )
 
 
-def upsert_nodes(nodes: list[dict], db_path: str | None = None) -> int:
+def upsert_nodes(nodes: list[dict[str, Any]], db_path: str | None = None) -> int:
     """Batch upsert for backfills; each dict uses the same keys as `upsert_node`."""
     if not nodes:
         return 0
@@ -782,7 +783,7 @@ def set_status(node_id: str, status: str, db_path: str | None = None) -> bool:
 
 
 def batch_update_metadata(
-    updates: list[tuple[str, dict]], db_path: str | None = None
+    updates: list[tuple[str, dict[str, Any]]], db_path: str | None = None
 ) -> int:
     """Patch many nodes in one transaction; a scoring pass must not open N connections."""
     if not updates:
@@ -816,7 +817,7 @@ def vacuum(db_path: str | None = None) -> None:
         logger.warning(f"[memory-store] vacuum failed: {e}")
 
 
-def get_node(node_id: str, db_path: str | None = None) -> dict | None:
+def get_node(node_id: str, db_path: str | None = None) -> dict[str, Any] | None:
     with connect(db_path) as connection:
         row = connection.execute(
             f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes WHERE node_id=?",
@@ -825,7 +826,9 @@ def get_node(node_id: str, db_path: str | None = None) -> dict | None:
     return _decode(row)
 
 
-def get_nodes(node_ids: list[str], db_path: str | None = None) -> dict[str, dict]:
+def get_nodes(
+    node_ids: list[str], db_path: str | None = None
+) -> dict[str, dict[str, Any]]:
     ids = [node_id for node_id in dict.fromkeys(node_ids) if node_id]
     if not ids:
         return {}
@@ -839,7 +842,9 @@ def get_nodes(node_ids: list[str], db_path: str | None = None) -> dict[str, dict
     return {node["node_id"]: node for node in (_decode(row) for row in rows) if node}
 
 
-def find_node_by_point_id(point_id: str, db_path: str | None = None) -> dict | None:
+def find_node_by_point_id(
+    point_id: str, db_path: str | None = None
+) -> dict[str, Any] | None:
     """Cold rows are addressed by their Qdrant point id in tool results."""
     if not point_id:
         return None
@@ -863,7 +868,7 @@ def find_nodes_by_metadata(
     exclude: str = "",
     limit: int = 200,
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     sql = (
         f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes "
         "WHERE json_extract(metadata, ?)=?"
@@ -890,7 +895,7 @@ def list_nodes(
     offset: int = 0,
     readonly: bool = False,
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     sql = f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes WHERE 1=1"
     params: list[object] = []
     if layer:
@@ -915,7 +920,7 @@ def count_nodes(db_path: str | None = None) -> int:
         )
 
 
-def anchor_judgment_stats(db_path: str | None = None) -> dict:
+def anchor_judgment_stats(db_path: str | None = None) -> dict[str, Any]:
     """Count active fact edges whose v7 anchor judgment is still missing."""
     try:
         with connect(db_path) as connection:

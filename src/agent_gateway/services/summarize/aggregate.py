@@ -1,5 +1,7 @@
 """Batch aggregation of memory facts."""
 
+from typing import Any
+
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
@@ -26,7 +28,7 @@ logger = _log_setup("summarize")
 
 def _aggregate_round(
     facts_text: str, label: str
-) -> tuple[list[dict] | None, str | None]:
+) -> tuple[list[dict[str, Any]] | None, str | None]:
     """Single aggregate round: classify memory facts by topic / merge and dedupe within groups / assess retain, returns (groups, raw).
 
     label is used in logs to distinguish "batching" from "recursive merge round". When the
@@ -38,8 +40,8 @@ def _aggregate_round(
         label=label,
         facts_text=facts_text,
     )
-    parsed = None
-    raw = None
+    parsed: Any = None
+    raw: str | None = None
     for attempt in range(
         2
     ):  # retry once on failure (the LLM occasionally outputs incomplete/non-JSON)
@@ -59,10 +61,11 @@ def _aggregate_round(
         )
     if not parsed:
         return None, raw
-    return parsed.get("groups", []) or [], raw
+    groups: list[dict[str, Any]] = parsed.get("groups", []) or []
+    return groups, raw
 
 
-def _groups_to_facts(groups: list[dict]) -> str:
+def _groups_to_facts(groups: list[dict[str, Any]]) -> str:
     """Convert aggregated groups back to fact text for the recursive merge round to aggregate again."""
     return "\n".join(
         f"- [{','.join(g.get('tags', []) or [])}] "
@@ -71,9 +74,9 @@ def _groups_to_facts(groups: list[dict]) -> str:
     )
 
 
-def _filter_retain(groups: list[dict]) -> list[dict]:
+def _filter_retain(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep only groups with long-term sedimentation value (retain=true); treat missing as false (better none than a bad one)."""
-    retained = []
+    retained: list[dict[str, Any]] = []
     for g in groups:
         if g.get("retain") not in (True, "true", "True"):
             logger.info(
@@ -86,7 +89,9 @@ def _filter_retain(groups: list[dict]) -> list[dict]:
     return retained
 
 
-def _run_aggregate_v2(memories: list[dict]) -> tuple[list[dict] | None, int]:
+def _run_aggregate_v2(
+    memories: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]] | None, int]:
     """Phase 1 v2: batch aggregate -> cross-batch merge -> retain filter -> recursive merge until convergence.
 
     Returns (groups, rounds): groups being None only means a fatal failure in the first
@@ -96,14 +101,14 @@ def _run_aggregate_v2(memories: list[dict]) -> tuple[list[dict] | None, int]:
     AGGREGATE_MAX_ROUNDS; a failed recursive round keeps the current result and
     continues (non-fatal).
     """
-    batches: list[list[dict]] = []
+    batches: list[list[dict[str, Any]]] = []
     if len(memories) > AGGREGATE_BATCH_THRESHOLD:
         for i in range(0, len(memories), AGGREGATE_BATCH_SIZE):
             batches.append(memories[i : i + AGGREGATE_BATCH_SIZE])
     else:
         batches = [memories]
 
-    groups: list[dict] = []
+    groups: list[dict[str, Any]] = []
     for bi, batch in enumerate(batches):
         facts_text = _build_facts_text_v2(batch)
         batch_label = (
@@ -151,7 +156,9 @@ def _run_aggregate_v2(memories: list[dict]) -> tuple[list[dict] | None, int]:
     return _filter_retain(groups), rounds
 
 
-def _merge_cross_batch_groups(groups: list[dict]) -> list[dict]:
+def _merge_cross_batch_groups(
+    groups: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Second cross-batch merge: converge groups with the same/similar topic into one (called when batch-aggregating)."""
     entries = "\n".join(
         f"- [{i}] {g.get('topic', '')}：{budget_text(str(g.get('facts', '')), SUMMARY_FACTS_MAX_CHARS, 'cross-batch facts')}"
@@ -173,10 +180,11 @@ def _merge_cross_batch_groups(groups: list[dict]) -> list[dict]:
             "cross-batch second merge LLM call failed, keeping original grouping"
         )
         return groups
-    parsed = _parse_json_any(raw)
+    parsed: Any = _parse_json_any(raw)
     if not parsed or not parsed.get("groups"):
         logger.warning(
             "cross-batch second merge parse failed, keeping original grouping"
         )
         return groups
-    return parsed["groups"]
+    merged: list[dict[str, Any]] = parsed["groups"]
+    return merged

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 from uuid import uuid4
 
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _make_store(
     path: Path, collection: str, points: int = 3, *, dims: int | None = None
-):
+) -> None:
     dims = dims if dims is not None else int(EMBEDDER_DIMS)
     client = QdrantClient(path=str(path), force_disable_check_same_thread=True)
     client.create_collection(
@@ -43,7 +44,7 @@ def _make_store(
     client.close()
 
 
-def _read_points(path: Path, collection: str):
+def _read_points(path: Path, collection: str) -> dict[str, Any]:
     client = QdrantClient(path=str(path), force_disable_check_same_thread=True)
     try:
         records, _ = client.scroll(
@@ -58,7 +59,7 @@ def _read_points(path: Path, collection: str):
 
 
 class SnapshotRoundtripTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.cold = self.root / "qdrant"
@@ -66,10 +67,10 @@ class SnapshotRoundtripTest(unittest.TestCase):
         _make_store(self.cold, "knowledge_base", 3)
         _make_store(self.hot, "mem0", 2)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_export_validate_restore_roundtrip_and_backup(self):
+    def test_export_validate_restore_roundtrip_and_backup(self) -> None:
         target = self.root / "snapshot"
         manifest = snapshot.export_snapshot(
             str(target), cold_path=str(self.cold), hot_path=str(self.hot), batch_size=2
@@ -78,11 +79,17 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertEqual(manifest["schema"], snapshot.SNAPSHOT_SCHEMA)
         self.assertEqual(manifest["point_count"], 5)
         self.assertEqual(manifest["payload_count"], 5)
-        self.assertEqual(manifest["embedder"]["dims"], int(EMBEDDER_DIMS))
+        embedder = manifest.get("embedder")
+        assert isinstance(embedder, dict)
+        self.assertEqual(embedder["dims"], int(EMBEDDER_DIMS))
+        names = manifest.get("collection_names")
+        assert isinstance(names, list)
         self.assertEqual(
-            sorted(manifest["collection_names"]), ["cold:knowledge_base", "hot:mem0"]
+            sorted(str(item) for item in names), ["cold:knowledge_base", "hot:mem0"]
         )
-        self.assertGreaterEqual(manifest["shard_count"], 2)
+        shard_count = manifest.get("shard_count")
+        assert isinstance(shard_count, int)
+        self.assertGreaterEqual(shard_count, 2)
         validated = snapshot.validate_snapshot(str(target))
         self.assertEqual(validated["point_count"], 5)
 
@@ -104,7 +111,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         backup = Path(result["backups"][0])
         self.assertTrue((backup / "old-marker.txt").is_file())
 
-    def test_timeout_keeps_shards_cursor_and_resumes(self):
+    def test_timeout_keeps_shards_cursor_and_resumes(self) -> None:
         target = self.root / "resume"
         with self.assertRaises(snapshot.SnapshotError) as ctx:
             snapshot.export_snapshot(
@@ -132,7 +139,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertEqual(resumed["point_count"], 5)
         snapshot.validate_snapshot(str(target))
 
-    def test_lock_conflict_reports_snapshot_locked(self):
+    def test_lock_conflict_reports_snapshot_locked(self) -> None:
         holder = QdrantClient(path=str(self.cold), force_disable_check_same_thread=True)
         try:
             with self.assertRaises(snapshot.SnapshotError) as ctx:
@@ -145,7 +152,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         finally:
             holder.close()
 
-    def test_missing_dir_and_quota(self):
+    def test_missing_dir_and_quota(self) -> None:
         with self.assertRaises(snapshot.SnapshotError) as ctx:
             snapshot.export_snapshot(
                 str(self.root / "missing-export"),
@@ -165,7 +172,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.code, conventions.ERROR_SNAPSHOT_QUOTA_EXCEEDED)
 
-    def test_embedder_mismatch_and_point_mismatch_rejected(self):
+    def test_embedder_mismatch_and_point_mismatch_rejected(self) -> None:
         target = self.root / "bad"
         snapshot.export_snapshot(
             str(target), cold_path=str(self.cold), hot_path=str(self.hot)
@@ -205,7 +212,50 @@ class SnapshotRoundtripTest(unittest.TestCase):
             ctx.exception.code, conventions.ERROR_SNAPSHOT_INVALID_MANIFEST
         )
 
-    def test_collection_dimension_mismatch_rejected_on_export(self):
+    def test_manifest_dataclass_validation_preserves_original_shape(self) -> None:
+        target = self.root / "manifest-dataclass"
+        exported = snapshot.export_snapshot(
+            str(target), cold_path=str(self.cold), hot_path=str(self.hot)
+        )
+        model = snapshot.SnapshotManifest.from_mapping(exported)
+        self.assertEqual(model.status, "complete")
+        self.assertEqual(
+            model.to_mapping()["collection_names"], exported["collection_names"]
+        )
+        validated = snapshot.validate_snapshot(str(target))
+        self.assertEqual(validated["shards"], exported["shards"])
+        manifest_path = target / "manifest.json"
+        raw = json.loads(manifest_path.read_text("utf-8"))
+        raw["future_field"] = {"keep": True}
+        raw["time_budget_seconds"] = 30
+        raw["embedder"].pop("query_prefix", None)
+        manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        preserved = snapshot.validate_snapshot(str(target))
+        self.assertEqual(preserved["future_field"], {"keep": True})
+        self.assertIs(type(preserved["time_budget_seconds"]), int)
+        preserved_embedder = preserved["embedder"]
+        assert isinstance(preserved_embedder, dict)
+        self.assertNotIn("query_prefix", preserved_embedder)
+
+        mismatch = json.loads(json.dumps(raw))
+        mismatch["embedder"]["model"] = 123
+        manifest_path.write_text(json.dumps(mismatch), encoding="utf-8")
+        with self.assertRaises(snapshot.SnapshotError) as ctx:
+            snapshot.validate_snapshot(str(target))
+        self.assertEqual(
+            ctx.exception.code, conventions.ERROR_SNAPSHOT_EMBEDDER_MISMATCH
+        )
+
+        bad_prefix = json.loads(json.dumps(raw))
+        bad_prefix["embedder"]["query_prefix"] = 123
+        manifest_path.write_text(json.dumps(bad_prefix), encoding="utf-8")
+        with self.assertRaises(snapshot.SnapshotError) as ctx:
+            snapshot.validate_snapshot(str(target))
+        self.assertEqual(
+            ctx.exception.code, conventions.ERROR_SNAPSHOT_INVALID_MANIFEST
+        )
+
+    def test_collection_dimension_mismatch_rejected_on_export(self) -> None:
         bad_cold = self.root / "bad-cold"
         _make_store(bad_cold, "knowledge_base", 1, dims=4)
         with self.assertRaises(snapshot.SnapshotError) as ctx:
@@ -218,7 +268,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
             ctx.exception.code, conventions.ERROR_SNAPSHOT_EMBEDDER_MISMATCH
         )
 
-    def test_restore_invalid_snapshot_does_not_touch_existing_target(self):
+    def test_restore_invalid_snapshot_does_not_touch_existing_target(self) -> None:
         target = self.root / "invalid"
         snapshot.export_snapshot(
             str(target), cold_path=str(self.cold), hot_path=str(self.hot)
@@ -238,7 +288,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
             )
         self.assertTrue((existing / "keep.txt").is_file())
 
-    def test_empty_dataset_export_validate_restore(self):
+    def test_empty_dataset_export_validate_restore(self) -> None:
         empty_cold = self.root / "empty" / "qdrant"
         empty_cold.mkdir(parents=True)
         target = self.root / "empty-snapshot"
@@ -263,7 +313,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertTrue(out_cold.is_dir())
         self.assertTrue(out_hot.is_dir())
 
-    def test_zero_point_collection_roundtrip(self):
+    def test_zero_point_collection_roundtrip(self) -> None:
         empty_cold = self.root / "zero-point" / "qdrant"
         _make_store(empty_cold, "knowledge_base", points=0)
         empty_hot = empty_cold / "mem0"
@@ -274,8 +324,10 @@ class SnapshotRoundtripTest(unittest.TestCase):
         )
         self.assertEqual(manifest["point_count"], 0)
         self.assertEqual(manifest["shard_count"], 0)
+        names = manifest.get("collection_names")
+        assert isinstance(names, list)
         self.assertEqual(
-            sorted(manifest["collection_names"]), ["cold:knowledge_base", "hot:mem0"]
+            sorted(str(item) for item in names), ["cold:knowledge_base", "hot:mem0"]
         )
         snapshot.validate_snapshot(str(target))
         out_cold = self.root / "zero-restore" / "qdrant"
@@ -286,7 +338,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertEqual(_read_points(out_cold, "knowledge_base"), {})
         self.assertEqual(_read_points(out_hot, "mem0"), {})
 
-    def test_resume_rejects_corrupted_existing_shard(self):
+    def test_resume_rejects_corrupted_existing_shard(self) -> None:
         target = self.root / "corrupt-resume"
         with self.assertRaises(snapshot.SnapshotError) as ctx:
             snapshot.export_snapshot(
@@ -308,7 +360,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.code, conventions.ERROR_SNAPSHOT_POINT_MISMATCH)
 
-    def test_validate_rejects_tampered_manifest_shard_list(self):
+    def test_validate_rejects_tampered_manifest_shard_list(self) -> None:
         target = self.root / "tampered-manifest"
         snapshot.export_snapshot(
             str(target), cold_path=str(self.cold), hot_path=str(self.hot)
@@ -332,7 +384,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
             snapshot.validate_snapshot(str(target))
         self.assertEqual(ctx.exception.code, conventions.ERROR_SNAPSHOT_POINT_MISMATCH)
 
-    def test_restore_rejects_invalid_batch_size_without_touching_target(self):
+    def test_restore_rejects_invalid_batch_size_without_touching_target(self) -> None:
         target = self.root / "batch-snapshot"
         snapshot.export_snapshot(
             str(target), cold_path=str(self.cold), hot_path=str(self.hot)
@@ -351,7 +403,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertEqual(ctx.exception.http_status, 400)
         self.assertTrue((existing / "keep.txt").is_file())
 
-    def test_swap_paths_rolls_back_when_hot_replace_fails(self):
+    def test_swap_paths_rolls_back_when_hot_replace_fails(self) -> None:
         cold = self.root / "swap-cold"
         hot = self.root / "swap-hot"
         cold.mkdir()
@@ -366,12 +418,12 @@ class SnapshotRoundtripTest(unittest.TestCase):
         (hot_staging / "new-hot.txt").write_text("new", encoding="utf-8")
         real_replace = os.replace
 
-        def flaky_replace(src, dst):
+        def flaky_replace(src: Path | str, dst: Path | str) -> None:
             if str(src) == str(hot_staging):
                 raise OSError("simulated replace failure")
             return real_replace(src, dst)
 
-        with mock.patch.object(snapshot.os, "replace", side_effect=flaky_replace):
+        with mock.patch.object(os, "replace", side_effect=flaky_replace):
             with self.assertRaises(OSError):
                 snapshot._swap_paths(cold, hot, cold_staging, hot_staging, cold.parent)
         self.assertTrue((cold / "old-cold.txt").is_file())
@@ -379,7 +431,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertTrue((hot / "old-hot.txt").is_file())
         self.assertFalse((hot / "new-hot.txt").exists())
 
-    def test_resume_succeeds_when_hot_dir_never_existed(self):
+    def test_resume_succeeds_when_hot_dir_never_existed(self) -> None:
         cold_only = self.root / "cold-only" / "qdrant"
         _make_store(cold_only, "knowledge_base", 3)
         target = self.root / "cold-only-snapshot"
@@ -403,7 +455,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertEqual(resumed["collection_names"], ["cold:knowledge_base"])
         snapshot.validate_snapshot(str(target))
 
-    def test_unicode_line_separator_payload_roundtrip(self):
+    def test_unicode_line_separator_payload_roundtrip(self) -> None:
         special = "before\u2028middle\u2029after"
         cold = self.root / "unicode" / "qdrant"
         dims = int(EMBEDDER_DIMS)
@@ -438,7 +490,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         points = _read_points(out_cold, "knowledge_base")
         self.assertEqual([item["content"] for item in points.values()], [special])
 
-    def test_failed_manifest_resumes_by_archiving_and_reexporting(self):
+    def test_failed_manifest_resumes_by_archiving_and_reexporting(self) -> None:
         target = self.root / "failed-snapshot"
         snapshot.export_snapshot(
             str(target), cold_path=str(self.cold), hot_path=str(self.hot)
@@ -457,7 +509,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         trash = target.parent / ".trash"
         self.assertTrue(any(path.is_dir() for path in trash.iterdir()))
 
-    def test_cli_export_derives_hot_path_from_explicit_cold_path(self):
+    def test_cli_export_derives_hot_path_from_explicit_cold_path(self) -> None:
         target = self.root / "cli-derive"
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT / "src")
@@ -494,7 +546,7 @@ class SnapshotRoundtripTest(unittest.TestCase):
         self.assertIn("hot:mem0", payload["collection_names"])
         self.assertFalse((self.root / "unrelated-home" / "data" / "qdrant").exists())
 
-    def test_cli_offline_validate_and_restore(self):
+    def test_cli_offline_validate_and_restore(self) -> None:
         target = self.root / "cli-snapshot"
         snapshot.export_snapshot(
             str(target), cold_path=str(self.cold), hot_path=str(self.hot), batch_size=2

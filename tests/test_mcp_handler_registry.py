@@ -9,11 +9,13 @@ import json
 import unittest
 from unittest import mock
 
+from mcp.types import TextContent
+
 from agent_gateway.services.mcp import server
 
 
 class HandlerRegistryTest(unittest.TestCase):
-    def test_every_handler_is_async_with_one_arguments_param(self):
+    def test_every_handler_is_async_with_one_arguments_param(self) -> None:
         """装饰器挂到辅助函数上会让 HANDLERS 指向错误的可调用对象。"""
         self.assertTrue(server.HANDLERS)
         for name, handler in server.HANDLERS.items():
@@ -27,7 +29,7 @@ class HandlerRegistryTest(unittest.TestCase):
 
 
 class ProjectLookupHandlerTest(unittest.TestCase):
-    def test_no_match_carries_diagnostics_through_pipeline(self):
+    def test_no_match_carries_diagnostics_through_pipeline(self) -> None:
         pipeline = mock.Mock()
         pipeline.run.return_value = {
             "status": "no_match",
@@ -45,10 +47,14 @@ class ProjectLookupHandlerTest(unittest.TestCase):
             mock.patch.object(server, "_schedule_project_refresh", mock.AsyncMock()),
             mock.patch.object(server, "Pipeline", return_value=pipeline),
             mock.patch.object(server, "tool_project_lookup", return_value=diagnostic),
-            mock.patch.object(server.os.path, "isdir", return_value=True),
-            mock.patch.object(server.os.path, "isfile", return_value=True),
+            mock.patch.object(os.path, "isdir", return_value=True),
+            mock.patch.object(os.path, "isfile", return_value=True),
         ):
-            result = asyncio.run(handler({"path": "/p", "query": "x"}))
+
+            async def invoke() -> list[TextContent]:
+                return await handler({"path": "/p", "query": "x"})
+
+            result = asyncio.run(invoke())
 
         data = json.loads(result[0].text)
         self.assertEqual(data["status"], "no_match")

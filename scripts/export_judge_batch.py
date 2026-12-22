@@ -15,14 +15,15 @@ import json
 import sys
 import urllib.request
 from itertools import count
+from typing import Any
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
 SNIPPET = 200
 COUNTER = count(990000)
 
 
-def post(endpoint: str, body: dict, session: str = "") -> tuple[str, str]:
-    headers = {
+def post(endpoint: str, body: dict[str, Any], session: str = "") -> tuple[str, str]:
+    headers: dict[str, str] = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
@@ -55,7 +56,7 @@ def open_session(endpoint: str) -> str:
 
 def call_recall(
     endpoint: str, query: str, limit: int, session: str
-) -> tuple[str, dict]:
+) -> tuple[str, dict[str, Any]]:
     session, out = post(
         endpoint,
         {
@@ -81,7 +82,7 @@ def cell(text: str) -> str:
     return flat.replace("|", "\\|")
 
 
-def render(index: int, entry: dict, data: dict) -> str:
+def render(index: int, entry: dict[str, Any], data: dict[str, Any]) -> str:
     lines = [f"### {index}. {entry['query']}", ""]
     context = cell(entry.get("context") or "")
     if context:

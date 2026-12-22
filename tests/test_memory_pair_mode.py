@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -15,20 +16,22 @@ from agent_gateway.services.memory import network_build, sparse, store  # noqa: 
 
 
 class _Point:
-    def __init__(self, point_id, score):
+    def __init__(self, point_id: str, score: float) -> None:
         self.id = point_id
         self.score = score
 
 
 class _Result:
-    def __init__(self, points):
+    def __init__(self, points: list[_Point]) -> None:
         self.points = points
 
 
 class _Hot:
     """Returns fixed neighbors per anchor, in the order anchors were queried."""
 
-    def __init__(self, anchors, neighbors):
+    def __init__(
+        self, anchors: list[str], neighbors: dict[str, list[tuple[str, float]]]
+    ) -> None:
         self.vector_store = self
         self.collection_name = "test"
         self.client = self
@@ -36,7 +39,9 @@ class _Hot:
         self.neighbors = neighbors
         self.offset = 0
 
-    def query_batch_points(self, collection_name, requests):
+    def query_batch_points(
+        self, collection_name: str, requests: list[Any]
+    ) -> list[_Result]:
         results = []
         for index in range(len(requests)):
             anchor = self.anchors[self.offset + index]
@@ -47,14 +52,14 @@ class _Hot:
         return results
 
 
-def _groups(count, members=1):
+def _groups(count: int, members: int = 1) -> dict[str, list[dict[str, Any]]]:
     return {
         f"n{index}": [{"node_id": f"m{index}", "metadata": {"fact": f"fact {index}"}}]
         for index in range(count)
     }
 
 
-def _centroids(count, dims=768):
+def _centroids(count: int, dims: int = 768) -> dict[str, np.ndarray]:
     rng = np.random.default_rng(11)
     return {
         f"n{index}": rng.standard_normal(dims).astype(np.float32)
@@ -67,19 +72,22 @@ class _FlakyHot:
 
     class _Store:
         collection_name = "test"
+        client: object
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.vector_store = self._Store()
         self.vector_store.client = self
 
-    def query_batch_points(self, collection_name, requests):
+    def query_batch_points(
+        self, collection_name: str, requests: list[Any]
+    ) -> list[_Result]:
         if len(requests) > 1:
             raise RuntimeError("dimension mismatch")
         return [_Result([_Point("m0", 0.9), _Point("m1", 0.9)])]
 
 
 class PairModeTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.groups = _groups(2)
         self.centroids = _centroids(2)
         self.hot = _Hot(
@@ -87,13 +95,13 @@ class PairModeTests(unittest.TestCase):
             {"n0": [("m1", 0.9)], "n1": [("m0", 0.9)]},
         )
 
-    def test_v2_skips_single_member_groups(self):
+    def test_v2_skips_single_member_groups(self) -> None:
         result = network_build.candidate_pairs(
             self.groups, self.centroids, hot=self.hot, pair_mode="v2"
         )
         self.assertEqual(result["pairs"], [])
 
-    def test_v3_keeps_single_member_groups(self):
+    def test_v3_keeps_single_member_groups(self) -> None:
         result = network_build.candidate_pairs(
             self.groups,
             self.centroids,
@@ -103,7 +111,7 @@ class PairModeTests(unittest.TestCase):
         self.assertEqual(len(result["pairs"]), 1)
         self.assertEqual(result["pairs"][0]["left_group"], "n0")
 
-    def test_v3_combines_cosine_and_overlap(self):
+    def test_v3_combines_cosine_and_overlap(self) -> None:
         rng = np.random.default_rng(5)
         vector = rng.standard_normal(768)
         codes = {
@@ -123,13 +131,13 @@ class PairModeTests(unittest.TestCase):
         self.assertGreater(score, 0.5)
         self.assertLess(score, 0.95)
 
-    def test_mixed_dim_batch_falls_back_to_single_queries(self):
+    def test_mixed_dim_batch_falls_back_to_single_queries(self) -> None:
         result = network_build.candidate_pairs(
             self.groups, self.centroids, hot=_FlakyHot(), pair_mode="v3"
         )
         self.assertEqual(len(result["pairs"]), 1)
 
-    def test_group_centroids_falls_back_to_cold_vectors(self):
+    def test_group_centroids_falls_back_to_cold_vectors(self) -> None:
         groups = {"n0": [{"node_id": "m0"}]}
         loader = lambda ids: {"m0": [0.5, 0.5, 0.5, 0.5]}  # noqa: E731
         centroids, missing = network_build.group_centroids(
@@ -138,7 +146,7 @@ class PairModeTests(unittest.TestCase):
         self.assertEqual(missing, 0)
         self.assertAlmostEqual(float(np.linalg.norm(centroids["n0"])), 1.0)
 
-    def test_group_centroids_merges_hot_and_cold(self):
+    def test_group_centroids_merges_hot_and_cold(self) -> None:
         class _Point:
             id = "m0"
             vector = [1.0, 0.0]
@@ -146,7 +154,7 @@ class PairModeTests(unittest.TestCase):
         class _Store:
             collection_name = "hot"
 
-            def retrieve(self, **kwargs):
+            def retrieve(self, **kwargs: Any) -> list[_Point]:
                 return [_Point()]
 
         class _Hot:
@@ -160,10 +168,10 @@ class PairModeTests(unittest.TestCase):
         self.assertEqual(missing, 0)
         self.assertAlmostEqual(float(np.linalg.norm(centroids["n0"])), 1.0)
 
-    def test_group_centroids_cold_loader_error_is_degraded(self):
+    def test_group_centroids_cold_loader_error_is_degraded(self) -> None:
         groups = {"n0": [{"node_id": "m0"}]}
 
-        def loader(ids):
+        def loader(ids: list[str]) -> dict[str, list[float]]:
             raise RuntimeError("cold store down")
 
         centroids, missing = network_build.group_centroids(
@@ -172,7 +180,7 @@ class PairModeTests(unittest.TestCase):
         self.assertEqual(centroids, {})
         self.assertEqual(missing, 1)
 
-    def test_centroid_fallback_pairs_without_vector_store(self):
+    def test_centroid_fallback_pairs_without_vector_store(self) -> None:
         rng = np.random.default_rng(3)
         vector = rng.standard_normal(768).astype(np.float32)
         centroids = {
@@ -185,7 +193,7 @@ class PairModeTests(unittest.TestCase):
         self.assertEqual(len(result["pairs"]), 1)
         self.assertGreater(result["pairs"][0]["score"], 0.8)
 
-    def test_centroid_fallback_skips_mismatched_dims(self):
+    def test_centroid_fallback_skips_mismatched_dims(self) -> None:
         rng = np.random.default_rng(7)
         base = rng.standard_normal(8).astype(np.float32)
         groups = _groups(3)
@@ -200,7 +208,7 @@ class PairModeTests(unittest.TestCase):
         pairs = {(pair["left_group"], pair["right_group"]) for pair in result["pairs"]}
         self.assertEqual(pairs, {("n0", "n1")})
 
-    def test_stored_centroids_read_from_database(self):
+    def test_stored_centroids_read_from_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = os.path.join(tmp, "graph.sqlite")
             now = "2026-06-01T00:00:00"
@@ -215,7 +223,7 @@ class PairModeTests(unittest.TestCase):
             self.assertEqual(missing, 1)
             self.assertAlmostEqual(float(np.linalg.norm(centroids["n0"])), 1.0)
 
-    def test_v3_sparse_floor_drops_unrelated_pairs(self):
+    def test_v3_sparse_floor_drops_unrelated_pairs(self) -> None:
         codes = {
             "n0": sparse.decode(sparse.encode(np.ones(768))),
             "n1": sparse.decode(
@@ -234,7 +242,7 @@ class PairModeTests(unittest.TestCase):
 
 
 class ActiveNodeTests(unittest.TestCase):
-    def test_cold_layer_nodes_are_included(self):
+    def test_cold_layer_nodes_are_included(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = os.path.join(tmp, "graph.sqlite")
             now = "2026-06-01T00:00:00"

@@ -9,6 +9,7 @@ import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.services.memory import anchors, self_migration
 
@@ -40,7 +41,7 @@ def run(
     limit: int = 0,
     cursor: str = "",
     refresh_embedding: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     uid = user_id or os.environ.get("GATEWAY_USER_ID") or ""
     backup = None if dry_run else _backup(db_path)
     result = self_migration.migrate_self_identity(

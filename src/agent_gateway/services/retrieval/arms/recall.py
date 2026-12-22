@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from collections.abc import Iterable
+from typing import Any, Callable
 
 import numpy as np
 from qdrant_client.models import FieldCondition, Filter, MatchValue
@@ -49,6 +50,17 @@ from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedIt
 
 logger = setup_logging("server")
 
+
+def _hot_memory() -> Any:
+    getter: Callable[[], Any] = server_state.get_hot_memory
+    return getter()
+
+
+def _qdrant_client() -> Any:
+    getter: Callable[[], Any] = server_state.get_qdrant
+    return getter()
+
+
 #: Decision fields only; timestamps, heat and access counters live in the trace.
 _HOT_RESULT_KEYS = ("id", "layer", "content", "score")
 _HOT_META_KEYS = ("tags", "confidence", STATUS_FIELD)
@@ -73,12 +85,12 @@ def floor_fallback_ratio() -> float:
     return tuning.float_value("recall.floorFallbackRatio", 0.9)
 
 
-def memory_status(meta: dict | None) -> str:
+def memory_status(meta: dict[str, Any] | None) -> str:
     """Lifecycle status; legacy entries without the field count as active."""
     return str((meta or {}).get(STATUS_FIELD) or STATUS_ACTIVE)
 
 
-def row_dimensions(source: dict, content: str = "") -> dict[str, str]:
+def row_dimensions(source: dict[str, Any], content: str = "") -> dict[str, str]:
     """Dimension values from a payload or node; language is derived when absent.
 
     Legacy rows predate the field, so language — the one dimension the write
@@ -102,7 +114,7 @@ def row_dimensions(source: dict, content: str = "") -> dict[str, str]:
     return out
 
 
-def project_hot_result(row: dict) -> dict:
+def project_hot_result(row: dict[str, Any]) -> dict[str, Any]:
     """Hot-layer row -> model-facing shape, trimmed to the whitelist.
 
     New writes store the fact and its context separately; the response shows the
@@ -134,14 +146,15 @@ def dense_vector(raw: Any) -> list[float] | None:
     """Qdrant keeps the dense vector under ''; the BM25 one is a sparse dict."""
     if isinstance(raw, dict):
         raw = raw.get("") or raw.get("dense")
-    return raw or None
+    vector: list[float] | None = raw or None
+    return vector
 
 
-def dot(a, b) -> float:
+def dot(a: Iterable[float], b: Iterable[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
-def cosine(a, b) -> float:
+def cosine(a: Iterable[float], b: Iterable[float]) -> float:
     denominator = (dot(a, a) ** 0.5) * (dot(b, b) ** 0.5)
     return float(dot(a, b) / denominator) if denominator > 1e-10 else 0.0
 
@@ -176,7 +189,7 @@ class HotMemoryArm:
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
     ) -> ArmResult:
-        hot_memory = server_state.get_hot_memory()
+        hot_memory = _hot_memory()
         if hot_memory is None:
             return ArmResult(name=self.name, stats={"unavailable": 1})
         items: list[RetrievedItem] = []
@@ -287,7 +300,11 @@ class HotMemoryArm:
         )
 
     def _project(
-        self, row: dict, meta: dict, score: float, match_kind: str = "direct"
+        self,
+        row: dict[str, Any],
+        meta: dict[str, Any],
+        score: float,
+        match_kind: str = "direct",
     ) -> RetrievedItem:
         projected = project_hot_result(
             {**row, "score": score, "layer": "hot", "match_kind": match_kind}
@@ -330,7 +347,7 @@ class ColdMemoryArm:
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
     ) -> ArmResult:
-        client = server_state.get_qdrant()
+        client = _qdrant_client()
         if client is None:
             return ArmResult(name=self.name, stats={"unavailable": 1})
         query_vec = server_embed.embed_query(query.text)
@@ -340,7 +357,7 @@ class ColdMemoryArm:
         weak: list[RetrievedItem] = []
         stats = {"raw": 0, "floor_rejected": 0}
         try:
-            must_not = [
+            must_not: list[Any] = [
                 FieldCondition(key=COLD_STALE_FIELD, match=MatchValue(value=True))
             ]
             if not self._include_archived:
@@ -501,7 +518,7 @@ class NotesArm:
 
 
 def update_cold_heat(point_id: str) -> None:
-    client = server_state.get_qdrant()
+    client = _qdrant_client()
     if client is None:
         return
     from datetime import datetime
@@ -566,7 +583,7 @@ def expand_episodes(
         _expand_cold(items, query_vec, min_score) if server_state.get_qdrant() else []
     )
     edges = _expand_edges(items, query_vec, min_score, reader_agent)
-    associated = []
+    associated: list[RetrievedItem] = []
     try:
         from agent_gateway.services.retrieval.arms.associative import (
             associative_expand,
@@ -588,7 +605,12 @@ def expand_episodes(
     return combined
 
 
-def _expand_edges(items, query_vec, min_score, reader_agent: str = "unknown"):
+def _expand_edges(
+    items: list[RetrievedItem],
+    query_vec: Any,
+    min_score: float,
+    reader_agent: str = "unknown",
+) -> list[RetrievedItem]:
     """One-hop neighbours from the edge table, excluding episode (already walked)."""
     if query_vec is None:
         return []
@@ -658,8 +680,8 @@ def _expand_edges(items, query_vec, min_score, reader_agent: str = "unknown"):
     return out
 
 
-def _hot_points(node_ids: list[str]) -> dict[str, dict]:
-    hot = server_state.get_hot_memory()
+def _hot_points(node_ids: list[str]) -> dict[str, dict[str, Any]]:
+    hot = _hot_memory()
     if not hot or not node_ids:
         return {}
     try:
@@ -672,7 +694,7 @@ def _hot_points(node_ids: list[str]) -> dict[str, dict]:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Hot edge lookup failed: {e}")
         return {}
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     for point in points:
         vector = dense_vector(getattr(point, "vector", None))
         if not vector:
@@ -689,8 +711,8 @@ def _hot_points(node_ids: list[str]) -> dict[str, dict]:
     return out
 
 
-def _cold_points(nodes: list[dict]) -> dict[str, dict]:
-    qdrant = server_state.get_qdrant()
+def _cold_points(nodes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    qdrant = _qdrant_client()
     if not qdrant or not nodes:
         return {}
     point_to_node = {}
@@ -710,7 +732,7 @@ def _cold_points(nodes: list[dict]) -> dict[str, dict]:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Cold edge lookup failed: {e}")
         return {}
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     for point in points:
         node_id = point_to_node.get(str(point.id))
         if not node_id:
@@ -739,7 +761,7 @@ def _expand_hot(
     seeds = [i for i in items if i.layer == "hot" and i.extra.get("episode_id")][
         :EPISODE_EXPAND_TOP_N
     ]
-    hot_memory = server_state.get_hot_memory()
+    hot_memory = _hot_memory()
     if not seeds or hot_memory is None:
         return []
     known = {i.id for i in items}
@@ -816,7 +838,7 @@ def _expand_cold(
     seeds = [i for i in items if i.layer == "cold" and i.extra.get("episode_id")][
         :EPISODE_EXPAND_TOP_N
     ]
-    client = server_state.get_qdrant()
+    client = _qdrant_client()
     if not seeds or client is None:
         return []
     known = {i.id for i in items}

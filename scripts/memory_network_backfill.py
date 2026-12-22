@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import time
+from typing import Any
 
 from agent_gateway.services.memory import network_build, store
 
@@ -68,7 +69,7 @@ def anchor_ids(
     return ids
 
 
-async def run(args) -> dict:
+async def run(args: argparse.Namespace) -> dict[str, Any]:
     from agent_gateway.services.mcp import server_memory
 
     if not await server_memory.ensure_hot_memory():
@@ -95,7 +96,7 @@ async def run(args) -> dict:
     if args.max_batches:
         batches = batches[: args.max_batches]
     truncated_batches = len(all_batches) > len(batches)
-    report = []
+    report: list[dict[str, Any]] = []
     for index, batch in enumerate(batches, 1):
         started = time.perf_counter()
         built = await network_build.build_synapse_candidates(

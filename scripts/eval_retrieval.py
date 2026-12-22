@@ -19,13 +19,14 @@ import sys
 import urllib.request
 from collections import Counter
 from itertools import count
+from typing import Any
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
 COUNTER = count(770000)
 GAIN = {"relevant": 2.0, "partial": 1.0}
 
 
-def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict:
+def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict[str, Any]:
     body = {
         "jsonrpc": "2.0",
         "id": next(COUNTER),
@@ -41,16 +42,17 @@ def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict:
         },
     )
     with urllib.request.urlopen(request, timeout=40) as response:
-        payload = json.loads(response.read().decode())
-    result = payload.get("result") or {}
+        payload: dict[str, Any] = json.loads(response.read().decode())
+    result: dict[str, Any] = payload.get("result") or {}
     text = (result.get("content") or [{}])[0].get("text", "")
     if result.get("isError"):
         raise RuntimeError(text[:200])
-    return json.loads(text)
+    data: dict[str, Any] = json.loads(text)
+    return data
 
 
-def load_gold(path: str) -> list[dict]:
-    rows = []
+def load_gold(path: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             if line.strip():
@@ -62,22 +64,24 @@ def dcg(gains: list[float]) -> float:
     return sum(gain / math.log2(index + 2) for index, gain in enumerate(gains))
 
 
-def score_entry(entry: dict, data: dict, limit: int) -> dict:
+def score_entry(
+    entry: dict[str, Any], data: dict[str, Any], limit: int
+) -> dict[str, Any]:
     """Recall@5 / MRR / nDCG for one query, using the run's own ordering."""
-    hits = data.get("results") or []
+    hits: list[dict[str, Any]] = data.get("results") or []
     # Entry coverage counts candidates too: they are the unconfirmed starting
     # points a vague query is expected to browse.
-    entry_hits = hits + (data.get("candidates") or [])
+    entry_hits: list[dict[str, Any]] = hits + (data.get("candidates") or [])
     positions = {item.get("id"): index for index, item in enumerate(hits, 1)}
-    grades: dict[str, float] = {}
+    grades: dict[str | None, float] = {}
     for label in ("relevant", "partial"):
         for gold_item in entry.get(label) or []:
             item_id = gold_item.get("id")
             grades[item_id] = max(grades.get(item_id, 0.0), GAIN[label])
 
-    gains = []
+    gains: list[float] = []
     for rank in range(1, limit + 1):
-        hit_id = hits[rank - 1].get("id") if rank - 1 < len(hits) else None
+        hit_id: str | None = hits[rank - 1].get("id") if rank - 1 < len(hits) else None
         gains.append(grades.get(hit_id, 0.0))
     first = next((rank for rank, gain in enumerate(gains, 1) if gain), None)
     ideal = sorted(
@@ -126,8 +130,8 @@ def main() -> int:
         print("empty gold set")
         return 1
 
-    buckets: dict[str, dict] = {}
-    rows: list[dict] = []
+    buckets: dict[str, dict[str, Any]] = {}
+    rows: list[dict[str, Any]] = []
     for entry in gold:
         label = entry.get("clarity", "specific")
         bucket = buckets.setdefault(
@@ -161,7 +165,7 @@ def main() -> int:
         bucket["status"][scored["status"]] += 1
         rows.append({"query": entry["query"], "clarity": label, **scored})
 
-    main_bucket = buckets.get("specific", {"n": 0})
+    main_bucket: dict[str, Any] = buckets.get("specific", {"n": 0})
     counted = main_bucket["n"]
     summary = {
         "queries": len(gold),

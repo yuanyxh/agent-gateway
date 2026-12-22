@@ -2,46 +2,51 @@
 
 from __future__ import annotations
 
+import os
 import time
 import unittest
+from typing import Any
 from unittest import mock
 
+from agent_gateway.core import config
 from agent_gateway.services.search import engine_config, engines
 
 
 class RuntimeConfigTest(unittest.TestCase):
-    def test_defaults(self):
-        with mock.patch.object(engine_config.config, "raw", return_value={}):
+    def test_defaults(self) -> None:
+        with mock.patch.object(config, "raw", return_value={}):
             runtime = engine_config.load_runtime()
         self.assertEqual(runtime.timeout_seconds, 25.0)
         self.assertFalse(runtime.parallel)
         self.assertEqual(runtime.concurrency, 4)
 
-    def test_file_and_env_override(self):
+    def test_file_and_env_override(self) -> None:
         cfg = {"runtime": {"timeoutSeconds": 8, "parallel": True, "concurrency": 6}}
         env = {"GATEWAY_SEARCH_RUNTIME": '{"concurrency": 2}'}
         with (
-            mock.patch.object(engine_config.config, "raw", return_value=cfg),
-            mock.patch.dict(engine_config.os.environ, env),
+            mock.patch.object(config, "raw", return_value=cfg),
+            mock.patch.dict(os.environ, env),
         ):
             runtime = engine_config.load_runtime()
         self.assertEqual(runtime.timeout_seconds, 8.0)
         self.assertTrue(runtime.parallel)
         self.assertEqual(runtime.concurrency, 2)
 
-    def test_invalid_values_fall_back(self):
+    def test_invalid_values_fall_back(self) -> None:
         cfg = {"runtime": {"timeoutSeconds": "x", "concurrency": 99}}
-        with mock.patch.object(engine_config.config, "raw", return_value=cfg):
+        with mock.patch.object(config, "raw", return_value=cfg):
             runtime = engine_config.load_runtime()
         self.assertEqual(runtime.timeout_seconds, 25.0)
         self.assertEqual(runtime.concurrency, 8)
 
 
 class CascadeTest(unittest.TestCase):
-    def test_serial_cascade_skips_engines_after_deadline(self):
+    def test_serial_cascade_skips_engines_after_deadline(self) -> None:
         versions = []
 
-        def run(engine, query, limit, deadline):
+        def run(
+            engine: str, query: str, limit: int, deadline: float
+        ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             versions.append(engine)
             time.sleep(0.02)
             return [], {"status": "ok", "parsed": 0}
@@ -63,10 +68,12 @@ class CascadeTest(unittest.TestCase):
             "skipped_budget", {s["status"] for s in report["engines"].values()}
         )
 
-    def test_parallel_collects_within_deadline(self):
-        def run(engine, query, limit, deadline):
+    def test_parallel_collects_within_deadline(self) -> None:
+        def run(
+            engine: str, query: str, limit: int, deadline: float
+        ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             time.sleep(0.01 if engine == "bing" else 0.3)
-            item = {
+            item: dict[str, Any] = {
                 "title": "alpha",
                 "url": f"https://{engine}.example/page",
                 "snippet": "",
@@ -97,10 +104,12 @@ class CascadeTest(unittest.TestCase):
         self.assertEqual([r["engine"] for r in results], ["bing"])
         self.assertEqual(report["engines"]["sogou"]["status"], "skipped_budget")
 
-    def test_slow_engine_keeps_running_after_deadline(self):
+    def test_slow_engine_keeps_running_after_deadline(self) -> None:
         finished = []
 
-        def run(engine, query, limit, deadline):
+        def run(
+            engine: str, query: str, limit: int, deadline: float
+        ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             if engine == "sogou":
                 time.sleep(0.15)
                 finished.append(engine)
@@ -130,11 +139,11 @@ class CascadeTest(unittest.TestCase):
 class MarginaliaRetryTest(unittest.TestCase):
     PAGE = 'barraged by queries <a href="/search?q=x&sst=1">retry</a>'
 
-    def test_retry_timeout_never_rounds_to_zero(self):
+    def test_retry_timeout_never_rounds_to_zero(self) -> None:
         deadline = time.monotonic() + 2.5
         with (
             mock.patch.object(engines, "_get", return_value=("", "retried", {})) as get,
-            mock.patch.object(engines.time, "sleep"),
+            mock.patch.object(time, "sleep"),
         ):
             out = engines._marginalia_retry(self.PAGE, deadline)
         self.assertEqual(out, "retried")
@@ -142,7 +151,7 @@ class MarginaliaRetryTest(unittest.TestCase):
 
 
 class ProviderDeadlineTest(unittest.TestCase):
-    def test_provider_runtime_is_clamped_to_remaining_budget(self):
+    def test_provider_runtime_is_clamped_to_remaining_budget(self) -> None:
         spec = engine_config.ProviderSpec(("helper",), timeout=25)
         with (
             mock.patch.dict(engines._PROVIDERS, {"ext": spec}),

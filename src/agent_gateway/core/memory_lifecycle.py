@@ -6,6 +6,8 @@ server_constants (which requires QDRANT_PATH at import time).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 # Processed bitmask: bit0 = summarized, bit1 = retired (superseded/deleted).
 PROCESSED_FIELD = "processed"
 PROCESSED_SUMMARIZED_MASK = 1 << 0
@@ -38,12 +40,12 @@ VISIBILITY_FIELD = "visibility"
 OWNER_AGENT_FIELD = "owner_agent_id"
 
 
-def is_public(meta: dict | None) -> bool:
+def is_public(meta: Mapping[str, object] | None) -> bool:
     """Only public memories may feed shared summaries and consolidation."""
     return str((meta or {}).get(VISIBILITY_FIELD) or "all") == "all"
 
 
-def visible_to(meta: dict | None, agent_id: str) -> bool:
+def visible_to(meta: Mapping[str, object] | None, agent_id: str) -> bool:
     """all: every agent; agent-specific: same owner; user-only: id lookup only."""
     meta = meta or {}
     visibility = str(meta.get(VISIBILITY_FIELD) or "all")

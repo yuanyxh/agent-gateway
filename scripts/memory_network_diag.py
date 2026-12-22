@@ -9,11 +9,12 @@ import random
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 
 
-def _parse(value) -> datetime | None:
+def _parse(value: object) -> datetime | None:
     text = str(value or "").strip()
     if not text:
         return None
@@ -49,7 +50,7 @@ def _ratio(part: int, total: int) -> float:
 
 
 def _neighbor_gap(
-    rows,
+    rows: list[tuple[Any, ...]],
     neurons: set[str],
     linked: set[str],
     sample: int,
@@ -57,7 +58,7 @@ def _neighbor_gap(
     seed: int | None = None,
     floor: float | None = None,
     high_floor: float | None = None,
-) -> dict:
+) -> dict[str, Any]:
     import numpy as np
 
     from agent_gateway.services.memory import network
@@ -71,9 +72,9 @@ def _neighbor_gap(
             vectors.append(values)
     if not vectors or not sample:
         return {"sample": 0}
-    matrix = np.asarray(vectors, dtype=np.float32)
-    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-    matrix = matrix / np.maximum(norms, 1e-9)
+    raw_matrix = np.asarray(vectors, dtype=np.float32)
+    norms = np.linalg.norm(raw_matrix, axis=1, keepdims=True)
+    matrix = raw_matrix / np.maximum(norms, 1e-9)
     index = {node_id: position for position, node_id in enumerate(ids)}
     isolated = sorted(neurons - linked)
     if seed is None:
@@ -121,7 +122,7 @@ def diagnose(
     seed: int | None = None,
     floor: float | None = None,
     high_floor: float | None = None,
-) -> dict:
+) -> dict[str, Any]:
     from agent_gateway.services.memory import network, store
 
     with store.readonly_connect(db) as connection:
@@ -138,7 +139,7 @@ def diagnose(
             )
             if str(left) in neurons and str(right) in neurons
         ]
-        members = dict(
+        members: dict[str, int] = dict(
             connection.execute(
                 "SELECT neuron_id, COUNT(*) FROM neuron_members GROUP BY neuron_id"
             )
@@ -167,7 +168,7 @@ def diagnose(
         centroid_rows = connection.execute(
             "SELECT neuron_id, centroid FROM neurons WHERE centroid IS NOT NULL"
         ).fetchall()
-    dims = Counter()
+    dims: Counter[int] = Counter()
     for _, raw in centroid_rows:
         values = network.decode_centroid(raw)
         if values:
@@ -194,9 +195,8 @@ def diagnose(
         lambda: {"linked": 0, "isolated": 0}
     )
     for node_id in neurons:
-        month = (
-            oldest.get(node_id).strftime("%Y-%m") if oldest.get(node_id) else "unknown"
-        )
+        created = oldest.get(node_id)
+        month = created.strftime("%Y-%m") if created else "unknown"
         by_month[month]["linked" if node_id in linked else "isolated"] += 1
     now_aware = now if now.tzinfo else now.astimezone()
     recent: dict[str, dict[str, int]] = {}
@@ -205,14 +205,14 @@ def diagnose(
         sample = [
             node_id
             for node_id in neurons
-            if oldest.get(node_id) and oldest[node_id] >= cutoff
+            if (created := oldest.get(node_id)) is not None and created >= cutoff
         ]
         recent[f"{days}d"] = {
             "total": len(sample),
             "linked": sum(1 for node_id in sample if node_id in linked),
             "isolated": sum(1 for node_id in sample if node_id not in linked),
         }
-    buckets = Counter(
+    buckets: Counter[str] = Counter(
         "1" if count <= 1 else ("2-8" if count <= 8 else "9+")
         for count in members.values()
     )
@@ -239,7 +239,7 @@ def diagnose(
     }
 
 
-def _render(result: dict, path: Path) -> None:
+def _render(result: dict[str, Any], path: Path) -> None:
     lines = [
         "# 增量建边覆盖诊断",
         "",

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import numpy as np
@@ -21,6 +22,7 @@ from agent_gateway.core import (  # noqa: E402
 )
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
+from agent_gateway.services.memory import store as memory_store  # noqa: E402
 from agent_gateway.services.retrieval.arms import recall as recall_arms  # noqa: E402
 
 from agent_gateway.services.retrieval.types import Query, RetrievedItem  # noqa: E402
@@ -37,22 +39,22 @@ FLOORS = {
 
 
 class NoteNeedleTest(unittest.TestCase):
-    def test_mixed_query_uses_ascii_terms_and_cjk_bigrams(self):
+    def test_mixed_query_uses_ascii_terms_and_cjk_bigrams(self) -> None:
         self.assertEqual(
-            server_memory._note_needles("RSS 治理 日报"),
+            memory_hot._note_needles("RSS 治理 日报"),
             ["rss", "治理", "日报"],
         )
 
-    def test_chinese_query_has_no_single_char_anchor(self):
+    def test_chinese_query_has_no_single_char_anchor(self) -> None:
         self.assertEqual(
-            server_memory._note_needles("最近完成的任务"),
+            memory_hot._note_needles("最近完成的任务"),
             ["最近", "近完", "完成", "成的", "的任", "任务"],
         )
-        self.assertEqual(server_memory._note_needles("中"), [])
+        self.assertEqual(memory_hot._note_needles("中"), [])
 
 
 class NotesCoverageTest(unittest.TestCase):
-    def test_requires_most_terms_not_any_one(self):
+    def test_requires_most_terms_not_any_one(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             Path(root, "full.md").write_text(
                 "RSS 治理 日报 规则 改进", encoding="utf-8"
@@ -68,17 +70,17 @@ class NotesCoverageTest(unittest.TestCase):
 
 
 class FakeColdQdrant:
-    def __init__(self, points=None):
-        self.kwargs = None
+    def __init__(self, points: list[Any] | None = None) -> None:
+        self.kwargs: dict[str, Any] | None = None
         self.points = points or []
 
-    def query_points(self, **kwargs):
+    def query_points(self, **kwargs: Any) -> mock.Mock:
         self.kwargs = kwargs
         return mock.Mock(points=self.points)
 
 
 class ColdThresholdTest(unittest.TestCase):
-    def test_query_points_defers_floor_to_local_filter(self):
+    def test_query_points_defers_floor_to_local_filter(self) -> None:
         # The floor stays local so rejected rows can be counted and refilled.
         qdrant = FakeColdQdrant()
         query_vec = mock.Mock()
@@ -90,10 +92,11 @@ class ColdThresholdTest(unittest.TestCase):
             arm = recall_arms.ColdMemoryArm(min_score=FLOORS["cold"])
             arm.retrieve(Query(text="q"), limit=3)
 
+        assert qdrant.kwargs is not None
         self.assertIsNone(qdrant.kwargs["score_threshold"])
         self.assertGreaterEqual(qdrant.kwargs["limit"], 3)
 
-    def test_below_floor_points_are_counted_not_kept(self):
+    def test_below_floor_points_are_counted_not_kept(self) -> None:
         low = mock.Mock()
         low.id = "cold-low"
         low.score = 0.1
@@ -122,7 +125,7 @@ class FakeColdPoint:
 
 
 class ColdScoreSerializationTest(unittest.TestCase):
-    def test_cold_score_and_cosine_are_python_floats(self):
+    def test_cold_score_and_cosine_are_python_floats(self) -> None:
         self.assertIsInstance(
             recall_arms.cosine(
                 np.array([1.0, 0.0], dtype=np.float32),
@@ -149,7 +152,7 @@ class ColdScoreSerializationTest(unittest.TestCase):
 
 
 class NotesSemanticFilterTest(unittest.TestCase):
-    def _items(self):
+    def _items(self) -> list[RetrievedItem]:
         return [
             RetrievedItem(
                 id="keep",
@@ -163,16 +166,16 @@ class NotesSemanticFilterTest(unittest.TestCase):
             ),
         ]
 
-    def test_drops_snippet_below_semantic_floor(self):
+    def test_drops_snippet_below_semantic_floor(self) -> None:
         arm = recall_arms.NotesArm(min_coverage=0.0, min_semantic=0.4)
         with (
             mock.patch.object(
-                recall_arms.server_embed,
+                server_embed,
                 "embed_query",
                 return_value=np.array([1.0, 0.0], dtype=np.float32),
             ),
             mock.patch.object(
-                recall_arms.server_embed,
+                server_embed,
                 "embed_texts",
                 return_value=[
                     np.array([1.0, 0.0], dtype=np.float32),
@@ -184,12 +187,12 @@ class NotesSemanticFilterTest(unittest.TestCase):
 
         self.assertEqual([item.id for item in kept], ["keep"])
 
-    def test_disabled_floor_keeps_everything(self):
+    def test_disabled_floor_keeps_everything(self) -> None:
         arm = recall_arms.NotesArm(min_coverage=0.0, min_semantic=0.0)
         items = self._items()
         self.assertEqual(arm._semantic_filter("q", items), items)
 
-    def test_semantic_filter_embeds_full_content(self):
+    def test_semantic_filter_embeds_full_content(self) -> None:
         long_text = "x" * 600
         items = [
             RetrievedItem(
@@ -204,11 +207,11 @@ class NotesSemanticFilterTest(unittest.TestCase):
         embed = mock.Mock(return_value=[np.array([1.0, 0.0], dtype=np.float32)])
         with (
             mock.patch.object(
-                recall_arms.server_embed,
+                server_embed,
                 "embed_query",
                 return_value=np.array([1.0, 0.0], dtype=np.float32),
             ),
-            mock.patch.object(recall_arms.server_embed, "embed_texts", embed),
+            mock.patch.object(server_embed, "embed_texts", embed),
         ):
             arm._semantic_filter("q", items)
 
@@ -216,22 +219,22 @@ class NotesSemanticFilterTest(unittest.TestCase):
 
 
 class FakeHotMemory:
-    def __init__(self, results):
+    def __init__(self, results: list[dict[str, Any]]) -> None:
         self.results = results
-        self.threshold = None
+        self.threshold: Any = None
 
-    def search(self, _query, **kwargs):
+    def search(self, _query: str, **kwargs: Any) -> list[dict[str, Any]]:
         self.threshold = kwargs.get("threshold")
         return self.results
 
 
 class SignalFieldTest(unittest.TestCase):
-    def test_hot_arm_reads_quality_from_the_graph(self):
+    def test_hot_arm_reads_quality_from_the_graph(self) -> None:
         hot = FakeHotMemory([{"id": "m1", "memory": "x", "score": 0.9, "metadata": {}}])
         with (
             mock.patch.object(server_state, "get_hot_memory", return_value=hot),
             mock.patch.object(
-                recall_arms.memory_store,
+                memory_store,
                 "get_nodes",
                 return_value={"m1": {"metadata": {"relevance": 0.8}}},
             ),
@@ -243,12 +246,12 @@ class SignalFieldTest(unittest.TestCase):
 
 
 class RelevanceFailureTest(unittest.TestCase):
-    def test_graph_failure_keeps_the_hot_results(self):
+    def test_graph_failure_keeps_the_hot_results(self) -> None:
         hot = FakeHotMemory([{"id": "m1", "memory": "x", "score": 0.9, "metadata": {}}])
         with (
             mock.patch.object(server_state, "get_hot_memory", return_value=hot),
             mock.patch.object(
-                recall_arms.memory_store,
+                memory_store,
                 "get_nodes",
                 side_effect=RuntimeError("database is locked"),
             ),
@@ -262,7 +265,7 @@ class RelevanceFailureTest(unittest.TestCase):
 
 
 class TouchAccessTest(unittest.TestCase):
-    def test_access_counter_moves_for_hot_rows_only(self):
+    def test_access_counter_moves_for_hot_rows_only(self) -> None:
         hot = mock.Mock()
         hot.get.return_value = {"metadata": {"access_count": 2}}
         with (
@@ -280,7 +283,13 @@ class TouchAccessTest(unittest.TestCase):
 
 
 class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
-    async def _call(self, hot_results, *, related=None, query="q"):
+    async def _call(
+        self,
+        hot_results: list[dict[str, Any]],
+        *,
+        related: list[RetrievedItem] | None = None,
+        query: str = "q",
+    ) -> tuple[dict[str, Any], FakeHotMemory]:
         hot = FakeHotMemory(hot_results)
         with tempfile.TemporaryDirectory() as root:
             with (
@@ -303,7 +312,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
                 )
         return json.loads(payload[0].text), hot
 
-    async def test_top_level_archive_flag_is_honoured(self):
+    async def test_top_level_archive_flag_is_honoured(self) -> None:
         data, _ = await self._call(
             [
                 {
@@ -318,7 +327,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(data["results"], [])
 
-    async def test_top_level_status_is_honoured(self):
+    async def test_top_level_status_is_honoured(self) -> None:
         data, _ = await self._call(
             [
                 {
@@ -333,7 +342,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(data["results"], [])
 
-    async def test_hot_threshold_filters_low_scores_and_marks_direct(self):
+    async def test_hot_threshold_filters_low_scores_and_marks_direct(self) -> None:
         data, hot = await self._call(
             [
                 {"id": "low", "memory": "low", "score": 0.5, "metadata": {}},
@@ -355,7 +364,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
         # hybrid scoring, which silently drops verbatim hits that need rescuing.
         self.assertEqual(hot.threshold, 0.0)
 
-    async def test_verbatim_hit_survives_the_floor(self):
+    async def test_verbatim_hit_survives_the_floor(self) -> None:
         data, _ = await self._call(
             [
                 {
@@ -371,7 +380,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([row["id"] for row in data["results"]], ["m"])
 
-    async def test_low_score_without_verbatim_hit_is_dropped(self):
+    async def test_low_score_without_verbatim_hit_is_dropped(self) -> None:
         data, _ = await self._call(
             [
                 {
@@ -387,7 +396,9 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(data["results"], [])
 
-    async def test_hot_keeps_row_whose_hybrid_score_halved_the_semantic_one(self):
+    async def test_hot_keeps_row_whose_hybrid_score_halved_the_semantic_one(
+        self,
+    ) -> None:
         """mem0 divides by 2 when BM25 is active, so 0.75 cosine shows up as 0.37."""
         data, _ = await self._call(
             [
@@ -404,7 +415,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["id"] for row in data["results"]], ["m"])
         self.assertEqual(data["results"][0]["layer"], "hot")
 
-    async def test_hot_drops_row_when_semantic_score_is_below_floor(self):
+    async def test_hot_drops_row_when_semantic_score_is_below_floor(self) -> None:
         data, _ = await self._call(
             [
                 {
@@ -419,7 +430,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(data["results"], [])
 
-    async def test_only_related_context_is_weak_match(self):
+    async def test_only_related_context_is_weak_match(self) -> None:
         data, _ = await self._call(
             [{"id": "low", "memory": "low", "score": 0.5, "metadata": {}}],
             related=[
@@ -441,7 +452,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(data["related"]), 1)
         self.assertNotIn("match_kind", data["related"][0])
 
-    async def test_empty_result_is_empty(self):
+    async def test_empty_result_is_empty(self) -> None:
         data, _ = await self._call([])
 
         self.assertEqual(data["status"], "empty")

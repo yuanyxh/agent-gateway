@@ -14,7 +14,9 @@ import os
 import sys
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core import config, prompt_loader
@@ -85,8 +87,8 @@ from agent_gateway.core.embedder import (
     embed_query,
 )
 from agent_gateway.core.runtime_state import (
-    get_hot_memory,
-    get_qdrant,
+    get_hot_memory as _runtime_get_hot_memory,
+    get_qdrant as _runtime_get_qdrant,
     set_hot_memory,
 )
 from agent_gateway.services.memory import anchors as memory_anchors
@@ -107,10 +109,13 @@ from agent_gateway.services.retrieval.text.analyzer import split_terms
 
 logger = setup_logging("server")
 
-_MERGE_TASKS: set = set()
+get_hot_memory: Callable[[], Any] = _runtime_get_hot_memory
+get_qdrant: Callable[[], Any] = _runtime_get_qdrant
+
+_MERGE_TASKS: set[asyncio.Task[Any]] = set()
 
 
-def _patch_mem0_fastembed():
+def _patch_mem0_fastembed() -> None:
     """Monkey-patch mem0's FastEmbedEmbedding to enable memory-optimization parameters.
 
     The original mem0 implementation passes only model_name to TextEmbedding, missing
@@ -122,7 +127,7 @@ def _patch_mem0_fastembed():
         from mem0.embeddings.fastembed import FastEmbedEmbedding
         from mem0.embeddings.base import EmbeddingBase
 
-        def _optimized_init(self, config=None):
+        def _optimized_init(self: Any, config: Any = None) -> None:
             # Call EmbeddingBase.__init__ directly to set config, skipping the
             # unoptimized TextEmbedding creation in FastEmbedEmbedding's original init
             EmbeddingBase.__init__(self, config)
@@ -132,7 +137,7 @@ def _patch_mem0_fastembed():
             if not self.config.embedding_dims:
                 self.config.embedding_dims = self.dense_model.embedding_size
 
-        def _optimized_embed(self, text, memory_action=None):
+        def _optimized_embed(self: Any, text: Any, memory_action: Any = None) -> Any:
             normalized = str(text).replace("\n", " ")
             vectors = list(self.dense_model.embed([normalized], action=memory_action))
             if not vectors:
@@ -152,8 +157,8 @@ def _patch_mem0_fastembed():
         if not getattr(Mem0Qdrant.create_col, "_agent_gateway_alias_aware", False):
             original_create_col = Mem0Qdrant.create_col
 
-            def _alias_aware_create_col(self, *args, **kwargs):
-                client = getattr(self, "client", None)
+            def _alias_aware_create_col(self: Any, *args: Any, **kwargs: Any) -> Any:
+                client: Any = getattr(self, "client", None)
                 name = str(getattr(self, "collection_name", "") or "")
                 exists = False
                 checker = getattr(client, "collection_exists", None)
@@ -185,7 +190,7 @@ def _patch_mem0_fastembed():
                     )
                     return original_create_col(self, *args, **kwargs)
 
-            _alias_aware_create_col._agent_gateway_alias_aware = True
+            setattr(_alias_aware_create_col, "_agent_gateway_alias_aware", True)
             Mem0Qdrant.create_col = _alias_aware_create_col
     except ImportError:
         pass
@@ -328,7 +333,7 @@ def _episode_size(episode_id: str) -> int:
         return 0
 
 
-def _read_memory_row(memory_id: str) -> tuple[dict | None, bool]:
+def _read_memory_row(memory_id: str) -> tuple[dict[str, Any] | None, bool]:
     hot = get_hot_memory()
     if hot is None:
         return None, False
@@ -344,7 +349,7 @@ def _read_memory_row(memory_id: str) -> tuple[dict | None, bool]:
     return memory_archive.row_from_payload(memory_id, payload), True
 
 
-def _inherit_episode_id(supersedes: list[str], similar: list[dict]) -> str:
+def _inherit_episode_id(supersedes: list[str], similar: list[dict[str, Any]]) -> str:
     """Reuse the target's group, then the majority group among close memories."""
     for sid in supersedes:
         try:
@@ -373,7 +378,9 @@ def _inherit_episode_id(supersedes: list[str], similar: list[dict]) -> str:
 
 
 def _cold_episode_id(
-    source_memory_ids: list, explicit: str = "", content_vec: list | None = None
+    source_memory_ids: list[str],
+    explicit: str = "",
+    content_vec: list[float] | None = None,
 ) -> str:
     """Closest source memory's episode; majority is the vector-less fallback."""
     explicit = str(explicit or "").strip()
@@ -392,7 +399,7 @@ def _cold_episode_id(
     except Exception as e:
         logger.warning(f"Cold episode lookup failed: {e}")
         return _new_episode_id()
-    tally = {}
+    tally: dict[str, int] = {}
     closest, closest_score = "", -1.0
     for point in points:
         payload = point.payload or {}
@@ -412,10 +419,10 @@ def _cold_episode_id(
         return _new_episode_id()
     if not tally:
         return _new_episode_id()
-    return max(tally, key=tally.get)
+    return max(tally, key=lambda key: tally[key])
 
 
-def _importance(value) -> int:
+def _importance(value: Any) -> int:
     """Clamp to the published 1-10 scale; a missing value takes the midpoint."""
     try:
         number = int(value)
@@ -424,7 +431,7 @@ def _importance(value) -> int:
     return max(1, min(number, 10))
 
 
-def _level(value) -> int:
+def _level(value: Any) -> int:
     """Consolidation depth; zero means a first-level summary."""
     try:
         return max(0, int(value))
@@ -432,7 +439,7 @@ def _level(value) -> int:
         return 0
 
 
-def _dimensions_of(src: dict) -> dict[str, str]:
+def _dimensions_of(src: dict[str, Any]) -> dict[str, str]:
     """Normalized dimension values; the single place a write is validated."""
     project = dimension_text(src.get("project")) or project_infer.infer_project(
         src.get("source_files") or []
@@ -450,7 +457,7 @@ def _dimensions_of(src: dict) -> dict[str, str]:
     }
 
 
-def _build_metadata(src: dict, now_iso: str) -> dict:
+def _build_metadata(src: dict[str, Any], now_iso: str) -> dict[str, Any]:
     return {
         # mem0 owns the agent scope; identity keys in metadata are dropped, so the
         # owner is mirrored under a non-identity key for read-side filtering.
@@ -489,14 +496,14 @@ def _build_metadata(src: dict, now_iso: str) -> dict:
     }
 
 
-def _memory_status(meta: dict | None) -> str:
+def _memory_status(meta: dict[str, Any] | None) -> str:
     """Lifecycle status; legacy entries without the field count as active."""
     return str((meta or {}).get(STATUS_FIELD) or STATUS_ACTIVE)
 
 
 def _active_similar(
     content: str, agent_id: str = "unknown", visibility: str = "all"
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Active hot memories closest to `content`. Search failure never blocks a write.
 
     mem0's final score is a hybrid (semantic + BM25) divided by 2, so identical text
@@ -554,7 +561,7 @@ def _active_similar(
     return similar
 
 
-def _update_metadata(memory_id: str, meta: dict) -> bool:
+def _update_metadata(memory_id: str, meta: dict[str, Any]) -> bool:
     """Metadata-only update; mem0 skips re-embedding when data is None."""
     if not get_hot_memory():
         return False
@@ -566,7 +573,7 @@ def _update_metadata(memory_id: str, meta: dict) -> bool:
         return False
 
 
-def _touch_hot_access(results: list[dict]) -> None:
+def _touch_hot_access(results: list[dict[str, Any]]) -> None:
     """Bump access counters for the rows a caller actually saw.
 
     Keep this off the ranking path: the value is read on the next query.
@@ -599,9 +606,10 @@ def _mark_superseded(
     now_iso: str,
     *,
     db_path: str | None = None,
-) -> tuple[list, list]:
+) -> tuple[list[str], list[str]]:
     """Soft-retire old memories: keep content and bit0, set status plus the retired bit."""
-    done, failed = [], []
+    done: list[str] = []
+    failed: list[str] = []
     for sid in old_ids:
         old, in_archive = _read_memory_row(sid)
         if not old:
@@ -663,7 +671,7 @@ def _mark_cold_stale(
     )
 
 
-def _embed_text(item: dict) -> str:
+def _embed_text(item: dict[str, Any]) -> str:
     """The text actually embedded: the fact plus its context, so context is searchable."""
     fact = str(item.get("content") or "")
     context = str(item.get("context") or "").strip()
@@ -677,7 +685,9 @@ def _content_warning(content: str) -> str:
     return ""
 
 
-def _write_memory(item: dict, now_iso: str, db_path: str | None = None) -> dict:
+def _write_memory(
+    item: dict[str, Any], now_iso: str, db_path: str | None = None
+) -> dict[str, Any]:
     """Dedupe, persist one memory, then soft-supersede the ids it replaces.
 
     `db_path` only targets the graph mirror; the hot layer has a single store.
@@ -849,7 +859,9 @@ def _write_memory(item: dict, now_iso: str, db_path: str | None = None) -> dict:
     }
 
 
-def _entity_resolution_maps(entries: list[tuple[str, str]], entity_merge_module):
+def _entity_resolution_maps(
+    entries: list[tuple[str, str]], entity_merge_module: Any
+) -> tuple[dict[str, str], dict[str, str]]:
     from agent_gateway.services.memory import store as memory_store
 
     name_map: dict[str, str] = {}
@@ -867,7 +879,7 @@ def _entity_resolution_maps(entries: list[tuple[str, str]], entity_merge_module)
 
 
 async def _persist_semantics(
-    memory_id: str, result: dict | None, *, memory_text: str = ""
+    memory_id: str, result: dict[str, Any] | None, *, memory_text: str = ""
 ) -> None:
     """Store entities/facts mined by the LLM; never block the memory write."""
     if not result or not config.memory_brain_semantic():
@@ -969,7 +981,9 @@ def _cold_node_id(point_id: str) -> str:
     return str(row[0]) if row else ""
 
 
-async def _check_contradiction(content: str, similar_items: list[dict]) -> dict | None:
+async def _check_contradiction(
+    content: str, similar_items: list[dict[str, Any]]
+) -> dict[str, Any] | None:
     if not similar_items or not llm_client.is_configured():
         return None
     items_text = "\n\n---\n\n".join(
@@ -1102,7 +1116,7 @@ def set_memory_status(
     *,
     db_path: str | None = None,
     cold_stale_all_sources: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Set lifecycle status in place. Retiring keeps bit0 and adds the retired bit.
 
     Restoring to active clears only the retired bit, so an explicit re-activation does
@@ -1247,7 +1261,7 @@ def _supersede_older(
 _MAX_CONTRADICTION_TASKS = 5
 
 
-def _contradiction_band(rows: list, memory_id: str) -> list[dict]:
+def _contradiction_band(rows: list[Any], memory_id: str) -> list[dict[str, Any]]:
     """Active neighbours inside the band: closer is a duplicate, farther is unrelated."""
     return [
         row
@@ -1298,8 +1312,8 @@ async def _contradiction_check_hot(
         logger.warning(f"Hot contradiction check failed: {e}")
 
 
-_contradiction_queue: asyncio.Queue | None = None
-_contradiction_workers: set[asyncio.Task] = set()
+_contradiction_queue: asyncio.Queue[Awaitable[Any]] | None = None
+_contradiction_workers: set[asyncio.Task[Any]] = set()
 
 
 async def _contradiction_worker() -> None:
@@ -1314,7 +1328,7 @@ async def _contradiction_worker() -> None:
             queue.task_done()
 
 
-def spawn_contradiction_check(coro) -> None:
+def spawn_contradiction_check(coro: Awaitable[Any]) -> None:
     """Queue a contradiction task; a bounded worker pool keeps backlog off the caller."""
     global _contradiction_queue
     if _contradiction_queue is None:

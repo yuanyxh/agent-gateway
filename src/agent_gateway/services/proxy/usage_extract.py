@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Any
 
 from agent_gateway.services.proxy.proxy_normalize import _result_text as result_text
 from agent_gateway.services.proxy.proxy_protocol import strip_injected_rules
@@ -13,7 +14,7 @@ from agent_gateway.services.proxy.usage_constants import CLIENT_TEXT, logger
 from agent_gateway.services.proxy.usage_resolver import _TAG_RE
 
 
-def _extract_user_text(content) -> str:
+def _extract_user_text(content: object) -> str:
     """Extract plain text from message content, skipping registered client-injected tags.
 
     Compatible with the Anthropic (content list of blocks) and OpenAI (content string) formats.
@@ -90,7 +91,7 @@ SESSION_SYSTEM_LIMIT = 4096
 SESSION_FIRST_USER_LIMIT = 2048
 
 
-def compute_session_key(body: dict) -> str:
+def compute_session_key(body: dict[str, Any]) -> str:
     """Request body → session identifier (first 12 hex chars of SHA256).
 
     Semantics: same system + tools + first user instruction = same session. Used to
@@ -154,9 +155,9 @@ def compute_session_key(body: dict) -> str:
     return h.hexdigest()[:12]
 
 
-def extract_request_context(body: dict) -> dict:
+def extract_request_context(body: dict[str, Any]) -> dict[str, Any]:
     """Extract context information from the Claude Code request body."""
-    ctx = {
+    ctx: dict[str, Any] = {
         "request_type": "conversation",
         "context_summary": "",
         "input_preview": "",
@@ -228,7 +229,7 @@ def extract_request_context(body: dict) -> dict:
     return ctx
 
 
-def extract_response_context(usage_data: dict) -> dict:
+def extract_response_context(usage_data: dict[str, Any]) -> dict[str, Any]:
     """Extract response context from the usage data."""
     stop_reason = (
         usage_data.get("stop_reason")
@@ -261,7 +262,9 @@ def extract_response_context(usage_data: dict) -> dict:
     }
 
 
-def extract_response_tool_names(body: dict, api_format: str = "anthropic") -> list[str]:
+def extract_response_tool_names(
+    body: dict[str, Any], api_format: str = "anthropic"
+) -> list[str]:
     """Return every tool name invoked by one non-streaming response, in order.
 
     A single response can contain several tool_use blocks (parallel calls). Reading only
@@ -287,7 +290,9 @@ def extract_response_tool_names(body: dict, api_format: str = "anthropic") -> li
     return names
 
 
-def extract_tool_outputs(body: dict, api_format: str = "anthropic") -> list[dict]:
+def extract_tool_outputs(
+    body: dict[str, Any], api_format: str = "anthropic"
+) -> list[dict[str, Any]]:
     """Extract all tool outputs of the latest round of tool_result from the request body.
 
     Only the most recent round of tool_result is extracted — historical tool_result were
@@ -308,7 +313,7 @@ def extract_tool_outputs(body: dict, api_format: str = "anthropic") -> list[dict
     if not messages:
         return []
 
-    tool_results = []
+    tool_results: list[dict[str, Any]] = []
 
     if api_format == "openai":
         # OpenAI: role="tool" is a standalone message; search backwards for consecutive tool messages
@@ -368,7 +373,9 @@ def extract_tool_outputs(body: dict, api_format: str = "anthropic") -> list[dict
     return tool_results
 
 
-def _resolve_openai_tool_name(messages: list[dict], tool_msg: dict) -> str:
+def _resolve_openai_tool_name(
+    messages: list[dict[str, Any]], tool_msg: dict[str, Any]
+) -> str:
     """OpenAI tool message → paired tool_call function name.
 
     OpenAI role="tool" messages carry no tool name and require looking up the tool_calls
@@ -386,7 +393,7 @@ def _resolve_openai_tool_name(messages: list[dict], tool_msg: dict) -> str:
 
 
 def _resolve_tool_names(
-    messages: list[dict], tool_result_blocks: list[dict]
+    messages: list[dict[str, Any]], tool_result_blocks: list[dict[str, Any]]
 ) -> dict[str, str]:
     """Look up the tool_use tool names paired with tool_result from the message history.
 

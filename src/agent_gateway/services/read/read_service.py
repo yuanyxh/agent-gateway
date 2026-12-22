@@ -19,6 +19,7 @@ import subprocess
 import urllib.error
 import urllib.parse
 from dataclasses import dataclass
+from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.conventions import (
@@ -145,10 +146,10 @@ def _success(
     tier: str,
     max_chars: int,
     warnings: list[str],
-    attempts: list[dict],
-) -> dict:
+    attempts: list[dict[str, object]],
+) -> dict[str, object]:
     body, truncated = md.truncate_markdown(text, max_chars)
-    payload = {
+    payload: dict[str, object] = {
         "ok": True,
         "id": url_id(final_url),
         "requested_url": requested,
@@ -170,11 +171,11 @@ def _failure(
     requested: str,
     error_code: str,
     message: str,
-    attempts: list[dict],
+    attempts: list[dict[str, object]],
     hint: str = "",
     failure_kind: str = "",
-) -> dict:
-    payload = {
+) -> dict[str, object]:
+    payload: dict[str, object] = {
         "ok": False,
         "requested_url": requested,
         "error_code": error_code,
@@ -224,7 +225,7 @@ def _exception_code(exc: Exception) -> tuple[str, bool]:
     return ERROR_FETCH_FAILED, False
 
 
-def _dominant_failure(attempts: list[dict]) -> str:
+def _dominant_failure(attempts: list[dict[str, object]]) -> str:
     if any(
         a.get("error_code") == ERROR_PAYWALL or a.get("status") == ERROR_PAYWALL
         for a in attempts
@@ -300,7 +301,7 @@ class RenderError(Exception):
 
 def _renderer_spec() -> RendererSpec | None:
     """Host-injected renderer command; the gateway never discovers the binary."""
-    raw: dict = {}
+    raw: dict[str, Any] = {}
     env_raw = os.environ.get(RENDER_PROVIDER_ENV, "").strip()
     if env_raw:
         try:
@@ -374,7 +375,7 @@ def read_url(
     max_chars: int = 0,
     use_proxy: bool = False,
     render: bool = False,
-) -> dict:
+) -> dict[str, object]:
     """Read ``url`` as Markdown with a local-first, opt-in proxy cascade."""
     requested = (url or "").strip()
     if not requested:
@@ -412,7 +413,7 @@ def read_url(
         )
 
     max_chars = normalize_max_chars(max_chars)
-    attempts: list[dict] = []
+    attempts: list[dict[str, object]] = []
     warnings: list[str] = []
     local_thin: tuple[str, str] | None = None
 

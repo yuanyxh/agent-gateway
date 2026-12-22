@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.l10n import all_templates, t
@@ -85,10 +86,10 @@ def _match_field(line: str) -> tuple[str, str] | None:
     return None
 
 
-def _parse_rules_entries(text: str) -> list[dict]:
+def _parse_rules_entries(text: str) -> list[dict[str, Any]]:
     """Parse the entry list from the body of a rules file."""
-    entries = []
-    cur = None
+    entries: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
     for line in text.splitlines():
         if line.startswith("### "):
             if cur:
@@ -114,7 +115,7 @@ def _parse_rules_entries(text: str) -> list[dict]:
     return entries
 
 
-def _render_rules_file(level: str, entries: list[dict]) -> str:
+def _render_rules_file(level: str, entries: list[dict[str, Any]]) -> str:
     """Render the full content of a rules file (frontmatter + entry section).
 
     `description` tailors the trigger wording to the level for readers of the file:
@@ -157,7 +158,7 @@ def _render_rules_file(level: str, entries: list[dict]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _load_rules_entries(level: str) -> tuple[list[dict], Path]:
+def _load_rules_entries(level: str) -> tuple[list[dict[str, Any]], Path]:
     """Read the existing entries of the given-level rules file; returns an empty list and the target path when the file does not exist."""
     path = SKILLS_RULES_DIR / f"norms_{level}.md"
     if not path.exists():
@@ -175,8 +176,8 @@ def _load_rules_entries(level: str) -> tuple[list[dict], Path]:
 
 
 def _trim_rules_entries(
-    level: str, entries: list[dict], meta: dict | None = None
-) -> list[dict]:
+    level: str, entries: list[dict[str, Any]], meta: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
     """When over capacity, let the LLM prune the least reusable entries.
 
     Fallback and hard-cap paths never drop entries silently: `meta` receives
@@ -218,14 +219,14 @@ def _trim_rules_entries(
         disable_thinking=True,
     )
     reason = ""
-    kept: list[dict] = []
+    kept: list[dict[str, Any]] = []
     if not raw:
         reason = "llm_failed"
         kept = entries[:RULES_MAX_PER_FILE]
     else:
         parsed = _parse_json_any(raw)
-        keep = parsed.get("keep_indexes", []) if parsed else []
-        keep = [int(i) for i in keep if str(i).strip().isdigit()]
+        keep_raw: Any = parsed.get("keep_indexes", []) if parsed else []
+        keep = [int(i) for i in keep_raw if str(i).strip().isdigit()]
         kept = [entries[i] for i in keep if 0 <= i < len(entries)]
         if not kept:
             reason = "empty_pruning"
@@ -252,7 +253,7 @@ def _trim_rules_entries(
     return kept
 
 
-def _run_phase3(groups: list[dict], today_str: str) -> dict:
+def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
     """Phase 3: extract "rule/convention" specs from this cycle's aggregated memories, writing them to MCP/Rules/*.md.
 
     Only extract reusable, stable, actionable knowledge; incidental bugs, one-off
@@ -268,7 +269,7 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
     )
 
     # Existing title lists, so the LLM can avoid duplicates during extraction
-    existing_titles = {}
+    existing_titles: dict[str, list[str]] = {}
     for level in RULES_LEVELS:
         entries, _ = _load_rules_entries(level)
         existing_titles[level] = [e["title"] for e in entries]
@@ -305,7 +306,7 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
         )
         return {"skipped": "json_failed"}
 
-    norms = parsed.get("norms", []) or []
+    norms: Any = parsed.get("norms", []) or []
     # The gate is based on the norms actually extracted — one topic can yield several
     # norms, so the LLM's self-assessed topic count would not be a usable basis.
     if not norms:
@@ -317,8 +318,8 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
         )
         return {"skipped": "norms_lt_min", "count": len(norms)}
 
-    updated = {}
-    truncation: dict = {
+    updated: dict[str, int] = {}
+    truncation: dict[str, Any] = {
         "truncated": False,
         "remaining": 0,
         "events": [],
@@ -351,7 +352,7 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
                 "date": today_str,
             }
         )
-        trim_meta: dict = {}
+        trim_meta: dict[str, Any] = {}
         entries = _trim_rules_entries(level, entries, trim_meta)
         if trim_meta.get("truncated"):
             truncation["truncated"] = True
@@ -371,7 +372,9 @@ def _run_phase3(groups: list[dict], today_str: str) -> dict:
     logger.info(f"Phase 3 done: {updated}")
     # Return an empty string when nothing was actually written; main() uses this to
     # skip git_commit and avoid an empty commit
-    result = {"updated": ", ".join(f"{k}+{v}" for k, v in updated.items())}
+    result: dict[str, Any] = {
+        "updated": ", ".join(f"{k}+{v}" for k, v in updated.items())
+    }
     if truncation["truncated"]:
         result.update(
             {

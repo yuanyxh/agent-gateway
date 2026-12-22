@@ -11,6 +11,7 @@ from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
     DOMAIN_STATUSES,
     ERROR_NAMESPACES,
+    ERROR_SNAPSHOT_LOCKED,
     TIMESTAMP_FORMAT,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
@@ -260,7 +261,7 @@ def _snapshot_section() -> dict[str, Any]:
             "server_required": False,
             "export_without_server": {
                 "supported": True,
-                "failure_error_code": snapshot.ERROR_SNAPSHOT_LOCKED,
+                "failure_error_code": ERROR_SNAPSHOT_LOCKED,
                 "failure_semantics": (
                     "server or another Qdrant client holds the local storage lock; "
                     "stop it or use the server endpoint"

@@ -3,35 +3,55 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, Protocol
 
 from agent_gateway.services.mesh.models import MeshErrorCode, MeshMessage, ServiceCard
 from agent_gateway.services.mesh.registry import FileRegistry, RegistryError
 from agent_gateway.services.mesh.transport import (
-    DirectoryTransport,
-    HTTPTransport,
+    Peer,
     TransportError,
     find_peer_by_origin,
     same_origin,
 )
 
 
+class LocalTransport(Protocol):
+    inbox_root: Path
+
+    def mailbox(self, card: ServiceCard) -> Path: ...
+
+    def deliver(self, card: ServiceCard, message: MeshMessage) -> None: ...
+
+
+class RemoteTransport(Protocol):
+    peers: list[Peer]
+
+    def peer_for_endpoint(self, endpoint: str) -> Peer | None: ...
+
+    def find(self, service_id: str) -> tuple[Peer, ServiceCard] | None: ...
+
+    def deliver(self, card: ServiceCard, message: MeshMessage) -> None: ...
+
+    def list_peer(self, peer: Peer) -> list[ServiceCard]: ...
+
+
 class Router:
     def __init__(
         self,
         registry: FileRegistry,
-        local: DirectoryTransport,
-        remote: HTTPTransport | None = None,
+        local: LocalTransport,
+        remote: RemoteTransport | None = None,
         gateway_id: str = "",
-    ):
+    ) -> None:
         self.registry = registry
         self.local = local
         self.remote = remote
         self.gateway_id = gateway_id or registry.gateway_id
 
-    def _peers(self) -> list:
+    def _peers(self) -> list[Peer]:
         return list(getattr(self.remote, "peers", None) or [])
 
-    def _http_peer(self, endpoint: str):
+    def _http_peer(self, endpoint: str) -> Peer | None:
         if self.remote is not None and hasattr(self.remote, "peer_for_endpoint"):
             peer = self.remote.peer_for_endpoint(endpoint)
             if peer is not None:
@@ -55,7 +75,9 @@ class Router:
             return None
         return str(resolved)
 
-    def _validate_card(self, card: ServiceCard, mode: str):
+    def _validate_card(
+        self, card: ServiceCard, mode: str
+    ) -> tuple[bool, ServiceCard | None, str]:
         detail = ""
         updated = None
         if card.transport == "directory":
@@ -106,7 +128,9 @@ class Router:
             return False, None, detail or "invalid card"
         return True, updated, ""
 
-    def _validate_remote_card(self, card: ServiceCard, peer=None):
+    def _validate_remote_card(
+        self, card: ServiceCard, peer: Peer | None = None
+    ) -> tuple[bool, ServiceCard | None, str]:
         if card.transport == "http":
             matched = self._http_peer(card.endpoint)
             if matched is None or (
@@ -122,9 +146,9 @@ class Router:
             return False, None, "remote directory card owner mismatch"
         return True, card.model_copy(update={"owner_gateway": matched.name}), ""
 
-    def register(self, card: ServiceCard) -> dict:
+    def register(self, card: ServiceCard) -> dict[str, Any]:
         ok, validated, detail = self._validate_card(card, "register")
-        if not ok:
+        if not ok or validated is None:
             return {
                 "ok": False,
                 "error_code": MeshErrorCode.INVALID_CARD.value,
@@ -143,7 +167,7 @@ class Router:
         if self.registry.get(card.id, include_expired=True) is not None:
             return False
         ok, validated, _detail = self._validate_card(card, "absorb")
-        if not ok:
+        if not ok or validated is None:
             return False
         stored = validated.model_copy(
             update={"ttl_seconds": min(validated.ttl_seconds, ttl_cap)}
@@ -154,17 +178,17 @@ class Router:
             return False
         return True
 
-    def deregister(self, service_id: str) -> dict:
+    def deregister(self, service_id: str) -> dict[str, Any]:
         removed = self.registry.deregister(service_id)
         if not removed:
             return {"ok": False, "error_code": MeshErrorCode.TARGET_UNKNOWN.value}
         return {"ok": True}
 
-    def send(self, message: MeshMessage) -> dict:
+    def send(self, message: MeshMessage) -> dict[str, Any]:
         card = self.registry.get(message.recipient, include_expired=True)
         if card is not None:
             ok, validated, detail = self._validate_card(card, "stored")
-            if not ok:
+            if not ok or validated is None:
                 return {
                     "ok": False,
                     "error_code": MeshErrorCode.INVALID_CARD.value,
@@ -223,7 +247,7 @@ class Router:
                 ok, validated_remote, detail = self._validate_remote_card(
                     remote_card, peer
                 )
-                if not ok:
+                if not ok or validated_remote is None:
                     return {
                         "ok": False,
                         "error_code": MeshErrorCode.INVALID_CARD.value,
@@ -242,7 +266,7 @@ class Router:
 
         return {"ok": False, "error_code": MeshErrorCode.TARGET_UNKNOWN.value}
 
-    def probe(self, service_id: str) -> dict:
+    def probe(self, service_id: str) -> dict[str, Any]:
         card = self.registry.get(service_id, include_expired=True)
         if (
             card is not None
@@ -262,7 +286,7 @@ class Router:
                 }
         return {"ok": False, "status": "unknown", "local": False}
 
-    def list(self, include_remote: bool = True) -> list[dict]:
+    def list(self, include_remote: bool = True) -> list[dict[str, Any]]:
         cards = [card.model_dump(mode="json") for card in self.registry.list()]
         if include_remote and self.remote is not None:
             seen = {card["id"] for card in cards}

@@ -13,11 +13,11 @@ from agent_gateway.services.retrieval import autocalibrate  # noqa: E402
 
 
 class SampleProbesTest(unittest.TestCase):
-    def test_keeps_everything_below_cap(self):
+    def test_keeps_everything_below_cap(self) -> None:
         items = [(str(i), "text") for i in range(10)]
         self.assertEqual(autocalibrate.sample_probes(items, 10), items)
 
-    def test_returns_cap_and_covers_tail(self):
+    def test_returns_cap_and_covers_tail(self) -> None:
         items = [(str(i), "text") for i in range(100)]
         sampled = autocalibrate.sample_probes(items, 10)
         self.assertEqual(len(sampled), 10)

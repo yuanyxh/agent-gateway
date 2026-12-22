@@ -13,7 +13,7 @@ from agent_gateway.services.memory import attractor, store  # noqa: E402
 
 
 class _AttractorCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         now = "2026-06-01T00:00:00"
@@ -26,10 +26,12 @@ class _AttractorCase(unittest.TestCase):
                     (name, now, now),
                 )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def edge(self, left, right, weight=0.9, polarity=1):
+    def edge(
+        self, left: str, right: str, weight: float = 0.9, polarity: int = 1
+    ) -> None:
         now = "2026-06-01T00:00:00"
         with store.connect(self.db) as connection:
             connection.execute(
@@ -39,13 +41,13 @@ class _AttractorCase(unittest.TestCase):
                 (left, right, weight, weight, polarity, now, now),
             )
 
-    def chain(self):
+    def chain(self) -> None:
         for left, right in (("a", "b"), ("b", "c"), ("c", "d"), ("d", "e")):
             self.edge(left, right)
 
 
 class ReachTests(_AttractorCase):
-    def test_five_hop_chain_stays_alive(self):
+    def test_five_hop_chain_stays_alive(self) -> None:
         self.chain()
         result = attractor.activate({"a": 1.0}, db_path=self.db, hub_degree=99)
         reached = {
@@ -53,7 +55,7 @@ class ReachTests(_AttractorCase):
         }
         self.assertGreater(reached.get("e", 0.0), 0.0)
 
-    def test_hub_restart_keeps_value_high(self):
+    def test_hub_restart_keeps_value_high(self) -> None:
         self.chain()
         result = attractor.activate(
             {"a": 1.0}, db_path=self.db, hub_degree=1, restart=0.6
@@ -63,7 +65,7 @@ class ReachTests(_AttractorCase):
         }
         self.assertGreaterEqual(reached["d"], 0.6)
 
-    def test_inhibitory_edge_lowers_activation(self):
+    def test_inhibitory_edge_lowers_activation(self) -> None:
         self.edge("a", "b", polarity=-1)
         self.edge("a", "c", polarity=1)
         result = attractor.activate({"a": 1.0}, db_path=self.db, hub_degree=99)
@@ -72,12 +74,12 @@ class ReachTests(_AttractorCase):
         }
         self.assertLess(reached.get("b", 0.0), reached.get("c", 0.0))
 
-    def test_empty_seeds_return_empty(self):
+    def test_empty_seeds_return_empty(self) -> None:
         result = attractor.activate({}, db_path=self.db)
         self.assertEqual(result["activated"], [])
         self.assertTrue(result["converged"])
 
-    def test_budget_exhausted_reports(self):
+    def test_budget_exhausted_reports(self) -> None:
         self.chain()
         result = attractor.activate(
             {"a": 1.0}, db_path=self.db, max_active=1, steps=3, hub_degree=99

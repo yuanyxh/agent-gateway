@@ -13,7 +13,7 @@ from agent_gateway.services.quality import config as quality_config  # noqa: E40
 
 
 class QualityConfigTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.env_patch = mock.patch.dict(os.environ, {}, clear=False)
         self.env_patch.start()
@@ -23,11 +23,11 @@ class QualityConfigTest(unittest.TestCase):
         os.environ["GATEWAY_HOME"] = self.tmp.name
         os.environ["GATEWAY_CACHE"] = self.tmp.name
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.env_patch.stop()
         self.tmp.cleanup()
 
-    def test_defaults_load_without_config_file(self):
+    def test_defaults_load_without_config_file(self) -> None:
         os.environ["GATEWAY_CONFIG"] = str(Path(self.tmp.name) / "missing.yaml")
         config_loader.reset_cache()
         cfg = quality_config.load_quality_config()
@@ -35,6 +35,7 @@ class QualityConfigTest(unittest.TestCase):
         self.assertTrue(cfg.pipeline)
         profile = cfg.profile("default")
         self.assertIsNotNone(profile)
+        assert profile is not None
         self.assertTrue(profile.prompt)
         self.assertGreater(profile.max_chars, 0)
         self.assertAlmostEqual(sum(d.weight for d in profile.dimensions), 1.0)
@@ -44,7 +45,7 @@ class QualityConfigTest(unittest.TestCase):
         self.assertIsInstance(cfg.cache.enabled, bool)
         self.assertTrue(cfg.db_path.endswith("quality.sqlite"))
 
-    def test_env_overrides_yaml_and_clamps_values(self):
+    def test_env_overrides_yaml_and_clamps_values(self) -> None:
         path = Path(self.tmp.name) / "agent-gateway.yaml"
         path.write_text(
             "quality:\n  enabled: true\n  llm:\n    timeout: 30\n    concurrency: 2\n",
@@ -65,10 +66,11 @@ class QualityConfigTest(unittest.TestCase):
         self.assertEqual(cfg.llm.concurrency, 3)
         self.assertFalse(cfg.cache.enabled)
         profile = cfg.profile("default")
+        assert profile is not None
         self.assertEqual(profile.max_chars, 2000)
         self.assertEqual([d.name for d in profile.dimensions], ["depth", "evidence"])
 
-    def test_invalid_extreme_values_are_clamped(self):
+    def test_invalid_extreme_values_are_clamped(self) -> None:
         os.environ["GATEWAY_CONFIG"] = str(Path(self.tmp.name) / "missing.yaml")
         os.environ["QUALITY_LLM_TIMEOUT"] = "999"
         os.environ["QUALITY_LLM_CONCURRENCY"] = "0"
@@ -81,9 +83,11 @@ class QualityConfigTest(unittest.TestCase):
         self.assertGreater(cfg.llm.timeout, 0)
         self.assertLess(cfg.llm.timeout, 999)
         self.assertGreaterEqual(cfg.llm.concurrency, 1)
-        self.assertGreater(cfg.profile("default").max_chars, 1)
+        profile = cfg.profile("default")
+        assert profile is not None
+        self.assertGreater(profile.max_chars, 1)
 
-    def test_invalid_profiles_json_falls_back_to_default(self):
+    def test_invalid_profiles_json_falls_back_to_default(self) -> None:
         os.environ["GATEWAY_CONFIG"] = str(Path(self.tmp.name) / "missing.yaml")
         os.environ["QUALITY_PROFILES"] = "{not json"
         config_loader.reset_cache()
@@ -91,7 +95,7 @@ class QualityConfigTest(unittest.TestCase):
         self.assertIn("default", cfg.profiles)
         self.assertTrue(cfg.profiles["default"].dimensions)
 
-    def test_yaml_fallback_registers_all_quality_env_keys(self):
+    def test_yaml_fallback_registers_all_quality_env_keys(self) -> None:
         expected = {
             "QUALITY_ENABLED",
             "QUALITY_PIPELINE",
@@ -111,14 +115,14 @@ class QualityConfigTest(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(core_config._YAML_FALLBACKS))
 
-    def test_pipeline_defaults_when_blank(self):
+    def test_pipeline_defaults_when_blank(self) -> None:
         os.environ["GATEWAY_CONFIG"] = str(Path(self.tmp.name) / "missing.yaml")
         os.environ["QUALITY_PIPELINE"] = " , "
         config_loader.reset_cache()
         cfg = quality_config.load_quality_config()
         self.assertTrue(cfg.pipeline)
 
-    def test_db_path_expands_user_home(self):
+    def test_db_path_expands_user_home(self) -> None:
         os.environ["GATEWAY_CONFIG"] = str(Path(self.tmp.name) / "missing.yaml")
         os.environ["QUALITY_DB_PATH"] = "~/quality/test.sqlite"
         config_loader.reset_cache()

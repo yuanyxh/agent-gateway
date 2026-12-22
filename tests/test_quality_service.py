@@ -4,7 +4,9 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -13,20 +15,53 @@ from agent_gateway.services.quality import config as quality_config  # noqa: E40
 from agent_gateway.services.quality import engines  # noqa: E402
 from agent_gateway.services.quality import service  # noqa: E402
 from agent_gateway.services.quality.store import QualityStore  # noqa: E402
-from agent_gateway.services.quality.types import EngineResult  # noqa: E402
+from agent_gateway.services.quality.types import (  # noqa: E402
+    EngineResult,
+    QualityInput,
+    QualityProfile,
+)
+
+
+def _dict_field(payload: dict[str, object], key: str) -> dict[str, object]:
+    value = payload[key]
+    assert isinstance(value, dict)
+    return value
+
+
+def _list_field(payload: dict[str, object], key: str) -> list[object]:
+    value = payload[key]
+    assert isinstance(value, list)
+    return value
+
+
+def _results(payload: dict[str, object]) -> list[dict[str, object]]:
+    value = payload["results"]
+    assert isinstance(value, list)
+    results: list[dict[str, object]] = []
+    for item in value:
+        assert isinstance(item, dict)
+        results.append(item)
+    return results
 
 
 class FakeLLM:
     name = "llm"
 
-    def __init__(self, fn):
+    def __init__(self, fn: Callable[[QualityInput, float], EngineResult]) -> None:
         self.fn = fn
         self.calls = 0
         self.active = 0
         self.max_active = 0
         self.lock = threading.Lock()
 
-    def evaluate(self, inp, profile, cfg, *, timeout):
+    def evaluate(
+        self,
+        inp: QualityInput,
+        profile: QualityProfile,
+        cfg: quality_config.QualityConfig,
+        *,
+        timeout: float,
+    ) -> EngineResult:
         with self.lock:
             self.calls += 1
             self.active += 1
@@ -39,7 +74,7 @@ class FakeLLM:
 
 
 class QualityServiceTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = str(Path(self.tmp.name) / "quality.sqlite")
         self.cfg = quality_config.QualityConfig(
@@ -63,20 +98,20 @@ class QualityServiceTest(unittest.TestCase):
         )
         service.reset_state()
         self.config_patch = mock.patch.object(
-            service.quality_config, "load_quality_config", return_value=self.cfg
+            quality_config, "load_quality_config", return_value=self.cfg
         )
         self.config_patch.start()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.config_patch.stop()
         service.reset_state()
         self.tmp.cleanup()
 
-    def _patch_engines(self, fake):
+    def _patch_engines(self, fake: FakeLLM) -> Any:
         rule = engines.RuleEngine()
         return mock.patch.object(service, "resolve_engines", return_value=[rule, fake])
 
-    def test_empty_text_rejected_without_engine(self):
+    def test_empty_text_rejected_without_engine(self) -> None:
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(engine="llm", ok=True, score=80)
         )
@@ -86,7 +121,7 @@ class QualityServiceTest(unittest.TestCase):
         self.assertEqual(result["error_code"], "empty_text")
         self.assertEqual(fake.calls, 0)
 
-    def test_short_text_short_circuits_without_llm(self):
+    def test_short_text_short_circuits_without_llm(self) -> None:
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(engine="llm", ok=True, score=80)
         )
@@ -98,7 +133,7 @@ class QualityServiceTest(unittest.TestCase):
         self.assertEqual(result["signals"], ["too_short"])
         self.assertEqual(fake.calls, 0)
 
-    def test_successful_score_is_cached(self):
+    def test_successful_score_is_cached(self) -> None:
         long_text = "meaningful " * 40
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(
@@ -125,7 +160,7 @@ class QualityServiceTest(unittest.TestCase):
         self.assertEqual(fake.calls, 1)
         self.assertEqual(second["id"], "b")
 
-    def test_cache_key_includes_reason_language_title_and_source(self):
+    def test_cache_key_includes_reason_language_title_and_source(self) -> None:
         long_text = "meaningful " * 40
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(engine="llm", ok=True, score=80.0)
@@ -136,7 +171,7 @@ class QualityServiceTest(unittest.TestCase):
             service.score_text(long_text, reason_language="en", title="t2", source="s")
         self.assertEqual(fake.calls, 3)
 
-    def test_cache_key_includes_prompt_fingerprint(self):
+    def test_cache_key_includes_prompt_fingerprint(self) -> None:
         long_text = "meaningful " * 40
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(engine="llm", ok=True, score=80.0)
@@ -152,7 +187,7 @@ class QualityServiceTest(unittest.TestCase):
             service.score_text(long_text)
         self.assertEqual(fake.calls, 2)
 
-    def test_cache_key_includes_truncated_hint(self):
+    def test_cache_key_includes_truncated_hint(self) -> None:
         long_text = "meaningful " * 40
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(engine="llm", ok=True, score=80.0)
@@ -164,10 +199,10 @@ class QualityServiceTest(unittest.TestCase):
             )
         self.assertEqual(fake.calls, 2)
 
-    def test_batch_truncated_hint_reaches_engine_and_result(self):
+    def test_batch_truncated_hint_reaches_engine_and_result(self) -> None:
         seen = []
 
-        def fn(inp, timeout):
+        def fn(inp: QualityInput, timeout: float) -> EngineResult:
             seen.append(inp.signals)
             return EngineResult(
                 engine="llm",
@@ -183,23 +218,25 @@ class QualityServiceTest(unittest.TestCase):
         items = [{"id": "0", "text": "good text " * 60, "truncated": True}]
         with self._patch_engines(fake):
             response = service.score_batch(items, timeout=30)
-        result = response["results"][0]
+        result = _results(response)[0]
         self.assertTrue(result["ok"])
         self.assertTrue(result["truncated"])
         self.assertEqual(result["deduction"], "missing depth")
         self.assertIn("truncated", seen[0])
-        self.assertIn("truncated", result["signals"])
+        self.assertIn("truncated", _list_field(result, "signals"))
 
-    def test_global_concurrency_limit_across_batches(self):
-        def fn(inp, timeout):
+    def test_global_concurrency_limit_across_batches(self) -> None:
+        def fn(inp: QualityInput, timeout: float) -> EngineResult:
             time.sleep(0.05)
             return EngineResult(engine="llm", ok=True, score=70.0)
 
         fake = FakeLLM(fn)
-        items = [{"id": str(i), "text": "good text " * 60} for i in range(4)]
-        results = []
+        items: list[dict[str, object]] = [
+            {"id": str(i), "text": "good text " * 60} for i in range(4)
+        ]
+        results: list[dict[str, object]] = []
 
-        def run_batch():
+        def run_batch() -> None:
             results.append(service.score_batch(items, timeout=30, concurrency=4))
 
         with self._patch_engines(fake):
@@ -211,8 +248,8 @@ class QualityServiceTest(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertLessEqual(fake.max_active, self.cfg.llm.concurrency)
 
-    def test_batch_isolates_failures_and_bounds_concurrency(self):
-        def fn(inp, timeout):
+    def test_batch_isolates_failures_and_bounds_concurrency(self) -> None:
+        def fn(inp: QualityInput, timeout: float) -> EngineResult:
             time.sleep(0.02)
             if "FAIL" in inp.text:
                 return EngineResult(
@@ -221,38 +258,41 @@ class QualityServiceTest(unittest.TestCase):
             return EngineResult(engine="llm", ok=True, score=75.0, reasons=["ok"])
 
         fake = FakeLLM(fn)
-        items = [
+        items: list[dict[str, object]] = [
             {"id": str(i), "text": ("FAIL " if i == 2 else "good ") + "word " * 100}
             for i in range(5)
         ]
         with self._patch_engines(fake):
             payload = service.score_batch(items, timeout=30)
         self.assertTrue(payload["ok"])
-        self.assertEqual(len(payload["results"]), 5)
+        self.assertEqual(len(_results(payload)), 5)
         self.assertEqual(
-            [r["id"] for r in payload["results"]], ["0", "1", "2", "3", "4"]
+            [r["id"] for r in _results(payload)], ["0", "1", "2", "3", "4"]
         )
-        self.assertEqual(payload["stats"]["ok"], 4)
-        self.assertEqual(payload["stats"]["failed"], 1)
+        stats = _dict_field(payload, "stats")
+        self.assertEqual(stats["ok"], 4)
+        self.assertEqual(stats["failed"], 1)
         self.assertLessEqual(fake.max_active, 2)
 
-    def test_batch_deadline_marks_remaining_items(self):
-        def fn(inp, timeout):
+    def test_batch_deadline_marks_remaining_items(self) -> None:
+        def fn(inp: QualityInput, timeout: float) -> EngineResult:
             time.sleep(0.2)
             return EngineResult(engine="llm", ok=True, score=70.0)
 
         fake = FakeLLM(fn)
-        items = [{"id": str(i), "text": "good text " * 60} for i in range(4)]
+        items: list[dict[str, object]] = [
+            {"id": str(i), "text": "good text " * 60} for i in range(4)
+        ]
         with (
-            mock.patch.object(service.quality_config, "MIN_BATCH_TIMEOUT", 0.05),
+            mock.patch.object(quality_config, "MIN_BATCH_TIMEOUT", 0.05),
             self._patch_engines(fake),
         ):
             payload = service.score_batch(items, timeout=0.05, concurrency=1)
-        codes = [r.get("error_code") for r in payload["results"]]
+        codes = [r.get("error_code") for r in _results(payload)]
         self.assertIn("deadline_exceeded", codes)
 
-    def test_circuit_breaker_opens_after_failures(self):
-        def fn(inp, timeout):
+    def test_circuit_breaker_opens_after_failures(self) -> None:
+        def fn(inp: QualityInput, timeout: float) -> EngineResult:
             return EngineResult(engine="llm", ok=False, error_code="llm_unavailable")
 
         fake = FakeLLM(fn)
@@ -265,9 +305,7 @@ class QualityServiceTest(unittest.TestCase):
             cache=quality_config.CacheConfig(enabled=False),
         )
         with (
-            mock.patch.object(
-                service.quality_config, "load_quality_config", return_value=cfg
-            ),
+            mock.patch.object(quality_config, "load_quality_config", return_value=cfg),
             self._patch_engines(fake),
         ):
             service.score_text(("a" * 500) + "1")
@@ -277,7 +315,7 @@ class QualityServiceTest(unittest.TestCase):
         self.assertEqual(third["error_code"], "circuit_open")
         self.assertEqual(fake.calls, 2)
 
-    def test_store_failure_does_not_break_scoring(self):
+    def test_store_failure_does_not_break_scoring(self) -> None:
         long_text = "meaningful " * 40
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(engine="llm", ok=True, score=66.0)
@@ -294,7 +332,7 @@ class QualityServiceTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["score"], 66.0)
 
-    def test_batch_validation_errors(self):
+    def test_batch_validation_errors(self) -> None:
         empty = service.score_batch([])
         self.assertEqual(empty["error_code"], "empty_items")
         too_many = service.score_batch([{"text": "x"} for _ in range(51)])
@@ -306,24 +344,24 @@ class QualityServiceTest(unittest.TestCase):
         unknown = service.score_batch([{"text": "x"}], profile="missing")
         self.assertEqual(unknown["error_code"], "unknown_profile")
 
-    def test_batch_char_limit_uses_clipped_lengths(self):
+    def test_batch_char_limit_uses_clipped_lengths(self) -> None:
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(engine="llm", ok=True, score=70.0)
         )
-        items = [{"id": str(i), "text": "x" * 60000} for i in range(20)]
+        items: list[dict[str, object]] = [
+            {"id": str(i), "text": "x" * 60000} for i in range(20)
+        ]
         with self._patch_engines(fake):
             payload = service.score_batch(items, max_chars=12000, timeout=30)
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["stats"]["ok"], 20)
+        self.assertEqual(_dict_field(payload, "stats")["ok"], 20)
 
-    def test_store_locked_is_not_renamed_as_corrupt(self):
-        from agent_gateway.services.quality import store as store_module
-
+    def test_store_locked_is_not_renamed_as_corrupt(self) -> None:
         path = Path(self.tmp.name) / "locked.sqlite"
         path.write_bytes(b"placeholder")
         store = QualityStore(str(path))
         with mock.patch.object(
-            store_module.sqlite3,
+            sqlite3,
             "connect",
             side_effect=sqlite3.OperationalError("database is locked"),
         ):
@@ -334,7 +372,7 @@ class QualityServiceTest(unittest.TestCase):
         self.assertEqual(corrupt, [])
         store.close()
 
-    def test_stats_reports_counts_scores_and_latency(self):
+    def test_stats_reports_counts_scores_and_latency(self) -> None:
         long_text = "meaningful " * 40
         fake = FakeLLM(
             lambda inp, timeout: EngineResult(
@@ -349,9 +387,9 @@ class QualityServiceTest(unittest.TestCase):
         stats = service.stats(days=7)
         self.assertEqual(stats["total"], 1)
         self.assertEqual(stats["ok"], 1)
-        self.assertEqual(stats["score_buckets"]["80-100"], 1)
+        self.assertEqual(_dict_field(stats, "score_buckets")["80-100"], 1)
         self.assertIsNotNone(stats["avg_score"])
-        self.assertIn("depth", stats["dimensions"])
+        self.assertIn("depth", _dict_field(stats, "dimensions"))
         health = service.health_snapshot()
         self.assertTrue(health["store_ok"])
         self.assertEqual(health["circuit_open"], [])

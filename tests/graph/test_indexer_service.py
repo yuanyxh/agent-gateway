@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from agent_gateway.services.graph import indexer
@@ -20,7 +21,7 @@ SRC_ROOT = REPO_ROOT / "src"
 
 
 class ServiceProcessTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         environment = os.environ.copy()
         existing = environment.get("PYTHONPATH", "")
         environment["PYTHONPATH"] = str(SRC_ROOT) + (
@@ -35,7 +36,10 @@ class ServiceProcessTest(unittest.TestCase):
             env=environment,
         )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
+        assert self.process.stdin is not None
+        assert self.process.stdout is not None
+        assert self.process.stderr is not None
         if self.process.poll() is None:
             self.process.stdin.close()
             try:
@@ -46,14 +50,17 @@ class ServiceProcessTest(unittest.TestCase):
         self.process.stdout.close()
         self.process.stderr.close()
 
-    def _send(self, request: dict) -> dict:
+    def _send(self, request: dict[str, Any]) -> dict[str, Any]:
+        assert self.process.stdin is not None
+        assert self.process.stdout is not None
         self.process.stdin.write(json.dumps(request) + "\n")
         self.process.stdin.flush()
         line = self.process.stdout.readline()
         self.assertTrue(line, "service returned no response")
-        return json.loads(line)
+        response: dict[str, Any] = json.loads(line)
+        return response
 
-    def test_ping(self):
+    def test_ping(self) -> None:
         response = self._send({"op": "ping"})
         self.assertTrue(response["ok"])
         self.assertEqual(response["op"], "ping")
@@ -61,7 +68,7 @@ class ServiceProcessTest(unittest.TestCase):
         self.assertIn("swift", response["languages"])
         self.assertEqual(response["engine_version"], "2")
 
-    def test_index_file_in_gateway_repo(self):
+    def test_index_file_in_gateway_repo(self) -> None:
         rel_path = "src/agent_gateway/services/graph/model.py"
         data = (REPO_ROOT / rel_path).read_bytes()
         response = self._send(
@@ -78,7 +85,7 @@ class ServiceProcessTest(unittest.TestCase):
         self.assertIn("SymbolDef", names)
         self.assertIn("ParseError", names)
 
-    def test_unsupported_language_is_explicit(self):
+    def test_unsupported_language_is_explicit(self) -> None:
         response = self._send(
             {
                 "op": "index_file",
@@ -98,7 +105,7 @@ class InProcessProtocolTest(unittest.TestCase):
             handle.write(source)
         return hashlib.sha1(source).hexdigest()
 
-    def test_batch_indexes_all_files(self):
+    def test_batch_indexes_all_files(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             a = b"from pkg.b import Shared\n\ndef run():\n    return Shared()\n"
             b = b"class Shared:\n    pass\n"
@@ -131,7 +138,7 @@ class InProcessProtocolTest(unittest.TestCase):
         ][0]
         self.assertEqual(shared_edge["resolver"], "import_scoped")
 
-    def test_index_file_skips_oversized_file(self):
+    def test_index_file_skips_oversized_file(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             self._write(root, "big.py", b"#" * (MAX_FILE_BYTES + 1))
             with mock.patch.object(indexer, "logger") as logger:
@@ -148,7 +155,7 @@ class InProcessProtocolTest(unittest.TestCase):
         self.assertEqual(skipped[0]["file"], "big.py")
         self.assertEqual(skipped[0]["size"], MAX_FILE_BYTES + 1)
 
-    def test_batch_skips_oversized_file(self):
+    def test_batch_skips_oversized_file(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             self._write(root, "big.py", b"#" * (MAX_FILE_BYTES + 1))
             self._write(root, "small.py", b"def small():\n    pass\n")
@@ -169,7 +176,7 @@ class InProcessProtocolTest(unittest.TestCase):
         self.assertTrue(by_path["small.py"]["ok"])
         self.assertEqual(set(index.analyses), {"small.py"})
 
-    def test_failed_item_is_isolated_in_batch(self):
+    def test_failed_item_is_isolated_in_batch(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             hash_v1 = self._write(root, "a.py", b"def old_name():\n    pass\n")
             first = indexer.handle_line(
@@ -207,7 +214,7 @@ class InProcessProtocolTest(unittest.TestCase):
             self.assertIn("new_name", names)
             self.assertNotIn("old_name", names)
 
-    def test_hash_mismatch_fails_without_partial_result(self):
+    def test_hash_mismatch_fails_without_partial_result(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             self._write(root, "a.py", b"def f():\n    pass\n")
             response = indexer.handle_line(
@@ -224,7 +231,7 @@ class InProcessProtocolTest(unittest.TestCase):
         self.assertEqual(response["reason"], "content_hash_mismatch")
         self.assertNotIn("symbols", response)
 
-    def test_path_outside_root_is_rejected(self):
+    def test_path_outside_root_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             response = indexer.handle_line(
                 json.dumps({"op": "index_file", "root": root, "path": "../escape.py"})
@@ -232,7 +239,7 @@ class InProcessProtocolTest(unittest.TestCase):
         self.assertFalse(response["ok"])
         self.assertEqual(response["reason"], "path_outside_root")
 
-    def test_index_file_skips_hidden_dir(self):
+    def test_index_file_skips_hidden_dir(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             self._write(root, ".cache/gen.py", b"def hook():\n    pass\n")
             response = indexer.handle_line(
@@ -248,7 +255,7 @@ class InProcessProtocolTest(unittest.TestCase):
         self.assertTrue(response["skipped"])
         self.assertNotIn("symbols", response)
 
-    def test_batch_skips_dot_and_skip_dirs(self):
+    def test_batch_skips_dot_and_skip_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             self._write(root, ".build/out/gen.py", b"def gen():\n    pass\n")
             self._write(root, ".cache/gen.py", b"def cached():\n    pass\n")
@@ -278,7 +285,7 @@ class InProcessProtocolTest(unittest.TestCase):
         self.assertNotIn("skipped", by_path["pkg/real.py"])
         self.assertEqual(set(index.analyses), {"pkg/real.py"})
 
-    def test_prepare_drops_skipped_paths(self):
+    def test_prepare_drops_skipped_paths(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             self._write(root, ".build/out/gen.py", b"def helper():\n    pass\n")
             self._write(root, "pkg/a.py", b"def run():\n    return helper()\n")
@@ -302,7 +309,7 @@ class InProcessProtocolTest(unittest.TestCase):
             [item["raw_name"] for item in response.get("unresolved", [])], ["helper"]
         )
 
-    def test_remove_file_accepts_skipped_path(self):
+    def test_remove_file_accepts_skipped_path(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             self._write(root, ".build/out/gen.py", b"def gen():\n    pass\n")
             response = indexer.handle_line(
@@ -317,7 +324,7 @@ class InProcessProtocolTest(unittest.TestCase):
         self.assertTrue(response["ok"], response)
         self.assertEqual(response["path"], ".build/out/gen.py")
 
-    def test_bad_json_and_unknown_op(self):
+    def test_bad_json_and_unknown_op(self) -> None:
         bad = indexer.handle_line("{not json")
         self.assertFalse(bad["ok"])
         self.assertEqual(bad["reason"], "bad_request")

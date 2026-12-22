@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-SERVER_REST_ROUTE_SPECS: tuple[dict, ...] = (
+from typing import TypedDict
+
+
+class RestRouteSpec(TypedDict):
+    path: str
+    methods: tuple[str, ...]
+
+
+SERVER_REST_ROUTE_SPECS: tuple[RestRouteSpec, ...] = (
     {"path": "/api/memory/add_knowledge", "methods": ("POST",)},
     {"path": "/api/memories/recent", "methods": ("GET",)},
     {"path": "/api/memories/processed", "methods": ("POST",)},
@@ -19,5 +27,5 @@ SERVER_REST_ROUTE_SPECS: tuple[dict, ...] = (
     {"path": "/api/retrieval/calibrate", "methods": ("POST",)},
 )
 
-MCP_HEALTH_ROUTE: dict = {"path": "/health", "methods": ("GET",)}
+MCP_HEALTH_ROUTE: RestRouteSpec = {"path": "/health", "methods": ("GET",)}
 MCP_TRANSPORT_PATHS: tuple[str, ...] = ("/", "/mcp")

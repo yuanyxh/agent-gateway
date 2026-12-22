@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -30,7 +31,7 @@ TABLES = (
 )
 
 
-def _disable(config: Path) -> dict:
+def _disable(config: Path) -> dict[str, Any]:
     data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
     memory = data.setdefault("memory", {})
     neuron = memory.setdefault("neuron", {})
@@ -44,13 +45,13 @@ def _disable(config: Path) -> dict:
     return {"config": str(config), "backup": str(backup)}
 
 
-def _encode(value):
+def _encode(value: Any) -> Any:
     if isinstance(value, bytes):
         return {"__bytes__": base64.b64encode(value).decode("ascii")}
     return value
 
 
-def _decode(value):
+def _decode(value: Any) -> Any:
     if isinstance(value, dict) and set(value) == {"__bytes__"}:
         return base64.b64decode(value["__bytes__"])
     return value
@@ -75,8 +76,8 @@ def _existing_tables(db: str) -> set[str]:
         return set()
 
 
-def _export(db: str, target: Path) -> dict:
-    payload: dict = {"schema_version": store.SCHEMA_VERSION}
+def _export(db: str, target: Path) -> dict[str, Any]:
+    payload: dict[str, Any] = {"schema_version": store.SCHEMA_VERSION}
     missing: list[str] = []
     with store.connect(db) as connection:
         available = store.table_names(connection)
@@ -106,9 +107,9 @@ def _export(db: str, target: Path) -> dict:
     }
 
 
-def _import(db: str, source: Path) -> dict:
+def _import(db: str, source: Path) -> dict[str, Any]:
     payload = json.loads(source.read_text(encoding="utf-8"))
-    restored = {}
+    restored: dict[str, int] = {}
     with store.connect(db) as connection:
         connection.executescript(store.SCHEMA)
         available = store.table_names(connection)
@@ -124,7 +125,7 @@ def _import(db: str, source: Path) -> dict:
             columns = {
                 item[1] for item in connection.execute(f"PRAGMA table_info({table})")
             }
-            groups: dict[tuple[str, ...], list[dict]] = {}
+            groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
             for row in rows:
                 keys = tuple(sorted(key for key in row if key in columns))
                 if keys:
@@ -146,8 +147,8 @@ def _import(db: str, source: Path) -> dict:
     }
 
 
-def _drop(db: str) -> dict:
-    dropped = []
+def _drop(db: str) -> dict[str, Any]:
+    dropped: list[str] = []
     with store.connect(db) as connection:
         for table in TABLES:
             connection.execute(f"DROP TABLE IF EXISTS {table}")
@@ -170,7 +171,7 @@ def main() -> int:
     parser.add_argument("--drop-network", action="store_true")
     parser.add_argument("--confirm", action="store_true")
     args = parser.parse_args()
-    result = {}
+    result: dict[str, Any] = {}
     if args.disable:
         result["disable"] = _disable(Path(args.config))
     if args.export_network:

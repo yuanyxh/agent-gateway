@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 from agent_gateway.cli import env_builder
 from agent_gateway.core import config_loader, daemon, paths, ports
@@ -37,7 +38,7 @@ def _report(passed: bool, message: str) -> bool:
     return passed
 
 
-def _config_parses(path) -> tuple[bool, str]:
+def _config_parses(path: Path) -> tuple[bool, str]:
     try:
         import yaml
     except ImportError:
@@ -128,7 +129,7 @@ def check() -> int:
     return 0 if ok else 1
 
 
-def _shutdown(children: dict[str, subprocess.Popen]) -> None:
+def _shutdown(children: dict[str, subprocess.Popen[bytes]]) -> None:
     for proc in children.values():
         if proc.poll() is None:
             proc.terminate()
@@ -146,7 +147,7 @@ def serve(services: list[str]) -> int:
     """Start the requested services, record their ports, stop them together."""
     stop = threading.Event()
     daemon.install_stop_handlers(stop)
-    children: dict[str, subprocess.Popen] = {}
+    children: dict[str, subprocess.Popen[bytes]] = {}
     try:
         for service in services:
             port = _resolve_port(service)
@@ -164,9 +165,11 @@ def serve(services: list[str]) -> int:
         for service, proc in children.items():
             state = daemon.read_state(service) or {}
             port = int(state.get("port", 0))
-            if daemon.wait_until(
-                lambda p=port: daemon.health_ok(_health_url(p)), HEALTH_TIMEOUT
-            ):
+
+            def _healthy(p: int = port) -> bool:
+                return daemon.health_ok(_health_url(p))
+
+            if daemon.wait_until(_healthy, HEALTH_TIMEOUT):
                 print(f"[agent-gateway] {service} healthy")
             else:
                 print(f"[agent-gateway] {service} failed health check")

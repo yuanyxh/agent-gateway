@@ -4,17 +4,28 @@ import json
 import os
 import tempfile
 import unittest
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeVar
+from mcp.types import TextContent
 from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
+_T = TypeVar("_T")
+
+
+async def _resolve(awaitable: Awaitable[_T]) -> _T:
+    return await awaitable
+
+
 import asyncio  # noqa: E402
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
+from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
+from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
-    anchor_validation,
     anchors,
     entities,
     store,
@@ -70,10 +81,8 @@ def _seed(db: str, user_id: str) -> None:
         }
     )
     with (
-        mock.patch.object(
-            anchor_validation.llm_client, "is_configured", return_value=True
-        ),
-        mock.patch.object(anchor_validation.llm_client, "chat", return_value=validated),
+        mock.patch.object(llm_client, "is_configured", return_value=True),
+        mock.patch.object(llm_client, "chat", return_value=validated),
     ):
         entities.store_facts(parsed, db_path=db)
     anchors.promote_entity(
@@ -82,10 +91,10 @@ def _seed(db: str, user_id: str) -> None:
 
 
 class AnchorToolTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
-        self.user_id = server_memory.DEFAULT_USER_ID
+        self.user_id = DEFAULT_USER_ID
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
@@ -96,14 +105,18 @@ class AnchorToolTests(unittest.TestCase):
         self._patch.start()
         self.addCleanup(self._patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _call(self, handler, arguments):
-        blocks = asyncio.run(handler(arguments))
+    def _call(
+        self,
+        handler: Callable[[dict[str, Any]], Awaitable[list[TextContent]]],
+        arguments: dict[str, Any],
+    ) -> Any:
+        blocks = asyncio.run(_resolve(handler(arguments)))
         return json.loads(blocks[0].text)
 
-    def test_anchor_get_by_alias_returns_full_profile(self):
+    def test_anchor_get_by_alias_returns_full_profile(self) -> None:
         payload = self._call(server_memory._handle_anchor_get, {"anchor": "我"})
         self.assertTrue(payload["ok"])
         anchor = payload["anchor"]
@@ -117,7 +130,7 @@ class AnchorToolTests(unittest.TestCase):
         missing = self._call(server_memory._handle_anchor_get, {"anchor": "不存在"})
         self.assertEqual(missing["error_code"], "anchor_not_found")
 
-    def test_anchor_list_hides_implicit_by_default(self):
+    def test_anchor_list_hides_implicit_by_default(self) -> None:
         default = self._call(server_memory._handle_anchor_list, {})
         self.assertEqual([row["name"] for row in default["anchors"]], ["青禾"])
         with_implicit = self._call(
@@ -128,7 +141,7 @@ class AnchorToolTests(unittest.TestCase):
         filtered = self._call(server_memory._handle_anchor_list, {"query": "青"})
         self.assertEqual([row["name"] for row in filtered["anchors"]], ["青禾"])
 
-    def test_anchor_get_has_no_fact_or_memory_count_cap(self):
+    def test_anchor_get_has_no_fact_or_memory_count_cap(self) -> None:
         anchor_id = entities.entity_id("青禾")
         with store.connect(self.db) as connection:
             for index in range(12):

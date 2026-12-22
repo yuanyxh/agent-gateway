@@ -6,12 +6,16 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sqlite3
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.services.memory import entities, network, sparse, store
 
 
-def _active_without_code(connection, *, force: bool = False) -> list[tuple]:
+def _active_without_code(
+    connection: sqlite3.Connection, *, force: bool = False
+) -> list[tuple[Any, ...]]:
     sql = (
         "SELECT neuron_id, centroid, episode_id, created_at FROM neurons "
         "WHERE status='active'"
@@ -19,7 +23,8 @@ def _active_without_code(connection, *, force: bool = False) -> list[tuple]:
     if not force:
         sql += " AND (sparse_code IS NULL OR LENGTH(sparse_code)=0)"
     sql += " ORDER BY neuron_id"
-    return connection.execute(sql).fetchall()
+    rows: list[tuple[Any, ...]] = connection.execute(sql).fetchall()
+    return rows
 
 
 def backfill_sparse(
@@ -29,8 +34,8 @@ def backfill_sparse(
     sample: int = 0,
     seed: int | None = None,
     force: bool = False,
-) -> dict:
-    chosen: list[tuple] = []
+) -> dict[str, Any]:
+    chosen: list[tuple[Any, ...]] = []
     with store.connect(db_path) as connection:
         rows = _active_without_code(connection, force=force)
         if sample and len(rows) > sample:
@@ -78,17 +83,17 @@ async def backfill_entities(
     seed: int | None = None,
     concurrency: int = 1,
     limit: int = 0,
-) -> dict:
+) -> dict[str, Any]:
+    from agent_gateway.core.runtime_state import get_hot_memory
+    from agent_gateway.core.settings import DEFAULT_USER_ID
     from agent_gateway.services.mcp import server_memory
 
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     await server_memory.ensure_hot_memory()
-    user_id = str(server_memory.DEFAULT_USER_ID or "").strip()
-    if server_memory.get_hot_memory() is not None and user_id:
+    user_id = str(DEFAULT_USER_ID or "").strip()
+    if get_hot_memory() is not None and user_id:
         try:
-            data = server_memory.get_hot_memory().get_all(
-                filters={"user_id": user_id}, top_k=100_000
-            )
+            data = get_hot_memory().get_all(filters={"user_id": user_id}, top_k=100_000)
         except Exception:
             data = []
         if isinstance(data, dict):
@@ -129,12 +134,12 @@ async def backfill_entities(
         rows = rows[:limit]
     import asyncio
 
-    totals = {"parsed": 0, "failed": 0, "written": 0}
+    totals: dict[str, int] = {"parsed": 0, "failed": 0, "written": 0}
     chunks = [rows[start : start + batch] for start in range(0, len(rows), batch)]
     semaphore = asyncio.Semaphore(max(1, concurrency))
     lock = asyncio.Lock()
 
-    async def run_chunk(index: int, chunk: list[dict]) -> None:
+    async def run_chunk(index: int, chunk: list[dict[str, Any]]) -> None:
         async with semaphore:
             result = await entities.extract_batch(chunk)
             missing = [item for item in chunk if item["id"] not in result]
@@ -187,7 +192,7 @@ def main() -> int:
     args = parser.parse_args()
     if not args.sparse and not args.entities:
         raise SystemExit("nothing to do: pass --sparse or --entities")
-    summaries = {}
+    summaries: dict[str, Any] = {}
     if args.sparse:
         summaries["sparse"] = backfill_sparse(
             args.db,

@@ -6,13 +6,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 
 def _ratio(part: int, total: int) -> float:
     return round(part / total, 4) if total else 0.0
 
 
-def assess(db: str, *, threshold: float | None = None) -> dict:
+def assess(db: str, *, threshold: float | None = None) -> dict[str, Any]:
     from agent_gateway.services.memory import store
 
     with store.readonly_connect(db) as connection:
@@ -43,7 +44,7 @@ def assess(db: str, *, threshold: float | None = None) -> dict:
     }
 
 
-def _render(result: dict, path: Path) -> None:
+def _render(result: dict[str, Any], path: Path) -> None:
     lines = [
         "# 归档迁出评估",
         "",

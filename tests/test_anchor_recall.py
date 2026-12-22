@@ -4,21 +4,31 @@ import json
 import os
 import tempfile
 import unittest
+from collections.abc import Awaitable
 from pathlib import Path
+from typing import Any, TypeVar
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
 import asyncio  # noqa: E402
 
+from agent_gateway.core import config, prompt_loader  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
+from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
+from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
-    anchor_validation,
     anchors,
     entities,
     store,
 )
+
+_T = TypeVar("_T")
+
+
+async def _resolve(awaitable: Awaitable[_T]) -> _T:
+    return await awaitable
 
 
 def _seed(db: str, user_id: str) -> None:
@@ -96,10 +106,8 @@ def _seed(db: str, user_id: str) -> None:
         }
     )
     with (
-        mock.patch.object(
-            anchor_validation.llm_client, "is_configured", return_value=True
-        ),
-        mock.patch.object(anchor_validation.llm_client, "chat", return_value=validated),
+        mock.patch.object(llm_client, "is_configured", return_value=True),
+        mock.patch.object(llm_client, "chat", return_value=validated),
     ):
         entities.store_facts(parsed, db_path=db)
     anchors.promote_entity(
@@ -111,10 +119,12 @@ def _seed(db: str, user_id: str) -> None:
 
 
 class _FakePipeline:
-    def __init__(self, results=None):
+    def __init__(self, results: list[dict[str, Any]] | None = None) -> None:
         self._results = results or []
 
-    def run_query(self, request, limit, filters, name):
+    def run_query(
+        self, request: object, limit: int, filters: object, name: str
+    ) -> dict[str, Any]:
         return {
             "results": list(self._results),
             "related": [],
@@ -127,10 +137,10 @@ class _FakePipeline:
 
 
 class AnchorRecallTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
-        self.user_id = server_memory.DEFAULT_USER_ID
+        self.user_id = DEFAULT_USER_ID
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
@@ -141,10 +151,12 @@ class AnchorRecallTest(unittest.TestCase):
         self._patch.start()
         self.addCleanup(self._patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _call(self, arguments, *, pipeline=None):
+    def _call(
+        self, arguments: dict[str, Any], *, pipeline: _FakePipeline | None = None
+    ) -> Any:
         with (
             mock.patch.object(
                 server_memory,
@@ -156,20 +168,16 @@ class AnchorRecallTest(unittest.TestCase):
                 "_build_recall_pipeline",
                 return_value=pipeline or _FakePipeline(),
             ),
-            mock.patch.object(
-                server_memory.config, "memory_anchors_enabled", return_value=True
-            ),
-            mock.patch.object(
-                server_memory.config, "memory_anchors_fuzzy_match", return_value=False
-            ),
+            mock.patch.object(config, "memory_anchors_enabled", return_value=True),
+            mock.patch.object(config, "memory_anchors_fuzzy_match", return_value=False),
             mock.patch.object(
                 server_memory, "memory_neuron_eval_freeze", return_value=True
             ),
         ):
-            blocks = asyncio.run(server_memory._handle_recall(arguments))
+            blocks = asyncio.run(_resolve(server_memory._handle_recall(arguments)))
         return json.loads(blocks[0].text)
 
-    def test_recall_injects_self_and_place_anchors(self):
+    def test_recall_injects_self_and_place_anchors(self) -> None:
         payload = self._call(
             {
                 "keywords": ["青禾", "云岭", "雾凇"],
@@ -191,7 +199,7 @@ class AnchorRecallTest(unittest.TestCase):
         self.assertEqual(self_anchor["matched_alias"], "我")
         self.assertEqual(self_anchor["facts"][0]["object"], "青禾")
 
-    def test_recall_anchor_budget_trims_by_chars(self):
+    def test_recall_anchor_budget_trims_by_chars(self) -> None:
         payload = self._call(
             {
                 "keywords": ["青禾", "云岭"],
@@ -204,9 +212,9 @@ class AnchorRecallTest(unittest.TestCase):
         )
         self.assertTrue(payload["anchors_truncated"] or payload["anchors"])
 
-    def test_anchor_injection_failure_does_not_break_recall(self):
+    def test_anchor_injection_failure_does_not_break_recall(self) -> None:
         with mock.patch.object(
-            server_memory.memory_anchors,
+            anchors,
             "recall_anchors",
             side_effect=RuntimeError("boom"),
         ):
@@ -217,7 +225,7 @@ class AnchorRecallTest(unittest.TestCase):
         self.assertEqual(payload["status"], "empty")
         self.assertTrue(any("recall anchors failed" in line for line in logs.output))
 
-    def test_anchor_budget_reserves_room_for_results(self):
+    def test_anchor_budget_reserves_room_for_results(self) -> None:
         long_result = {
             "id": "m1",
             "layer": "hot",
@@ -237,12 +245,12 @@ class AnchorRecallTest(unittest.TestCase):
         self.assertLess(len(json.dumps(payload["anchors"], ensure_ascii=False)), 2400)
         self.assertLess(len(json.dumps(payload["results"], ensure_ascii=False)), 2400)
 
-    def test_anchor_budget_all_dropped_marks_anchors_truncated(self):
+    def test_anchor_budget_all_dropped_marks_anchors_truncated(self) -> None:
         payload = self._call({"keywords": ["我"], "max_chars": 256})
         self.assertEqual(payload["anchors"], [])
         self.assertTrue(payload["anchors_truncated"])
 
-    def test_recall_self_alias_only_matches_first_person(self):
+    def test_recall_self_alias_only_matches_first_person(self) -> None:
         relaxed = anchors.resolve_anchors(
             "self 配置校验", user_id=self.user_id, fuzzy=False, db_path=self.db
         )
@@ -266,7 +274,7 @@ class AnchorRecallTest(unittest.TestCase):
         self.assertIn("self", by_name)
         self.assertEqual(by_name["self"]["matched_alias"], "我")
 
-    def test_anchor_get_still_resolves_canonical_self_name(self):
+    def test_anchor_get_still_resolves_canonical_self_name(self) -> None:
         with (
             mock.patch.object(
                 server_memory,
@@ -275,7 +283,9 @@ class AnchorRecallTest(unittest.TestCase):
             ),
             mock.patch.object(store, "graph_db_path", return_value=Path(self.db)),
         ):
-            blocks = asyncio.run(server_memory._handle_anchor_get({"anchor": "self"}))
+            blocks = asyncio.run(
+                _resolve(server_memory._handle_anchor_get({"anchor": "self"}))
+            )
         payload = json.loads(blocks[0].text)
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["anchor"]["name"], "self")
@@ -283,7 +293,7 @@ class AnchorRecallTest(unittest.TestCase):
 
 
 class RelevanceSelectionTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         anchors._RELEVANCE_CACHE.clear()
         self.facts = [
             {
@@ -300,11 +310,11 @@ class RelevanceSelectionTest(unittest.TestCase):
             for index in range(1, 31)
         ]
 
-    def test_core_direct_and_candidates_capped(self):
+    def test_core_direct_and_candidates_capped(self) -> None:
         with (
-            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchors.llm_client,
+                llm_client,
                 "chat",
                 return_value=json.dumps({"relevant": ["3", "2"]}),
             ) as chat,
@@ -319,12 +329,10 @@ class RelevanceSelectionTest(unittest.TestCase):
         self.assertNotIn("o21 |", prompt)
         self.assertEqual(chat.call_args.kwargs["timeout"], anchors.RELEVANCE_TIMEOUT)
 
-    def test_timeout_degrades_to_profile_order(self):
+    def test_timeout_degrades_to_profile_order(self) -> None:
         with (
-            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                anchors.llm_client, "chat", side_effect=TimeoutError("slow")
-            ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "chat", side_effect=TimeoutError("slow")),
         ):
             selected, degraded = anchors.select_relevant_facts(
                 self.facts, "我去西藏", limit=4
@@ -332,11 +340,11 @@ class RelevanceSelectionTest(unittest.TestCase):
         self.assertTrue(degraded)
         self.assertEqual([item["edge_id"] for item in selected], [1, 2, 3, 4])
 
-    def test_same_query_hits_lru_cache(self):
+    def test_same_query_hits_lru_cache(self) -> None:
         with (
-            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchors.llm_client,
+                llm_client,
                 "chat",
                 return_value=json.dumps({"relevant": ["2"]}),
             ) as chat,
@@ -346,13 +354,13 @@ class RelevanceSelectionTest(unittest.TestCase):
         self.assertEqual(chat.call_count, 1)
         self.assertEqual(first, second)
 
-    def test_disabled_relevance_skips_model(self):
+    def test_disabled_relevance_skips_model(self) -> None:
         with (
             mock.patch.object(
-                anchors.config, "memory_anchors_recall_relevance", return_value=False
+                config, "memory_anchors_recall_relevance", return_value=False
             ),
             mock.patch.object(
-                anchors.llm_client, "chat", side_effect=AssertionError("no call")
+                llm_client, "chat", side_effect=AssertionError("no call")
             ),
         ):
             selected, degraded = anchors.select_relevant_facts(
@@ -361,13 +369,13 @@ class RelevanceSelectionTest(unittest.TestCase):
         self.assertFalse(degraded)
         self.assertEqual([item["edge_id"] for item in selected], [1, 2, 3])
 
-    def test_prompt_load_failure_degrades_instead_of_dropping(self):
+    def test_prompt_load_failure_degrades_instead_of_dropping(self) -> None:
         from agent_gateway.core.prompt_template import PromptLoadError
 
         with (
-            mock.patch.object(anchors.llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                anchors.prompt_loader, "prompt", side_effect=PromptLoadError("bad")
+                prompt_loader, "prompt", side_effect=PromptLoadError("bad")
             ),
         ):
             selected, degraded = anchors.select_relevant_facts(

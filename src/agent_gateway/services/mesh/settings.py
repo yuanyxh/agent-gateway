@@ -59,7 +59,10 @@ def load(mcp_enabled: bool) -> MeshSettings | None:
         else paths.gateway_home() / storage.MESH_DIR
     )
     token = str(config.raw("server.mesh.token", "") or "")
-    ttl = int(config.raw("server.mesh.heartbeatTtlSeconds", 120) or 120)
+    raw_ttl = config.raw("server.mesh.heartbeatTtlSeconds", 120) or 120
+    if not isinstance(raw_ttl, (int, float, str)):
+        raise TypeError(f"unsupported heartbeatTtlSeconds: {type(raw_ttl).__name__}")
+    ttl = int(raw_ttl)
     peers = _peers(config.raw("server.mesh.peers", None))
     return MeshSettings(
         enabled=True,

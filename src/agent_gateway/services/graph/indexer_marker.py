@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Iterator
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.types import JsonValue
 
 MARKER_NAME = "indexer.json"
 LOCK_NAME = "indexer.lock"
@@ -44,9 +45,9 @@ def _locked(root: str) -> Iterator[Path]:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def _read_entries(path: Path) -> list[dict]:
+def _read_entries(path: Path) -> list[dict[str, JsonValue]]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data: JsonValue = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     items = data.get("indexers") if isinstance(data, dict) else None
@@ -55,7 +56,7 @@ def _read_entries(path: Path) -> list[dict]:
     return [item for item in items if isinstance(item, dict)]
 
 
-def _write_entries(path: Path, entries: list[dict]) -> None:
+def _write_entries(path: Path, entries: list[dict[str, JsonValue]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
@@ -89,7 +90,7 @@ def _process_state(pid: int) -> tuple[str, str] | None:
     return parts[0], parts[1].strip()
 
 
-def _entry_alive(entry: dict) -> bool:
+def _entry_alive(entry: dict[str, JsonValue]) -> bool:
     pid = entry.get("pid")
     if not isinstance(pid, int) or pid <= 0:
         return False
@@ -116,7 +117,7 @@ def register(root: str, pid: int | None = None) -> None:
     root = _root_path(root)
     pid = os.getpid() if pid is None else pid
     state = _process_state(pid)
-    entry = {
+    entry: dict[str, JsonValue] = {
         "pid": pid,
         "started_at": state[1] if state is not None else "",
         "root": root,
@@ -159,13 +160,14 @@ def active_pids(root: str) -> list[int]:
         ]
         if len(kept) != len(entries):
             _write_entries(locked_path, kept)
-    return [
-        int(item["pid"])
-        for item in kept
-        if item.get("root") == root
-        and isinstance(item.get("pid"), int)
-        and int(item["pid"]) > 0
-    ]
+    pids: list[int] = []
+    for item in kept:
+        if item.get("root") != root:
+            continue
+        pid = item.get("pid")
+        if isinstance(pid, int) and pid > 0:
+            pids.append(int(pid))
+    return pids
 
 
 def has_active(root: str) -> bool:

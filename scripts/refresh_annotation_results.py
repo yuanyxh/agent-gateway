@@ -19,10 +19,12 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
-from export_annotation_set import (  # noqa: E402
+from scripts.export_annotation_set import (  # noqa: E402
     call_tool,
     locator_of,
     query_kind,
@@ -35,10 +37,10 @@ MARKER_RE = re.compile(r"^标记：`(.*)`")
 CONTEXT_RE = re.compile(r"^当时：(.*)$")
 
 
-def parse_blocks(path: str) -> list[dict]:
+def parse_blocks(path: str) -> list[dict[str, Any]]:
     """One dict per `## N. query` section, keeping the untouched lines."""
-    blocks: list[dict] = []
-    current: dict | None = None
+    blocks: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
     for line in open(path, encoding="utf-8"):
         raw = line.rstrip("\n")
         heading = HEADING_RE.match(raw)
@@ -61,7 +63,7 @@ def parse_blocks(path: str) -> list[dict]:
     return blocks
 
 
-def evenly(items: list[dict], count: int) -> list[dict]:
+def evenly(items: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
     """Spread the sample across the whole file instead of taking a prefix."""
     if count >= len(items):
         return items
@@ -69,7 +71,7 @@ def evenly(items: list[dict], count: int) -> list[dict]:
     return [items[int(index * step)] for index in range(count)]
 
 
-def render_block(block: dict, result: dict) -> list[str]:
+def render_block(block: dict[str, Any], result: dict[str, Any]) -> list[str]:
     lines = [f"## {block['number']}. {block['query']}"]
     lines.append(f"标记：`{block.get('marker', '')}`  ")
     if "context" in block:
@@ -115,7 +117,7 @@ def main() -> int:
         "---",
         "",
     ]
-    index_rows = []
+    index_rows: list[dict[str, Any]] = []
     errors = 0
     for offset, block in enumerate(picked, 1):
         started = time.perf_counter()

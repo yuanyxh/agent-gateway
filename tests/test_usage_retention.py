@@ -14,7 +14,7 @@ from agent_gateway.services.proxy import usage_db
 
 
 class UsageRetentionTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp(prefix="usage-retention-")
         self.usage = os.path.join(self.tmp, "token_usage.sqlite")
         self.tool = os.path.join(self.tmp, "tool_output.sqlite")
@@ -26,12 +26,12 @@ class UsageRetentionTest(unittest.TestCase):
         for patch in self.patches:
             patch.start()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         for patch in reversed(self.patches):
             patch.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_api_usage_drops_rows_older_than_90_days(self):
+    def test_api_usage_drops_rows_older_than_90_days(self) -> None:
         usage_db.init_db()
         expired = (datetime.now(timezone.utc) - timedelta(days=120)).isoformat()
         recent = datetime.now(timezone.utc).isoformat()
@@ -48,7 +48,7 @@ class UsageRetentionTest(unittest.TestCase):
         conn.close()
         self.assertEqual(stamps, [recent])
 
-    def test_tool_output_drops_rows_older_than_5_days(self):
+    def test_tool_output_drops_rows_older_than_5_days(self) -> None:
         usage_db.init_tool_output_db()
         expired = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
         recent = datetime.now(timezone.utc).isoformat()

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hmac
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, TypedDict
 
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent_gateway.core.conventions import (
     ERROR_INVALID_HOST,
@@ -20,11 +21,15 @@ from agent_gateway.core.conventions import (
     error_envelope,
     error_http_status,
 )
+from agent_gateway.core.types import JsonValue, require_object
 from agent_gateway.services.mesh.models import (
-    SERVICE_STATUSES,
-    ServiceCard,
     MeshErrorCode,
-    MeshMessage,
+    ServiceCard,
+    heartbeat_status_from,
+    optional_sender_card,
+    parse_mesh_message,
+    parse_service_card,
+    service_id_from,
 )
 from agent_gateway.services.mesh.router import Router
 
@@ -35,7 +40,7 @@ STATUS_BY_ERROR = {code: MESH_ERROR_HTTP_STATUS[code.value] for code in MeshErro
 def error_response(code: MeshErrorCode, detail: str = "") -> JSONResponse:
     return JSONResponse(
         error_envelope(code.value, detail=detail),
-        status_code=STATUS_BY_ERROR.get(code, 400),
+        status_code=STATUS_BY_ERROR.get(code) or 400,
     )
 
 
@@ -90,7 +95,7 @@ def _guard(
     token: str,
     allowed_hosts: set[str] | list[str] | None = None,
     allowed_origins: set[str] | list[str] | None = None,
-):
+) -> Callable[[Request], Awaitable[JSONResponse]]:
     async def guarded(request: Request) -> JSONResponse:
         if not _authorized(request, token, allowed_hosts, allowed_origins):
             return error_response(MeshErrorCode.UNAUTHORIZED)
@@ -99,15 +104,23 @@ def _guard(
     return guarded
 
 
-async def _body(request: Request) -> dict:
+async def _body(request: Request) -> dict[str, JsonValue]:
     try:
-        payload = await request.json()
+        payload: object = await request.json()
     except Exception:
         return {}
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict):
+        return {}
+    return require_object(payload, "mesh.body")
 
 
-MESH_ROUTE_SPECS: tuple[dict, ...] = (
+class _RouteSpec(TypedDict):
+    path: str
+    methods: tuple[str, ...]
+    handler: str
+
+
+MESH_ROUTE_SPECS: tuple[_RouteSpec, ...] = (
     {"path": "/mesh/register", "methods": ("POST",), "handler": "register"},
     {"path": "/mesh/deregister", "methods": ("POST",), "handler": "deregister"},
     {"path": "/mesh/send", "methods": ("POST",), "handler": "send"},
@@ -141,27 +154,25 @@ def build_mesh_routes(
             return error_response(MeshErrorCode.UNAUTHORIZED)
         payload = await _body(request)
         try:
-            card = ServiceCard.model_validate(payload.get("card", payload))
+            card = parse_service_card(payload)
         except ValidationError as exc:
             return error_response(MeshErrorCode.INVALID_CARD, str(exc))
         result = await run_in_threadpool(router.register, card)
         code = MeshErrorCode(result["error_code"]) if not result["ok"] else None
-        status = STATUS_BY_ERROR.get(code, 409) if code else 200
+        status = (STATUS_BY_ERROR.get(code) or 409) if code else 200
         return JSONResponse(result, status_code=status)
 
     async def deregister(request: Request) -> JSONResponse:
         if not _is_local(request):
             return error_response(MeshErrorCode.UNAUTHORIZED)
         payload = await _body(request)
-        result = await run_in_threadpool(
-            router.deregister, str(payload.get("service_id") or "")
-        )
+        result = await run_in_threadpool(router.deregister, service_id_from(payload))
         return JSONResponse(result, status_code=200 if result["ok"] else 404)
 
     async def send(request: Request) -> JSONResponse:
         payload = await _body(request)
         try:
-            message = MeshMessage.model_validate(payload.get("message", payload))
+            message = parse_mesh_message(payload)
         except ValidationError as exc:
             code = (
                 MeshErrorCode.PAYLOAD_TOO_LARGE
@@ -170,27 +181,25 @@ def build_mesh_routes(
             )
             return error_response(code, str(exc))
         if not _is_local(request):
-            sender_card = payload.get("sender_card")
-            if isinstance(sender_card, dict):
-                try:
-                    router.absorb(ServiceCard.model_validate(sender_card))
-                except ValidationError:
-                    pass
+            sender_card = optional_sender_card(payload)
+            if sender_card is not None:
+                router.absorb(sender_card)
         result = await run_in_threadpool(router.send, message)
         if result["ok"]:
             return JSONResponse(result)
         code = MeshErrorCode(result["error_code"])
-        content: dict = {"ok": False, "error_code": code.value}
+        content: dict[str, JsonValue] = {"ok": False, "error_code": code.value}
         for key in ("detail", "startable"):
             if key in result:
                 content[key] = result[key]
-        return JSONResponse(content, status_code=STATUS_BY_ERROR.get(code, 400))
+        return JSONResponse(content, status_code=STATUS_BY_ERROR.get(code) or 400)
 
     async def heartbeat(request: Request) -> JSONResponse:
         payload = await _body(request)
-        service_id = str(payload.get("service_id") or "")
-        status = payload.get("status")
-        if status is not None and status not in SERVICE_STATUSES:
+        service_id = service_id_from(payload)
+        try:
+            status = heartbeat_status_from(payload)
+        except ValueError:
             return error_response(MeshErrorCode.INVALID_MESSAGE, "bad status")
         updated = await run_in_threadpool(router.registry.touch, service_id, status)
         if not updated:
@@ -247,42 +256,50 @@ def build_mesh_routes(
 
 
 def remote_token_middleware(
-    app,
+    app: ASGIApp,
     token: str,
     allowed_hosts: set[str] | list[str] | None = None,
     allowed_origins: set[str] | list[str] | None = None,
-):
+) -> ASGIApp:
     """Reject untrusted hosts/origins and unauthorized non-trusted clients."""
 
-    async def wrapped(scope, receive, send):
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
-            return await app(scope, receive, send)
+            await app(scope, receive, send)
+            return
         client = scope.get("client") or ("", 0)
-        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        raw_headers: list[tuple[bytes, bytes]] = scope.get("headers", [])
+        headers = {key.lower(): value for key, value in raw_headers}
         host = headers.get(b"host", b"").decode("latin-1")
         origin = headers.get(b"origin", b"").decode("latin-1")
 
-        async def deny(code: str):
+        async def deny(code: str) -> None:
             response = JSONResponse(
-                error_envelope(code), status_code=error_http_status(code, "mesh")
+                error_envelope(code),
+                status_code=error_http_status(code, "mesh") or 400,
             )
-            return await response(scope, receive, send)
+            await response(scope, receive, send)
 
         if allowed_origins is not None and not _origin_matches(origin, allowed_origins):
-            return await deny(ERROR_INVALID_ORIGIN)
+            await deny(ERROR_INVALID_ORIGIN)
+            return
         expected = f"Bearer {token}".encode()
         token_ok = bool(token) and hmac.compare_digest(
             headers.get(b"authorization", b""), expected
         )
         if token_ok:
             if not _valid_host_header(host):
-                return await deny(ERROR_INVALID_HOST)
-            return await app(scope, receive, send)
+                await deny(ERROR_INVALID_HOST)
+                return
+            await app(scope, receive, send)
+            return
         if allowed_hosts is not None and not _host_matches(host, allowed_hosts):
-            return await deny(ERROR_INVALID_HOST)
+            await deny(ERROR_INVALID_HOST)
+            return
         local = client[0] in LOCAL_HOSTS
         if local:
-            return await app(scope, receive, send)
-        return await deny(ERROR_UNAUTHORIZED)
+            await app(scope, receive, send)
+            return
+        await deny(ERROR_UNAUTHORIZED)
 
     return wrapped

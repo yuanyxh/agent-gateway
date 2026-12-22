@@ -10,6 +10,7 @@ import ast
 import json
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION as CONTRACT_VERSION,
@@ -67,7 +68,7 @@ ENTRIES: dict[str, str] = {
 def _env_names(source: str) -> set[str]:
     names: set[str] = set()
 
-    def add(value) -> None:
+    def add(value: object) -> None:
         if (
             isinstance(value, str)
             and value.isupper()
@@ -145,7 +146,7 @@ def check_entries() -> list[str]:
     return problems
 
 
-def graph_contract() -> dict:
+def graph_contract() -> dict[str, Any]:
     from agent_gateway.core.project_paths import DEFAULT_STATE_DIR
     from agent_gateway.services.graph.constants import (
         ENGINE_VERSION,
@@ -164,7 +165,7 @@ def graph_contract() -> dict:
     }
 
 
-def data_contract() -> dict:
+def data_contract() -> dict[str, Any]:
     from agent_gateway.core.models import (
         DEFAULT_MODEL_ID,
         LEGACY_TAG,
@@ -329,7 +330,7 @@ def data_contract() -> dict:
     }
 
 
-def prompts_contract() -> dict:
+def prompts_contract() -> dict[str, Any]:
     from agent_gateway.core import prompt_catalog, prompt_loader
     from agent_gateway.core.conventions import (
         TRACE_ID_HEADER,
@@ -340,7 +341,7 @@ def prompts_contract() -> dict:
     )
     from agent_gateway.llm import client as llm_client
 
-    payload = prompt_catalog.prompts_contract()
+    payload: dict[str, Any] = prompt_catalog.prompts_contract()
     entries = payload["prompts"]
     files = [
         {"key": entry["key"], "language": lang, "sha256": digest}
@@ -501,7 +502,7 @@ def prompts_contract() -> dict:
     }
 
 
-def manifest() -> dict:
+def manifest() -> dict[str, Any]:
     return {
         "package": "agent-gateway",
         "contract_version": CONTRACT_VERSION,
@@ -512,7 +513,7 @@ def manifest() -> dict:
     }
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

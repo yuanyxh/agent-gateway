@@ -32,6 +32,7 @@ from __future__ import annotations
 import codecs
 import json
 import re
+from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.l10n import all_templates, compact_number, t
@@ -65,7 +66,7 @@ def _label(key: str, lang: str) -> str:
     return t(catalog_key, lang=lang) if catalog_key else key
 
 
-def context_tokens_of(usage: dict) -> int | None:
+def context_tokens_of(usage: dict[str, Any]) -> int | None:
     """Total context this request carried, from the upstream's own usage numbers.
 
     `input_tokens` is only the uncached remainder — a long session reports a small input
@@ -145,7 +146,7 @@ def strip_notes_from_text(text: str) -> tuple[str, int]:
     return "\n".join(out), removed
 
 
-def strip_notes_from_messages(messages: list) -> int:
+def strip_notes_from_messages(messages: list[object]) -> int:
     """Strip note echoes from **assistant** messages (both API formats). Returns the count removed.
 
     Only assistant messages are touched: the note is only ever produced on the response side, so
@@ -172,7 +173,7 @@ def strip_notes_from_messages(messages: list) -> int:
     return removed
 
 
-def _data_of(event: str) -> dict:
+def _data_of(event: str) -> dict[str, Any]:
     """Get the data JSON of an SSE event; returns {} when missing or unparseable."""
     for line in event.split("\n"):
         if line.startswith("data: "):
@@ -197,7 +198,7 @@ def is_structured_reply(text: str) -> bool:
 
 
 def append_note_to_body(
-    resp: dict,
+    resp: dict[str, Any],
     model: str,
     parts: list[str],
     lang: str,
@@ -228,11 +229,11 @@ class SSENoteInjector:
         self._lang = lang
         self._note: str | None = None
         self._buf = ""
-        self._block_type: dict = {}
+        self._block_type: dict[int | None, Any] = {}
         #: Text accumulated per block, kept only until the block is released, so the
         #: injector can tell a structured reply from prose before appending.
-        self._text_by_index: dict[int, str] = {}
-        self._pending_stop: tuple | None = None
+        self._text_by_index: dict[int | None, str] = {}
+        self._pending_stop: tuple[int | None, str] | None = None
         # Hard stop at one note per response. The line answers "what did the proxy rewrite
         # this turn", so a second copy carries no information — and when the stream happens
         # to carry extra stop/delta cycles, an unbounded injector stacks the same line dozens
@@ -310,7 +311,7 @@ class SSENoteInjector:
         self._text_by_index.pop(index, None)
         return note + raw
 
-    def _note_delta(self, index) -> str:
+    def _note_delta(self, index: int | None) -> str:
         """Only append when a text block closes; tool_use and structured replies are left as-is."""
         if self._injected:
             return ""
@@ -318,11 +319,14 @@ class SSENoteInjector:
             return ""
         if is_structured_reply(self._text_by_index.get(index, "")):
             return ""
+        note = self._note
+        if note is None:
+            return ""
         self._injected = True
         payload = {
             "type": "content_block_delta",
             "index": index,
-            "delta": {"type": "text_delta", "text": NOTE_SEPARATOR + self._note},
+            "delta": {"type": "text_delta", "text": NOTE_SEPARATOR + note},
         }
         body = json.dumps(payload, ensure_ascii=False)
         return f"event: content_block_delta\ndata: {body}\n\n"

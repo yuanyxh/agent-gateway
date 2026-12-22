@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
@@ -22,11 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
     "backfill_memory_anchors", ROOT / "scripts" / "backfill_memory_anchors.py"
 )
+assert _SPEC is not None and _SPEC.loader is not None
 backfill = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(backfill)
 
 
-def _insert_entity(connection, name: str, aliases=None):
+def _insert_entity(
+    connection: sqlite3.Connection, name: str, aliases: list[str] | None = None
+) -> str:
     entity_id = entities.entity_id(name)
     connection.execute(
         "INSERT OR IGNORE INTO entities "
@@ -115,7 +119,7 @@ def _seed_legacy(db_path: str) -> None:
         connection.close()
 
 
-def _vectors(texts):
+def _vectors(texts: list[str]) -> list[np.ndarray]:
     vectors = []
     for text in texts:
         vectors.append(
@@ -124,16 +128,16 @@ def _vectors(texts):
     return vectors
 
 
-def _fake_embed(texts):
+def _fake_embed(texts: list[str]) -> list[np.ndarray]:
     return _vectors(texts)
 
 
 class AnchorScenarioTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "memory_graph.sqlite")
         _seed_legacy(self.db)
-        self._patches = [
+        self._patches: list[mock._patch[Any]] = [
             mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
             mock.patch.object(server_embed, "EMBEDDER_DIMS", 2),
             mock.patch.object(server_embed, "embed_texts", side_effect=_fake_embed),
@@ -143,10 +147,10 @@ class AnchorScenarioTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _counts(self):
+    def _counts(self) -> dict[str, int]:
         connection = sqlite3.connect(self.db)
         try:
             return {
@@ -161,7 +165,7 @@ class AnchorScenarioTest(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_dry_run_is_readonly_and_matches_real_summary(self):
+    def test_dry_run_is_readonly_and_matches_real_summary(self) -> None:
         before = self._counts()
         dry = backfill.run(self.db, dry_run=True, user_id="u-test")
         self.assertEqual(self._counts(), before)
@@ -235,7 +239,7 @@ class AnchorScenarioTest(unittest.TestCase):
         self.assertEqual(second_dry["promoted"], 0)
         self.assertEqual(second_dry["embeddings_updated"], 0)
 
-    def test_recall_profile_and_fuzzy_match_after_backfill(self):
+    def test_recall_profile_and_fuzzy_match_after_backfill(self) -> None:
         backfill.run(self.db, user_id="u-test")
         profiles, _ = anchors.recall_anchors(
             "我准备从青禾去看云岭雾凇",
@@ -263,11 +267,11 @@ class AnchorScenarioTest(unittest.TestCase):
         self.assertEqual(fuzzy[0]["name"], "青禾")
         self.assertEqual(fuzzy[0]["match_kind"], "fuzzy")
 
-    def test_embeddings_only_requires_v5_schema(self):
+    def test_embeddings_only_requires_v5_schema(self) -> None:
         with self.assertRaises(ValueError):
             backfill.run(self.db, embeddings_only=True)
 
-    def test_dry_run_excludes_implicit_self_and_matches_real_count(self):
+    def test_dry_run_excludes_implicit_self_and_matches_real_count(self) -> None:
         connection = sqlite3.connect(self.db)
         try:
             for name in ("用户", "我"):
@@ -296,7 +300,7 @@ class AnchorScenarioTest(unittest.TestCase):
         self.assertEqual(real["promoted"], dry["promoted"])
         self.assertEqual(real["embeddings_updated"], dry["embeddings_updated"])
 
-    def test_embeddings_only_dry_run_matches_real_on_v5(self):
+    def test_embeddings_only_dry_run_matches_real_on_v5(self) -> None:
         backfill.run(self.db, user_id="u-test")
         dry = backfill.run(
             self.db, dry_run=True, user_id="u-test", embeddings_only=True
@@ -308,14 +312,14 @@ class AnchorScenarioTest(unittest.TestCase):
         self.assertEqual(dry["embeddings_updated"], real["embeddings_updated"])
         self.assertEqual(real["default_anchor"], entities.entity_id("用户"))
 
-    def test_dry_run_force_matches_real_force(self):
+    def test_dry_run_force_matches_real_force(self) -> None:
         backfill.run(self.db, user_id="u-test")
         dry = backfill.run(self.db, dry_run=True, user_id="u-test", force=True)
         real = backfill.run(self.db, user_id="u-test", force=True)
         self.assertEqual(real["embeddings_updated"], 2)
         self.assertEqual(dry["embeddings_updated"], real["embeddings_updated"])
 
-    def test_cli_dry_run_without_qdrant_path(self):
+    def test_cli_dry_run_without_qdrant_path(self) -> None:
         env = {key: value for key, value in os.environ.items() if key != "QDRANT_PATH"}
         env["PYTHONPATH"] = str(ROOT / "src")
         result = subprocess.run(

@@ -5,10 +5,14 @@ from __future__ import annotations
 
 # ruff: noqa: E402 - cache isolation must run before agent_gateway imports
 
-try:
-    from _eval_env import isolate_cache
-except ModuleNotFoundError:
-    from scripts._eval_env import isolate_cache
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
+
+from scripts._eval_env import isolate_cache
 
 isolate_cache(__file__)
 
@@ -16,7 +20,7 @@ import argparse
 import shutil
 import tempfile
 from datetime import datetime
-from pathlib import Path
+from typing import Any
 
 from qdrant_client import QdrantClient
 
@@ -75,8 +79,8 @@ def _scroll_payloads(qdrant_path: str, collection: str) -> dict[str, str]:
     return out
 
 
-def _all_hot_nodes(db_path: str) -> list[dict]:
-    nodes: list[dict] = []
+def _all_hot_nodes(db_path: str) -> list[dict[str, Any]]:
+    nodes: list[dict[str, Any]] = []
     offset = 0
     while True:
         page = store.list_nodes(
@@ -104,7 +108,7 @@ def main() -> int:
     copy = _copy_qdrant(args.qdrant, args.collection)
     payloads = _scroll_payloads(copy, args.collection)
     nodes = _all_hot_nodes(args.db)
-    updates: list[tuple[str, dict]] = []
+    updates: list[tuple[str, dict[str, Any]]] = []
     matched = same = 0
     for node in nodes:
         node_id = str(node.get("node_id") or "")

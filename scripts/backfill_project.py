@@ -13,15 +13,17 @@ Usage:
 import argparse
 import json
 import sqlite3
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.services.memory.project_infer import infer_project
 
 SAMPLE_SIZE = 10
 
 
-def parse_args():
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, help="memory_graph.sqlite path")
     mode = parser.add_mutually_exclusive_group()
@@ -38,7 +40,7 @@ def connect(db_path: str, *, readonly: bool) -> sqlite3.Connection:
     return connection
 
 
-def source_paths(row) -> list[str]:
+def source_paths(row: tuple[Any, ...]) -> list[str]:
     _node_id, _layer, source_file, raw_metadata = row
     try:
         metadata = json.loads(raw_metadata or "{}")
@@ -51,8 +53,10 @@ def source_paths(row) -> list[str]:
     return paths
 
 
-def plan_updates(rows) -> tuple[list[tuple[str, dict, str]], dict]:
-    updates: list[tuple[str, dict, str]] = []
+def plan_updates(
+    rows: Iterable[tuple[Any, ...]],
+) -> tuple[list[tuple[str, dict[str, Any], str]], dict[str, int]]:
+    updates: list[tuple[str, dict[str, Any], str]] = []
     stats = {"found": 0, "inferred": 0, "no_match": 0, "no_paths": 0}
     for row in rows:
         metadata = json.loads(row[3] or "{}")

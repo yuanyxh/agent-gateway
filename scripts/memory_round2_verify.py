@@ -11,6 +11,7 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -44,7 +45,9 @@ def _set_env(home: str, cache: str, qdrant: str) -> None:
     )
 
 
-async def _dry_run_check(db: str, qdrant: str, now: datetime, budget_ms: int) -> dict:
+async def _dry_run_check(
+    db: str, qdrant: str, now: datetime, budget_ms: int
+) -> dict[str, Any]:
     from agent_gateway.services.memory import consolidate
 
     graph_before = _sha(Path(db))
@@ -67,7 +70,9 @@ async def _dry_run_check(db: str, qdrant: str, now: datetime, budget_ms: int) ->
     }
 
 
-async def _contradiction_check(db: str, now: datetime, budget_ms: int) -> dict:
+async def _contradiction_check(
+    db: str, now: datetime, budget_ms: int
+) -> dict[str, Any]:
     from agent_gateway.services.memory import consolidate
 
     started = time.perf_counter()
@@ -91,7 +96,7 @@ async def _contradiction_check(db: str, now: datetime, budget_ms: int) -> dict:
     }
 
 
-async def _archived_check(server_memory) -> dict:
+async def _archived_check(server_memory: Any) -> dict[str, Any]:
     hot = server_memory.get_hot_memory()
     if hot is None:
         return {"ok": False, "skipped": True, "reason": "hot memory unavailable"}
@@ -131,8 +136,8 @@ async def _archived_check(server_memory) -> dict:
 
 
 async def _fold_check(
-    server_memory, db: str, now: datetime, probe_episode: str = "ep_fold_probe"
-) -> dict:
+    server_memory: Any, db: str, now: datetime, probe_episode: str = "ep_fold_probe"
+) -> dict[str, Any]:
     from agent_gateway.services.memory import consolidate, store
 
     probe_texts = [
@@ -187,7 +192,7 @@ async def _fold_check(
     }
 
 
-async def _run(args) -> dict:
+async def _run(args: argparse.Namespace) -> dict[str, Any]:
     production = Path(
         os.path.expanduser(os.environ.get("GATEWAY_HOME", "~/.config/agent-gateway"))
     ).resolve()
@@ -200,7 +205,7 @@ async def _run(args) -> dict:
 
     now = datetime.fromisoformat(args.now) if args.now else datetime.now()
     available = await server_memory.ensure_hot_memory()
-    report = {
+    report: dict[str, Any] = {
         "sandbox": str(Path(args.home).parent),
         "hot_memory": available,
         "started_at": now.isoformat(),
@@ -232,7 +237,7 @@ async def _run(args) -> dict:
     return report
 
 
-def _render(report: dict, path: Path) -> None:
+def _render(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# 第二轮改进复验报告",
         "",

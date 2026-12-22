@@ -10,8 +10,10 @@ import os
 import secrets
 import sqlite3
 import urllib.parse
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from typing import Any, TypeAlias
 
 from agent_gateway.core import project_paths
 from agent_gateway.core.conventions import (
@@ -29,6 +31,9 @@ IMPACT_DEFAULT_DEPTH = arg_default("project_impact", "depth")
 DIRECTIONS = ("callers", "callees", "both")
 MAX_LIMIT = 500
 MAX_DEPTH = 10
+
+NodeInfo: TypeAlias = tuple[str | None, str | None, int | None]
+NodeCache: TypeAlias = dict[str, NodeInfo]
 
 
 def _graph_db_path(project_path: str) -> str:
@@ -48,7 +53,7 @@ def _trace(prefix: str) -> str:
 
 
 @contextmanager
-def _read(db_path: str):
+def _read(db_path: str) -> Iterator[sqlite3.Connection]:
     uri = "file:" + urllib.parse.quote(os.path.abspath(db_path)) + "?mode=ro"
     connection = sqlite3.connect(uri, uri=True, timeout=5.0)
     connection.row_factory = sqlite3.Row
@@ -76,7 +81,7 @@ def _clamp(value: int, low: int, high: int) -> int:
     return max(low, min(int(value), high))
 
 
-def _built_at(connection) -> str | None:
+def _built_at(connection: sqlite3.Connection) -> str | None:
     try:
         row = connection.execute(
             "SELECT value FROM meta WHERE key='built_at'"
@@ -86,7 +91,9 @@ def _built_at(connection) -> str | None:
     return row["value"] if row else None
 
 
-def _caller_context(connection, to_key: str) -> tuple[int, list[dict]]:
+def _caller_context(
+    connection: sqlite3.Connection, to_key: str
+) -> tuple[int, list[dict[str, Any]]]:
     count_row = connection.execute(
         "SELECT COUNT(DISTINCT path) AS total FROM edges "
         "WHERE to_key=? AND status='ok'",
@@ -113,7 +120,7 @@ def _caller_context(connection, to_key: str) -> tuple[int, list[dict]]:
     return int(count_row["total"]), top
 
 
-def _symbol_result(connection, row) -> dict:
+def _symbol_result(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     count, top = _caller_context(connection, f"sym:{row['sym_key']}")
     return {
         "name": row["name"],
@@ -127,7 +134,7 @@ def _symbol_result(connection, row) -> dict:
     }
 
 
-def _file_result(connection, path: str) -> dict:
+def _file_result(connection: sqlite3.Connection, path: str) -> dict[str, Any]:
     count, top = _caller_context(connection, f"file:{path}")
     return {
         "name": os.path.basename(path),
@@ -141,7 +148,7 @@ def _file_result(connection, path: str) -> dict:
     }
 
 
-def _overview(connection) -> dict:
+def _overview(connection: sqlite3.Connection) -> dict[str, Any]:
     languages = {
         row[0]: row[1]
         for row in connection.execute(
@@ -166,7 +173,7 @@ def _overview(connection) -> dict:
     }
 
 
-def _coverage(db_path: str) -> dict | None:
+def _coverage(db_path: str) -> dict[str, Any] | None:
     try:
         with _read(db_path) as connection:
             return _overview(connection)
@@ -176,8 +183,8 @@ def _coverage(db_path: str) -> dict | None:
 
 def _no_match_payload(
     db_path: str, query: str, searched: list[str], trace_id: str
-) -> dict:
-    payload = {
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "status": TOOL_STATUS_NO_MATCH,
         "query": query,
         "results": [],
@@ -190,9 +197,11 @@ def _no_match_payload(
     return payload
 
 
-def _query_symbols(connection, query: str, kind: str, file_path: str, limit: int):
+def _query_symbols(
+    connection: sqlite3.Connection, query: str, kind: str, file_path: str, limit: int
+) -> list[sqlite3.Row]:
     clauses = ["name = ?"]
-    params: list = [query]
+    params: list[Any] = [query]
     if kind:
         clauses.append("kind = ?")
         params.append(kind)
@@ -224,9 +233,11 @@ def _query_symbols(connection, query: str, kind: str, file_path: str, limit: int
     ).fetchall()
 
 
-def _query_files(connection, query: str, file_path: str, limit: int):
+def _query_files(
+    connection: sqlite3.Connection, query: str, file_path: str, limit: int
+) -> list[sqlite3.Row]:
     clauses: list[str] = []
-    params: list = []
+    params: list[Any] = []
     if query:
         clauses.append("path LIKE ? ESCAPE '\\'")
         params.append(f"%{_escape_like(query)}%")
@@ -248,7 +259,7 @@ def tool_project_lookup(
     kind: str = "",
     file_path: str = "",
     limit: int = LOOKUP_DEFAULT_LIMIT,
-) -> dict:
+) -> dict[str, Any]:
     trace_id = _trace("gl")
     project_path = (project_path or "").strip()
     query = (query or "").strip()
@@ -298,7 +309,7 @@ def tool_project_lookup(
             "overview": overview,
             "trace_id": trace_id,
         }
-    results: list[dict] = []
+    results: list[dict[str, Any]] = []
     try:
         with _read(db_path) as connection:
             if _looks_like_path(query):
@@ -340,7 +351,9 @@ def tool_project_lookup(
     }
 
 
-def _resolve_target(connection, target: str):
+def _resolve_target(
+    connection: sqlite3.Connection, target: str
+) -> tuple[str, str, str] | None:
     text = (target or "").strip()
     if not text:
         return None
@@ -355,8 +368,8 @@ def _resolve_target(connection, target: str):
             else None
         )
 
-    def symbol_by_name(name: str):
-        return connection.execute(
+    def symbol_by_name(name: str) -> sqlite3.Row | None:
+        row: sqlite3.Row | None = connection.execute(
             "SELECT s.sym_key, s.path, s.name, "
             "(SELECT COUNT(*) FROM edges e "
             " WHERE e.to_key='sym:'||s.sym_key AND e.status='ok') AS incoming "
@@ -364,11 +377,13 @@ def _resolve_target(connection, target: str):
             "ORDER BY incoming DESC, s.path ASC, s.start_line ASC LIMIT 1",
             (name,),
         ).fetchone()
+        return row
 
-    def file_exact(path: str):
-        return connection.execute(
+    def file_exact(path: str) -> sqlite3.Row | None:
+        row: sqlite3.Row | None = connection.execute(
             "SELECT path FROM files WHERE path=? LIMIT 1", (path,)
         ).fetchone()
+        return row
 
     if _looks_like_path(text):
         row = file_exact(text)
@@ -428,8 +443,11 @@ def _resolve_target(connection, target: str):
 
 
 def _target_alternatives(
-    connection, text: str, exclude_key: str = "", limit: int = 5
-) -> list[dict]:
+    connection: sqlite3.Connection,
+    text: str,
+    exclude_key: str = "",
+    limit: int = 5,
+) -> list[dict[str, Any]]:
     if not text or _looks_like_path(text) or ":" in text:
         return []
     rows = connection.execute(
@@ -454,9 +472,7 @@ def _target_alternatives(
     ]
 
 
-def _node_info(
-    connection, key: str, cache: dict
-) -> tuple[str | None, str | None, int | None]:
+def _node_info(connection: sqlite3.Connection, key: str, cache: NodeCache) -> NodeInfo:
     if key in cache:
         return cache[key]
     if key.startswith("sym:"):
@@ -477,7 +493,9 @@ def _node_info(
     return info
 
 
-def _prefetch_symbols(connection, keys: set[str], cache: dict) -> None:
+def _prefetch_symbols(
+    connection: sqlite3.Connection, keys: set[str], cache: NodeCache
+) -> None:
     missing = [key[4:] for key in keys if key.startswith("sym:") and key not in cache]
     for offset in range(0, len(missing), 500):
         chunk = missing[offset : offset + 500]
@@ -496,15 +514,15 @@ def _prefetch_symbols(connection, keys: set[str], cache: dict) -> None:
 
 
 def _collect(
-    connection,
+    connection: sqlite3.Connection,
     start_key: str,
     direction: str,
     depth: int,
     include_stale: bool,
     max_items: int,
-    cache: dict,
-) -> tuple[list[dict], set[int]]:
-    entries: list[dict] = []
+    cache: NodeCache,
+) -> tuple[list[dict[str, Any]], set[int]]:
+    entries: list[dict[str, Any]] = []
     stale_ids: set[int] = set()
     visited = {start_key}
     frontier = [start_key]
@@ -519,7 +537,7 @@ def _collect(
             f"WHERE {column} IN ({placeholders})",
             tuple(frontier),
         ).fetchall()
-        discovered: list[tuple[dict, str]] = []
+        discovered: list[tuple[dict[str, Any], str]] = []
         for row in rows:
             if row["status"] != "ok":
                 stale_ids.add(row["id"])
@@ -560,8 +578,10 @@ def _collect(
     return entries, stale_ids
 
 
-def _entries_to_groups(entries: list[dict], limit: int) -> tuple[list[dict], bool, int]:
-    dedup: dict[tuple, dict] = {}
+def _entries_to_groups(
+    entries: list[dict[str, Any]], limit: int
+) -> tuple[list[dict[str, Any]], bool, int]:
+    dedup: dict[tuple[Any, ...], dict[str, Any]] = {}
     for entry in entries:
         item = entry["item"]
         key = (
@@ -583,7 +603,7 @@ def _entries_to_groups(entries: list[dict], limit: int) -> tuple[list[dict], boo
         ),
     )
     truncated = len(ordered) > limit
-    buckets: dict[tuple[str, float], list[dict]] = {}
+    buckets: dict[tuple[str, float], list[Any]] = {}
     for entry in ordered[:limit]:
         buckets.setdefault((entry["resolver"], entry["confidence"]), []).append(
             entry["item"]
@@ -609,7 +629,7 @@ def tool_project_impact(
     depth: int = IMPACT_DEFAULT_DEPTH,
     limit: int = IMPACT_DEFAULT_LIMIT,
     include_stale: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     trace_id = _trace("gi")
     project_path = (project_path or "").strip()
     target = (target or "").strip()
@@ -660,9 +680,9 @@ def tool_project_impact(
             alternatives = _target_alternatives(
                 connection, target, exclude_key=start_key
             )
-            cache: dict = {}
+            cache: NodeCache = {}
             max_items = max(limit * 4, limit + 50)
-            entries: list[dict] = []
+            entries: list[dict[str, Any]] = []
             stale_ids: set[int] = set()
             starts = [start_key]
             if not start_key.startswith("file:") and path:
@@ -695,7 +715,7 @@ def tool_project_impact(
             "trace_id": trace_id,
         }
 
-    payload = {
+    payload: dict[str, Any] = {
         "status": TOOL_STATUS_OK,
         "target": {"name": name, "file": path},
         "direction": direction,

@@ -12,6 +12,12 @@ fi
 "$RUFF" format --check src tests scripts
 "$RUFF" check src tests scripts
 
+MYPY=".venv/bin/mypy"
+if [ ! -x "$MYPY" ]; then
+  MYPY="mypy"
+fi
+"$MYPY"
+
 PY=".venv/bin/python"
 if [ ! -x "$PY" ]; then
   PY="python3"

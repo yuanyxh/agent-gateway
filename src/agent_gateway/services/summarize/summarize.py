@@ -7,6 +7,7 @@ memory, quality, aggregate, textutil, refine, writer. This file keeps only main(
 
 import json
 from datetime import date, datetime
+from typing import Any
 
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
@@ -46,7 +47,10 @@ logger = _log_setup("summarize")
 
 
 def _all_groups_written(
-    writes: list[dict], refine_stats: dict, *, require_written: bool = True
+    writes: list[dict[str, Any]],
+    refine_stats: dict[str, Any],
+    *,
+    require_written: bool = True,
 ) -> bool:
     if require_written:
         written = [
@@ -75,7 +79,7 @@ def _all_groups_written(
     return not failed and completed >= total and len(writes) <= total
 
 
-def main():
+def main() -> None:
     if not _acquire_single_instance():
         print("⚠️ A summarize instance is already running, skipping this run")
         return
@@ -107,6 +111,8 @@ def main():
     if fetched is None:
         print("❌ Failed to fetch memories")
         return
+    recent_memories: list[dict[str, Any]]
+    fetch_meta: dict[str, Any]
     if isinstance(fetched, list):
         recent_memories = fetched
         fetch_meta = {}

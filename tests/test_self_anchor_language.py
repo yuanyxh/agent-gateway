@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
     "migrate_memory_self", ROOT / "scripts" / "migrate_memory_self.py"
 )
+assert _SPEC is not None
+assert _SPEC.loader is not None
 migrate_script = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(migrate_script)
 
@@ -34,24 +36,24 @@ MULTILINGUAL_SELF = [
 
 
 class MultilingualSelfTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_self_entity_id_matches_legacy_name_uuid5(self):
+    def test_self_entity_id_matches_legacy_name_uuid5(self) -> None:
         self.assertEqual(
             anchors.SELF_ENTITY_ID,
             entities.entity_id(anchors.LEGACY_SELF_ENTITY_NAME),
         )
         self.assertEqual(anchors.SELF_ENTITY_ID, entities.entity_id("用户"))
 
-    def test_self_role_preserves_surface_aliases_and_recall(self):
+    def test_self_role_preserves_surface_aliases_and_recall(self) -> None:
         canonical = anchors.ensure_default_anchors("u1", db_path=self.db)
         parsed = {
             "m1": {
@@ -139,7 +141,7 @@ class MultilingualSelfTest(unittest.TestCase):
                 text,
             )
 
-    def test_legacy_aliases_roles_and_generic_words_not_recalled(self):
+    def test_legacy_aliases_roles_and_generic_words_not_recalled(self) -> None:
         now = "2026-12-01T00:00:00"
         with store.connect(self.db) as connection:
             connection.execute(
@@ -235,7 +237,7 @@ class MultilingualSelfTest(unittest.TestCase):
 
 
 class SelfMigrationScriptTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "memory_graph.sqlite")
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
@@ -243,10 +245,10 @@ class SelfMigrationScriptTest(unittest.TestCase):
         self.addCleanup(embed_patch.stop)
         self._seed()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _seed(self):
+    def _seed(self) -> None:
         now = "2026-12-01T00:00:00"
         with store.connect(self.db) as connection:
             connection.execute(
@@ -299,7 +301,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
                 (entities.entity_id("alice"),),
             )
 
-    def test_candidates_require_self_names_not_arbitrary_aliases(self):
+    def test_candidates_require_self_names_not_arbitrary_aliases(self) -> None:
         now = "2026-12-01T00:00:00"
         false_id = entities.entity_id("item_jianhuo_me.xml")
         unrelated_id = entities.entity_id("other.xml")
@@ -360,7 +362,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
         self.assertEqual(merged, expected)
         self.assertEqual(str(false_alias[0]), false_id)
 
-    def test_dry_run_write_cursor_and_idempotent(self):
+    def test_dry_run_write_cursor_and_idempotent(self) -> None:
         dry = migrate_script.run(self.db, dry_run=True, user_id="alice", limit=1)
         self.assertTrue(dry["dry_run"])
         self.assertIsNone(dry["backup"])
@@ -473,7 +475,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
             [],
         )
         profile = anchors.anchor_profile("用户", user_id="alice", db_path=self.db)
-        self.assertIsNotNone(profile)
+        assert profile is not None
         self.assertEqual(profile["name"], "self")
 
 

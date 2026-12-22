@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections.abc import Iterator
 
 from agent_gateway.services.graph.model import (
     FileAnalysis,
@@ -334,7 +335,7 @@ def _message_references(
     return references
 
 
-def _iter_brackets(text: str):
+def _iter_brackets(text: str) -> Iterator[tuple[int, int]]:
     stack: list[int] = []
     for index, char in enumerate(text):
         if char == "[":

@@ -9,6 +9,7 @@ interpolated instead of pinned to a single tuned number.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.core import config
 
@@ -24,7 +25,7 @@ RETENTION_HIGH_QUALITY = config.yaml_value("memory.retention.highQuality", 0.7)
 RETENTION_MID_QUALITY = config.yaml_value("memory.retention.midQuality", 0.5)
 
 
-def field(row: dict, key: str, default=None):
+def field(row: dict[str, Any], key: str, default: Any = None) -> Any:
     """Payload fields are flattened by mem0 but nested under metadata in places."""
     if key in row and row[key] not in (None, ""):
         return row[key]
@@ -40,7 +41,7 @@ def _days_ago(value: str, now: datetime) -> int | None:
         return None
 
 
-def quality_score(row: dict, now: datetime | None = None) -> float:
+def quality_score(row: dict[str, Any], now: datetime | None = None) -> float:
     now = now or datetime.now()
     access = min(int(field(row, "access_count", 0) or 0) / ACCESS_COUNT_CAP, 1.0)
     last = _days_ago(str(field(row, "last_accessed_at", "") or ""), now)
@@ -62,11 +63,11 @@ def retention_days(quality: float) -> int:
     )
 
 
-def last_touched(row: dict) -> str:
+def last_touched(row: dict[str, Any]) -> str:
     return str(field(row, "last_accessed_at", "") or field(row, "created_at", "") or "")
 
 
-def is_expired(row: dict, now: datetime | None = None) -> bool:
+def is_expired(row: dict[str, Any], now: datetime | None = None) -> bool:
     """Expired means untouched for longer than this memory's quality allows."""
     now = now or datetime.now()
     idle = _days_ago(last_touched(row), now)

@@ -3,15 +3,18 @@
 import asyncio
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
+from typing import Any
 from unittest import mock
 
 from agent_gateway.core import embedder as server_embed
+from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import entities, entity_merge, store
 
 
-def _add_entity(connection, name: str, kind: str = "") -> str:
+def _add_entity(connection: sqlite3.Connection, name: str, kind: str = "") -> str:
     eid = entities.entity_id(name)
     now = "2026-12-17T10:00:00"
     connection.execute(
@@ -23,7 +26,7 @@ def _add_entity(connection, name: str, kind: str = "") -> str:
     return eid
 
 
-def _add_alias(connection, entity_id: str, alias: str) -> None:
+def _add_alias(connection: sqlite3.Connection, entity_id: str, alias: str) -> None:
     connection.execute(
         "INSERT OR IGNORE INTO entity_aliases "
         "(alias_key, scope, entity_id, alias, created_at) "
@@ -33,7 +36,7 @@ def _add_alias(connection, entity_id: str, alias: str) -> None:
 
 
 def _add_fact(
-    connection,
+    connection: sqlite3.Connection,
     source: str,
     target: str,
     predicate: str,
@@ -59,18 +62,18 @@ def _add_fact(
 
 
 class EntityMergeTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_exact_alias_resolves_on_entity_write(self):
-        parsed = {
+    def test_exact_alias_resolves_on_entity_write(self) -> None:
+        parsed: dict[str, dict[str, Any]] = {
             "m1": {
                 "entities": [
                     {"name": "星野 A2 Pro", "type": "device", "aliases": ["A1"]}
@@ -106,7 +109,7 @@ class EntityMergeTest(unittest.TestCase):
         self.assertEqual(names, ["星野 A2 Pro"])
         self.assertEqual(from_id, entities.entity_id("星野 A2 Pro"))
 
-    def test_case_insensitive_name_resolves(self):
+    def test_case_insensitive_name_resolves(self) -> None:
         entities.store_batch(
             {"m1": {"entities": [{"name": "Qinghe"}], "facts": []}},
             db_path=self.db,
@@ -115,7 +118,7 @@ class EntityMergeTest(unittest.TestCase):
             resolved = entity_merge.find_exact_entity(connection, "qinghe")
         self.assertEqual(resolved, entities.entity_id("Qinghe"))
 
-    def test_high_confidence_auto_merges(self):
+    def test_high_confidence_auto_merges(self) -> None:
         with store.connect(self.db) as connection:
             target = _add_entity(connection, "星野 A2 Pro", "device")
             source = _add_entity(connection, "星野 A3", "device")
@@ -131,11 +134,9 @@ class EntityMergeTest(unittest.TestCase):
             {"same_entity": True, "confidence": 0.9, "reason": "same model"}
         )
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                entity_merge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                entity_merge.llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
             ),
         ):
             asyncio.run(
@@ -162,7 +163,7 @@ class EntityMergeTest(unittest.TestCase):
         self.assertEqual(audit, [(source, target, "auto", 0.9)])
         self.assertEqual(moved, target)
 
-    def test_low_confidence_records_candidate_only(self):
+    def test_low_confidence_records_candidate_only(self) -> None:
         with store.connect(self.db) as connection:
             target = _add_entity(connection, "星野 A2 Pro", "device")
             source = _add_entity(connection, "星野 A3", "device")
@@ -171,11 +172,9 @@ class EntityMergeTest(unittest.TestCase):
             connection.commit()
         raw = json.dumps({"same_entity": True, "confidence": 0.4, "reason": "unsure"})
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                entity_merge.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                entity_merge.llm_client, "achat", new=mock.AsyncMock(return_value=raw)
+                llm_client, "achat", new=mock.AsyncMock(return_value=raw)
             ),
         ):
             asyncio.run(
@@ -198,15 +197,13 @@ class EntityMergeTest(unittest.TestCase):
         self.assertNotIn("merged_into", meta)
         self.assertEqual(audit, [("candidate", 0.4)])
 
-    def test_unavailable_judge_records_candidate(self):
+    def test_unavailable_judge_records_candidate(self) -> None:
         with store.connect(self.db) as connection:
             _add_entity(connection, "星野 A2 Pro", "device")
             source = _add_entity(connection, "星野 A3", "device")
             _add_alias(connection, source, "星野 A3")
             connection.commit()
-        with mock.patch.object(
-            entity_merge.llm_client, "is_configured", return_value=False
-        ):
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
             asyncio.run(
                 entity_merge.resolve_entity_async(
                     [source],
@@ -222,7 +219,7 @@ class EntityMergeTest(unittest.TestCase):
         self.assertTrue(any(row[0] == "candidate" for row in rows))
         self.assertTrue(all(row[1] == "judge_unavailable" for row in rows))
 
-    def test_merge_moves_columns_and_keeps_source_row(self):
+    def test_merge_moves_columns_and_keeps_source_row(self) -> None:
         with store.connect(self.db) as connection:
             source = _add_entity(connection, "旧名", "place")
             target = _add_entity(connection, "新名", "place")
@@ -257,7 +254,7 @@ class EntityMergeTest(unittest.TestCase):
         self.assertEqual(json.loads(source_row[0])["merged_into"], target)
         self.assertEqual(audit, [("auto",)])
 
-    def test_reverse_merge_is_rejected(self):
+    def test_reverse_merge_is_rejected(self) -> None:
         with store.connect(self.db) as connection:
             a = _add_entity(connection, "甲地")
             b = _add_entity(connection, "乙地")
@@ -278,7 +275,7 @@ class EntityMergeTest(unittest.TestCase):
         self.assertNotIn("merged_into", meta[b])
         self.assertEqual(audit, 1)
 
-    def test_protected_target_requires_explicit_flag(self):
+    def test_protected_target_requires_explicit_flag(self) -> None:
         with store.connect(self.db) as connection:
             source = _add_entity(connection, "用户配置")
             target = _add_entity(connection, "用户")
@@ -303,7 +300,7 @@ class EntityMergeTest(unittest.TestCase):
             )
         self.assertEqual(meta["merged_into"], target)
 
-    def test_merge_closes_duplicate_single_value_slot(self):
+    def test_merge_closes_duplicate_single_value_slot(self) -> None:
         with store.connect(self.db) as connection:
             source = _add_entity(connection, "住址甲")
             target = _add_entity(connection, "住址乙")
@@ -335,7 +332,7 @@ class EntityMergeTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(active, 1)
 
-    def test_candidate_overwrite_updates_reason_and_score(self):
+    def test_candidate_overwrite_updates_reason_and_score(self) -> None:
         with store.connect(self.db) as connection:
             a = _add_entity(connection, "甲")
             b = _add_entity(connection, "乙")
@@ -361,7 +358,7 @@ class EntityMergeTest(unittest.TestCase):
             ).fetchall()
         self.assertEqual(rows, [("retry", 0.7)])
 
-    def test_auto_merge_target_quality_rules(self):
+    def test_auto_merge_target_quality_rules(self) -> None:
         allowed_cases = [
             ("TCP/IP 协议栈", "concept", "TCP/IP", "other"),
             ("MinoBraiN", "other", "Mino Brain", "organization"),

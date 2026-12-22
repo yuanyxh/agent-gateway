@@ -8,6 +8,7 @@ Hub nodes restart activation, which is what lets a five-hop chain keep going.
 from __future__ import annotations
 
 import os
+from typing import Any
 
 from agent_gateway.services.memory import graph_index, network, store
 from agent_gateway.services.retrieval import tuning
@@ -38,7 +39,7 @@ def _degrees(db_path: str | None) -> dict[str, int]:
     return counts
 
 
-def _index(db_path: str | None):
+def _index(db_path: str | None) -> graph_index.GraphIndex | None:
     try:
         return graph_index.current(db_path)
     except Exception:  # noqa: BLE001 - the SQL path stays as the fallback
@@ -60,7 +61,7 @@ def activate(
     hub_degree: int | None = None,
     edges_per_neuron: int | None = None,
     max_active: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     steps = tuning.int_value("attractor.steps", 10) if steps is None else steps
     k = tuning.int_value("attractor.topK", 32) if k is None else k
     alpha = tuning.float_value("attractor.alpha", 0.35) if alpha is None else alpha

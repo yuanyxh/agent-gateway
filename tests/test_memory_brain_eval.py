@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -15,24 +16,26 @@ from agent_gateway.services.memory import store  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "memory_brain_eval", ROOT / "scripts" / "memory_brain_eval.py"
     )
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 class _EvalCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def neuron(self, neuron_id, created="2026-06-01T00:00:00"):
+    def neuron(self, neuron_id: str, created: str = "2026-06-01T00:00:00") -> None:
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT OR IGNORE INTO neurons (neuron_id, member_count, tier, "
@@ -51,7 +54,7 @@ class _EvalCase(unittest.TestCase):
                 (neuron_id, f"m-{neuron_id}", created),
             )
 
-    def edge(self, left, right):
+    def edge(self, left: str, right: str) -> None:
         now = "2026-06-01T00:00:00"
         with store.connect(self.db) as connection:
             connection.execute(
@@ -63,13 +66,13 @@ class _EvalCase(unittest.TestCase):
 
 
 class TraceMetricsTests(_EvalCase):
-    def test_empty_trace_reports_empty(self):
+    def test_empty_trace_reports_empty(self) -> None:
         module = _load()
         with store.connect(self.db) as connection:
             result = module.collect([], connection)
         self.assertEqual(result["trace"]["status"], "empty")
 
-    def test_trace_metrics_are_deterministic(self):
+    def test_trace_metrics_are_deterministic(self) -> None:
         module = _load()
         rows = [
             {"status": "ok", "count": 5, "latency_ms": {"total": 10.0}},
@@ -86,7 +89,7 @@ class TraceMetricsTests(_EvalCase):
 
 
 class TopologyTests(_EvalCase):
-    def test_isolated_and_components(self):
+    def test_isolated_and_components(self) -> None:
         module = _load()
         for name in ("a", "b", "c", "d"):
             self.neuron(name)
@@ -101,7 +104,7 @@ class TopologyTests(_EvalCase):
         self.assertEqual(result["components"], [3])
         self.assertEqual(result["diameter"], 2)
 
-    def test_empty_graph_is_zeroed(self):
+    def test_empty_graph_is_zeroed(self) -> None:
         module = _load()
         with store.connect(self.db) as connection:
             result = module.topology(connection)
@@ -112,7 +115,7 @@ class TopologyTests(_EvalCase):
 
 
 class SamplingTests(_EvalCase):
-    def test_sample_is_reproducible_and_keeps_oldest(self):
+    def test_sample_is_reproducible_and_keeps_oldest(self) -> None:
         module = _load()
         for index in range(6):
             self.neuron(f"old{index}", created="2026-06-01T00:00:00")

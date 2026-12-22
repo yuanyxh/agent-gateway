@@ -1,7 +1,9 @@
 """Proxy configuration, provider routing, and shared HTTP session."""
 
+import asyncio
 import json
 import os
+from typing import Any
 
 import aiohttp
 from aiohttp import web
@@ -76,7 +78,7 @@ GATEWAY_ERROR_KEY = web.RequestKey("gateway_error", dict)
 #: references** to create_task; under fire-and-forget usage a task may be garbage-collected
 #: before it finishes, manifesting as randomly lost usage records (the official docs
 #: explicitly require saving the reference). A completion callback releases it in time.
-_BACKGROUND_TASKS: set = set()
+_BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
 
 #: Process-wide upstream connection pool: a per-request ClientSession discards the TCP/TLS
 #: connection, paying a full handshake before the first token on every request.
@@ -103,7 +105,7 @@ class _SharedSession:
     async def __aenter__(self) -> aiohttp.ClientSession:
         return _get_session()
 
-    async def __aexit__(self, *_exc) -> bool:
+    async def __aexit__(self, *_exc: object) -> bool:
         return False
 
 
@@ -114,7 +116,7 @@ async def _close_session(_app: web.Application) -> None:
         await session.close()
 
 
-def _load_providers() -> list[dict]:
+def _load_providers() -> list[dict[str, Any]]:
     if not PROVIDERS_JSON:
         return []
     try:
@@ -128,7 +130,7 @@ def _load_providers() -> list[dict]:
     # A provider missing keys cannot be routed to the expected model. If it is not reported
     # at load time, it only manifests as "the request is silently forwarded to providers[0]"
     # — which looks like a routing logic error but is actually a broken config surface.
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for p in parsed:
         if not isinstance(p, dict) or not p.get("url"):
             continue
@@ -157,7 +159,7 @@ CLASSIFIER_MODEL = config.proxy_classifier_model()
 CLIENT_ACCEL = load_client_accel(CLIENT_ACCEL_JSON)
 
 
-def _resolve_provider(model: str) -> tuple[dict, str]:
+def _resolve_provider(model: str) -> tuple[dict[str, Any], str]:
     """Route a provider by body.model, returning (provider, upstream model name).
 
     - model matches some provider.models → that provider, upstream model uses the original value

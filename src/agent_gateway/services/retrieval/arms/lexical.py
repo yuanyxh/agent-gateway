@@ -8,6 +8,7 @@ import os
 import re
 import time
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any
 
 from agent_gateway.core.memory_lifecycle import visible_to
@@ -21,7 +22,10 @@ from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedIt
 
 from .recall import row_dimensions
 
-_DOC_CACHE: dict[tuple, tuple[tuple, list[tuple[str, str, str, str, str, str]]]] = {}
+_DOC_CACHE: dict[
+    tuple[str, tuple[str, ...], tuple[str, ...]],
+    tuple[tuple[int, int, int, int], list[tuple[str, str, str, str, str, str]]],
+] = {}
 
 
 def _stat_pair(path: str) -> tuple[int, int]:
@@ -116,7 +120,7 @@ class LexicalMemoryArm:
         ]
 
     @staticmethod
-    def _serialize_row(row) -> tuple[str, str, str, str, str, str]:
+    def _serialize_row(row: Sequence[Any]) -> tuple[str, str, str, str, str, str]:
         node_id, layer, status, title, metadata = row
         title = str(title or "")
         metadata = str(metadata or "")
@@ -255,7 +259,9 @@ class LexicalMemoryArm:
             context = str(meta.get("context") or "")
             if context:
                 extra["context"] = context
-            metadata = {key: meta[key] for key in ("tags", "confidence") if key in meta}
+            metadata: dict[str, Any] = {
+                key: meta[key] for key in ("tags", "confidence") if key in meta
+            }
             metadata["status"] = status
             extra["metadata"] = metadata
             episode = str(meta.get("episode_id") or "").strip()

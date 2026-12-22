@@ -8,7 +8,7 @@ from agent_gateway.services.summarize import api as summarize_api
 
 
 class ServiceApiTest(unittest.TestCase):
-    def test_summarize_run_is_callable(self):
+    def test_summarize_run_is_callable(self) -> None:
         self.assertTrue(callable(summarize_api.run))
 
 

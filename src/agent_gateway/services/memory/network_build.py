@@ -7,7 +7,9 @@ import json
 import math
 import re
 from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 from qdrant_client import models
@@ -31,8 +33,10 @@ _ALL_MEMBERS = 10_000_000
 _ALL_SYNAPSES = 10_000_000
 
 
-def _active_nodes(db_path: str | None = None, *, layer: str = "") -> list[dict]:
-    nodes: list[dict] = []
+def _active_nodes(
+    db_path: str | None = None, *, layer: str = ""
+) -> list[dict[str, Any]]:
+    nodes: list[dict[str, Any]] = []
     offset = 0
     while True:
         page = store.list_nodes(
@@ -49,7 +53,7 @@ def _active_nodes(db_path: str | None = None, *, layer: str = "") -> list[dict]:
     return nodes
 
 
-def _initial_strength(node: dict, now: datetime) -> float:
+def _initial_strength(node: dict[str, Any], now: datetime) -> float:
     meta = dict(node.get("metadata") or {})
     meta.setdefault("created_at", node.get("created_at"))
     importance = int(meta.get("importance") or 5)
@@ -57,7 +61,7 @@ def _initial_strength(node: dict, now: datetime) -> float:
     return min(1.0, 0.3 + 0.5 * importance / 10 + 0.2 * quality)
 
 
-def _last_active(node: dict) -> str:
+def _last_active(node: dict[str, Any]) -> str:
     meta = node.get("metadata") or {}
     return str(
         meta.get("last_accessed_at")
@@ -72,11 +76,11 @@ def migrate_network(
     *,
     apply: bool = False,
     now: datetime | None = None,
-) -> dict:
+) -> dict[str, Any]:
     now = now or datetime.now()
     layer = "" if config.memory_brain_pair_mode() == "v3" else "hot"
     nodes = _active_nodes(db_path, layer=layer)
-    groups: dict[str, list[dict]] = defaultdict(list)
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for node in nodes:
         episode = str((node.get("metadata") or {}).get("episode_id") or "").strip()
         neuron_id = episode or f"solo:{node['node_id']}"
@@ -134,7 +138,7 @@ def migrate_network(
     }
 
 
-def reconcile_network(db_path: str | None = None) -> dict:
+def reconcile_network(db_path: str | None = None) -> dict[str, Any]:
     with store.connect(db_path) as connection:
         ghost_members = connection.execute(
             "DELETE FROM neuron_members WHERE memory_id NOT IN "
@@ -198,7 +202,9 @@ def sync_episode_change(
     return True
 
 
-def merge_neurons(source: str, target: str, *, db_path: str | None = None) -> dict:
+def merge_neurons(
+    source: str, target: str, *, db_path: str | None = None
+) -> dict[str, Any]:
     if not source or not target or source == target:
         return {"members": 0, "synapses": 0}
     network.ensure_neuron({"neuron_id": target, "episode_id": target}, db_path=db_path)
@@ -240,7 +246,7 @@ def merge_neurons(source: str, target: str, *, db_path: str | None = None) -> di
 
 def split_neuron(
     source: str, groups: dict[str, list[str]], *, db_path: str | None = None
-) -> dict:
+) -> dict[str, Any]:
     total = sum(len(ids) for ids in groups.values())
     if not source or total == 0:
         return {"groups": 0, "members": 0}
@@ -278,30 +284,32 @@ def split_neuron(
     return {"groups": len(groups), "members": total}
 
 
-def _metadata(raw) -> dict:
+def _metadata(raw: Any) -> dict[str, Any]:
     try:
-        return json.loads(raw) if raw else {}
+        parsed: dict[str, Any] = json.loads(raw) if raw else {}
     except (TypeError, ValueError):
         return {}
+    return parsed
 
 
-def _dense(raw):
+def _dense(raw: Any) -> Any:
     if isinstance(raw, dict):
         raw = raw.get("") or raw.get("dense")
     return raw or None
 
 
-def _try_hot():
+def _try_hot() -> Any:
     try:
         from agent_gateway.core.runtime_state import get_hot_memory
 
-        return get_hot_memory()
+        loader: Callable[[], Any] = get_hot_memory
+        return loader()
     except Exception:  # noqa: BLE001 - offline builds run without the server
         return None
 
 
-def _group_nodes(db_path: str | None = None) -> dict[str, list[dict]]:
-    groups: dict[str, list[dict]] = defaultdict(list)
+def _group_nodes(db_path: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT m.neuron_id, n.node_id, n.title, n.metadata, n.created_at, n.layer "
@@ -322,7 +330,10 @@ def _group_nodes(db_path: str | None = None) -> dict[str, list[dict]]:
 
 
 def group_centroids(
-    groups: dict[str, list[dict]], hot, *, cold_loader=None
+    groups: dict[str, list[dict[str, Any]]],
+    hot: Any,
+    *,
+    cold_loader: Callable[[list[str]], dict[str, list[float]]] | None = None,
 ) -> tuple[dict[str, np.ndarray], int]:
     """Accumulate one centroid per group from hot vectors, then cold ones."""
     node_to_neuron = {
@@ -382,13 +393,16 @@ def group_centroids(
     return centroids, len(groups) - len(centroids)
 
 
-def _cold_loader(db_path: str | None):
+def _cold_loader(
+    db_path: str | None,
+) -> Callable[[list[str]], dict[str, list[float]]]:
     """Fetch cold-node vectors from the cold Qdrant collection by point id."""
 
     def load(node_ids: list[str]) -> dict[str, list[float]]:
-        from agent_gateway.services.memory import hot as server_memory
+        from agent_gateway.core.runtime_state import get_qdrant
+        from agent_gateway.core.settings import COLD_COLLECTION
 
-        client = server_memory.get_qdrant()
+        client: Any = get_qdrant()
         if client is None:
             return {}
         node_ids = [str(node) for node in node_ids if node]
@@ -409,7 +423,7 @@ def _cold_loader(db_path: str | None):
         if not mapping:
             return {}
         points = client.retrieve(
-            collection_name=server_memory.COLD_COLLECTION,
+            collection_name=COLD_COLLECTION,
             ids=list(mapping),
             with_vectors=True,
         )
@@ -425,7 +439,7 @@ def _cold_loader(db_path: str | None):
 
 
 def _stored_centroids(
-    groups: dict[str, list[dict]], db_path: str | None
+    groups: dict[str, list[dict[str, Any]]], db_path: str | None
 ) -> tuple[dict[str, np.ndarray], int]:
     with store.connect(db_path) as connection:
         rows = connection.execute(
@@ -446,7 +460,7 @@ def _stored_centroids(
     return centroids, len(groups) - len(centroids)
 
 
-def _as_datetime(value) -> datetime | None:
+def _as_datetime(value: Any) -> datetime | None:
     text = str(value or "").strip()
     if not text:
         return None
@@ -457,7 +471,7 @@ def _as_datetime(value) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.astimezone()
 
 
-def _sample(members: list[dict]) -> list[dict]:
+def _sample(members: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "id": str(member.get("node_id") or ""),
@@ -468,10 +482,10 @@ def _sample(members: list[dict]) -> list[dict]:
 
 
 def candidate_pairs(
-    groups: dict[str, list[dict]],
+    groups: dict[str, list[dict[str, Any]]],
     centroids: dict[str, np.ndarray],
     *,
-    hot,
+    hot: Any,
     anchors: set[str] | None = None,
     per_anchor: int | None = None,
     floor: float | None = None,
@@ -479,7 +493,7 @@ def candidate_pairs(
     pair_mode: str = "v2",
     codes: dict[str, np.ndarray] | None = None,
     sparse_floor: float = 0.0,
-) -> dict:
+) -> dict[str, Any]:
     if per_anchor is None:
         per_anchor = tuning.int_value("network.perAnchor", 5)
     if floor is None:
@@ -515,7 +529,7 @@ def candidate_pairs(
             sparse_floor=sparse_floor,
         )
     vector_store = hot.vector_store
-    scored: dict[tuple[str, str], dict] = {}
+    scored: dict[tuple[str, str], dict[str, Any]] = {}
     per_anchor_count: dict[str, int] = defaultdict(int)
     for start in range(0, len(anchor_ids), 50):
         batch = anchor_ids[start : start + 50]
@@ -566,7 +580,8 @@ def candidate_pairs(
                     continue
                 if per_anchor_count[neuron_id] >= per_anchor:
                     continue
-                key = tuple(sorted((neuron_id, target)))
+                left_key, right_key = sorted((neuron_id, target))
+                key = (left_key, right_key)
                 if key not in scored:
                     scored[key] = {
                         "left": key[0],
@@ -587,7 +602,7 @@ def _blend_score(
     score: float,
     *,
     pair_mode: str,
-    codes: dict | None,
+    codes: dict[str, np.ndarray] | None,
     sparse_floor: float,
 ) -> float | None:
     if pair_mode != "v3" or not codes:
@@ -603,11 +618,13 @@ def _blend_score(
 
 
 def _shape_pairs(
-    scored: dict[tuple[str, str], dict], groups: dict[str, list[dict]], limit: int
-) -> dict:
+    scored: dict[tuple[str, str], dict[str, Any]],
+    groups: dict[str, list[dict[str, Any]]],
+    limit: int,
+) -> dict[str, Any]:
     ordered = sorted(scored.values(), key=lambda item: -item["score"])
     budget_exhausted = len(ordered) > limit
-    pairs = []
+    pairs: list[dict[str, Any]] = []
     for item in ordered[:limit]:
         pair_id = f"syn:{item['left']}|{item['right']}"
         pairs.append(
@@ -627,19 +644,19 @@ def _shape_pairs(
 def _centroid_pairs(
     anchor_ids: list[str],
     centroids: dict[str, np.ndarray],
-    groups: dict[str, list[dict]],
+    groups: dict[str, list[dict[str, Any]]],
     *,
     per_anchor: int,
     floor: float,
     limit: int,
     pair_mode: str,
-    codes: dict | None,
+    codes: dict[str, np.ndarray] | None,
     sparse_floor: float,
-) -> dict:
+) -> dict[str, Any]:
     ids: dict[int, list[str]] = defaultdict(list)
     for key, vector in centroids.items():
         ids[len(vector)].append(key)
-    scored: dict[tuple[str, str], dict] = {}
+    scored: dict[tuple[str, str], dict[str, Any]] = {}
     per_anchor_count: dict[str, int] = defaultdict(int)
     for dims, keys in ids.items():
         matrix = np.stack([centroids[key] for key in keys]).astype(np.float32)
@@ -675,22 +692,27 @@ def _centroid_pairs(
                         continue
                     if per_anchor_count[neuron_id] >= per_anchor:
                         continue
-                    key = tuple(sorted((neuron_id, target)))
-                    if key not in scored:
-                        scored[key] = {
-                            "left": key[0],
-                            "right": key[1],
+                    left_key, right_key = sorted((neuron_id, target))
+                    pair_key = (left_key, right_key)
+                    if pair_key not in scored:
+                        scored[pair_key] = {
+                            "left": pair_key[0],
+                            "right": pair_key[1],
                             "score": score,
                             "cosine": cosine,
                         }
                         per_anchor_count[neuron_id] += 1
                     else:
-                        scored[key]["score"] = max(scored[key]["score"], score)
-                        scored[key]["cosine"] = max(scored[key]["cosine"], cosine)
+                        scored[pair_key]["score"] = max(
+                            scored[pair_key]["score"], score
+                        )
+                        scored[pair_key]["cosine"] = max(
+                            scored[pair_key]["cosine"], cosine
+                        )
     return _shape_pairs(scored, groups, limit)
 
 
-def render_pairs(pairs: list[dict]) -> str:
+def render_pairs(pairs: list[dict[str, Any]]) -> str:
     payload = [
         {
             "pair_id": pair["pair_id"],
@@ -702,7 +724,7 @@ def render_pairs(pairs: list[dict]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-def _parse_json(raw: str | None) -> dict | None:
+def _parse_json(raw: str | None) -> dict[str, Any] | None:
     if not raw:
         return None
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
@@ -720,16 +742,16 @@ def merge_weight(cosine: float, strength: float) -> float:
 PROMPT_PAIR_CHARS = int(config.yaml_value("memory.network.promptPairChars", 120_000))
 
 
-def _pair_chars(pair: dict) -> int:
+def _pair_chars(pair: dict[str, Any]) -> int:
     samples = (pair.get("left_samples") or []) + (pair.get("right_samples") or [])
     return sum(len(str(sample.get("text") or "")) for sample in samples)
 
 
 def _batch_pairs(
-    pairs: list[dict], batch_size: int, char_budget: int
-) -> list[list[dict]]:
-    batches: list[list[dict]] = []
-    batch: list[dict] = []
+    pairs: list[dict[str, Any]], batch_size: int, char_budget: int
+) -> list[list[dict[str, Any]]]:
+    batches: list[list[dict[str, Any]]] = []
+    batch: list[dict[str, Any]] = []
     used = 0
     for pair in pairs:
         size = _pair_chars(pair)
@@ -744,19 +766,21 @@ def _batch_pairs(
 
 
 async def review_pairs(
-    pairs: list[dict],
+    pairs: list[dict[str, Any]],
     *,
     limit: int = LLM_PAIRS,
     batch_size: int = LLM_BATCH,
     max_calls: int = LLM_MAX_CALLS,
     concurrency: int = 1,
-    llm=llm_client.achat,
-) -> dict:
+    llm: Callable[..., Awaitable[str | None]] = llm_client.achat,
+) -> dict[str, Any]:
     selected = pairs[:limit]
     batches = _batch_pairs(selected, batch_size, PROMPT_PAIR_CHARS)[:max_calls]
     semaphore = asyncio.Semaphore(max(1, concurrency))
 
-    async def run_batch(batch: list[dict]) -> tuple[list[dict], str | None]:
+    async def run_batch(
+        batch: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], str | None]:
         async with semaphore:
             prompt = prompt_loader.prompt("neuron_link", pairs_text=render_pairs(batch))
             try:
@@ -773,7 +797,7 @@ async def review_pairs(
             return batch, raw
 
     results = await asyncio.gather(*[run_batch(batch) for batch in batches])
-    decisions: list[dict] = []
+    decisions: list[dict[str, Any]] = []
     parse_failed = 0
     failed_pairs = 0
     rejected = 0
@@ -794,8 +818,9 @@ async def review_pairs(
             if pair is None or relation not in RELATIONS:
                 rejected += 1
                 continue
+            strength_value: Any = decision.get("strength")
             try:
-                strength = float(decision.get("strength"))
+                strength = float(strength_value)
             except (TypeError, ValueError):
                 rejected += 1
                 continue
@@ -903,7 +928,7 @@ async def build_synapse_candidates(
     *,
     db_path: str | None = None,
     since: str = "",
-    hot=None,
+    hot: Any = None,
     pair_limit: int | None = None,
     llm_limit: int = LLM_PAIRS,
     concurrency: int = 1,
@@ -912,7 +937,7 @@ async def build_synapse_candidates(
     pair_mode: str = "v2",
     sparse_floor: float = 0.0,
     persist_centroids: bool = True,
-) -> dict:
+) -> dict[str, Any]:
     stored_tag, tag_ok = await asyncio.to_thread(
         network.verify_embedder_tag,
         EMBEDDER_SPEC.identity,
@@ -1046,7 +1071,7 @@ async def build_synapse_candidates(
 
 
 def write_synapses(
-    decisions: list[dict],
+    decisions: list[dict[str, Any]],
     *,
     db_path: str | None = None,
     min_weight: float | None = None,
@@ -1085,7 +1110,7 @@ BRIDGE_MAX_MAIN = int(config.yaml_value("memory.network.bridgeMaxMain", 4000))
 _VECTOR_CHUNK = int(config.yaml_value("memory.network.vectorChunk", 500))
 
 
-def _components(edges) -> list[list[str]]:
+def _components(edges: Iterable[tuple[str, str]]) -> list[list[str]]:
     adjacency: dict[str, set[str]] = defaultdict(set)
     for left, right in edges:
         adjacency[left].add(right)
@@ -1110,7 +1135,7 @@ def _components(edges) -> list[list[str]]:
     return components
 
 
-def _vectors_for(ids, db_path) -> dict[str, np.ndarray]:
+def _vectors_for(ids: Iterable[str], db_path: str | None) -> dict[str, np.ndarray]:
     wanted = sorted(set(ids))
     vectors: dict[str, np.ndarray] = {}
     with store.connect(db_path) as connection:
@@ -1134,7 +1159,7 @@ def _vectors_for(ids, db_path) -> dict[str, np.ndarray]:
 
 def bridge_components(
     db_path: str | None = None, *, max_main: int = BRIDGE_MAX_MAIN
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     with store.connect(db_path) as connection:
         edges = connection.execute(
             "SELECT from_neuron, to_neuron FROM synapses WHERE status='active'"
@@ -1143,7 +1168,7 @@ def bridge_components(
     if len(components) < 2:
         return []
     main = components[0]
-    degree = defaultdict(int)
+    degree: dict[str, int] = defaultdict(int)
     for left, right in edges:
         degree[left] += 1
         degree[right] += 1
@@ -1162,12 +1187,14 @@ def bridge_components(
         ]
         matrix = np.stack([vectors[node] for node in members]).astype(np.float32)
         by_dims[len(vector)] = (members, matrix)
-    bridges = []
+    bridges: list[dict[str, Any]] = []
     for component in components[1:]:
         best = (0.0, "", "")
         for node in component:
             vector = vectors.get(node)
-            entry = by_dims.get(len(vector)) if vector is not None else None
+            if vector is None:
+                continue
+            entry = by_dims.get(len(vector))
             if entry is None:
                 continue
             members, matrix = entry
@@ -1190,7 +1217,7 @@ def bridge_components(
     return bridges
 
 
-def write_bridges(bridges: list[dict], *, db_path: str | None = None) -> int:
+def write_bridges(bridges: list[dict[str, Any]], *, db_path: str | None = None) -> int:
     now = datetime.now().isoformat()
     written = 0
     with store.connect(db_path) as connection:

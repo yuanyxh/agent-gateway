@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.memory import store
@@ -17,6 +19,12 @@ from agent_gateway.services.memory import store
 logger = setup_logging("server")
 
 EDGE_TYPES = store.CONTROLLED_EDGE_TYPES
+
+type EdgeRecord = (
+    tuple[str, str, str]
+    | tuple[str, str, str, float]
+    | tuple[str, str, str, float, dict[str, Any] | None]
+)
 
 #: Written once and read from either endpoint.
 SYMMETRIC_EDGE_TYPES = ("episode", "disputes", "relates")
@@ -36,7 +44,7 @@ EDGE_FIELDS = (
 MAX_NODES = {"supersedes": 200, "episode": 500, "derived_from": 500}
 
 
-def _decode_edge(row: sqlite3.Row | tuple) -> dict:
+def _decode_edge(row: sqlite3.Row | tuple[Any, ...]) -> dict[str, Any]:
     edge = dict(zip(EDGE_FIELDS, tuple(row)))
     raw = edge.get("metadata")
     try:
@@ -52,7 +60,7 @@ def add_edge(
     type: str,
     *,
     weight: float = 1.0,
-    metadata: dict | None = None,
+    metadata: dict[str, Any] | None = None,
     db_path: str | None = None,
 ) -> bool:
     if not from_id or not to_id or from_id == to_id:
@@ -64,12 +72,13 @@ def add_edge(
     return add_edges([(from_id, to_id, type, weight, metadata)], db_path=db_path) > 0
 
 
-def add_edges(edges: list[tuple], db_path: str | None = None) -> int:
+def add_edges(edges: Sequence[EdgeRecord], db_path: str | None = None) -> int:
     """Write every edge in one transaction; duplicates refresh the stored weight."""
     if not edges:
         return 0
     now = datetime.now().isoformat()
-    rows, rejected = [], 0
+    rows: list[tuple[str, str, str, float, str, str]] = []
+    rejected = 0
     for edge in edges:
         from_id, to_id, type = edge[0], edge[1], edge[2]
         if not from_id or not to_id or from_id == to_id or type not in EDGE_TYPES:
@@ -109,13 +118,14 @@ def neighbors(
     direction: str = "both",
     limit: int = 200,
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Edges touching one node.
 
     ``down`` follows from_id -> to_id (newer to older for supersedes),
     ``up`` follows to_id -> from_id, ``both`` returns either side.
     """
-    clauses, params = [], []
+    clauses: list[str] = []
+    params: list[object] = []
     if direction in ("down", "both"):
         clauses.append("from_id=?")
         params.append(node_id)
@@ -148,6 +158,7 @@ def has_edge(
     """True when the pair already carries this edge; symmetric types match either way."""
     if not from_id or not to_id or from_id == to_id or type not in EDGE_TYPES:
         return False
+    params: tuple[str, ...]
     if type in SYMMETRIC_EDGE_TYPES:
         sql = (
             "SELECT 1 FROM memory_edges WHERE type=? AND "
@@ -170,14 +181,14 @@ def walk(
     direction: str = "both",
     max_nodes: int | None = None,
     db_path: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Breadth-first walk along one edge type until the chain ends or the cap hits."""
     if edge_type not in EDGE_TYPES:
         raise ValueError(f"unknown edge type: {edge_type}")
     ceiling = max_nodes or MAX_NODES.get(edge_type, 200)
     order = [node_id]
     seen = {node_id}
-    edges: dict[tuple[str, str, str], dict] = {}
+    edges: dict[tuple[str, str, str], dict[str, Any]] = {}
     frontier = [node_id]
     truncated = False
     with store.connect(db_path) as connection:
@@ -211,8 +222,9 @@ def walk(
 
 def _edges_touching(
     connection: sqlite3.Connection, node_id: str, edge_type: str, direction: str
-) -> list[dict]:
-    clauses, params = [], []
+) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[object] = []
     if direction in ("down", "both"):
         clauses.append("from_id=?")
         params.append(node_id)
@@ -235,7 +247,7 @@ def walk_sources(
     *,
     max_nodes: int | None = None,
     db_path: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Cold summary -> its source memories -> each source's version chain."""
     ceiling = max_nodes or MAX_NODES["derived_from"]
     direct = neighbors(
@@ -246,7 +258,7 @@ def walk_sources(
         db_path=db_path,
     )
     order = [node_id] + [edge["to_id"] for edge in direct]
-    edges: dict[tuple[str, str, str], dict] = {
+    edges: dict[tuple[str, str, str], dict[str, Any]] = {
         (edge["from_id"], edge["to_id"], edge["type"]): edge for edge in direct
     }
     truncated = len(order) >= ceiling

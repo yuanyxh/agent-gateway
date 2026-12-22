@@ -56,6 +56,7 @@ passing an empty prompt to the model is worse than failing outright).
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 
@@ -186,12 +187,14 @@ def template(feature: str) -> PromptTemplate:
 # ---------------------------------------------------------------------------
 
 
-def prompt(feature: str, **variables) -> str:
+def prompt(feature: str, **variables: object) -> str:
     """Get and render a prompt (the sole entry point for Python-side prompts)."""
     return render(template(feature), variables)
 
 
-def missing_json_keys(feature: str, parsed: dict | None) -> tuple[str, ...]:
+def missing_json_keys(
+    feature: str, parsed: Mapping[str, object] | None
+) -> tuple[str, ...]:
     """Check which keys the model output is missing per the template's `json_keys` (not declared / not a dict → empty)."""
     if not isinstance(parsed, dict):
         return ()

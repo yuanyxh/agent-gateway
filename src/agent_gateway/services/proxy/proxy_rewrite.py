@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -32,11 +33,11 @@ from agent_gateway.services.proxy.proxy_response_note import (
     strip_notes_from_messages,
 )
 from agent_gateway.services.proxy.proxy_tool_output_dedup import dedup_tool_results
-from agent_gateway.services.proxy.usage_extract import extract_response_tool_names
-from agent_gateway.services.proxy.proxy_usage import (
+from agent_gateway.services.proxy.usage_extract import (
+    extract_response_tool_names,
     extract_tool_outputs,
-    record_usage,
 )
+from agent_gateway.services.proxy.usage_record import record_usage
 
 
 from typing import TYPE_CHECKING
@@ -420,7 +421,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             # enabled when there really is a rewrite to report; otherwise it
                             # stays a pure pass-through — no parsing means zero overhead and
                             # no new failure path.
-                            note_sink = None
+                            note_sink: SSENoteInjector | NoteBodyBuffer | None = None
                             if RESPONSE_NOTE_ENABLED and not state.skip_rewrites:
                                 if is_sse:
                                     note_sink = SSENoteInjector(
@@ -441,15 +442,16 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 else:
                                     await response.write(chunk)
                             if note_sink is not None:
-                                tail = note_sink.finish()
-                                if tail:
-                                    await response.write(tail)
-                                if getattr(note_sink, "message_starts", 0) > 1:
+                                sink_tail = note_sink.finish()
+                                if sink_tail:
+                                    await response.write(sink_tail)
+                                message_starts = getattr(note_sink, "message_starts", 0)
+                                if message_starts > 1:
                                     logger.warning(
                                         json.dumps(
                                             {
                                                 "msg": "stream_multiple_message_start",
-                                                "count": note_sink.message_starts,
+                                                "count": message_starts,
                                                 "model": state.request_body.get(
                                                     "model", ""
                                                 ),
@@ -531,13 +533,14 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             or stream_error,
                             "upstream": _safe_upstream(state.upstream),
                         }
+                    usage_data: dict[str, Any] | None
                     if converter is not None:
                         # The converter normalizes usage to input_tokens/output_tokens; the
                         # converted stream is in the client's protocol.
                         usage_data = dict(converter.usage)
                         out_format = state.api_format
                     elif convert_resp and not is_sse:
-                        converted_usage = {}
+                        converted_usage: dict[str, Any] = {}
                         try:
                             parsed = json.loads(
                                 sse_bytes.decode("utf-8", errors="replace")
@@ -725,6 +728,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                 {"error": f"upstream_error: {e}"},
                 status=502,
             )
+    raise RuntimeError("unreachable")
 
 
 #: The value of `created` in the OpenAI-compatible schema (the epoch of 2026-01-01T00:00:00Z).

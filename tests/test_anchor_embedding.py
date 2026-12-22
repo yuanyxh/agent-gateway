@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+from collections.abc import Sequence
 import unittest
 from unittest import mock
 
@@ -25,17 +26,17 @@ def _add_anchor(db: str, name: str) -> str:
 
 
 class AnchorEmbeddingTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _embed_anchor(self, entity_id: str, vector) -> None:
+    def _embed_anchor(self, entity_id: str, vector: Sequence[float]) -> None:
         array = np.asarray(vector, dtype=np.float32)
         with (
             mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
@@ -46,7 +47,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
                 anchors.refresh_anchor_embedding(entity_id, db_path=self.db)
             )
 
-    def test_fuzzy_match_hits_above_floor_and_skips_other_model(self):
+    def test_fuzzy_match_hits_above_floor_and_skips_other_model(self) -> None:
         qinghe = _add_anchor(self.db, "青禾")
         shanghai = _add_anchor(self.db, "上海")
         self._embed_anchor(qinghe, [1.0, 0.0])
@@ -75,7 +76,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
             )
         self.assertEqual(result, [])
 
-    def test_fuzzy_below_floor_and_unavailable_embedder(self):
+    def test_fuzzy_below_floor_and_unavailable_embedder(self) -> None:
         qinghe = _add_anchor(self.db, "青禾")
         self._embed_anchor(qinghe, [0.5, 0.8660254])
         query = np.asarray([1.0, 0.0], dtype=np.float32)
@@ -93,7 +94,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
             )
         self.assertEqual([item["match_kind"] for item in result], ["alias"])
 
-    def test_exact_alias_beats_fuzzy_and_fuzzy_fills_remaining(self):
+    def test_exact_alias_beats_fuzzy_and_fuzzy_fills_remaining(self) -> None:
         qinghe = _add_anchor(self.db, "青禾")
         shanghai = _add_anchor(self.db, "上海")
         self._embed_anchor(qinghe, [1.0, 0.0])
@@ -110,7 +111,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
         self.assertEqual(result[0]["match_kind"], "alias")
         self.assertEqual([item["entity_id"] for item in result], [qinghe])
 
-    def test_backfill_embeddings_is_idempotent_and_force_recomputes(self):
+    def test_backfill_embeddings_is_idempotent_and_force_recomputes(self) -> None:
         first = _add_anchor(self.db, "青禾")
         second = _add_anchor(self.db, "上海")
         vectors = [
@@ -138,7 +139,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
         self.assertEqual(models[first], "test-model")
         self.assertEqual(models[second], "test-model")
 
-    def test_refresh_keeps_old_embedding_when_embedder_empty(self):
+    def test_refresh_keeps_old_embedding_when_embedder_empty(self) -> None:
         anchor_id = _add_anchor(self.db, "青禾")
         with mock.patch.object(server_embed, "embed_texts", return_value=[]):
             self.assertFalse(
@@ -150,11 +151,11 @@ class AnchorEmbeddingTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(row[0])
 
-    def test_promote_and_alias_add_refresh_embedding_without_loaded_model(self):
+    def test_promote_and_alias_add_refresh_embedding_without_loaded_model(self) -> None:
         texts: list[str] = []
         vector = np.asarray([1.0, 0.0], dtype=np.float32)
 
-        def fake_embed(items):
+        def fake_embed(items: list[str]) -> list[np.ndarray]:
             texts.extend(items)
             return [vector for _ in items]
 

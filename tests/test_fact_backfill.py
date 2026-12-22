@@ -10,6 +10,7 @@ import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from agent_gateway.services.memory import anchors, entities, entity_merge, store
@@ -18,24 +19,31 @@ ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
     "backfill_memory_facts", ROOT / "scripts" / "backfill_memory_facts.py"
 )
+assert _SPEC is not None and _SPEC.loader is not None
 backfill = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(backfill)
 
 
 class FactBackfillTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         with store.connect(self.db) as connection:
             connection.commit()
         self.user_id = anchors.canonical_entity_id("用户")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
     def _add_fact(
-        self, subject, predicate, obj, evidence="m1", *, edge_date="2026-12-16T10:00:00"
-    ):
+        self,
+        subject: str,
+        predicate: str,
+        obj: str,
+        evidence: str = "m1",
+        *,
+        edge_date: str = "2026-12-16T10:00:00",
+    ) -> None:
         with store.connect(self.db) as connection:
             entities.merge_fact(
                 connection,
@@ -45,7 +53,13 @@ class FactBackfillTest(unittest.TestCase):
             )
             connection.commit()
 
-    def _add_node(self, node_id, fact, context="", created="2026-12-16T10:00:00"):
+    def _add_node(
+        self,
+        node_id: str,
+        fact: str,
+        context: str = "",
+        created: str = "2026-12-16T10:00:00",
+    ) -> None:
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT OR REPLACE INTO memory_nodes "
@@ -63,14 +77,14 @@ class FactBackfillTest(unittest.TestCase):
             )
             connection.commit()
 
-    def _edge_rows(self):
+    def _edge_rows(self) -> list[tuple[Any, ...]]:
         with store.connect(self.db) as connection:
             return connection.execute(
                 "SELECT edge_id, from_id, category, slot, polarity, confidence "
                 "FROM memory_edges ORDER BY edge_id"
             ).fetchall()
 
-    def test_dry_run_reads_without_writes_or_backup(self):
+    def test_dry_run_reads_without_writes_or_backup(self) -> None:
         self._add_fact("用户", "居住于", "青禾")
         summary = backfill.run(
             self.db,
@@ -90,13 +104,13 @@ class FactBackfillTest(unittest.TestCase):
         )
         self.assertEqual(self._edge_rows()[0][2], "")
 
-    def test_reclassify_anchor_filters_and_is_idempotent(self):
+    def test_reclassify_anchor_filters_and_is_idempotent(self) -> None:
         self._add_fact("用户", "居住于", "青禾")
         self._add_fact("用户", "不喜欢", "苦瓜")
         self._add_fact("林晓", "不喜欢", "甜椒")
-        calls = []
+        calls: list[str] = []
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             calls.append(prompt)
             ids = []
             for line in prompt.splitlines():
@@ -151,7 +165,7 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("居住于", calls[0])
         rows = self._edge_rows()
-        by_subject = {}
+        by_subject: dict[str, tuple[Any, ...]] = {}
         with store.connect(self.db) as connection:
             for edge_id, from_id, category, slot, polarity, confidence in rows:
                 name = connection.execute(
@@ -181,15 +195,17 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(second["reclassify"]["classified"], 0)
         self.assertEqual(second_chat.await_count, 0)
 
-    def test_extract_uses_fact_text_without_context_and_honours_limit(self):
+    def test_extract_uses_fact_text_without_context_and_honours_limit(self) -> None:
         self._add_node("m1", "我住在示例市青禾", context="Star A2 context")
         self._add_node("m2", "偏好天文观测")
         self._add_node("m3", "我使用星野 A1", created="2026-12-16T10:00:02")
         self._add_node("m4", "额外记忆", created="2026-12-16T10:00:03")
         self._add_fact("用户", "已记录", "青禾", evidence="m3")
-        captured = []
+        captured: list[dict[str, Any]] = []
 
-        async def fake_extract(memories):
+        async def fake_extract(
+            memories: list[dict[str, Any]],
+        ) -> dict[str, dict[str, Any]]:
             captured.extend(memories)
             return {
                 item["id"]: {
@@ -224,7 +240,7 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(summary["facts"]["inserted"], 1)
         self.assertEqual(summary["facts"]["updated"], 1)
 
-    def test_merge_entities_dry_run_lists_candidates_without_writes(self):
+    def test_merge_entities_dry_run_lists_candidates_without_writes(self) -> None:
         with store.connect(self.db) as connection:
             for name in ("青禾", "青禾区"):
                 connection.execute(
@@ -249,11 +265,11 @@ class FactBackfillTest(unittest.TestCase):
                 0,
             )
 
-    def test_reclassify_other_classification_is_not_selected_again(self):
+    def test_reclassify_other_classification_is_not_selected_again(self) -> None:
         self._add_fact("用户", "记录", "噪音")
         edge_id = self._edge_rows()[0][0]
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             return json.dumps(
                 {
                     "facts": [
@@ -281,7 +297,7 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(second["reclassify"]["examined"], 0)
         self.assertEqual(second["reclassify"]["classified"], 0)
 
-    def test_extract_empty_model_response_counts_failure(self):
+    def test_extract_empty_model_response_counts_failure(self) -> None:
         self._add_node("m1", "我住在示例市青禾")
         with mock.patch.object(
             entities, "extract_batch", new=mock.AsyncMock(return_value={})
@@ -293,17 +309,19 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(summary["extract"]["failed"], 1)
         self.assertEqual(summary["extract"]["remaining"], 1)
 
-    def test_missing_database_raises(self):
+    def test_missing_database_raises(self) -> None:
         with self.assertRaises(ValueError):
             backfill.run(os.path.join(self._tmp.name, "missing.sqlite"), dry_run=True)
 
-    def test_extract_runs_batches_concurrently(self):
+    def test_extract_runs_batches_concurrently(self) -> None:
         for index in range(4):
             self._add_node(f"m{index}", f"偏好示例{index}")
         active = 0
         peak = 0
 
-        async def fake_extract(memories):
+        async def fake_extract(
+            memories: list[dict[str, Any]],
+        ) -> dict[str, dict[str, Any]]:
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
@@ -336,7 +354,7 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(summary["extract"]["processed"], 4)
         self.assertEqual(summary["extract"]["failed"], 0)
 
-    def test_merge_scope_core_filters_low_mention_entities(self):
+    def test_merge_scope_core_filters_low_mention_entities(self) -> None:
         with store.connect(self.db) as connection:
             for name in ("青禾", "青禾区"):
                 connection.execute(
@@ -364,7 +382,7 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(summary["entity_merges"]["examined"], 1)
         self.assertEqual(summary["entity_merges"]["candidates"], 1)
 
-    def test_rollback_invalid_auto_merge_restores_snapshot_state(self):
+    def test_rollback_invalid_auto_merge_restores_snapshot_state(self) -> None:
         with store.connect(self.db) as connection:
             source = entities._ensure_entity(connection, "LangChain", "t")
             target = entities._ensure_entity(

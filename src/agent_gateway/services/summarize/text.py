@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from agent_gateway.llm import client as llm_client
 
 MAX_INPUT_CHARS = 50_000
@@ -15,7 +17,7 @@ DEFAULT_MAX_TOKENS = 600
 
 def summarize_text(
     text: str, instruction: str = "", max_tokens: int = DEFAULT_MAX_TOKENS
-) -> dict:
+) -> dict[str, Any]:
     """Summarize `text`; returns `{ok, summary, chars, input_truncated}` or an error."""
     body = (text or "").strip()
     if not body:

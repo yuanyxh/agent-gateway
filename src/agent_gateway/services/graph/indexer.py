@@ -15,6 +15,8 @@ import time
 import traceback
 import uuid
 from datetime import datetime, timezone
+from types import FrameType
+from typing import Any
 
 from agent_gateway.core import project_paths
 from agent_gateway.core.conventions import (
@@ -46,7 +48,7 @@ from agent_gateway.services.graph.constants import (
     ENGINE_VERSION as ENGINE_VERSION,
     SCHEMA_VERSION as SCHEMA_VERSION,
 )
-from agent_gateway.services.graph.model import FileAnalysis, ParseError
+from agent_gateway.services.graph.model import FileAnalysis, ParseError, SymbolDef
 from agent_gateway.services.graph.parsers import EXTENSIONS, PARSERS
 
 logger = graph_logger()
@@ -63,7 +65,7 @@ class ProtocolError(Exception):
         self.path = path
 
 
-def _index_for(req: dict) -> ProjectIndex:
+def _index_for(req: dict[str, Any]) -> ProjectIndex:
     root = req.get("root")
     if not isinstance(root, str) or not root.strip():
         raise ProtocolError(ERROR_BAD_REQUEST, "root is required")
@@ -92,7 +94,7 @@ def _normalize_path(index: ProjectIndex, raw: object) -> tuple[str, str]:
     return rel, full
 
 
-def _language(req: dict, rel_path: str) -> str:
+def _language(req: dict[str, Any], rel_path: str) -> str:
     explicit = req.get("lang")
     if explicit:
         if explicit not in PARSERS:
@@ -110,7 +112,9 @@ def _language(req: dict, rel_path: str) -> str:
     return lang
 
 
-def _read_source(index: ProjectIndex, rel_path: str, full: str, req: dict) -> bytes:
+def _read_source(
+    index: ProjectIndex, rel_path: str, full: str, req: dict[str, Any]
+) -> bytes:
     if not os.path.isfile(full):
         raise ProtocolError(
             ERROR_FILE_NOT_FOUND, f"not a file: {rel_path}", path=rel_path
@@ -139,7 +143,7 @@ def _analyze(
         raise ProtocolError(ERROR_PARSE_FAILED, str(exc), path=rel_path) from exc
 
 
-def _symbol_dict(symbol) -> dict:
+def _symbol_dict(symbol: SymbolDef) -> dict[str, Any]:
     return {
         "name": symbol.name,
         "kind": symbol.kind,
@@ -149,7 +153,7 @@ def _symbol_dict(symbol) -> dict:
     }
 
 
-def _result(index: ProjectIndex, analysis: FileAnalysis) -> dict:
+def _result(index: ProjectIndex, analysis: FileAnalysis) -> dict[str, Any]:
     edges, unresolved = resolver.resolve_file(analysis, index)
     return {
         "ok": True,
@@ -177,7 +181,7 @@ def _write_file(
     lang: str,
     data: bytes,
     analysis: FileAnalysis,
-    result: dict,
+    result: dict[str, Any],
     db: store.GraphStore | None = None,
 ) -> None:
     full = os.path.join(index.root, rel_path)
@@ -220,7 +224,7 @@ def _skip_path(rel_path: str) -> bool:
     return any(skip_dir(name) for name in dirs)
 
 
-def _skipped_large(rel_path: str, size: int) -> dict:
+def _skipped_large(rel_path: str, size: int) -> dict[str, Any]:
     logger.warning(
         json.dumps({"event": "skipped_large", "file": rel_path, "size": size})
     )
@@ -239,7 +243,7 @@ def _file_size(full: str) -> int:
         return 0
 
 
-def _index_file(req: dict) -> dict:
+def _index_file(req: dict[str, Any]) -> dict[str, Any]:
     index = _index_for(req)
     rel_path, full = _normalize_path(index, req.get("path"))
     if _skip_path(rel_path):
@@ -265,13 +269,13 @@ def _index_file(req: dict) -> dict:
     return result
 
 
-def _index_batch(req: dict) -> dict:
+def _index_batch(req: dict[str, Any]) -> dict[str, Any]:
     files = req.get("files")
     if not isinstance(files, list) or not files:
         raise ProtocolError(ERROR_BAD_REQUEST, "files must be a non-empty list")
     index = _index_for(req)
     index.ensure_loaded()
-    results: list[dict | None] = [None] * len(files)
+    results: list[dict[str, Any] | None] = [None] * len(files)
     parsed: list[tuple[int, FileAnalysis, str, str, bytes]] = []
     for position, item in enumerate(files):
         path = item.get("path") if isinstance(item, dict) else None
@@ -319,7 +323,7 @@ def _index_batch(req: dict) -> dict:
     return {"ok": True, "op": "index_batch", "results": results}
 
 
-def _prepare(req: dict) -> dict:
+def _prepare(req: dict[str, Any]) -> dict[str, Any]:
     index = _index_for(req)
     raw = req.get("paths")
     if not isinstance(raw, list):
@@ -332,7 +336,7 @@ def _prepare(req: dict) -> dict:
     return {"ok": True, "op": "prepare", "count": index.prepare(paths)}
 
 
-def _remove_file(req: dict) -> dict:
+def _remove_file(req: dict[str, Any]) -> dict[str, Any]:
     index = _index_for(req)
     rel_path, _ = _normalize_path(index, req.get("path"))
     index.remove(rel_path)
@@ -343,7 +347,7 @@ def _remove_file(req: dict) -> dict:
     return {"ok": True, "op": "remove_file", "path": rel_path}
 
 
-def _root(req: dict) -> str:
+def _root(req: dict[str, Any]) -> str:
     root = req.get("root")
     if not isinstance(root, str) or not root.strip():
         raise ProtocolError(ERROR_BAD_REQUEST, "root is required")
@@ -353,13 +357,13 @@ def _root(req: dict) -> str:
     return root
 
 
-def _sync(req: dict) -> dict:
+def _sync(req: dict[str, Any]) -> dict[str, Any]:
     root = _root(req)
     result = project_scan.sync(root, ENGINE_VERSION, SCHEMA_VERSION)
     return {"ok": True, "op": "sync", **result}
 
 
-def _status(req: dict) -> dict:
+def _status(req: dict[str, Any]) -> dict[str, Any]:
     root = _root(req)
     db_path = str(project_paths.graph_db_path(root))
     if not os.path.isfile(db_path):
@@ -388,7 +392,7 @@ def _status(req: dict) -> dict:
         }
 
 
-def _dispatch(req: dict) -> dict:
+def _dispatch(req: dict[str, Any]) -> dict[str, Any]:
     op = req.get("op")
     if op == "ping":
         return {
@@ -414,7 +418,9 @@ def _dispatch(req: dict) -> dict:
     raise ProtocolError(ERROR_UNKNOWN_OP, f"unknown op: {op!r}")
 
 
-def _log(trace_id: str, req: dict, response: dict, elapsed_ms: float) -> None:
+def _log(
+    trace_id: str, req: dict[str, Any], response: dict[str, Any], elapsed_ms: float
+) -> None:
     edge_count = len(response.get("edges", ()))
     unresolved_count = len(response.get("unresolved", ()))
     for item in response.get("results", ()):
@@ -436,10 +442,10 @@ def _log(trace_id: str, req: dict, response: dict, elapsed_ms: float) -> None:
     )
 
 
-def handle_line(raw: str) -> dict:
+def handle_line(raw: str) -> dict[str, Any]:
     trace_id = uuid.uuid4().hex[:16]
     started = time.perf_counter()
-    req: dict = {}
+    req: dict[str, Any] = {}
     try:
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
@@ -475,7 +481,7 @@ def handle_line(raw: str) -> dict:
 
 
 def _install_stop_handlers() -> None:
-    def _stop(_signum, _frame) -> None:
+    def _stop(_signum: int, _frame: FrameType | None) -> None:
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, _stop)

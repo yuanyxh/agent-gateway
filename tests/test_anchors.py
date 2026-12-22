@@ -2,8 +2,10 @@
 
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
+from contextlib import AbstractContextManager
 from unittest import mock
 
 from agent_gateway.core import config
@@ -11,11 +13,11 @@ from agent_gateway.core import embedder as server_embed
 from agent_gateway.services.memory import anchors, entities, store
 
 
-def _connect(db: str):
+def _connect(db: str) -> AbstractContextManager[sqlite3.Connection]:
     return store.connect(db)
 
 
-def _add_entity(connection, name: str, kind: str = "") -> str:
+def _add_entity(connection: sqlite3.Connection, name: str, kind: str = "") -> str:
     key = entities.entity_id(name)
     now = "2026-12-16T10:00:00"
     connection.execute(
@@ -28,14 +30,14 @@ def _add_entity(connection, name: str, kind: str = "") -> str:
 
 
 def _add_node(
-    connection,
+    connection: sqlite3.Connection,
     node_id: str,
     fact: str,
     *,
     importance: int = 5,
     status: str = "active",
     created_at: str = "2026-12-16T10:00:00",
-):
+) -> None:
     connection.execute(
         "INSERT OR REPLACE INTO memory_nodes "
         "(node_id, layer, type, status, content_hash, title, source_file, "
@@ -53,12 +55,12 @@ def _add_node(
 
 
 def _add_fact(
-    connection,
+    connection: sqlite3.Connection,
     subject_id: str,
     object_id: str,
     predicate: str,
     *,
-    evidence=None,
+    evidence: list[str] | None = None,
     supports: int = 1,
     valid_from: str = "2026-12-16T10:00:00",
     valid_to: str | None = None,
@@ -69,7 +71,7 @@ def _add_fact(
     anchor_worthy: bool | None = True,
     anchor_reason: str = "",
     functional: bool | None = None,
-):
+) -> None:
     meta = {"evidence": list(evidence or [])}
     connection.execute(
         "INSERT INTO memory_edges "
@@ -100,17 +102,17 @@ def _add_fact(
 
 
 class DefaultAnchorTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_default_anchor_is_single_and_idempotent(self):
+    def test_default_anchor_is_single_and_idempotent(self) -> None:
         first = anchors.ensure_default_anchors("u1", db_path=self.db)
         second = anchors.ensure_default_anchors("u1", db_path=self.db)
         canonical = anchors.SELF_ENTITY_ID
@@ -134,7 +136,7 @@ class DefaultAnchorTests(unittest.TestCase):
             [("self", canonical, anchors.ALIAS_ROLE_SELF_LABEL)],
         )
 
-    def test_self_alias_resolves_by_extracted_role(self):
+    def test_self_alias_resolves_by_extracted_role(self) -> None:
         canonical = anchors.ensure_default_anchors("u1", db_path=self.db)
         parsed = {
             "m1": {
@@ -161,7 +163,7 @@ class DefaultAnchorTests(unittest.TestCase):
         self.assertEqual(one[0]["matched_alias"], "我")
         self.assertEqual(two[0]["matched_alias"], "yo")
 
-    def test_facts_written_as_self_role_share_entity(self):
+    def test_facts_written_as_self_role_share_entity(self) -> None:
         canonical = anchors.ensure_default_anchors("u1", db_path=self.db)
         parsed = {
             "m1": {
@@ -198,17 +200,19 @@ class DefaultAnchorTests(unittest.TestCase):
 
 
 class PromotionAndMergeTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _seed_entity(self, name: str, mentions: int, facts: int, importance: int = 5):
+    def _seed_entity(
+        self, name: str, mentions: int, facts: int, importance: int = 5
+    ) -> str:
         entity_id = None
         with _connect(self.db) as connection:
             entity_id = _add_entity(connection, name, "place")
@@ -226,9 +230,10 @@ class PromotionAndMergeTests(unittest.TestCase):
             for index in range(facts):
                 obj = _add_entity(connection, f"{name}-obj{index}")
                 _add_fact(connection, entity_id, obj, f"rel_{index}")
+        assert entity_id is not None
         return entity_id
 
-    def test_promotion_threshold_and_auto_max(self):
+    def test_promotion_threshold_and_auto_max(self) -> None:
         promoted_id = self._seed_entity("青禾", 3, 2)
         below_id = self._seed_entity("小地方", 1, 0)
         self.assertFalse(anchors.promote_entity(below_id, db_path=self.db))
@@ -270,7 +275,7 @@ class PromotionAndMergeTests(unittest.TestCase):
             self.assertEqual(statuses[second], "active")
             self.assertEqual(tuple(implicit), ("active", 1))
 
-    def test_merge_moves_mentions_aliases_and_merges_edges(self):
+    def test_merge_moves_mentions_aliases_and_merges_edges(self) -> None:
         with _connect(self.db) as connection:
             source = _add_entity(connection, "旧名", "place")
             target = _add_entity(connection, "新名", "place")
@@ -325,18 +330,18 @@ class PromotionAndMergeTests(unittest.TestCase):
 
 
 class ProfileAndBudgetTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _seed_profile(self):
-        related_ids = []
+    def _seed_profile(self) -> str:
+        related_ids: list[str] = []
         with _connect(self.db) as connection:
             anchor_id = _add_entity(connection, "青禾", "place")
             for index in range(12):
@@ -376,11 +381,12 @@ class ProfileAndBudgetTests(unittest.TestCase):
             anchors.promote_entity(rel, explicit=True, kind="place", db_path=self.db)
         return anchor_id
 
-    def test_profile_returns_all_facts_and_memories_in_order(self):
+    def test_profile_returns_all_facts_and_memories_in_order(self) -> None:
         anchor_id = self._seed_profile()
         profile = anchors.anchor_profile(
             "青禾", user_id="u1", max_related=3, db_path=self.db
         )
+        assert profile is not None
         self.assertEqual(profile["entity_id"], anchor_id)
         self.assertEqual(len(profile["facts"]), 16)
         self.assertEqual(profile["facts"][0]["predicate"], "rel_00")
@@ -390,16 +396,18 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertTrue(profile["truncated"])
         self.assertEqual(profile["related_remaining"], 1)
         by_id = anchors.anchor_profile(anchor_id, user_id="u1", db_path=self.db)
+        assert by_id is not None
         self.assertEqual(len(by_id["facts"]), 16)
         before = anchors.list_anchors("青禾", db_path=self.db)[0]["use_count"]
         touched = anchors.anchor_profile(
             "青禾", user_id="u1", touch=True, db_path=self.db
         )
+        assert touched is not None
         self.assertEqual(len(touched["facts"]), 16)
         after = anchors.list_anchors("青禾", db_path=self.db)[0]["use_count"]
         self.assertEqual(after, before + 1)
 
-    def test_recall_trimming_uses_chars_not_counts(self):
+    def test_recall_trimming_uses_chars_not_counts(self) -> None:
         self._seed_profile()
         anchors.ensure_default_anchors("u1", db_path=self.db)
         profiles, used = anchors.recall_anchors(
@@ -429,12 +437,13 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertTrue(full[0]["truncated"])
         self.assertTrue(full[0]["related_truncated"])
 
-    def test_zero_max_related_returns_no_related(self):
+    def test_zero_max_related_returns_no_related(self) -> None:
         self._seed_profile()
         anchors.ensure_default_anchors("u1", db_path=self.db)
         profile = anchors.anchor_profile(
             "青禾", user_id="u1", max_related=0, db_path=self.db
         )
+        assert profile is not None
         self.assertEqual(profile["related"], [])
         profiles, _ = anchors.recall_anchors(
             "青禾",
@@ -446,7 +455,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         )
         self.assertEqual(profiles[0]["related"], [])
 
-    def test_list_anchors_hides_implicit_by_default(self):
+    def test_list_anchors_hides_implicit_by_default(self) -> None:
         self._seed_profile()
         anchors.ensure_default_anchors("u1", db_path=self.db)
         default = anchors.list_anchors(db_path=self.db)
@@ -461,7 +470,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         queried = anchors.list_anchors("青", db_path=self.db)
         self.assertEqual([row["name"] for row in queried], ["青禾"])
 
-    def test_recall_keeps_anchor_worthy_evidence_facts_including_negative(self):
+    def test_recall_keeps_anchor_worthy_evidence_facts_including_negative(self) -> None:
         with _connect(self.db) as connection:
             anchor_id = _add_entity(connection, "青禾", "place")
             keep = _add_entity(connection, "保留事实")
@@ -521,6 +530,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
             _add_node(connection, "m0", "证据", created_at="2026-12-16T10:00:00")
         anchors.promote_entity(anchor_id, explicit=True, kind="place", db_path=self.db)
         profile = anchors.anchor_profile("青禾", user_id="u1", db_path=self.db)
+        assert profile is not None
         self.assertEqual(len(profile["facts"]), 3)
         self.assertEqual(profile["unjudged_count"], 1)
         self.assertTrue(profile["facts"][0]["anchor_worthy"])
@@ -547,7 +557,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertEqual(recalled, ["keep", "neg"])
         self.assertFalse(profiles[0]["truncated"])
 
-    def test_ascii_alias_uses_word_boundary_and_single_char_skipped(self):
+    def test_ascii_alias_uses_word_boundary_and_single_char_skipped(self) -> None:
         with _connect(self.db) as connection:
             anchor_id = _add_entity(connection, "Message Center")
             single = _add_entity(connection, "单字")
@@ -582,7 +592,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
             anchors.resolve_anchors("青禾", fuzzy=False, db_path=self.db), []
         )
 
-    def test_config_accessors_return_usable_values(self):
+    def test_config_accessors_return_usable_values(self) -> None:
         self.assertIsInstance(config.memory_anchors_enabled(), bool)
         self.assertIsInstance(config.memory_anchors_auto_promote(), bool)
         self.assertGreaterEqual(config.memory_anchors_min_mentions(), 1)
@@ -595,7 +605,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertTrue(0.0 <= config.memory_anchors_fuzzy_floor() <= 1.0)
         self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
 
-    def test_recall_max_facts_tracks_config_and_relevance_override(self):
+    def test_recall_max_facts_tracks_config_and_relevance_override(self) -> None:
         with mock.patch.object(
             config, "get", side_effect=lambda key, default="", raw="12": "12"
         ):

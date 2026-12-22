@@ -7,9 +7,12 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import httpx
@@ -17,6 +20,7 @@ import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
@@ -26,11 +30,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core import settings as core_settings  # noqa: E402
+from agent_gateway.core.models import (  # noqa: E402
+    configured_model_id,
+    index_name,
+    model_tag,
+)
 from agent_gateway.services.mcp import server as mcp_server  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory import archive as memory_archive  # noqa: E402
 from agent_gateway.services.memory import entities as memory_entities  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
+from agent_gateway.services.memory import link as memory_link  # noqa: E402
+from agent_gateway.services.memory import retention  # noqa: E402
 from agent_gateway.services.memory import store as memory_store  # noqa: E402
 from agent_gateway.services.mesh import api as mesh_api  # noqa: E402
 from agent_gateway.services.mesh import tools as mesh_tools  # noqa: E402
@@ -56,12 +67,12 @@ from agent_gateway.services.summarize import (  # noqa: E402
 
 
 class _Encoder:
-    def __init__(self, fail=False):
+    def __init__(self, fail: bool = False) -> None:
         self.embedding_size = 2
-        self.inputs = []
+        self.inputs: list[str] = []
         self.fail = fail
 
-    def embed(self, documents):
+    def embed(self, documents: Iterable[str]) -> Iterator[list[float]]:
         docs = list(documents)
         self.inputs.extend(docs)
         if self.fail:
@@ -70,19 +81,23 @@ class _Encoder:
             yield [0.4, 0.5]
 
 
+def _fake_encoder(fail: bool = False) -> Any:
+    return _Encoder(fail)
+
+
 class WriterSafetyTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "Extracts"
         self.root.mkdir()
         self.patch = mock.patch.object(summarize_writer, "EXTRACTS_DIR", self.root)
         self.patch.start()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.patch.stop()
         self._tmp.cleanup()
 
-    def test_sanitize_rejects_unsafe_directory_names(self):
+    def test_sanitize_rejects_unsafe_directory_names(self) -> None:
         for bad in (
             "",
             ".",
@@ -98,7 +113,7 @@ class WriterSafetyTests(unittest.TestCase):
             self.assertEqual(summarize_writer._sanitize_new_dir("skip"), "")
         self.assertEqual(summarize_writer._sanitize_new_dir("安全目录"), "安全目录")
 
-    def test_inside_extracts_rejects_outside_root_and_symlink(self):
+    def test_inside_extracts_rejects_outside_root_and_symlink(self) -> None:
         outside = Path(self._tmp.name) / "outside"
         outside.mkdir()
         (self.root / "link").symlink_to(outside)
@@ -115,7 +130,7 @@ class WriterSafetyTests(unittest.TestCase):
             (self.root / "a.md").resolve(),
         )
 
-    def test_exclusive_create_refuses_existing_file(self):
+    def test_exclusive_create_refuses_existing_file(self) -> None:
         path = self.root / "exists.md"
         path.write_text("old", encoding="utf-8")
         with self.assertRaises(FileExistsError):
@@ -124,7 +139,7 @@ class WriterSafetyTests(unittest.TestCase):
             )
         self.assertEqual(path.read_text(encoding="utf-8"), "old")
 
-    def test_write_rejects_escape_and_falls_back_for_bad_new_dir(self):
+    def test_write_rejects_escape_and_falls_back_for_bad_new_dir(self) -> None:
         outside = Path(self._tmp.name) / "escape.md"
         errors = []
         with (
@@ -166,10 +181,10 @@ class WriterSafetyTests(unittest.TestCase):
 
 
 class RebuildSafetyTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.encoder = _Encoder()
+        self.encoder: Any = _Encoder()
         self.spec = SimpleNamespace(
             encode_doc=lambda text: f"doc:{text}",
             encode_query=lambda text: f"query:{text}",
@@ -177,14 +192,20 @@ class RebuildSafetyTests(unittest.TestCase):
         self.spec_patch = mock.patch.object(rebuild, "EMBEDDER_SPEC", self.spec)
         self.spec_patch.start()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.spec_patch.stop()
         self._tmp.cleanup()
 
-    def _client(self, name="cold"):
+    def _client(self, name: str = "cold") -> QdrantClient:
         return QdrantClient(path=str(self.root / name))
 
-    def _make_collection(self, client, name, point_id=1, payload=None):
+    def _make_collection(
+        self,
+        client: QdrantClient,
+        name: str,
+        point_id: int = 1,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
         client.create_collection(
             collection_name=name,
             vectors_config=VectorParams(size=2, distance=Distance.COSINE),
@@ -200,7 +221,7 @@ class RebuildSafetyTests(unittest.TestCase):
             ],
         )
 
-    def test_cold_in_place_rebuild_replaces_same_collection(self):
+    def test_cold_in_place_rebuild_replaces_same_collection(self) -> None:
         client = self._client()
         try:
             self._make_collection(client, "target", payload={"content": "old"})
@@ -209,30 +230,32 @@ class RebuildSafetyTests(unittest.TestCase):
             )
             self.assertEqual(result["written"], 1)
             points, _ = client.scroll("target")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
             self.assertTrue(client.collection_exists("target"))
         finally:
             client.close()
 
-    def test_cold_missing_source_preserves_target(self):
+    def test_cold_missing_source_preserves_target(self) -> None:
         client = self._client()
         try:
             self._make_collection(client, "target", payload={"content": "old"})
             with self.assertRaises(ValueError):
                 rebuild._rebuild_cold(
-                    client, "missing", "target", _Encoder(), lambda *a: None
+                    client, "missing", "target", _fake_encoder(), lambda *a: None
                 )
             points, _ = client.scroll("target")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
         finally:
             client.close()
 
-    def test_run_supports_single_index_in_place_rebuild(self):
+    def test_run_supports_single_index_in_place_rebuild(self) -> None:
         client = self._client("run_cold")
         saved = dict(rebuild._STATE)
         try:
-            tag = rebuild.model_tag("same/model")
-            target = rebuild.index_name("knowledge_base", tag)
+            tag = model_tag("same/model")
+            target = index_name("knowledge_base", tag)
             self._make_collection(client, target, payload={"content": "old"})
             with (
                 mock.patch.object(rebuild, "_encoder", return_value=_Encoder()),
@@ -247,29 +270,35 @@ class RebuildSafetyTests(unittest.TestCase):
             self.assertEqual(state["stage"], "done", state.get("error"))
             self.assertEqual(state["results"][0]["source"], target)
             points, _ = client.scroll(target)
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
         finally:
             rebuild._set(**saved)
             client.close()
 
-    def test_cold_embed_failure_cleans_temp_and_preserves_target(self):
+    def test_cold_embed_failure_cleans_temp_and_preserves_target(self) -> None:
         client = self._client()
         try:
             self._make_collection(client, "source")
             self._make_collection(client, "target", payload={"content": "old"})
             with self.assertRaises(RuntimeError):
                 rebuild._rebuild_cold(
-                    client, "source", "target", _Encoder(fail=True), lambda *a: None
+                    client,
+                    "source",
+                    "target",
+                    _fake_encoder(fail=True),
+                    lambda *a: None,
                 )
             self.assertFalse(
                 [n for n in rebuild._collection_names(client) if "__rebuild_" in n]
             )
             points, _ = client.scroll("target")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
         finally:
             client.close()
 
-    def test_cold_success_replaces_target_and_encodes_doc(self):
+    def test_cold_success_replaces_target_and_encodes_doc(self) -> None:
         client = self._client()
         try:
             self._make_collection(client, "source", payload={"content": "hello"})
@@ -280,15 +309,16 @@ class RebuildSafetyTests(unittest.TestCase):
             self.assertEqual(result["written"], 1)
             self.assertEqual(self.encoder.inputs, ["doc:hello"])
             points, _ = client.scroll("target")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "hello")
         finally:
             client.close()
 
-    def test_cold_source_derived_from_config_or_inventory(self):
+    def test_cold_source_derived_from_config_or_inventory(self) -> None:
         client = self._client()
         try:
-            tag = rebuild.model_tag("custom/model")
-            configured = rebuild.index_name("knowledge_base", tag)
+            tag = model_tag("custom/model")
+            configured = index_name("knowledge_base", tag)
             self._make_collection(client, configured)
             self.assertEqual(
                 rebuild._cold_source_name(client, "knowledge_base_target"), configured
@@ -311,11 +341,11 @@ class RebuildSafetyTests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_hot_source_path_skips_target_and_finds_existing_collection(self):
+    def test_hot_source_path_skips_target_and_finds_existing_collection(self) -> None:
         root = self.root / "hot_root"
         root.mkdir()
-        tag = rebuild.model_tag(rebuild.configured_model_id())
-        target_name = rebuild.index_name("mem0", tag)
+        tag = model_tag(configured_model_id())
+        target_name = index_name("mem0", tag)
         (root / target_name).mkdir()
         legacy = root / "mem0_legacy"
         legacy.mkdir()
@@ -335,7 +365,7 @@ class RebuildSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rebuild._hot_source_path(str(root), "mem0")
 
-    def test_hot_rebuild_replaces_target_and_copies_dense_only_payload(self):
+    def test_hot_rebuild_replaces_target_and_copies_dense_only_payload(self) -> None:
         source_root = self.root / "hot_source"
         target_root = self.root / "hot_target"
         source_root.mkdir()
@@ -377,7 +407,7 @@ class RebuildSafetyTests(unittest.TestCase):
                     str(target_root),
                     target,
                     "mem0",
-                    _Encoder(),
+                    _fake_encoder(),
                     lambda *a: None,
                     target_path=str(target_root),
                 )
@@ -392,11 +422,12 @@ class RebuildSafetyTests(unittest.TestCase):
             self.assertEqual(result["written"], 1)
             self.assertEqual(self.encoder.inputs, ["doc:hello"])
             points, _ = target.scroll("mem0")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["data"], "hello")
         finally:
             target.close()
 
-    def test_hot_embed_failure_preserves_target(self):
+    def test_hot_embed_failure_preserves_target(self) -> None:
         source_root = self.root / "bad_source"
         target_root = self.root / "bad_target"
         source_root.mkdir()
@@ -438,7 +469,7 @@ class RebuildSafetyTests(unittest.TestCase):
                     str(source_root),
                     target,
                     "mem0",
-                    _Encoder(fail=True),
+                    _fake_encoder(fail=True),
                     lambda *a: None,
                     target_path=str(target_root),
                 )
@@ -446,13 +477,14 @@ class RebuildSafetyTests(unittest.TestCase):
                 [n for n in rebuild._collection_names(target) if "__rebuild_" in n]
             )
             points, _ = target.scroll("mem0")
+            assert points[0].payload is not None
             self.assertEqual(points[0].payload["data"], "old")
         finally:
             target.close()
 
 
 class MeshHardeningTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.inbox = self.root / "inbox"
@@ -460,21 +492,22 @@ class MeshHardeningTests(unittest.TestCase):
         self.registry = FileRegistry(self.root / "mesh", "gw-local")
         self.local = DirectoryTransport(self.inbox)
         self.peer = Peer(name="gw-remote", base_url="http://gw-remote", token="tok")
-        self.remote = SimpleNamespace(
+        remote_obj: Any = SimpleNamespace(
             peers=[self.peer],
             find=lambda service_id: None,
             deliver=lambda card, message: None,
             list_peer=lambda peer: [],
         )
+        self.remote = remote_obj
         self.router = Router(
-            self.registry, self.local, remote=self.remote, gateway_id="gw-local"
+            self.registry, self.local, remote=remote_obj, gateway_id="gw-local"
         )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def card(self, service_id="ws-b", **extra):
-        fields = {
+    def card(self, service_id: str = "ws-b", **extra: Any) -> ServiceCard:
+        fields: dict[str, Any] = {
             "id": service_id,
             "name": service_id,
             "kind": "workspace",
@@ -483,7 +516,7 @@ class MeshHardeningTests(unittest.TestCase):
         fields.update(extra)
         return ServiceCard(**fields)
 
-    def test_directory_mailbox_rejects_escape_and_root(self):
+    def test_directory_mailbox_rejects_escape_and_root(self) -> None:
         for endpoint in ("../escape", "/etc/passwd", ".", "bad\x00name"):
             with self.assertRaises(TransportError) as ctx:
                 self.local.mailbox(self.card(endpoint=endpoint))
@@ -497,7 +530,7 @@ class MeshHardeningTests(unittest.TestCase):
             self.local.mailbox(self.card(endpoint="link"))
         self.assertFalse(self.local.probe(self.card(endpoint="../escape")))
 
-    def test_register_rejects_foreign_directory_owner_and_http_origin(self):
+    def test_register_rejects_foreign_directory_owner_and_http_origin(self) -> None:
         foreign = self.router.register(
             self.card(service_id="dir1", owner_gateway="gw-other")
         )
@@ -529,17 +562,18 @@ class MeshHardeningTests(unittest.TestCase):
         self.assertTrue(good["ok"])
         self.assertEqual(good["card"]["owner_gateway"], "gw-remote")
 
-    def test_absorbed_directory_card_cannot_spoof_local_owner(self):
+    def test_absorbed_directory_card_cannot_spoof_local_owner(self) -> None:
         spoof = self.card(service_id="spoof", owner_gateway="gw-local")
         self.assertTrue(self.router.absorb(spoof))
         stored = self.registry.get("spoof", include_expired=True)
+        assert stored is not None
         self.assertEqual(stored.owner_gateway, "remote")
         result = self.router.send(MeshMessage(sender="a", recipient="spoof"))
         self.assertFalse(result["ok"])
         self.assertEqual(result["error_code"], MeshErrorCode.INVALID_CARD.value)
         self.assertEqual(list(self.inbox.rglob("*.json")), [])
 
-    def test_send_rejects_non_local_stored_directory_card(self):
+    def test_send_rejects_non_local_stored_directory_card(self) -> None:
         self.registry.register(
             self.card(service_id="ghost", endpoint="ghost", owner_gateway="gw-other")
         )
@@ -548,7 +582,7 @@ class MeshHardeningTests(unittest.TestCase):
         self.assertEqual(result["error_code"], MeshErrorCode.INVALID_CARD.value)
         self.assertEqual(list(self.inbox.rglob("*.json")), [])
 
-    def test_tools_inbox_rejects_non_local_http_and_escape_cards(self):
+    def test_tools_inbox_rejects_non_local_http_and_escape_cards(self) -> None:
         for card in (
             self.card(service_id="remote-dir", owner_gateway="gw-other"),
             self.card(
@@ -568,10 +602,10 @@ class MeshHardeningTests(unittest.TestCase):
             self.assertFalse(result["ok"], card.id)
             self.assertEqual(result["error_code"], MeshErrorCode.INVALID_CARD.value)
 
-    def test_http_deliver_only_uses_configured_peer_origin_and_base(self):
-        seen = []
+    def test_http_deliver_only_uses_configured_peer_origin_and_base(self) -> None:
+        seen: list[tuple[str, str | None, str, str | None]] = []
 
-        def handler(request):
+        def handler(request: httpx.Request) -> httpx.Response:
             seen.append(
                 (
                     str(request.url),
@@ -615,9 +649,9 @@ class MeshHardeningTests(unittest.TestCase):
         self.assertEqual(seen[-1][0], "http://gw-a/base/mesh/send")
         self.assertEqual(seen[-1][3], "Bearer tok-a")
 
-    def test_remote_directory_card_without_peer_is_rejected(self):
+    def test_remote_directory_card_without_peer_is_rejected(self) -> None:
         remote_card = self.card(service_id="r1", owner_gateway="gw-missing")
-        remote = SimpleNamespace(
+        remote: Any = SimpleNamespace(
             peers=[self.peer],
             find=lambda service_id: (self.peer, remote_card),
             deliver=lambda card, message: None,
@@ -630,8 +664,10 @@ class MeshHardeningTests(unittest.TestCase):
 
 
 class RemoteSecurityTests(unittest.TestCase):
-    def _client(self, token="secret", local=True, **kwargs):
-        async def ok(request):
+    def _client(
+        self, token: str = "secret", local: bool = True, **kwargs: Any
+    ) -> TestClient:
+        async def ok(request: Request) -> JSONResponse:
             return JSONResponse({"ok": True})
 
         app = mesh_api.remote_token_middleware(
@@ -643,7 +679,7 @@ class RemoteSecurityTests(unittest.TestCase):
             return TestClient(app, client=("127.0.0.1", 50000))
         return TestClient(app)
 
-    def test_host_origin_and_loopback_rules(self):
+    def test_host_origin_and_loopback_rules(self) -> None:
         hosts = {"gw.example:9001"}
         origins = {"http://gw.example:9001"}
         local = self._client(local=True, allowed_hosts=hosts, allowed_origins=origins)
@@ -686,7 +722,7 @@ class RemoteSecurityTests(unittest.TestCase):
             403,
         )
 
-    def test_derived_security_has_no_wildcards(self):
+    def test_derived_security_has_no_wildcards(self) -> None:
         hosts, origins = mcp_server._derive_remote_security(
             "http://gw.example:9001", "0.0.0.0", 9001
         )
@@ -700,17 +736,17 @@ class RemoteSecurityTests(unittest.TestCase):
         bind_hosts, _ = mcp_server._derive_remote_security("", "192.168.1.5", 9100)
         self.assertIn("192.168.1.5:9100", bind_hosts)
 
-    def test_remote_mcp_rejects_untrusted_host_and_origin(self):
+    def test_remote_mcp_rejects_untrusted_host_and_origin(self) -> None:
         hosts = ["127.0.0.1:9001", "gw.example:9001"]
         origins = ["http://127.0.0.1:9001", "http://gw.example:9001"]
-        app = mcp_server.build_asgi(
+        asgi_app = mcp_server.build_asgi(
             Starlette(),
             allow_remote=True,
             allowed_hosts=hosts,
             allowed_origins=origins,
         )
         app = mesh_api.remote_token_middleware(
-            app, "", allowed_hosts=hosts, allowed_origins=origins
+            asgi_app, "", allowed_hosts=hosts, allowed_origins=origins
         )
         body = {
             "jsonrpc": "2.0",
@@ -749,15 +785,15 @@ class RemoteSecurityTests(unittest.TestCase):
 
 
 class StoreConsistencyTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_cold_sync_failure_is_retryable_and_marks_only_after_success(self):
-        def post(url, body, call):
+    def test_cold_sync_failure_is_retryable_and_marks_only_after_success(self) -> None:
+        def post(url: str, body: Any, call: int) -> mock.Mock:
             if call == 1:
                 return mock.Mock(status_code=500, text="down")
             if call == 2:
@@ -769,12 +805,17 @@ class StoreConsistencyTests(unittest.TestCase):
             return mock.Mock(status_code=200, text="", json=lambda: {"success": True})
 
         db = self.root / "cold_sync.sqlite"
-        recorded = []
+        recorded: list[str] = []
 
         class FakeHTTP:
             calls = 0
 
-            def post(self, url, json=None, **kwargs):
+            def post(
+                self,
+                url: str,
+                json: dict[str, Any] | None = None,
+                **kwargs: Any,
+            ) -> mock.Mock:
                 FakeHTTP.calls += 1
                 return post(url, json, FakeHTTP.calls)
 
@@ -787,9 +828,7 @@ class StoreConsistencyTests(unittest.TestCase):
                 "write_error_log",
                 side_effect=lambda m, code="": recorded.append(code),
             ),
-            mock.patch.object(
-                summarize_storage.memory_store, "get_nodes", return_value={}
-            ),
+            mock.patch.object(memory_store, "get_nodes", return_value={}),
         ):
             self.assertFalse(summarize_storage.write_to_cold_layer("b", "a.md", "C"))
             self.assertFalse(summarize_storage.write_to_cold_layer("b", "a.md", "C"))
@@ -801,7 +840,7 @@ class StoreConsistencyTests(unittest.TestCase):
         self.assertTrue(db.is_file())
         self.assertGreaterEqual(recorded.count("COLD_SYNC"), 2)
 
-    def test_all_groups_written_distinguishes_skips_and_failures(self):
+    def test_all_groups_written_distinguishes_skips_and_failures(self) -> None:
         fn = summarize_main._all_groups_written
         self.assertTrue(
             fn(
@@ -856,11 +895,15 @@ class StoreConsistencyTests(unittest.TestCase):
         )
         self.assertFalse(fn([], {"groups_total": 0, "ok": 0, "dup_skip": 0}))
 
-    def test_summarize_main_marks_processed_only_for_explicit_outcomes(self):
+    def test_summarize_main_marks_processed_only_for_explicit_outcomes(self) -> None:
         tmp_extracts = self.root / "extracts"
         tmp_extracts.mkdir()
 
-        def run_main(writes, stats, write_result):
+        def run_main(
+            writes: list[dict[str, Any]],
+            stats: dict[str, Any],
+            write_result: Callable[..., dict[str, Any]],
+        ) -> mock.Mock:
             with (
                 mock.patch.object(summarize_main, "AI_API_KEY", "k"),
                 mock.patch.object(
@@ -923,9 +966,11 @@ class StoreConsistencyTests(unittest.TestCase):
             lambda *a, **k: {},
         )
         mark.assert_called_once_with(["m1"])
-        write_items = [{"action": "new", "title": "T", "content": "body", "dir": "D"}]
+        write_items: list[dict[str, Any]] = [
+            {"action": "new", "title": "T", "content": "body", "dir": "D"}
+        ]
 
-        def failed_write(*args, **kwargs):
+        def failed_write(*args: Any, **kwargs: Any) -> dict[str, Any]:
             return {}
 
         mark = run_main(
@@ -943,17 +988,17 @@ class StoreConsistencyTests(unittest.TestCase):
 
 
 class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _point(self, pid, payload):
+    def _point(self, pid: str, payload: dict[str, Any]) -> SimpleNamespace:
         return SimpleNamespace(id=pid, payload=payload)
 
-    async def test_forget_hot_uses_status_reconcile_and_reports_failure(self):
+    async def test_forget_hot_uses_status_reconcile_and_reports_failure(self) -> None:
         with (
             mock.patch.object(
                 server_memory,
@@ -993,17 +1038,17 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         out = await server_memory._handle_forget({"layer": "hot"})
         self.assertFalse(json.loads(out[0].text)["success"])
 
-    async def test_forget_cold_updates_point_and_graph_node(self):
+    async def test_forget_cold_updates_point_and_graph_node(self) -> None:
         qdrant = mock.Mock()
         with (
             mock.patch.object(server_memory, "get_qdrant", return_value=qdrant),
             mock.patch.object(
-                server_memory.memory_store,
+                memory_store,
                 "find_node_by_point_id",
                 return_value={"node_id": "cold-node"},
             ),
             mock.patch.object(
-                server_memory.memory_store, "set_status", return_value=True
+                memory_store, "set_status", return_value=True
             ) as set_status,
         ):
             out = await server_memory._handle_forget(
@@ -1031,13 +1076,18 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertFalse(json.loads(out[0].text)["success"])
 
-    async def test_archive_paginates_flat_metadata_and_triggers_reconcile(self):
+    async def test_archive_paginates_flat_metadata_and_triggers_reconcile(
+        self,
+    ) -> None:
         page1 = self._point("m1", {"status": "active"})
         page2 = self._point("m2", {"metadata": {"status": "active"}})
-        calls = []
-        scroll_pages = [([page1], "c1"), ([page2], None)]
+        calls: list[dict[str, Any]] = []
+        scroll_pages: list[tuple[list[SimpleNamespace], str | None]] = [
+            ([page1], "c1"),
+            ([page2], None),
+        ]
 
-        def scroll(**kwargs):
+        def scroll(**kwargs: Any) -> tuple[list[SimpleNamespace], str | None]:
             calls.append(kwargs)
             return scroll_pages.pop(0)
 
@@ -1046,16 +1096,12 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         vector_store._create_filter.return_value = None
         vector_store.client.scroll.side_effect = scroll
         hot = mock.Mock(vector_store=vector_store)
-        meta = {}
+        meta: dict[str, Any] = {}
         with (
+            mock.patch.object(retention, "is_expired", return_value=True),
+            mock.patch.object(memory_link, "record_hot_status") as record,
             mock.patch.object(
-                memory_archive.retention, "is_expired", return_value=True
-            ),
-            mock.patch.object(
-                memory_archive.memory_link, "record_hot_status"
-            ) as record,
-            mock.patch.object(
-                memory_archive.memory_entities, "reconcile_superseded_memories"
+                memory_entities, "reconcile_superseded_memories"
             ) as reconcile,
             mock.patch.object(memory_archive, "_mark_cold_stale_for") as stale,
             mock.patch.object(
@@ -1101,7 +1147,7 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
             core_settings.STATUS_ARCHIVED,
         )
 
-    async def test_archive_failure_and_truncation_are_reported(self):
+    async def test_archive_failure_and_truncation_are_reported(self) -> None:
         point = self._point("m1", {"status": "active"})
         vector_store = mock.Mock()
         vector_store.collection_name = "mem0"
@@ -1109,15 +1155,11 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         vector_store.client.scroll.return_value = ([point], None)
         vector_store.client.set_payload.side_effect = RuntimeError("write failed")
         hot = mock.Mock(vector_store=vector_store)
-        meta = {}
+        meta: dict[str, Any] = {}
         with (
-            mock.patch.object(
-                memory_archive.retention, "is_expired", return_value=True
-            ),
-            mock.patch.object(memory_archive.memory_link, "record_hot_status"),
-            mock.patch.object(
-                memory_archive.memory_entities, "reconcile_superseded_memories"
-            ),
+            mock.patch.object(retention, "is_expired", return_value=True),
+            mock.patch.object(memory_link, "record_hot_status"),
+            mock.patch.object(memory_entities, "reconcile_superseded_memories"),
             mock.patch.object(memory_archive, "_mark_cold_stale_for"),
         ):
             archived, _, _ = memory_archive.run_archive_sync_impl(
@@ -1127,7 +1169,7 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(meta["failed"], 1)
         calls = [0]
 
-        def scroll_fail(**kwargs):
+        def scroll_fail(**kwargs: Any) -> tuple[list[SimpleNamespace], str]:
             calls[0] += 1
             if calls[0] == 1:
                 return ([point], "c1")
@@ -1137,13 +1179,9 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         vector_store.client.set_payload.side_effect = None
         meta = {}
         with (
-            mock.patch.object(
-                memory_archive.retention, "is_expired", return_value=True
-            ),
-            mock.patch.object(memory_archive.memory_link, "record_hot_status"),
-            mock.patch.object(
-                memory_archive.memory_entities, "reconcile_superseded_memories"
-            ),
+            mock.patch.object(retention, "is_expired", return_value=True),
+            mock.patch.object(memory_link, "record_hot_status"),
+            mock.patch.object(memory_entities, "reconcile_superseded_memories"),
             mock.patch.object(memory_archive, "_mark_cold_stale_for"),
         ):
             memory_archive.run_archive_sync_impl(
@@ -1152,7 +1190,7 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(meta["truncated"])
         self.assertEqual(meta["next_offset"], "c1")
 
-    def test_mark_cold_stale_for_filters_source_ids(self):
+    def test_mark_cold_stale_for_filters_source_ids(self) -> None:
         qdrant = mock.Mock()
         qdrant.scroll.return_value = ([SimpleNamespace(id="c1")], None)
         marked = memory_archive._mark_cold_stale_for(["m1"], qdrant)
@@ -1163,7 +1201,9 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
             points=["c1"],
         )
 
-    async def test_hot_status_reconcile_closes_only_deleted_evidence_facts(self):
+    async def test_hot_status_reconcile_closes_only_deleted_evidence_facts(
+        self,
+    ) -> None:
         db = str(self.root / "hot_graph.sqlite")
         memory_store.upsert_node(
             "m_del", layer="hot", status="active", title="del", db_path=db
@@ -1210,7 +1250,7 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["居住"][2]["closed_reason"], core_settings.STATUS_DELETED)
         self.assertEqual(rows["居住"][2]["superseded_memory_ids"], ["m_del"])
 
-    def test_entities_keep_full_evidence_and_reopen_without_reset(self):
+    def test_entities_keep_full_evidence_and_reopen_without_reset(self) -> None:
         db = str(self.root / "entities.sqlite")
         fact = {"subject": "用户", "predicate": "喜欢", "object": "茶"}
         with memory_store.connect(db) as conn:
@@ -1282,7 +1322,7 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
 
 
 class EmbedderPrefixTests(unittest.TestCase):
-    def test_all_embed_helpers_apply_doc_or_query_prefix(self):
+    def test_all_embed_helpers_apply_doc_or_query_prefix(self) -> None:
         fake = mock.Mock()
         fake.encode_doc.side_effect = lambda text: f"doc:{text}"
         fake.encode_query.side_effect = lambda text: f"query:{text}"
@@ -1311,14 +1351,16 @@ class EmbedderPrefixTests(unittest.TestCase):
             ],
         )
 
-    def test_fastembed_patch_passes_memory_action(self):
+    def test_fastembed_patch_passes_memory_action(self) -> None:
         memory_hot._patch_mem0_fastembed()
         from mem0.embeddings.fastembed import FastEmbedEmbedding
 
-        seen = {}
+        seen: dict[str, Any] = {}
 
         class Dense:
-            def embed(self, docs, action=None):
+            def embed(
+                self, docs: Iterable[str], action: str | None = None
+            ) -> list[np.ndarray]:
                 seen["docs"] = list(docs)
                 seen["action"] = action
                 return [np.array([1.0, 2.0])]
@@ -1328,7 +1370,7 @@ class EmbedderPrefixTests(unittest.TestCase):
         self.assertEqual(seen, {"docs": ["a b"], "action": "search"})
         self.assertEqual(vector, [1.0, 2.0])
 
-    def test_hot_autocalibrate_uses_query_prefix(self):
+    def test_hot_autocalibrate_uses_query_prefix(self) -> None:
         vec = np.array([0.5, 0.5], dtype=np.float32)
         hits = [SimpleNamespace(id="p1", score=0.8)]
         store = mock.Mock()
@@ -1351,29 +1393,29 @@ class EmbedderPrefixTests(unittest.TestCase):
 
 
 class _FakeEmbedding:
-    batches = []
+    batches: list[list[str]] = []
 
-    def __init__(self, **_kwargs):
+    def __init__(self, **_kwargs: Any) -> None:
         pass
 
-    def embed(self, documents, **_kwargs):
+    def embed(self, documents: Iterable[str], **_kwargs: Any) -> Iterator[np.ndarray]:
         _FakeEmbedding.batches.append(list(documents))
         for _ in documents:
             yield np.zeros(2, dtype=np.float32)
 
 
-def _session_factory():
+def _session_factory() -> Callable[[], AbstractContextManager[_FakeEmbedding]]:
     from contextlib import contextmanager
 
     @contextmanager
-    def _session():
+    def _session() -> Iterator[_FakeEmbedding]:
         yield _FakeEmbedding()
 
     return _session
 
 
 class LockCleanupTests(unittest.TestCase):
-    def test_stale_lock_is_archived_with_backup_and_live_lock_raises(self):
+    def test_stale_lock_is_archived_with_backup_and_live_lock_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             lock = root / ".lock"

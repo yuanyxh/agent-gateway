@@ -8,7 +8,7 @@ produce an edge.
 from __future__ import annotations
 
 import posixpath
-from typing import Iterable, Protocol
+from typing import Iterable, Protocol, TypedDict
 
 from agent_gateway.services.graph.constants import (
     CALLABLE_KINDS,
@@ -24,6 +24,29 @@ from agent_gateway.services.graph.model import (
     Reference,
     SymbolDef,
 )
+
+
+class EdgeDict(TypedDict, total=False):
+    from_name: str | None
+    from_line: int | None
+    raw_name: str
+    kind: str
+    line: int | None
+    confidence: float
+    resolver: str
+    to_path: str
+    to_name: str | None
+    to_kind: str | None
+    to_signature: str | None
+    to_start_line: int
+
+
+class UnresolvedDict(TypedDict):
+    raw_name: str
+    kind: str
+    line: int
+    reason: str
+
 
 RESOLVER_CONFIDENCE = {
     "local": 1.0,
@@ -45,6 +68,9 @@ class SymbolIndex(Protocol):
 
     @property
     def analyses(self) -> dict[str, FileAnalysis]: ...
+
+    @property
+    def exports(self) -> dict[str, list[str]]: ...
 
 
 class PathIndex:
@@ -318,8 +344,8 @@ def _receiver_module_paths(
 
 def _import_edges(
     analysis: FileAnalysis, index: SymbolIndex, paths: PathIndex
-) -> tuple[list[dict], set[str]]:
-    edges: list[dict] = []
+) -> tuple[list[EdgeDict], set[str]]:
+    edges: list[EdgeDict] = []
     imported_paths: set[str] = set()
     seen: set[tuple[str, int, str]] = set()
     for imported in analysis.imports:
@@ -354,7 +380,7 @@ def _edge(
     reference: Reference,
     target: SymbolDef,
     resolver: str,
-) -> dict:
+) -> EdgeDict:
     kind = reference.kind
     if kind == "extends" and target.kind in ("protocol", "interface"):
         kind = "implements"
@@ -414,7 +440,7 @@ def _external_reason(
     return None
 
 
-def _unresolved(reference: Reference, reason: str) -> dict:
+def _unresolved(reference: Reference, reason: str) -> UnresolvedDict:
     return {
         "raw_name": reference.raw_name,
         "kind": reference.kind,
@@ -446,12 +472,12 @@ def _require_alias_target(
 
 def resolve_file(
     analysis: FileAnalysis, index: SymbolIndex
-) -> tuple[list[dict], list[dict]]:
+) -> tuple[list[EdgeDict], list[UnresolvedDict]]:
     """Resolve one file's references against the project symbol table."""
     paths = PathIndex(index.file_paths)
     import_edges, imported_paths = _import_edges(analysis, index, paths)
     edges = list(import_edges)
-    unresolved: list[dict] = []
+    unresolved: list[UnresolvedDict] = []
 
     aliases: dict[str, str] = {}
     namespace_imports: dict[str, ImportRef] = {}
@@ -462,7 +488,7 @@ def resolve_file(
             else:
                 aliases[local] = original
 
-    seen_refs: set[tuple[str, str, int, str | None]] = set()
+    seen_refs: set[tuple[str, str, int, str | None, str | None]] = set()
     for reference in analysis.references:
         # Exports are bookkeeping for commonjs_export, not caller evidence.
         if reference.kind == "export":

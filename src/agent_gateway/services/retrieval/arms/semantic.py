@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.services.memory import store
@@ -35,7 +36,7 @@ class SemanticArm:
         self.db_path = db_path
 
     def retrieve(
-        self, query: Query, limit: int, filters: dict | None = None
+        self, query: Query, limit: int, filters: dict[str, Any] | None = None
     ) -> ArmResult:
         started = time.perf_counter()
         if not config.memory_brain_semantic():
@@ -61,7 +62,7 @@ class SemanticArm:
             ).fetchall()
             rows = [*name_rows, *alias_rows]
             ids = sorted({str(row[1]) for row in rows})
-            nodes: dict[str, tuple] = {}
+            nodes: dict[str, tuple[Any, Any]] = {}
             if ids:
                 marks = ",".join("?" * len(ids))
                 for row in connection.execute(

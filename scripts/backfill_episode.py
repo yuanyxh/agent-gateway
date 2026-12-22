@@ -21,9 +21,12 @@ import json
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime
+from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from qdrant_client import QdrantClient
+from qdrant_client.http import models
 
 from agent_gateway.core.settings import (
     DEDUPE_EXACT_SIMILARITY,
@@ -36,7 +39,7 @@ DEDUPE_SIMILARITY = DEDUPE_EXACT_SIMILARITY
 BATCH_SIZE = 200
 
 
-def parse_args():
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--path", required=True, help="Qdrant mem0 directory")
     parser.add_argument("--threshold", type=float, default=None)
@@ -54,14 +57,15 @@ def parse_args():
     return args
 
 
-def dense(raw):
+def dense(raw: Any) -> Any:
     if isinstance(raw, dict):
         raw = raw.get("") or raw.get("dense")
     return raw
 
 
-def load_points(client):
-    points, offset = [], None
+def load_points(client: QdrantClient) -> list[models.Record]:
+    points: list[models.Record] = []
+    offset = None
     while True:
         batch, offset = client.scroll(
             COLLECTION,
@@ -75,15 +79,15 @@ def load_points(client):
             return points
 
 
-def is_active(payload):
+def is_active(payload: dict[str, Any]) -> bool:
     return (payload.get("status") or "active") == "active" and not payload.get(
         "archived"
     )
 
 
-def build_records(points):
+def build_records(points: list[models.Record]) -> list[dict[str, Any]]:
     """Active points without a group key, oldest first; already-keyed rows are skipped."""
-    records = []
+    records: list[dict[str, Any]] = []
     for point in points:
         payload = point.payload or {}
         if not is_active(payload) or (payload.get("episode_id") or "").strip():
@@ -106,13 +110,15 @@ def build_records(points):
     return records
 
 
-def assign_groups(records, threshold, cap):
+def assign_groups(
+    records: list[dict[str, Any]], threshold: float, cap: int
+) -> tuple[NDArray[np.int_], NDArray[np.bool_], Counter[int]]:
     """Replay the write path. Duplicate rows share a group but do not fill the cap."""
     n = len(records)
     vecs = np.stack([r["vec"] for r in records]) if n else np.zeros((0, 1))
     group = np.full(n, -1, dtype=int)
     counted = np.zeros(n, dtype=bool)
-    sizes = Counter()
+    sizes: Counter[int] = Counter()
     next_id = 0
     for i in range(n):
         if i == 0:
@@ -137,19 +143,25 @@ def assign_groups(records, threshold, cap):
     return group, counted, sizes
 
 
-def group_name(first_created, seq):
+def group_name(first_created: str, seq: int) -> str:
     day = (first_created or "").replace("-", "")[:8]
     if not day:
         day = datetime.now().strftime("%Y%m%d")
     return f"ep_{day}_{seq:04d}"
 
 
-def write_groups(client, records, group, dry_run, manifest_path):
-    by_group = defaultdict(list)
+def write_groups(
+    client: QdrantClient,
+    records: list[dict[str, Any]],
+    group: NDArray[np.int_],
+    dry_run: bool,
+    manifest_path: str,
+) -> dict[str, str]:
+    by_group: defaultdict[int, list[int]] = defaultdict(list)
     for i in range(len(records)):
         by_group[int(group[i])].append(i)
 
-    manifest = {}
+    manifest: dict[str, str] = {}
     for gid, idxs in by_group.items():
         first = min(records[i]["created"] for i in idxs)
         name = group_name(first, gid)
@@ -169,7 +181,7 @@ def write_groups(client, records, group, dry_run, manifest_path):
     return manifest
 
 
-def revert(client, manifest_path, dry_run):
+def revert(client: QdrantClient, manifest_path: str, dry_run: bool) -> int:
     with open(manifest_path, encoding="utf-8") as handle:
         ids = list(json.load(handle))
     if not dry_run:
@@ -182,7 +194,11 @@ def revert(client, manifest_path, dry_run):
     return len(ids)
 
 
-def summarize(records, counted, sizes):
+def summarize(
+    records: list[dict[str, Any]],
+    counted: NDArray[np.bool_],
+    sizes: Counter[int],
+) -> dict[str, Any]:
     counts = np.array(list(sizes.values())) if sizes else np.array([0])
     return {
         "backfilled": len(records),
@@ -194,7 +210,7 @@ def summarize(records, counted, sizes):
     }
 
 
-def main():
+def main() -> int:
     args = parse_args()
     client = QdrantClient(path=args.path)
     try:

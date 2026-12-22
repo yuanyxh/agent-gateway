@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -82,7 +83,7 @@ def parse_template(raw: str, feature: str, path: Path | str) -> PromptTemplate:
     )
 
 
-def render(tpl: PromptTemplate, variables: dict) -> str:
+def render(tpl: PromptTemplate, variables: Mapping[str, object]) -> str:
     """One-shot replacement of declared placeholders by name."""
     missing = [p for p in tpl.placeholders if p not in variables]
     if missing:

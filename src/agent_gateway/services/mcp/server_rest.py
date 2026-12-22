@@ -8,7 +8,9 @@ built and tested without booting the memory layer.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -31,7 +33,7 @@ from agent_gateway.services.read.read_service import normalize_max_chars, read_u
 from agent_gateway.services.summarize import text as summarize_service
 
 
-def read_args(arguments: dict) -> tuple[str, int, bool, bool]:
+def read_args(arguments: dict[str, Any]) -> tuple[str, int, bool, bool]:
     """Shared by the `read_url` MCP tool and `/api/read`; one place owns defaults."""
     return (
         str(arguments.get("url", "")).strip(),
@@ -41,7 +43,7 @@ def read_args(arguments: dict) -> tuple[str, int, bool, bool]:
     )
 
 
-def summarize_args(arguments: dict) -> tuple[str, str, int]:
+def summarize_args(arguments: dict[str, Any]) -> tuple[str, str, int]:
     """Normalize `/api/summarize` arguments."""
     return (
         str(arguments.get("text", "")),
@@ -53,7 +55,7 @@ def summarize_args(arguments: dict) -> tuple[str, str, int]:
     )
 
 
-async def api_summarize(request):
+async def api_summarize(request: Request) -> JSONResponse:
     text, instruction, max_tokens = summarize_args(await request.json())
     result = await asyncio.to_thread(
         summarize_service.summarize_text, text, instruction, max_tokens
@@ -61,12 +63,12 @@ async def api_summarize(request):
     return JSONResponse(result)
 
 
-async def api_read(request):
+async def api_read(request: Request) -> JSONResponse:
     result = await asyncio.to_thread(read_url, *read_args(await request.json()))
     return JSONResponse(result)
 
 
-async def api_llm_chat(request):
+async def api_llm_chat(request: Request) -> JSONResponse:
     body = await request.json()
     number = (int, float)
     temperature = body.get("temperature")
@@ -88,21 +90,21 @@ async def api_llm_chat(request):
     return JSONResponse(success_envelope(text=text))
 
 
-def _optional_int(body: dict, key: str) -> int | None:
+def _optional_int(body: dict[str, Any], key: str) -> int | None:
     value = body.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return int(value)
 
 
-def _optional_float(body: dict, key: str) -> float | None:
+def _optional_float(body: dict[str, Any], key: str) -> float | None:
     value = body.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
 
 
-async def _json_body(request) -> dict | None:
+async def _json_body(request: Request) -> dict[str, Any] | None:
     try:
         body = await request.json()
     except Exception:
@@ -110,7 +112,7 @@ async def _json_body(request) -> dict | None:
     return body if isinstance(body, dict) else None
 
 
-def quality_score_args(body: dict) -> dict:
+def quality_score_args(body: dict[str, Any]) -> dict[str, Any]:
     return {
         "text": str(body.get("text", "") or ""),
         "title": str(body.get("title", "") or ""),
@@ -123,14 +125,14 @@ def quality_score_args(body: dict) -> dict:
     }
 
 
-def _filter_types(body: dict) -> list[str]:
+def _filter_types(body: dict[str, Any]) -> list[str]:
     raw = body.get("filter_types")
     if not isinstance(raw, list):
         return []
     return [str(item) for item in raw if isinstance(item, str) and item.strip()]
 
 
-async def api_quality_score(request):
+async def api_quality_score(request: Request) -> JSONResponse:
     body = await _json_body(request)
     if body is None:
         return JSONResponse(error_envelope(ERROR_INVALID_REQUEST))
@@ -147,7 +149,7 @@ async def api_quality_score(request):
     return response
 
 
-async def api_quality_score_batch(request):
+async def api_quality_score_batch(request: Request) -> JSONResponse:
     body = await _json_body(request)
     if body is None:
         return JSONResponse(error_envelope(ERROR_INVALID_REQUEST))
@@ -174,7 +176,7 @@ async def api_quality_score_batch(request):
     return response
 
 
-async def api_quality_stats(request):
+async def api_quality_stats(request: Request) -> JSONResponse:
     raw_days = request.query_params.get("days", "7")
     try:
         days = max(1, min(90, int(raw_days)))
@@ -187,7 +189,7 @@ async def api_quality_stats(request):
     return JSONResponse(success_envelope(stats=payload))
 
 
-async def api_prompts_reload(request):
+async def api_prompts_reload(request: Request) -> JSONResponse:
     try:
         cleared = prompt_loader.clear_cache()
     except Exception as e:  # noqa: BLE001 - endpoint must not return 500

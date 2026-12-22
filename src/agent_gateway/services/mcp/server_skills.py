@@ -11,6 +11,9 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
+
+from mcp.server import MCPServer
 
 from agent_gateway.core.config import notes_dir
 
@@ -20,7 +23,8 @@ SKILLS_DIR = os.path.join(notes_dir(), "MCP", "Skills")
 
 
 def parse_skill_frontmatter(raw: str, filename: str) -> tuple[str, str, str, bool]:
-    name, description, content, enabled = None, "", raw, True
+    name: str | None = None
+    description, content, enabled = "", raw, True
     if raw.startswith("---"):
         parts = raw.split("---", 2)
         if len(parts) >= 3:
@@ -51,8 +55,8 @@ def normalize_name(name: str) -> str:
 SKILL_SKIP_DIRS = {"references", "agents", "scripts"}
 
 
-def scan_skills() -> dict[str, dict]:
-    skills: dict[str, dict] = {}
+def scan_skills() -> dict[str, dict[str, str]]:
+    skills: dict[str, dict[str, str]] = {}
     if not os.path.isdir(SKILLS_DIR):
         return skills
     try:
@@ -90,7 +94,7 @@ def scan_skills() -> dict[str, dict]:
     return skills
 
 
-def _skill_reader(name: str):
+def _skill_reader(name: str) -> Callable[[], Awaitable[str]]:
     """Read the skill body on every call so edits to SKILL.md take effect without a restart."""
 
     async def _read_skill() -> str:
@@ -115,7 +119,7 @@ def _skill_reader(name: str):
     return _read_skill
 
 
-def register_skill_tools(mcp) -> None:
+def register_skill_tools(mcp: MCPServer) -> None:
     """Register each enabled skill as a no-argument tool returning its Markdown."""
     for name, skill in scan_skills().items():
         mcp.add_tool(

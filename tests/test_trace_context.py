@@ -5,12 +5,14 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from mcp.types import TextContent
 
 from agent_gateway.core import trace_context
 from agent_gateway.services.mcp import server
@@ -19,7 +21,7 @@ from agent_gateway.services.retrieval import trace as retrieval_trace
 
 
 class TraceContextTest(unittest.TestCase):
-    def test_bind_and_reset(self):
+    def test_bind_and_reset(self) -> None:
         self.assertEqual(trace_context.current(), "")
         token = trace_context.bind("rt_test")
         try:
@@ -28,12 +30,12 @@ class TraceContextTest(unittest.TestCase):
             trace_context.reset(token)
         self.assertEqual(trace_context.current(), "")
 
-    def test_new_id_shape(self):
+    def test_new_id_shape(self) -> None:
         trace_id = trace_context.new_id()
         self.assertTrue(trace_id.startswith("rt_"))
         self.assertEqual(len(trace_id.split("_")), 4)
 
-    def test_id_survives_thread_handoff(self):
+    def test_id_survives_thread_handoff(self) -> None:
         token = trace_context.bind("rt_thread")
         try:
             seen = asyncio.run(self._read_in_thread())
@@ -41,10 +43,10 @@ class TraceContextTest(unittest.TestCase):
             trace_context.reset(token)
         self.assertEqual(seen, "rt_thread")
 
-    async def _read_in_thread(self):
+    async def _read_in_thread(self) -> str:
         return await asyncio.to_thread(trace_context.current)
 
-    def test_retrieval_record_inherits_current_id(self):
+    def test_retrieval_record_inherits_current_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             token = trace_context.bind("rt_inherit")
             try:
@@ -57,10 +59,10 @@ class TraceContextTest(unittest.TestCase):
 
 
 class DispatchTraceTest(unittest.IsolatedAsyncioTestCase):
-    async def test_dispatch_logs_and_clears_trace_id(self):
-        seen = {}
+    async def test_dispatch_logs_and_clears_trace_id(self) -> None:
+        seen: dict[str, str] = {}
 
-        async def probe(_args):
+        async def probe(_args: dict[str, Any]) -> list[TextContent]:
             seen["trace"] = trace_context.current()
             return []
 
@@ -74,7 +76,7 @@ class DispatchTraceTest(unittest.IsolatedAsyncioTestCase):
 
 
 class ProxyUsageTraceTest(unittest.TestCase):
-    def test_gateway_log_records_trace_id(self):
+    def test_gateway_log_records_trace_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "usage.sqlite")
             with mock.patch.object(usage_db, "DB_PATH", db_path):
@@ -95,8 +97,8 @@ class ProxyUsageTraceTest(unittest.TestCase):
 
 
 class MiddlewareTraceHeaderTest(unittest.IsolatedAsyncioTestCase):
-    async def test_error_response_carries_trace_id(self):
-        async def boom(_request):
+    async def test_error_response_carries_trace_id(self) -> None:
+        async def boom(_request: web.Request) -> web.StreamResponse:
             raise web.HTTPRequestEntityTooLarge(max_size=1, actual_size=2)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -121,19 +123,24 @@ class MiddlewareTraceHeaderTest(unittest.IsolatedAsyncioTestCase):
 
 
 class PipelineTraceTest(unittest.TestCase):
-    def test_pipeline_payload_reuses_bound_id(self):
+    def test_pipeline_payload_reuses_bound_id(self) -> None:
         from types import SimpleNamespace
 
         from agent_gateway.services.retrieval.pipeline import Pipeline
+        from agent_gateway.services.retrieval.types import Query
 
-        query = SimpleNamespace(text="q", semantic_text="q", language="en")
-        stub = SimpleNamespace(
-            name="notes", fusion=SimpleNamespace(name="f"), reranker=None
+        query = Query(text="q", semantic_text="q", language="en")
+        pipeline = Pipeline(
+            name="notes",
+            arms=[],
+            fusion=SimpleNamespace(name="f"),
+            gate=SimpleNamespace(),
+            reranker=None,
         )
         token = trace_context.bind("rt_pipe")
         try:
             payload = Pipeline._trace_payload(
-                stub,
+                pipeline,
                 query,
                 [],
                 SimpleNamespace(status="ok", reason=""),
@@ -146,17 +153,22 @@ class PipelineTraceTest(unittest.TestCase):
             trace_context.reset(token)
         self.assertEqual(payload["trace_id"], "rt_pipe")
 
-    def test_pipeline_payload_falls_back_to_new_id(self):
+    def test_pipeline_payload_falls_back_to_new_id(self) -> None:
         from types import SimpleNamespace
 
         from agent_gateway.services.retrieval.pipeline import Pipeline
+        from agent_gateway.services.retrieval.types import Query
 
-        query = SimpleNamespace(text="q", semantic_text="q", language="en")
-        stub = SimpleNamespace(
-            name="notes", fusion=SimpleNamespace(name="f"), reranker=None
+        query = Query(text="q", semantic_text="q", language="en")
+        pipeline = Pipeline(
+            name="notes",
+            arms=[],
+            fusion=SimpleNamespace(name="f"),
+            gate=SimpleNamespace(),
+            reranker=None,
         )
         payload = Pipeline._trace_payload(
-            stub,
+            pipeline,
             query,
             [],
             SimpleNamespace(status="ok", reason=""),

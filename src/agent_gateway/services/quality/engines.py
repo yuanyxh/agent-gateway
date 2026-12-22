@@ -5,9 +5,12 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.types import JsonValue
 from agent_gateway.core.prompt_loader import missing_json_keys, prompt
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.quality.structure import analyze_structure
@@ -23,6 +26,9 @@ from agent_gateway.services.quality.types import (
     QualityProfile,
     ScorerEngine,
 )
+
+if TYPE_CHECKING:
+    from agent_gateway.services.quality.config import QualityConfig
 
 logger = setup_logging("quality_engines")
 
@@ -57,7 +63,7 @@ class RuleEngine:
         self,
         inp: QualityInput,
         profile: QualityProfile,
-        cfg,
+        cfg: QualityConfig,
         *,
         timeout: float,
     ) -> EngineResult:
@@ -149,12 +155,12 @@ def _log_invalid_response(
 
 
 def _parse_dimensions(
-    parsed: dict, profile: QualityProfile
-) -> tuple[list[dict], float] | None:
+    parsed: Mapping[str, JsonValue], profile: QualityProfile
+) -> tuple[list[dict[str, JsonValue]], float] | None:
     raw = parsed.get("dimensions")
     if not isinstance(raw, dict):
         return None
-    dimensions: list[dict] = []
+    dimensions: list[dict[str, JsonValue]] = []
     weighted = 0.0
     total_weight = 0.0
     for spec in profile.dimensions:
@@ -174,7 +180,7 @@ def _parse_dimensions(
     return dimensions, round(weighted / total_weight, 1)
 
 
-def _parse_reasons(parsed: dict) -> list[str] | None:
+def _parse_reasons(parsed: Mapping[str, JsonValue]) -> list[str] | None:
     raw = parsed.get("reasons")
     if not isinstance(raw, list):
         return None
@@ -182,7 +188,7 @@ def _parse_reasons(parsed: dict) -> list[str] | None:
     return reasons
 
 
-def _parse_category(parsed: dict) -> str | None:
+def _parse_category(parsed: Mapping[str, JsonValue]) -> str | None:
     raw = parsed.get("category")
     if not isinstance(raw, str):
         return None
@@ -190,19 +196,19 @@ def _parse_category(parsed: dict) -> str | None:
     return value if value in CONTENT_CATEGORIES else "other"
 
 
-def _parse_deduction(parsed: dict) -> str | None:
+def _parse_deduction(parsed: Mapping[str, JsonValue]) -> str | None:
     raw = parsed.get("deduction")
     if not isinstance(raw, str):
         return None
     return raw.strip()
 
 
-def _parse_kind(parsed: dict) -> str:
+def _parse_kind(parsed: Mapping[str, JsonValue]) -> str:
     raw = parsed.get("kind")
     return "digest" if str(raw or "").strip().lower() == "digest" else "article"
 
 
-def _parse_form(parsed: dict) -> str | None:
+def _parse_form(parsed: Mapping[str, JsonValue]) -> str | None:
     raw = parsed.get("form")
     if not isinstance(raw, str):
         return None
@@ -210,7 +216,7 @@ def _parse_form(parsed: dict) -> str | None:
     return value if value in CONTENT_FORMS else "other"
 
 
-def _parse_gates(parsed: dict) -> dict[str, bool] | None:
+def _parse_gates(parsed: Mapping[str, JsonValue]) -> dict[str, bool] | None:
     raw = parsed.get("gates")
     if not isinstance(raw, dict):
         return None
@@ -223,7 +229,7 @@ def _parse_gates(parsed: dict) -> dict[str, bool] | None:
     return gates
 
 
-def _parse_evidence(parsed: dict) -> list[tuple[str, str]] | None:
+def _parse_evidence(parsed: Mapping[str, JsonValue]) -> list[tuple[str, str]] | None:
     raw = parsed.get("evidence")
     if not isinstance(raw, list):
         return None
@@ -272,7 +278,7 @@ def _normalize_type(value: str) -> str:
 
 
 def _parse_type_checks(
-    parsed: dict, configured: tuple[str, ...], content: str
+    parsed: Mapping[str, JsonValue], configured: tuple[str, ...], content: str
 ) -> list[str] | None:
     raw_checks = parsed.get("type_checks")
     raw_hits = parsed.get("type_hits")
@@ -301,17 +307,91 @@ def _parse_type_checks(
     for entry in raw_hits:
         if not isinstance(entry, dict):
             return None
-        raw_type = entry.get("type")
+        entry_type = entry.get("type")
         quote = entry.get("quote")
-        if not isinstance(raw_type, str) or not isinstance(quote, str):
+        if not isinstance(entry_type, str) or not isinstance(quote, str):
             return None
-        key = _normalize_type(raw_type)
+        key = _normalize_type(entry_type)
         if key not in matched or not _grounded(quote, content):
             return None
         grounded.add(key)
     if grounded != matched:
         return None
     return [lookup[key] for key in lookup if key in matched]
+
+
+@dataclass(frozen=True)
+class ParsedQuality:
+    dimensions: list[dict[str, JsonValue]]
+    raw_score: float
+    reasons: list[str]
+    deduction: str
+    category: str
+    kind: str
+    form: str
+    gates: dict[str, bool]
+    evidence: list[tuple[str, str]]
+    types: list[str]
+
+    @classmethod
+    def from_parsed(
+        cls,
+        parsed: Mapping[str, JsonValue],
+        profile: QualityProfile,
+        filter_types: tuple[str, ...],
+        content: str,
+    ) -> tuple["ParsedQuality | None", list[str]]:
+        dimensions = _parse_dimensions(parsed, profile)
+        reasons = _parse_reasons(parsed)
+        deduction = _parse_deduction(parsed)
+        category = _parse_category(parsed)
+        kind = _parse_kind(parsed)
+        form = _parse_form(parsed)
+        gates = _parse_gates(parsed)
+        evidence = _parse_evidence(parsed)
+        types = _parse_type_checks(parsed, filter_types, content)
+        invalid_fields = [
+            name
+            for name, value in (
+                ("dimensions", dimensions),
+                ("reasons", reasons),
+                ("deduction", deduction),
+                ("category", category),
+                ("form", form),
+                ("gates", gates),
+                ("evidence", evidence),
+                ("type_checks", types),
+            )
+            if value is None
+        ]
+        if invalid_fields:
+            return None, invalid_fields
+        if (
+            dimensions is None
+            or reasons is None
+            or deduction is None
+            or category is None
+            or form is None
+            or gates is None
+            or evidence is None
+            or types is None
+        ):
+            return None, invalid_fields
+        return (
+            cls(
+                dimensions=dimensions[0],
+                raw_score=dimensions[1],
+                reasons=reasons,
+                deduction=deduction,
+                category=category,
+                kind=kind,
+                form=form,
+                gates=gates,
+                evidence=evidence,
+                types=types,
+            ),
+            [],
+        )
 
 
 class LLMEngine:
@@ -321,7 +401,7 @@ class LLMEngine:
         self,
         inp: QualityInput,
         profile: QualityProfile,
-        cfg,
+        cfg: QualityConfig,
         *,
         timeout: float,
     ) -> EngineResult:
@@ -401,7 +481,7 @@ class LLMEngine:
                 error_code=ERROR_INVALID_RESPONSE,
                 degraded=True,
             )
-            if not isinstance(parsed, dict):
+            if parsed is None:
                 _log_invalid_response("json_not_object", attempt, attempts)
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
@@ -415,30 +495,10 @@ class LLMEngine:
                 )
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
-            dimensions = _parse_dimensions(parsed, profile)
-            reasons = _parse_reasons(parsed)
-            deduction = _parse_deduction(parsed)
-            category = _parse_category(parsed)
-            kind = _parse_kind(parsed)
-            form = _parse_form(parsed)
-            gates = _parse_gates(parsed)
-            evidence = _parse_evidence(parsed)
-            types = _parse_type_checks(parsed, inp.filter_types, inp.text)
-            invalid_fields = [
-                name
-                for name, value in (
-                    ("dimensions", dimensions),
-                    ("reasons", reasons),
-                    ("deduction", deduction),
-                    ("category", category),
-                    ("form", form),
-                    ("gates", gates),
-                    ("evidence", evidence),
-                    ("type_checks", types),
-                )
-                if value is None
-            ]
-            if invalid_fields:
+            payload, invalid_fields = ParsedQuality.from_parsed(
+                parsed, profile, inp.filter_types, inp.text
+            )
+            if payload is None:
                 _log_invalid_response(
                     "invalid_fields",
                     attempt,
@@ -447,10 +507,15 @@ class LLMEngine:
                 )
                 last = self._backoff(attempt, attempts, deadline, invalid)
                 continue
-            dims, raw_score = dimensions
-            verified = _verified_gates(gates, evidence, inp.text)
+            dims = payload.dimensions
+            raw_score = payload.raw_score
+            kind = payload.kind
+            form = payload.form
+            verified = _verified_gates(payload.gates, payload.evidence, inp.text)
             unverified_gates = [
-                name for name in GATE_NAMES if gates[name] and not verified[name]
+                name
+                for name in GATE_NAMES
+                if payload.gates[name] and not verified[name]
             ]
             if unverified_gates and attempt < attempts - 1:
                 _log_invalid_response(
@@ -477,13 +542,13 @@ class LLMEngine:
                 ok=True,
                 score=score,
                 dimensions=dims,
-                reasons=reasons,
-                deduction=deduction,
-                category=category,
+                reasons=payload.reasons,
+                deduction=payload.deduction,
+                category=payload.category,
                 kind=kind,
                 form=form,
                 gates=verified,
-                types=types,
+                types=payload.types,
                 signals=signals,
             )
         return last

@@ -10,6 +10,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -18,6 +20,7 @@ from datetime import datetime, timedelta, timezone  # noqa: E402
 from unittest import mock  # noqa: E402
 
 from agent_gateway.core import config  # noqa: E402
+from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     lifecycle,
     network,
@@ -40,14 +43,14 @@ NEURON_ENV = {
 
 
 class _NetworkCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def node(self, node_id, **metadata):
+    def node(self, node_id: str, **metadata: Any) -> None:
         store.upsert_node(
             node_id,
             layer="hot",
@@ -57,9 +60,19 @@ class _NetworkCase(unittest.TestCase):
             db_path=self.db,
         )
 
+    def neuron_row(self, neuron_id: str) -> dict[str, Any]:
+        neuron = network.get_neuron(neuron_id, db_path=self.db)
+        assert neuron is not None
+        return neuron
+
+    def activation_row(self, node_id: str) -> dict[str, Any]:
+        activation = network.get_activation(node_id, db_path=self.db)
+        assert activation is not None
+        return activation
+
 
 class SchemaTest(_NetworkCase):
-    def test_network_tables_and_indexes_exist(self):
+    def test_network_tables_and_indexes_exist(self) -> None:
         with store.connect(self.db) as connection:
             tables = {
                 row[0]
@@ -86,7 +99,7 @@ class SchemaTest(_NetworkCase):
         self.assertIn("idx_syn_from", indexes)
         self.assertIn("idx_activation_purge", indexes)
 
-    def test_legacy_database_keeps_data(self):
+    def test_legacy_database_keeps_data(self) -> None:
         legacy = os.path.join(self._tmp.name, "legacy.sqlite")
         connection = sqlite3.connect(legacy)
         connection.execute(
@@ -107,7 +120,7 @@ class SchemaTest(_NetworkCase):
 
 
 class NeuronTest(_NetworkCase):
-    def test_upsert_get_and_list(self):
+    def test_upsert_get_and_list(self) -> None:
         self.assertTrue(
             network.upsert_neuron(
                 {
@@ -122,7 +135,7 @@ class NeuronTest(_NetworkCase):
                 db_path=self.db,
             )
         )
-        neuron = network.get_neuron("ep_1", db_path=self.db)
+        neuron = self.neuron_row("ep_1")
         self.assertEqual(neuron["title"], "first")
         self.assertEqual(neuron["member_count"], 2)
         self.assertEqual(neuron["metadata"]["project"], "agent-gateway")
@@ -136,7 +149,7 @@ class NeuronTest(_NetworkCase):
         )
         self.assertEqual(network.list_neurons(tier="active", db_path=self.db), [])
 
-    def test_upsert_preserves_created_at_and_updates_rest(self):
+    def test_upsert_preserves_created_at_and_updates_rest(self) -> None:
         network.upsert_neuron(
             {"neuron_id": "ep_1", "title": "a", "created_at": "2026-01-01"},
             db_path=self.db,
@@ -145,14 +158,14 @@ class NeuronTest(_NetworkCase):
             {"neuron_id": "ep_1", "title": "b", "tier": "warm"},
             db_path=self.db,
         )
-        neuron = network.get_neuron("ep_1", db_path=self.db)
+        neuron = self.neuron_row("ep_1")
         self.assertEqual(neuron["title"], "b")
         self.assertEqual(neuron["tier"], "warm")
         self.assertEqual(neuron["created_at"], "2026-01-01")
 
 
 class MemberTest(_NetworkCase):
-    def test_membership_round_trip(self):
+    def test_membership_round_trip(self) -> None:
         self.node("m1", fact="one")
         self.node("m2", fact="two")
         network.upsert_neuron({"neuron_id": "ep_1"}, db_path=self.db)
@@ -164,9 +177,9 @@ class MemberTest(_NetworkCase):
         self.assertEqual(members[0]["metadata"]["fact"], "one")
         self.assertEqual(network.neuron_of("m2", db_path=self.db), "ep_1")
         self.assertEqual(network.refresh_neuron_counts("ep_1", db_path=self.db), 1)
-        self.assertEqual(network.get_neuron("ep_1", db_path=self.db)["member_count"], 2)
+        self.assertEqual(self.neuron_row("ep_1")["member_count"], 2)
 
-    def test_refresh_importance_averages_member_scores(self):
+    def test_refresh_importance_averages_member_scores(self) -> None:
         self.node("m1", importance=8)
         self.node("m2", importance=2)
         network.upsert_neuron({"neuron_id": "ep_1"}, db_path=self.db)
@@ -175,11 +188,9 @@ class MemberTest(_NetworkCase):
 
         network.refresh_importance(db_path=self.db)
 
-        self.assertAlmostEqual(
-            network.get_neuron("ep_1", db_path=self.db)["importance"], 0.5
-        )
+        self.assertAlmostEqual(self.neuron_row("ep_1")["importance"], 0.5)
 
-    def test_remove_member_and_unknown_neuron(self):
+    def test_remove_member_and_unknown_neuron(self) -> None:
         self.node("m1")
         network.upsert_member("ep_1", "m1", db_path=self.db)
         self.assertEqual(network.remove_member("m1", db_path=self.db), 1)
@@ -189,7 +200,7 @@ class MemberTest(_NetworkCase):
 
 
 class SynapseTest(_NetworkCase):
-    def test_symmetric_upsert_keeps_max_weight(self):
+    def test_symmetric_upsert_keeps_max_weight(self) -> None:
         network.upsert_synapse(
             {"from_neuron": "b", "to_neuron": "a", "weight": 0.4},
             db_path=self.db,
@@ -204,11 +215,11 @@ class SynapseTest(_NetworkCase):
         self.assertAlmostEqual(links[0]["weight"], 0.8)
         self.assertEqual(links[0]["base_weight"], 0.8)
 
-    def test_invalid_synapse_ignored(self):
+    def test_invalid_synapse_ignored(self) -> None:
         self.assertFalse(network.upsert_synapse({"from_neuron": "a", "to_neuron": "a"}))
         self.assertFalse(network.upsert_synapse({"from_neuron": "a"}))
 
-    def test_min_weight_filter(self):
+    def test_min_weight_filter(self) -> None:
         network.upsert_synapse(
             {"from_neuron": "a", "to_neuron": "b", "weight": 0.3},
             db_path=self.db,
@@ -222,44 +233,40 @@ class SynapseTest(_NetworkCase):
 
 
 class ActivationTest(_NetworkCase):
-    def test_activation_upsert_and_tier_counts(self):
+    def test_activation_upsert_and_tier_counts(self) -> None:
         self.assertIsNone(network.get_activation("m1", db_path=self.db))
         network.upsert_activation(
             "m1",
             {"strength": 0.6, "tier": "warm", "activation_count": 2},
             db_path=self.db,
         )
-        activation = network.get_activation("m1", db_path=self.db)
+        activation = self.activation_row("m1")
         self.assertAlmostEqual(activation["strength"], 0.6)
         self.assertEqual(activation["tier"], "warm")
         self.assertEqual(activation["activation_count"], 2)
         network.upsert_activation(
             "m1", {"tier": "archive", "purge_after": "2027-01-01"}, db_path=self.db
         )
-        self.assertEqual(
-            network.get_activation("m1", db_path=self.db)["tier"], "archive"
-        )
+        self.assertEqual(self.activation_row("m1")["tier"], "archive")
         counts = network.tier_counts(db_path=self.db)
         self.assertEqual(counts["archive"], 1)
         self.assertEqual(counts["active"], 0)
         self.assertEqual(set(counts), set(network.TIERS))
 
-    def test_patch_ignores_unknown_keys(self):
+    def test_patch_ignores_unknown_keys(self) -> None:
         network.upsert_activation(
             "m1", {"strength": 0.4, "unknown": 1}, db_path=self.db
         )
-        self.assertAlmostEqual(
-            network.get_activation("m1", db_path=self.db)["strength"], 0.4
-        )
+        self.assertAlmostEqual(self.activation_row("m1")["strength"], 0.4)
 
 
 class CentroidAndMetaTest(_NetworkCase):
-    def test_centroid_round_trip(self):
+    def test_centroid_round_trip(self) -> None:
         raw = network.encode_centroid([1.0, -2.0, 0.5])
         self.assertAlmostEqual(network.decode_centroid(raw)[1], -2.0)
         self.assertEqual(network.decode_centroid(None), [])
 
-    def test_meta_round_trip(self):
+    def test_meta_round_trip(self) -> None:
         self.assertEqual(network.get_meta("migrated_at", db_path=self.db), "")
         network.set_meta("migrated_at", "2026-11-10", db_path=self.db)
         self.assertEqual(network.get_meta("migrated_at", db_path=self.db), "2026-11-10")
@@ -268,7 +275,7 @@ class CentroidAndMetaTest(_NetworkCase):
 
 
 class ConfigTest(unittest.TestCase):
-    def test_defaults(self):
+    def test_defaults(self) -> None:
         with mock.patch.dict(os.environ, NEURON_ENV, clear=False):
             self.assertIsInstance(config.memory_neuron_enabled(), bool)
             self.assertIsInstance(config.memory_neuron_build_enabled(), bool)
@@ -280,7 +287,7 @@ class ConfigTest(unittest.TestCase):
             self.assertGreater(config.memory_neuron_trash_days(), 0)
             self.assertGreaterEqual(config.memory_neuron_llm_pairs(), 0)
 
-    def test_overrides_and_clamps(self):
+    def test_overrides_and_clamps(self) -> None:
         overrides = {
             **NEURON_ENV,
             "MEMORY_NEURON_ENABLED": "false",
@@ -310,7 +317,7 @@ class ConfigTest(unittest.TestCase):
             self.assertLess(depth, 9)
             self.assertGreaterEqual(config.memory_neuron_beam(), 1)
 
-    def test_zero_retention_uses_default(self):
+    def test_zero_retention_uses_default(self) -> None:
         with mock.patch.dict(os.environ, NEURON_ENV, clear=False):
             default_archive = config.memory_neuron_archive_days()
             default_trash = config.memory_neuron_trash_days()
@@ -323,21 +330,21 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(config.memory_neuron_archive_days(), default_archive)
             self.assertEqual(config.memory_neuron_trash_days(), default_trash)
 
-    def test_zero_floor_is_explicit(self):
+    def test_zero_floor_is_explicit(self) -> None:
         overrides = {**NEURON_ENV, "MEMORY_NEURON_ACTIVATION_FLOOR": "0"}
         with mock.patch.dict(os.environ, overrides, clear=False):
             self.assertEqual(config.memory_neuron_activation_floor(), 0.0)
 
 
 class MigrationTest(_NetworkCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.node("m1", episode_id="ep_a", importance=8)
         self.node("m2", episode_id="ep_a")
         self.node("m3", episode_id="ep_b")
         self.node("m4")
 
-    def test_dry_run_does_not_write(self):
+    def test_dry_run_does_not_write(self) -> None:
         result = network_build.migrate_network(db_path=self.db)
         self.assertEqual(result["nodes"], 4)
         self.assertEqual(result["neurons"], 3)
@@ -346,7 +353,7 @@ class MigrationTest(_NetworkCase):
         self.assertEqual(network.list_neurons(db_path=self.db), [])
         self.assertEqual(network.get_meta("migrated_at", db_path=self.db), "")
 
-    def test_apply_is_idempotent(self):
+    def test_apply_is_idempotent(self) -> None:
         first = network_build.migrate_network(db_path=self.db, apply=True)
         network.upsert_activation("m1", {"strength": 0.9}, db_path=self.db)
         network.upsert_neuron({"neuron_id": "ep_a", "tier": "warm"}, db_path=self.db)
@@ -357,12 +364,10 @@ class MigrationTest(_NetworkCase):
         self.assertEqual(len(network.members_of("ep_a", db_path=self.db)), 2)
         self.assertEqual(len(network.members_of("solo:m4", db_path=self.db)), 1)
         self.assertTrue(network.get_meta("migrated_at", db_path=self.db))
-        self.assertAlmostEqual(
-            network.get_activation("m1", db_path=self.db)["strength"], 0.9
-        )
-        self.assertEqual(network.get_neuron("ep_a", db_path=self.db)["tier"], "warm")
+        self.assertAlmostEqual(self.activation_row("m1")["strength"], 0.9)
+        self.assertEqual(self.neuron_row("ep_a")["tier"], "warm")
 
-    def test_reconcile_removes_ghosts_and_empty_neurons(self):
+    def test_reconcile_removes_ghosts_and_empty_neurons(self) -> None:
         network_build.migrate_network(db_path=self.db, apply=True)
         with store.connect(self.db) as connection:
             connection.execute("DELETE FROM memory_nodes WHERE node_id='m1'")
@@ -379,7 +384,7 @@ class MigrationTest(_NetworkCase):
 
 
 class StrengthTest(_NetworkCase):
-    def test_decay_half_life_and_idempotent(self):
+    def test_decay_half_life_and_idempotent(self) -> None:
         now = datetime(2026, 11, 10, 12, 0, 0)
         network.upsert_activation("m1", {"strength": 1.0}, db_path=self.db)
         network.upsert_synapse(
@@ -390,9 +395,7 @@ class StrengthTest(_NetworkCase):
             "last_decay_at", (now - timedelta(days=30)).isoformat(), db_path=self.db
         )
         first = strength.apply_decay(now=now, db_path=self.db)
-        self.assertAlmostEqual(
-            network.get_activation("m1", db_path=self.db)["strength"], 0.9, places=3
-        )
+        self.assertAlmostEqual(self.activation_row("m1")["strength"], 0.9, places=3)
         self.assertAlmostEqual(
             network.synapses_of("a", db_path=self.db)[0]["weight"], 0.7937, places=3
         )
@@ -406,25 +409,19 @@ class StrengthTest(_NetworkCase):
         )
         with mock.patch.object(config, "memory_brain_forgetting", return_value=False):
             strength.apply_decay(now=now, db_path=self.db)
-        self.assertAlmostEqual(
-            network.get_activation("m2", db_path=self.db)["strength"], 0.5, places=3
-        )
+        self.assertAlmostEqual(self.activation_row("m2")["strength"], 0.5, places=3)
         self.assertEqual(first["memory_rows"], 1)
         second = strength.apply_decay(now=now, db_path=self.db)
         self.assertEqual(second["days"], 0.0)
-        self.assertAlmostEqual(
-            network.get_activation("m1", db_path=self.db)["strength"], 0.45, places=3
-        )
+        self.assertAlmostEqual(self.activation_row("m1")["strength"], 0.45, places=3)
 
-    def test_reinforce_memory_and_synapse(self):
+    def test_reinforce_memory_and_synapse(self) -> None:
         self.node("m1")
         network.upsert_activation("m1", {"strength": 0.2}, db_path=self.db)
         self.assertAlmostEqual(
             strength.reinforce_memory("m1", db_path=self.db), 0.32, places=5
         )
-        self.assertEqual(
-            network.get_activation("m1", db_path=self.db)["activation_count"], 1
-        )
+        self.assertEqual(self.activation_row("m1")["activation_count"], 1)
         network.upsert_synapse(
             {"from_neuron": "a", "to_neuron": "b", "weight": 0.2},
             db_path=self.db,
@@ -434,11 +431,11 @@ class StrengthTest(_NetworkCase):
             strength.reinforce_synapse(synapse_id, db_path=self.db), 0.28, places=5
         )
 
-    def test_reinforce_skips_unknown_node(self):
+    def test_reinforce_skips_unknown_node(self) -> None:
         self.assertEqual(strength.reinforce_memory("ghost", db_path=self.db), 0.0)
         self.assertIsNone(network.get_activation("ghost", db_path=self.db))
 
-    def test_reinforce_after_node_delete_leaves_no_orphan(self):
+    def test_reinforce_after_node_delete_leaves_no_orphan(self) -> None:
         self.node("m1")
         network.upsert_activation("m1", {"strength": 0.5}, db_path=self.db)
         with store.connect(self.db) as connection:
@@ -460,7 +457,7 @@ class StrengthTest(_NetworkCase):
         self.assertEqual(remaining, 1)
         self.assertAlmostEqual(strength_value, 0.5, places=5)
 
-    def test_coactivate_creates_then_strengthens(self):
+    def test_coactivate_creates_then_strengthens(self) -> None:
         self.assertTrue(strength.coactivate("a", "b", db_path=self.db))
         link = network.synapses_of("a", db_path=self.db)[0]
         self.assertEqual(link["relation"], "coactivation")
@@ -470,7 +467,7 @@ class StrengthTest(_NetworkCase):
             network.synapses_of("a", db_path=self.db)[0]["weight"], before
         )
 
-    def test_unbind_weak_archives_old_low_weight(self):
+    def test_unbind_weak_archives_old_low_weight(self) -> None:
         now = datetime(2026, 11, 10)
         network.upsert_synapse(
             {
@@ -494,7 +491,7 @@ class StrengthTest(_NetworkCase):
         active = network.synapses_of("a", db_path=self.db)
         self.assertEqual([item["other"] for item in active], ["c"])
 
-    def test_unbind_keeps_fresh_coactivation(self):
+    def test_unbind_keeps_fresh_coactivation(self) -> None:
         now = datetime.now()
         self.assertTrue(strength.coactivate("a", "b", now=now, db_path=self.db))
         self.assertEqual(strength.unbind_weak(now=now, db_path=self.db), 0)
@@ -510,7 +507,7 @@ class StrengthTest(_NetworkCase):
         )
         self.assertEqual(strength.unbind_weak(now=later, db_path=self.db), 1)
 
-    def test_coactivate_recalled_links_top_neurons(self):
+    def test_coactivate_recalled_links_top_neurons(self) -> None:
         network.upsert_neuron(
             {"neuron_id": "ep_a", "episode_id": "ep_a"}, db_path=self.db
         )
@@ -530,7 +527,7 @@ class StrengthTest(_NetworkCase):
         links = network.synapses_of("ep_a", db_path=self.db)
         self.assertEqual([item["other"] for item in links], ["ep_b"])
 
-    def test_notes_rows_do_not_create_activation(self):
+    def test_notes_rows_do_not_create_activation(self) -> None:
         result = strength.reinforce_after_recall(
             [{"id": "notes:foo.md", "layer": "notes"}], db_path=self.db
         )
@@ -543,7 +540,13 @@ class StrengthTest(_NetworkCase):
 
 
 class LifecycleTest(_NetworkCase):
-    def activation(self, node_id, strength, days_idle, **metadata):
+    def activation(
+        self,
+        node_id: str,
+        strength: float,
+        days_idle: int,
+        **metadata: Any,
+    ) -> datetime:
         self.node(node_id, **metadata)
         now = datetime(2026, 11, 10, 12, 0, 0)
         network.upsert_member("ep_a", node_id, db_path=self.db)
@@ -558,49 +561,39 @@ class LifecycleTest(_NetworkCase):
         )
         return now
 
-    def test_protected_stays_active(self):
+    def test_protected_stays_active(self) -> None:
         now = self.activation("m1", 0.01, 400, protected=True, importance=9)
         lifecycle.classify_tiers(now=now, db_path=self.db)
-        self.assertEqual(
-            network.get_activation("m1", db_path=self.db)["tier"], "active"
-        )
+        self.assertEqual(self.activation_row("m1")["tier"], "active")
 
-    def test_weak_signal_archived(self):
+    def test_weak_signal_archived(self) -> None:
         now = self.activation("m1", 0.01, 40, importance=2)
         counts = lifecycle.classify_tiers(now=now, db_path=self.db)
         self.assertEqual(counts["archive"], 1)
-        activation = network.get_activation("m1", db_path=self.db)
+        activation = self.activation_row("m1")
         self.assertEqual(activation["tier"], "archive")
         self.assertTrue(activation["purge_after"])
 
-    def test_strength_bands(self):
+    def test_strength_bands(self) -> None:
         now = self.activation("warm", 0.30, 60)
         self.activation("active", 0.50, 60)
         self.activation("archive", 0.10, 100)
         lifecycle.classify_tiers(now=now, db_path=self.db)
-        self.assertEqual(
-            network.get_activation("warm", db_path=self.db)["tier"], "warm"
-        )
-        self.assertEqual(
-            network.get_activation("active", db_path=self.db)["tier"], "active"
-        )
-        self.assertEqual(
-            network.get_activation("archive", db_path=self.db)["tier"], "archive"
-        )
+        self.assertEqual(self.activation_row("warm")["tier"], "warm")
+        self.assertEqual(self.activation_row("active")["tier"], "active")
+        self.assertEqual(self.activation_row("archive")["tier"], "archive")
 
-    def test_classify_dry_run_does_not_write(self):
+    def test_classify_dry_run_does_not_write(self) -> None:
         now = self.activation("m1", 0.10, 100)
         counts = lifecycle.classify_tiers(now=now, db_path=self.db, dry_run=True)
         self.assertEqual(counts["archive"], 1)
-        self.assertEqual(
-            network.get_activation("m1", db_path=self.db)["tier"], "active"
-        )
+        self.assertEqual(self.activation_row("m1")["tier"], "active")
 
-    def test_mark_trashed_sets_retention(self):
+    def test_mark_trashed_sets_retention(self) -> None:
         now = datetime(2026, 11, 10, 12, 0, 0)
         self.node("m1")
         lifecycle.mark_trashed("m1", now=now, db_path=self.db)
-        activation = network.get_activation("m1", db_path=self.db)
+        activation = self.activation_row("m1")
         self.assertEqual(activation["tier"], "trash")
         self.assertEqual(
             activation["purge_after"], (now + timedelta(days=30)).isoformat()
@@ -608,15 +601,15 @@ class LifecycleTest(_NetworkCase):
 
 
 class _FakeHot:
-    def __init__(self):
-        self.deleted = []
+    def __init__(self) -> None:
+        self.deleted: list[str] = []
 
-    def delete(self, memory_id):
+    def delete(self, memory_id: str) -> None:
         self.deleted.append(memory_id)
 
 
 class PurgeTest(_NetworkCase):
-    def test_purge_deletes_expired_only(self):
+    def test_purge_deletes_expired_only(self) -> None:
         now = datetime(2026, 11, 10, 12, 0, 0)
         past = (now - timedelta(days=1)).isoformat()
         future = (now + timedelta(days=10)).isoformat()
@@ -648,7 +641,7 @@ class PurgeTest(_NetworkCase):
         for node_id in ("m2", "m3", "m4"):
             self.assertIsNotNone(store.get_node(node_id, db_path=self.db))
 
-    def test_missing_hot_store_keeps_graph_rows(self):
+    def test_missing_hot_store_keeps_graph_rows(self) -> None:
         now = datetime(2026, 11, 10, 12, 0, 0)
         self.node("m1")
         network.upsert_activation(
@@ -665,7 +658,7 @@ class PurgeTest(_NetworkCase):
         self.assertEqual(result["failed"], 1)
         self.assertIsNotNone(store.get_node("m1", db_path=self.db))
 
-    def test_dry_run_does_not_delete(self):
+    def test_dry_run_does_not_delete(self) -> None:
         now = datetime(2026, 11, 10, 12, 0, 0)
         self.node("m1")
         network.upsert_activation(
@@ -680,7 +673,7 @@ class PurgeTest(_NetworkCase):
 
 
 class ReconcileTest(_NetworkCase):
-    def test_keeps_neuron_with_members_despite_stale_count(self):
+    def test_keeps_neuron_with_members_despite_stale_count(self) -> None:
         self.node("m1")
         network.upsert_neuron(
             {"neuron_id": "ep_new", "member_count": 0}, db_path=self.db
@@ -690,11 +683,9 @@ class ReconcileTest(_NetworkCase):
         self.assertEqual(result["empty_neurons"], 0)
         self.assertIsNotNone(network.get_neuron("ep_new", db_path=self.db))
         self.assertEqual(network.neuron_of("m1", db_path=self.db), "ep_new")
-        self.assertEqual(
-            network.get_neuron("ep_new", db_path=self.db)["member_count"], 1
-        )
+        self.assertEqual(self.neuron_row("ep_new")["member_count"], 1)
 
-    def test_removes_truly_empty_neuron_with_stale_count(self):
+    def test_removes_truly_empty_neuron_with_stale_count(self) -> None:
         network.upsert_neuron(
             {"neuron_id": "ep_old", "member_count": 3}, db_path=self.db
         )
@@ -702,7 +693,7 @@ class ReconcileTest(_NetworkCase):
         self.assertEqual(result["empty_neurons"], 1)
         self.assertIsNone(network.get_neuron("ep_old", db_path=self.db))
 
-    def test_removes_member_pointing_to_missing_neuron(self):
+    def test_removes_member_pointing_to_missing_neuron(self) -> None:
         self.node("m1")
         network.upsert_member("ep_missing", "m1", db_path=self.db)
         result = network_build.reconcile_network(db_path=self.db)
@@ -710,7 +701,7 @@ class ReconcileTest(_NetworkCase):
         self.assertEqual(network.neuron_of("m1", db_path=self.db), "")
         self.assertEqual(network.stats(db_path=self.db)["orphan_members"], 0)
 
-    def test_removes_orphan_activation_but_keeps_live_rows(self):
+    def test_removes_orphan_activation_but_keeps_live_rows(self) -> None:
         self.node("m1")
         network.upsert_activation("m1", {"strength": 0.5}, db_path=self.db)
         network.upsert_activation("ghost", {"strength": 0.5}, db_path=self.db)
@@ -719,7 +710,7 @@ class ReconcileTest(_NetworkCase):
         self.assertIsNotNone(network.get_activation("m1", db_path=self.db))
         self.assertIsNone(network.get_activation("ghost", db_path=self.db))
 
-    def test_removes_neuron_whose_members_are_all_inactive(self):
+    def test_removes_neuron_whose_members_are_all_inactive(self) -> None:
         self.node("m1")
         self.node("m2")
         store.set_status("m1", "archived", db_path=self.db)
@@ -737,7 +728,7 @@ class ReconcileTest(_NetworkCase):
         self.assertIsNone(network.get_neuron("ep_gone", db_path=self.db))
         self.assertEqual(network.neuron_of("m1", db_path=self.db), "")
 
-    def test_keeps_neuron_with_at_least_one_active_member(self):
+    def test_keeps_neuron_with_at_least_one_active_member(self) -> None:
         self.node("m1")
         self.node("m2")
         store.set_status("m2", "archived", db_path=self.db)
@@ -752,7 +743,7 @@ class ReconcileTest(_NetworkCase):
 
 
 class MergeSplitTest(_NetworkCase):
-    def test_merge_moves_every_member(self):
+    def test_merge_moves_every_member(self) -> None:
         network.ensure_neuron(
             {"neuron_id": "ep_source", "episode_id": "ep_source"}, db_path=self.db
         )
@@ -772,7 +763,7 @@ class MergeSplitTest(_NetworkCase):
 
 
 class GovernanceSyncTest(_NetworkCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.node("a1", episode_id="ep_a")
         self.node("a2", episode_id="ep_a")
@@ -781,7 +772,7 @@ class GovernanceSyncTest(_NetworkCase):
         self.node("x1", episode_id="ep_x")
         network_build.migrate_network(db_path=self.db, apply=True)
 
-    def test_sync_episode_change_moves_membership(self):
+    def test_sync_episode_change_moves_membership(self) -> None:
         self.assertTrue(
             network_build.sync_episode_change("a1", "ep_a", "ep_b", db_path=self.db)
         )
@@ -795,7 +786,7 @@ class GovernanceSyncTest(_NetworkCase):
             ["a2"],
         )
 
-    def test_merge_neurons_moves_members_and_synapses(self):
+    def test_merge_neurons_moves_members_and_synapses(self) -> None:
         network.upsert_synapse(
             {"from_neuron": "ep_b", "to_neuron": "ep_x", "weight": 0.8},
             db_path=self.db,
@@ -812,7 +803,7 @@ class GovernanceSyncTest(_NetworkCase):
             ["ep_x"],
         )
 
-    def test_split_neuron_distributes_external_synapses(self):
+    def test_split_neuron_distributes_external_synapses(self) -> None:
         network.upsert_synapse(
             {"from_neuron": "ep_a", "to_neuron": "ep_x", "weight": 0.8},
             db_path=self.db,
@@ -833,30 +824,43 @@ class GovernanceSyncTest(_NetworkCase):
 
 
 class _Point:
-    def __init__(self, point_id, vector=None, score=None):
+    def __init__(
+        self,
+        point_id: str,
+        vector: list[float] | None = None,
+        score: float | None = None,
+    ) -> None:
         self.id = point_id
         self.vector = vector
         self.score = score
 
 
 class _Result:
-    def __init__(self, points):
+    def __init__(self, points: list[_Point]) -> None:
         self.points = points
 
 
 class _FakeClient:
-    def __init__(self, vectors):
+    def __init__(self, vectors: dict[str, list[float]]) -> None:
         self.vectors = vectors
 
-    def retrieve(self, collection_name, ids, with_payload, with_vectors):
+    def retrieve(
+        self,
+        collection_name: str,
+        ids: list[str],
+        with_payload: bool,
+        with_vectors: bool,
+    ) -> list[_Point]:
         return [
             _Point(point_id, vector=self.vectors[point_id])
             for point_id in ids
             if point_id in self.vectors
         ]
 
-    def query_batch_points(self, collection_name, requests):
-        results = []
+    def query_batch_points(
+        self, collection_name: str, requests: list[Any]
+    ) -> list[_Result]:
+        results: list[_Result] = []
         for request in requests:
             scored = []
             for point_id, vector in self.vectors.items():
@@ -877,13 +881,13 @@ class _FakeClient:
 
 
 class _FakeStore:
-    def __init__(self, vectors):
+    def __init__(self, vectors: dict[str, list[float]]) -> None:
         self.client = _FakeClient(vectors)
         self.collection_name = "mem0"
 
 
 class _FakeVectorHot:
-    def __init__(self, vectors):
+    def __init__(self, vectors: dict[str, list[float]]) -> None:
         self.vector_store = _FakeStore(vectors)
 
 
@@ -897,7 +901,7 @@ VECTORS = {
 
 
 class SynapseBuildTest(_NetworkCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.node("a1", episode_id="ep_a")
         self.node("a2", episode_id="ep_a")
@@ -907,7 +911,7 @@ class SynapseBuildTest(_NetworkCase):
         network_build.migrate_network(db_path=self.db, apply=True)
         self.hot = _FakeVectorHot(VECTORS)
 
-    def test_candidates_use_centroids_and_floor(self):
+    def test_candidates_use_centroids_and_floor(self) -> None:
         result = asyncio.run(
             network_build.build_synapse_candidates(
                 db_path=self.db, hot=self.hot, llm_limit=0
@@ -919,7 +923,7 @@ class SynapseBuildTest(_NetworkCase):
         self.assertFalse(result["vector_unavailable"])
         self.assertEqual(result["budget_exhausted"], False)
 
-    def test_since_anchors_compare_across_timezones(self):
+    def test_since_anchors_compare_across_timezones(self) -> None:
         with sqlite3.connect(self.db) as conn:
             conn.execute(
                 "UPDATE memory_nodes SET created_at='2026-11-11T10:00:00+00:00' "
@@ -941,7 +945,7 @@ class SynapseBuildTest(_NetworkCase):
         pairs = {(item["left_group"], item["right_group"]) for item in result["pairs"]}
         self.assertIn(("ep_a", "ep_b"), pairs)
 
-    def test_orphan_neurons_returns_unlinked(self):
+    def test_orphan_neurons_returns_unlinked(self) -> None:
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT INTO synapses "
@@ -951,7 +955,7 @@ class SynapseBuildTest(_NetworkCase):
         self.assertEqual(network_build.orphan_neurons(self.db, 10), ["ep_c"])
         self.assertEqual(network_build.orphan_neurons(self.db, 0), [])
 
-    def test_orphan_neurons_filters_members_and_orders_oldest(self):
+    def test_orphan_neurons_filters_members_and_orders_oldest(self) -> None:
         with store.connect(self.db) as connection:
             connection.execute(
                 "UPDATE neurons SET created_at='2026-08-01T00:00:00+00:00' "
@@ -973,7 +977,7 @@ class SynapseBuildTest(_NetworkCase):
             ["ep_c", "ep_a"],
         )
 
-    def test_orphan_neurons_counts_only_active_members(self):
+    def test_orphan_neurons_counts_only_active_members(self) -> None:
         store.upsert_node(
             "c2",
             layer="hot",
@@ -996,7 +1000,7 @@ class SynapseBuildTest(_NetworkCase):
         self.assertIn("ep_c", network_build.orphan_neurons(self.db, 10, member_max=1))
         self.assertNotIn("ep_dead", network_build.orphan_neurons(self.db, 10))
 
-    def test_seed_neurons_restrict_anchor_scan(self):
+    def test_seed_neurons_restrict_anchor_scan(self) -> None:
         result = asyncio.run(
             network_build.build_synapse_candidates(
                 db_path=self.db,
@@ -1008,10 +1012,8 @@ class SynapseBuildTest(_NetworkCase):
         for pair in result["pairs"]:
             self.assertIn("ep_c", (pair["left_group"], pair["right_group"]))
 
-    def test_llm_unconfigured_marks_skipped(self):
-        with mock.patch.object(
-            network_build.llm_client, "is_configured", return_value=False
-        ):
+    def test_llm_unconfigured_marks_skipped(self) -> None:
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
             result = asyncio.run(
                 network_build.build_synapse_candidates(
                     db_path=self.db, hot=self.hot, llm_limit=10
@@ -1022,8 +1024,8 @@ class SynapseBuildTest(_NetworkCase):
         self.assertEqual(result["parse_failed"], 0)
         self.assertTrue(result["decisions"])
 
-    def test_review_pairs_rejects_cross_batch_ids(self):
-        pairs = [
+    def test_review_pairs_rejects_cross_batch_ids(self) -> None:
+        pairs: list[dict[str, Any]] = [
             {
                 "pair_id": f"syn:{name}|{name}x",
                 "left_group": name,
@@ -1050,7 +1052,7 @@ class SynapseBuildTest(_NetworkCase):
             [item["pair_id"] for item in result["decisions"]], ["syn:c|cx"]
         )
 
-    def test_review_pairs_validates_output(self):
+    def test_review_pairs_validates_output(self) -> None:
         pair = {
             "pair_id": "syn:ep_a|ep_b",
             "left_group": "ep_a",
@@ -1060,7 +1062,7 @@ class SynapseBuildTest(_NetworkCase):
             "right_samples": [{"text": "b", "truncated": False}],
         }
 
-        async def valid(prompt, **kwargs):
+        async def valid(prompt: str, **kwargs: Any) -> str:
             return json.dumps(
                 {
                     "decisions": [
@@ -1088,7 +1090,7 @@ class SynapseBuildTest(_NetworkCase):
         self.assertEqual(result["decisions"][0]["final_weight"], 0.85)
         self.assertEqual(result["rejected"], 2)
 
-        async def broken(prompt, **kwargs):
+        async def broken(prompt: str, **kwargs: Any) -> str:
             return "not json"
 
         failed = asyncio.run(
@@ -1097,7 +1099,7 @@ class SynapseBuildTest(_NetworkCase):
         self.assertEqual(failed["decisions"], [])
         self.assertEqual(failed["parse_failed"], 1)
 
-    def test_write_synapses_applies_threshold(self):
+    def test_write_synapses_applies_threshold(self) -> None:
         decisions = [
             {
                 "left_group": "ep_a",
@@ -1116,7 +1118,7 @@ class SynapseBuildTest(_NetworkCase):
         links = network.synapses_of("ep_a", db_path=self.db)
         self.assertEqual([item["other"] for item in links], ["ep_b"])
 
-    def test_degree_cap_archives_low_weight(self):
+    def test_degree_cap_archives_low_weight(self) -> None:
         for index, target in enumerate(("t1", "t2", "t3")):
             network.upsert_synapse(
                 {
@@ -1138,18 +1140,20 @@ class SynapseBuildTest(_NetworkCase):
 
 
 class RollbackScriptTest(_NetworkCase):
-    def _script(self):
+    def _script(self) -> ModuleType:
         path = (
             Path(__file__).resolve().parents[1]
             / "scripts"
             / "memory_network_rollback.py"
         )
         spec = importlib.util.spec_from_file_location("memory_network_rollback", path)
+        assert spec is not None
+        assert spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
 
-    def test_export_import_round_trip_with_blob(self):
+    def test_export_import_round_trip_with_blob(self) -> None:
         script = self._script()
         centroid = b"\x00\x01\x02\x03"
         network.upsert_neuron(
@@ -1190,7 +1194,7 @@ class RollbackScriptTest(_NetworkCase):
 
 
 class PromptTextCompletenessTest(unittest.TestCase):
-    def test_neuron_link_samples_keep_full_fact(self):
+    def test_neuron_link_samples_keep_full_fact(self) -> None:
         fact = "x" * 5000
         samples = network_build._sample([{"node_id": "n1", "metadata": {"fact": fact}}])
         self.assertEqual(len(samples), 1)
@@ -1199,7 +1203,7 @@ class PromptTextCompletenessTest(unittest.TestCase):
 
 
 class ReviewConcurrencyTest(unittest.TestCase):
-    def _pairs(self, count):
+    def _pairs(self, count: int) -> list[dict[str, Any]]:
         return [
             {
                 "pair_id": f"syn:ep_{index}|ep_{index + 1}",
@@ -1212,10 +1216,10 @@ class ReviewConcurrencyTest(unittest.TestCase):
             for index in range(count)
         ]
 
-    def test_concurrent_review_matches_sequential(self):
+    def test_concurrent_review_matches_sequential(self) -> None:
         pairs = self._pairs(30)
 
-        async def llm(prompt, **kwargs):
+        async def llm(prompt: str, **kwargs: Any) -> str:
             return json.dumps({"decisions": []})
 
         sequential = asyncio.run(
@@ -1228,12 +1232,12 @@ class ReviewConcurrencyTest(unittest.TestCase):
         self.assertEqual(sequential["parse_failed"], concurrent["parse_failed"])
         self.assertEqual(sequential["rejected"], concurrent["rejected"])
 
-    def test_semaphore_caps_in_flight_batches(self):
+    def test_semaphore_caps_in_flight_batches(self) -> None:
         pairs = self._pairs(40)
         active = 0
         peak = 0
 
-        async def llm(prompt, **kwargs):
+        async def llm(prompt: str, **kwargs: Any) -> str:
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
@@ -1249,17 +1253,17 @@ class ReviewConcurrencyTest(unittest.TestCase):
 
 
 class EventLoopYieldTest(unittest.TestCase):
-    def test_build_candidates_yields_to_event_loop(self):
+    def test_build_candidates_yields_to_event_loop(self) -> None:
         ticks = 0
 
-        def slow_group_nodes(db_path):
+        def slow_group_nodes(db_path: str) -> dict[str, Any]:
             time.sleep(0.15)
             return {}
 
-        async def run():
+        async def run() -> None:
             nonlocal ticks
 
-            async def ticker():
+            async def ticker() -> None:
                 nonlocal ticks
                 while True:
                     ticks += 1
@@ -1281,7 +1285,7 @@ class EventLoopYieldTest(unittest.TestCase):
 
 
 class OrphanSweepBuildTest(_NetworkCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.node("a1", episode_id="ep_a")
         self.node("a2", episode_id="ep_a")
@@ -1291,7 +1295,7 @@ class OrphanSweepBuildTest(_NetworkCase):
             {"a1": [1.0, 0.0], "a2": [0.9, 0.1], "c1": [0.95, 0.05]}
         )
 
-    def test_seed_pulls_orphan_into_candidates(self):
+    def test_seed_pulls_orphan_into_candidates(self) -> None:
         result = asyncio.run(
             network_build.build_synapse_candidates(
                 db_path=self.db,
@@ -1305,7 +1309,7 @@ class OrphanSweepBuildTest(_NetworkCase):
         pairs = {(pair["left_group"], pair["right_group"]) for pair in result["pairs"]}
         self.assertTrue(any("ep_c" in pair for pair in pairs))
 
-    def test_seed_only_ignores_since_anchors(self):
+    def test_seed_only_ignores_since_anchors(self) -> None:
         result = asyncio.run(
             network_build.build_synapse_candidates(
                 db_path=self.db,
@@ -1321,7 +1325,7 @@ class OrphanSweepBuildTest(_NetworkCase):
         self.assertTrue(pairs)
         self.assertTrue(all("ep_c" in pair for pair in pairs))
 
-    def test_future_since_without_seed_has_no_pairs(self):
+    def test_future_since_without_seed_has_no_pairs(self) -> None:
         result = asyncio.run(
             network_build.build_synapse_candidates(
                 db_path=self.db,

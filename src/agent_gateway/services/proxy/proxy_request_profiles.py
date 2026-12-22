@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy import proxy_config
-from agent_gateway.services.proxy.proxy_client import _header, matches_accel_client
+from agent_gateway.services.proxy.proxy_client import (
+    HeaderSource,
+    _header,
+    matches_accel_client,
+)
 
 logger = setup_logging("token_proxy", json_format=True)
 
@@ -32,11 +36,13 @@ class RequestPolicy:
 class RequestProfile:
     """Matcher plus the policy returned when it matches."""
 
-    matches: Callable[[dict, object], bool]
+    matches: Callable[[dict[str, Any], HeaderSource], bool]
     policy: RequestPolicy | Callable[[], RequestPolicy]
 
 
-def resolve_request_policy(body: dict, headers) -> RequestPolicy | None:
+def resolve_request_policy(
+    body: dict[str, Any], headers: HeaderSource
+) -> RequestPolicy | None:
     """Return the first matching profile policy, or None for default handling."""
     for profile in PROFILES:
         if profile.matches(body, headers):
@@ -45,7 +51,9 @@ def resolve_request_policy(body: dict, headers) -> RequestPolicy | None:
     return None
 
 
-def apply_request_policy(policy: RequestPolicy, body: dict, api_format: str) -> bool:
+def apply_request_policy(
+    policy: RequestPolicy, body: dict[str, Any], api_format: str
+) -> bool:
     """Apply body-level policy actions; returns True when the body changed."""
     changed = False
     if policy.model and body.get("model") != policy.model:
@@ -68,7 +76,7 @@ def apply_request_policy(policy: RequestPolicy, body: dict, api_format: str) -> 
     return changed
 
 
-def _disable_thinking(body: dict, api_format: str) -> None:
+def _disable_thinking(body: dict[str, Any], api_format: str) -> None:
     if api_format == "anthropic":
         body["thinking"] = {"type": "disabled"}
         for key in ("reasoning_effort", "output_config"):
@@ -77,7 +85,7 @@ def _disable_thinking(body: dict, api_format: str) -> None:
         body.pop("reasoning_effort", None)
 
 
-def _is_claude_classifier_shape(body: dict) -> bool:
+def _is_claude_classifier_shape(body: dict[str, Any]) -> bool:
     """Non-stream, no tools, at most two messages (with optional assistant prefill)."""
     if body.get("stream"):
         return False
@@ -86,7 +94,7 @@ def _is_claude_classifier_shape(body: dict) -> bool:
     return len(body.get("messages") or []) <= 2
 
 
-def _match_claude_classifier(body: dict, headers) -> bool:
+def _match_claude_classifier(body: dict[str, Any], headers: HeaderSource) -> bool:
     client = matches_accel_client(headers, proxy_config.CLIENT_ACCEL)
     if not client:
         logger.info(

@@ -15,6 +15,7 @@ validation and warnings can be added here.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_normalize import API_ANTHROPIC, API_OPENAI
@@ -39,7 +40,7 @@ _LEGACY_API_KEY = "apiKey"
 REQUIRED_KEYS = (KEY_NAME, KEY_URL, KEY_MODELS)
 
 
-def api_format_of(provider: dict) -> str:
+def api_format_of(provider: dict[str, Any]) -> str:
     """The provider's protocol format: `anthropic` or `openai` (unknown/missing falls back to anthropic).
 
     Falling back to anthropic is the conservative choice (most providers use
@@ -50,7 +51,7 @@ def api_format_of(provider: dict) -> str:
     hardest class of failure to troubleshoot.
     """
     value = provider.get(KEY_API_FORMAT) or provider.get(_LEGACY_FORMAT_KEY)
-    if value in (API_ANTHROPIC, API_OPENAI):
+    if isinstance(value, str) and value in (API_ANTHROPIC, API_OPENAI):
         return value
     if value:
         logger.warning(
@@ -66,11 +67,11 @@ def api_format_of(provider: dict) -> str:
     return API_ANTHROPIC
 
 
-def api_key_of(provider: dict) -> str:
+def api_key_of(provider: dict[str, Any]) -> str:
     """The provider's auth key (empty string = pass through the client's own key when forwarding)."""
     return provider.get(KEY_API_KEY) or provider.get(_LEGACY_API_KEY) or ""
 
 
-def missing_keys(provider: dict) -> list[str]:
+def missing_keys(provider: dict[str, Any]) -> list[str]:
     """Return the required keys missing from this provider (empty list = complete config)."""
     return [k for k in REQUIRED_KEYS if not provider.get(k)]

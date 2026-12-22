@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+from collections.abc import Mapping
 
 from agent_gateway.core import config
 
@@ -106,7 +107,7 @@ def looks_like_paywall(text: str) -> bool:
     return strong >= 2 or (strong >= 1 and weak >= 2)
 
 
-def _proxy_map() -> dict:
+def _proxy_map() -> dict[str, str]:
     """System proxy settings (macOS `_scproxy` + env), re-read when an opener is built."""
     try:
         return {k: v for k, v in urllib.request.getproxies().items() if v}
@@ -114,9 +115,9 @@ def _proxy_map() -> dict:
         return {}
 
 
-def proxy_status() -> dict:
+def proxy_status() -> dict[str, str]:
     """Proxy map with credentials stripped, for diagnostics."""
-    out = {}
+    out: dict[str, str] = {}
     for key, value in _proxy_map().items():
         try:
             parsed = urllib.parse.urlsplit(
@@ -163,7 +164,7 @@ def user_agent(profile: str) -> str:
         return ua
 
 
-def default_headers(profile: str = "page") -> dict:
+def default_headers(profile: str = "page") -> dict[str, str]:
     return {
         "User-Agent": user_agent(profile),
         "Accept": (
@@ -182,7 +183,7 @@ def default_headers(profile: str = "page") -> dict:
     }
 
 
-def engine_headers(profile: str, home: str = "") -> dict:
+def engine_headers(profile: str, home: str = "") -> dict[str, str]:
     """Browser headers for a search-engine request, with a same-origin referer."""
     headers = default_headers(profile)
     if home:
@@ -213,11 +214,14 @@ def _request(
     url: str,
     *,
     profile: str = "page",
-    headers: dict | None = None,
-    timeout: int = TIMEOUT,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = TIMEOUT,
     detect_challenge: bool = True,
-):
-    req = urllib.request.Request(url, headers=headers or default_headers(profile))
+) -> tuple[str, str, int]:
+    req = urllib.request.Request(
+        url,
+        headers=dict(headers) if headers else default_headers(profile),
+    )
     try:
         response = _opener(profile).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
@@ -282,7 +286,7 @@ def get_text(
     url: str,
     *,
     profile: str = "page",
-    headers: dict | None = None,
+    headers: Mapping[str, str] | None = None,
     timeout: float = TIMEOUT,
     retries: int = 2,
     rate_key: str | None = None,

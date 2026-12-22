@@ -10,10 +10,10 @@ from agent_gateway.cli import contracts
 
 
 class EntryContractTest(unittest.TestCase):
-    def test_every_entry_exposes_sync_main(self):
+    def test_every_entry_exposes_sync_main(self) -> None:
         self.assertEqual(contracts.check_entries(), [])
 
-    def test_export_writes_entries(self):
+    def test_export_writes_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = contracts.export(Path(tmp))
             self.assertTrue((target / "env.json").is_file())
@@ -21,7 +21,7 @@ class EntryContractTest(unittest.TestCase):
             self.assertIn('"server"', text)
             self.assertIn("agent_gateway.services.mcp.server", text)
 
-    def test_export_declares_persistent_data_files(self):
+    def test_export_declares_persistent_data_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = contracts.export(Path(tmp))
             payload = (target / "data.json").read_text(encoding="utf-8")
@@ -31,13 +31,13 @@ class EntryContractTest(unittest.TestCase):
         self.assertIn("summarize_last_run", payload)
         self.assertIn("mesh", payload)
 
-    def test_env_suffix_constants_are_collected(self):
+    def test_env_suffix_constants_are_collected(self) -> None:
         names = contracts.collect_env_names()
         self.assertIn("GATEWAY_RENDER_PROVIDER", names)
         self.assertIn("QUALITY_ENABLED", names)
         self.assertIn("QUALITY_PROFILES", names)
 
-    def test_async_main_is_rejected(self):
+    def test_async_main_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             module = Path(tmp) / "fake_entry.py"
             module.write_text("async def main():\n    pass\n", encoding="utf-8")

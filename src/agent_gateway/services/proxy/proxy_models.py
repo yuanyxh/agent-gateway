@@ -6,9 +6,7 @@ from datetime import datetime, timedelta, timezone
 from aiohttp import web
 from agent_gateway.core.conventions import HEALTH_STATUS_OK
 from agent_gateway.core.db import conn as dbconn
-from agent_gateway.services.proxy.proxy_usage import (
-    DB_PATH,
-)
+from agent_gateway.services.proxy.usage_constants import DB_PATH
 
 
 from agent_gateway.services.proxy.proxy_config import PROVIDERS, logger

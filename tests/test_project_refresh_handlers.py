@@ -7,22 +7,33 @@ import importlib
 import os
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
+from typing import Any, ClassVar, TypeVar
 from unittest import mock
 
 import mcp.server
 
+_F = TypeVar("_F", bound=Callable[..., Any])
 
-def _passthrough_decorator(*_args, **_kwargs):
-    def wrap(func):
+
+def _passthrough_decorator(*_args: object, **_kwargs: object) -> Callable[[_F], _F]:
+    def wrap(func: _F) -> _F:
         return func
 
     return wrap
 
 
 class ProjectRefreshHandlerTest(unittest.TestCase):
+    _tmp: ClassVar[tempfile.TemporaryDirectory[str]]
+    _env_patch: ClassVar[mock._patch_dict]
+    _list_patch: ClassVar[mock._patch[Any]]
+    _call_patch: ClassVar[mock._patch[Any]]
+    server: ClassVar[ModuleType]
+
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         cls._tmp = tempfile.TemporaryDirectory()
         cls._env_patch = mock.patch.dict(
             os.environ,
@@ -44,7 +55,7 @@ class ProjectRefreshHandlerTest(unittest.TestCase):
         cls.server = importlib.import_module("agent_gateway.services.mcp.server")
 
     @classmethod
-    def tearDownClass(cls):
+    def tearDownClass(cls) -> None:
         client = getattr(cls.server, "client", None)
         if client is not None:
             try:
@@ -56,7 +67,7 @@ class ProjectRefreshHandlerTest(unittest.TestCase):
         cls._env_patch.stop()
         cls._tmp.cleanup()
 
-    def test_lookup_schedules_refresh(self):
+    def test_lookup_schedules_refresh(self) -> None:
         from agent_gateway.services.graph import refresh
 
         project = Path(self._tmp.name) / "lookup-project"
@@ -69,7 +80,7 @@ class ProjectRefreshHandlerTest(unittest.TestCase):
             )
         schedule.assert_called_once_with(str(project))
 
-    def test_impact_schedules_refresh(self):
+    def test_impact_schedules_refresh(self) -> None:
         from agent_gateway.services.graph import refresh
 
         project = Path(self._tmp.name) / "impact-project"

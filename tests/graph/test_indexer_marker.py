@@ -19,7 +19,7 @@ SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
 
 
 class IndexerMarkerTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self._env = {
@@ -30,7 +30,7 @@ class IndexerMarkerTest(unittest.TestCase):
         os.environ.update(self._env)
         config_loader.reset_cache()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         for key, value in self._saved.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -42,7 +42,7 @@ class IndexerMarkerTest(unittest.TestCase):
     def _marker(self) -> Path:
         return self.root / ".agent-gateway" / "indexer.json"
 
-    def test_register_and_unregister_current_process(self):
+    def test_register_and_unregister_current_process(self) -> None:
         indexer_marker.register(str(self.root))
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [os.getpid()])
         data = json.loads(self._marker().read_text(encoding="utf-8"))
@@ -51,35 +51,33 @@ class IndexerMarkerTest(unittest.TestCase):
         indexer_marker.unregister(str(self.root))
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [])
 
-    def test_dead_pid_is_removed(self):
+    def test_dead_pid_is_removed(self) -> None:
         indexer_marker.register(str(self.root), pid=999999)
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [])
         data = json.loads(self._marker().read_text(encoding="utf-8"))
         self.assertEqual(data["indexers"], [])
 
-    def test_corrupt_marker_is_treated_as_empty(self):
+    def test_corrupt_marker_is_treated_as_empty(self) -> None:
         state = self.root / ".agent-gateway"
         state.mkdir(parents=True)
         self._marker().write_text("{not-json", encoding="utf-8")
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [])
         self.assertFalse(indexer_marker.has_active(str(self.root)))
 
-    def test_process_state_forces_utc(self):
+    def test_process_state_forces_utc(self) -> None:
         result = mock.Mock(stdout="S  Wed Nov  4 08:00:00 2026\n")
-        with mock.patch.object(
-            indexer_marker.subprocess, "run", return_value=result
-        ) as run:
+        with mock.patch.object(subprocess, "run", return_value=result) as run:
             state = indexer_marker._process_state(os.getpid())
         self.assertEqual(state, ("S", "Wed Nov  4 08:00:00 2026"))
         self.assertEqual(run.call_args.kwargs["env"]["TZ"], "UTC")
 
-    def test_timezone_changes_do_not_hide_live_indexer(self):
+    def test_timezone_changes_do_not_hide_live_indexer(self) -> None:
         with mock.patch.dict(os.environ, {"TZ": "Asia/Shanghai"}):
             indexer_marker.register(str(self.root))
         with mock.patch.dict(os.environ, {"TZ": "America/New_York"}):
             self.assertEqual(indexer_marker.active_pids(str(self.root)), [os.getpid()])
 
-    def test_large_pid_is_ignored(self):
+    def test_large_pid_is_ignored(self) -> None:
         state = self.root / ".agent-gateway"
         state.mkdir(parents=True)
         self._marker().write_text(
@@ -90,14 +88,14 @@ class IndexerMarkerTest(unittest.TestCase):
         )
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [])
 
-    def test_start_time_mismatch_is_treated_as_reused_pid(self):
+    def test_start_time_mismatch_is_treated_as_reused_pid(self) -> None:
         indexer_marker.register(str(self.root))
         data = json.loads(self._marker().read_text(encoding="utf-8"))
         data["indexers"][0]["started_at"] = "Thu Jan  1 00:00:00 1970"
         self._marker().write_text(json.dumps(data), encoding="utf-8")
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [])
 
-    def test_entries_from_another_root_are_ignored(self):
+    def test_entries_from_another_root_are_ignored(self) -> None:
         shared = self.root / "shared-state"
         os.environ["GATEWAY_PROJECT_DIR"] = str(shared)
         config_loader.reset_cache()
@@ -108,7 +106,7 @@ class IndexerMarkerTest(unittest.TestCase):
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [os.getpid()])
         self.assertEqual(indexer_marker.active_pids(str(other)), [])
 
-    def test_repeated_sigterm_does_not_interrupt_cleanup(self):
+    def test_repeated_sigterm_does_not_interrupt_cleanup(self) -> None:
         environment = os.environ.copy()
         existing = environment.get("PYTHONPATH", "")
         environment["PYTHONPATH"] = str(SRC_ROOT) + (
@@ -155,7 +153,7 @@ sys.exit(indexer.main())
         data = json.loads(self._marker().read_text(encoding="utf-8"))
         self.assertEqual(data["indexers"], [])
 
-    def test_main_without_root_does_not_register(self):
+    def test_main_without_root_does_not_register(self) -> None:
         environment = os.environ.copy()
         existing = environment.get("PYTHONPATH", "")
         environment["PYTHONPATH"] = str(SRC_ROOT) + (

@@ -8,30 +8,33 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "memory_brain_ab", ROOT / "scripts/memory_brain_ab.py"
 )
+assert spec is not None
+assert spec.loader is not None
 ab = importlib.util.module_from_spec(spec)
 sys.modules["memory_brain_ab"] = ab
 spec.loader.exec_module(ab)
 
 
 class MetricsTest(unittest.TestCase):
-    def test_rank_two_counts_as_hit_at_three(self):
+    def test_rank_two_counts_as_hit_at_three(self) -> None:
         metrics = ab._metrics([{"id": "a"}, {"id": "b"}], ["b"])
         self.assertEqual(metrics["hit@1"], 0.0)
         self.assertEqual(metrics["hit@3"], 1.0)
         self.assertEqual(metrics["mrr"], 0.5)
 
-    def test_missing_gold_yields_zero(self):
+    def test_missing_gold_yields_zero(self) -> None:
         metrics = ab._metrics([{"id": "a"}], ["b"])
         self.assertEqual(metrics["hit@5"], 0.0)
         self.assertEqual(metrics["mrr"], 0.0)
 
-    def test_aggregate_averages_gold_queries_only(self):
+    def test_aggregate_averages_gold_queries_only(self) -> None:
         rows = [
             {"gold": ["a"], "results": [{"id": "a"}]},
             {"gold": ["b"], "results": [{"id": "x"}, {"id": "b"}]},
@@ -45,7 +48,7 @@ class MetricsTest(unittest.TestCase):
 
 
 class DiffTest(unittest.TestCase):
-    def test_added_items_skip_ids_seen_in_off_arm(self):
+    def test_added_items_skip_ids_seen_in_off_arm(self) -> None:
         base = {"results": [{"id": "a"}], "related": [{"id": "b"}]}
         row = {
             "query": "q",
@@ -59,7 +62,7 @@ class DiffTest(unittest.TestCase):
         self.assertEqual([item["id"] for item in added], ["c"])
         self.assertEqual(added[0]["content"], "new")
 
-    def test_context_chars_sums_results_and_related(self):
+    def test_context_chars_sums_results_and_related(self) -> None:
         row = {
             "results": [{"content": "abc"}],
             "related": [{"content": "de"}],
@@ -68,7 +71,7 @@ class DiffTest(unittest.TestCase):
 
 
 class QueryFileTest(unittest.TestCase):
-    def test_loads_plain_and_gold_lines(self):
+    def test_loads_plain_and_gold_lines(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "queries.jsonl"
             path.write_text(
@@ -87,13 +90,13 @@ class QueryFileTest(unittest.TestCase):
             ],
         )
 
-    def test_judge_text_keeps_full_content(self):
+    def test_judge_text_keeps_full_content(self) -> None:
         long_text = "x" * 1000
         prompt = ab._judge_text([{"id": "m1", "query": "q", "content": long_text}])
         self.assertIn(long_text, prompt)
         self.assertIn("key", prompt)
 
-    def test_non_dict_json_line_falls_back_to_plain_query(self):
+    def test_non_dict_json_line_falls_back_to_plain_query(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "queries.jsonl"
             path.write_text("[1, 2]\n", encoding="utf-8")
@@ -103,13 +106,13 @@ class QueryFileTest(unittest.TestCase):
 
 
 class JudgeTest(unittest.TestCase):
-    def test_same_id_under_two_queries_keeps_both_verdicts(self):
+    def test_same_id_under_two_queries_keeps_both_verdicts(self) -> None:
         added = [
             {"query": "q1", "id": "m1", "score": 0.5, "content": "c1"},
             {"query": "q2", "id": "m1", "score": 0.5, "content": "c2"},
         ]
 
-        async def fake_achat(prompt, **kwargs):
+        async def fake_achat(prompt: str, **kwargs: Any) -> str:
             payload = json.loads(prompt.split("\n\n")[-1])
             decisions = [
                 {
@@ -134,7 +137,7 @@ class JudgeTest(unittest.TestCase):
 
 
 class CompareEnvTest(unittest.TestCase):
-    def test_compare_applies_home_and_qdrant(self):
+    def test_compare_applies_home_and_qdrant(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             row = {
@@ -163,7 +166,7 @@ class CompareEnvTest(unittest.TestCase):
 
 
 class ConfigModelTest(unittest.TestCase):
-    def test_reads_embedder_model(self):
+    def test_reads_embedder_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "agent-gateway.yaml"
             path.write_text(
@@ -172,7 +175,7 @@ class ConfigModelTest(unittest.TestCase):
             )
             self.assertEqual(ab._config_model(tmp), "provider/sample-embed")
 
-    def test_missing_config_returns_empty(self):
+    def test_missing_config_returns_empty(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(ab._config_model(tmp), "")
 

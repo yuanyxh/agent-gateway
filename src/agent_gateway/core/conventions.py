@@ -466,7 +466,7 @@ DOMAIN_STATUSES: dict[str, list[str]] = {
 }
 
 
-def conventions_contract() -> dict:
+def conventions_contract() -> dict[str, object]:
     return {
         "package": PACKAGE_NAME,
         "contract_version": CONTRACT_VERSION,

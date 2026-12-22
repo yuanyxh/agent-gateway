@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import Any
 
 from agent_gateway.core import config
 from mcp.types import TextContent
@@ -55,7 +57,7 @@ from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_RECALL_LIMIT,
     DEFAULT_RECALL_MAX_CHARS,
 )
-from agent_gateway.services.mcp.server_utils import dumps, int_arg
+from agent_gateway.services.mcp.server_utils import ToolHandler, dumps, int_arg
 from agent_gateway.services.memory import anchors as memory_anchors
 from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import store as memory_store
@@ -94,12 +96,12 @@ from agent_gateway.services.memory.hot import (  # noqa: F401
     _hot_retry_delay,
     _init_hot_memory,
     _ensure_hot_lock,
-    ensure_hot_memory,
+    ensure_hot_memory as ensure_hot_memory,
     _note_needles,
     _new_episode_id,
     _episode_size,
     _inherit_episode_id,
-    _cold_episode_id,
+    _cold_episode_id as _cold_episode_id,
     _importance,
     _level,
     _dimensions_of,
@@ -119,8 +121,8 @@ from agent_gateway.services.memory.hot import (  # noqa: F401
     _cold_node_id,
     _check_contradiction,
     _mark_hot_disputed,
-    set_processed_bit,
-    set_memory_status,
+    set_processed_bit as set_processed_bit,
+    set_memory_status as set_memory_status,
     _memory_created_at,
     _supersede_older,
     _MAX_CONTRADICTION_TASKS,
@@ -129,18 +131,18 @@ from agent_gateway.services.memory.hot import (  # noqa: F401
     _contradiction_queue,
     _contradiction_workers,
     _contradiction_worker,
-    spawn_contradiction_check,
-    contradiction_check_cold,
+    spawn_contradiction_check as spawn_contradiction_check,
+    contradiction_check_cold as contradiction_check_cold,
 )
 
 logger = setup_logging("server")
 _MERGE_TASKS = _hot_MERGE_TASKS
 
-HANDLERS: dict[str, callable] = {}
+HANDLERS: dict[str, ToolHandler] = {}
 
 
-def _register(name: str):
-    def decorator(func):
+def _register(name: str) -> Callable[[ToolHandler], ToolHandler]:
+    def decorator(func: ToolHandler) -> ToolHandler:
         HANDLERS[name] = func
         return func
 
@@ -148,7 +150,7 @@ def _register(name: str):
 
 
 @_register("remember")
-async def _handle_remember(arguments: dict) -> list[TextContent]:
+async def _handle_remember(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
         return [
             TextContent(
@@ -175,7 +177,7 @@ async def _handle_remember(arguments: dict) -> list[TextContent]:
 
 
 @_register("remember_batch")
-async def _handle_remember_batch(arguments: dict) -> list[TextContent]:
+async def _handle_remember_batch(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
         return [
             TextContent(
@@ -244,7 +246,7 @@ async def _handle_remember_batch(arguments: dict) -> list[TextContent]:
     ]
 
 
-def _recall_keywords(arguments: dict) -> list[str]:
+def _recall_keywords(arguments: dict[str, Any]) -> list[str]:
     """Keyword terms from the request; a bare string is accepted as one term."""
     raw = arguments.get("keywords")
     if isinstance(raw, str):
@@ -256,7 +258,9 @@ def _recall_keywords(arguments: dict) -> list[str]:
     return [str(term).strip() for term in raw if str(term).strip()]
 
 
-def _recall_dimensions(arguments: dict) -> tuple[dict[str, str], dict[str, str]]:
+def _recall_dimensions(
+    arguments: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, str]]:
     """Explicit dimension values, normalized the same way a write normalizes them."""
     filters = {
         "project": dimension_text(arguments.get("project")),
@@ -277,7 +281,7 @@ def _recall_dimensions(arguments: dict) -> tuple[dict[str, str], dict[str, str]]
 
 
 @_register("recall")
-async def _handle_recall(arguments: dict) -> list[TextContent]:
+async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
     keywords = _recall_keywords(arguments)
     semantic = str(arguments.get("query") or "").strip()
     text = " ".join(keywords) or semantic
@@ -317,7 +321,7 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
         expose=GROUPING_DIMENSIONS,
     )
 
-    def _run():
+    def _run() -> dict[str, Any]:
         # Build and run on one worker: the first get_reranker() loads ONNX.
         pipeline = _build_recall_pipeline(
             hot_enabled=hot_enabled,
@@ -336,9 +340,9 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
         )
 
     out = await asyncio.to_thread(_run)
-    anchors_payload: list[dict] = []
+    anchors_payload: list[dict[str, Any]] = []
     anchors_truncated = False
-    anchor_meta: dict = {}
+    anchor_meta: dict[str, Any] = {}
     anchors_budget_skipped = False
     if config.memory_anchors_enabled():
         try:
@@ -540,7 +544,7 @@ async def _handle_recall(arguments: dict) -> list[TextContent]:
 
 
 @_register("anchor_get")
-async def _handle_anchor_get(arguments: dict) -> list[TextContent]:
+async def _handle_anchor_get(arguments: dict[str, Any]) -> list[TextContent]:
     anchor = str(arguments.get("anchor") or "").strip()
     if not anchor:
         return [
@@ -567,7 +571,7 @@ async def _handle_anchor_get(arguments: dict) -> list[TextContent]:
 
 
 @_register("anchor_list")
-async def _handle_anchor_list(arguments: dict) -> list[TextContent]:
+async def _handle_anchor_list(arguments: dict[str, Any]) -> list[TextContent]:
     query = str(arguments.get("query") or "")
     limit = max(1, min(int_arg(arguments, "limit", 20), 100))
     include_implicit = bool(arguments.get("include_implicit", False))
@@ -607,12 +611,12 @@ def _build_recall_pipeline(
     # Floors are measured for the active embedder; a constant calibrated on one
     # model silently discards another model's hits.
     floors = floors_for(EMBEDDER_SPEC.tag)
-    arms = []
+    arms: list[Any] = []
     # Hot and cold are one tier: both score against the same embedding, so their
     # hits are comparable and must compete on score. Splitting them let a short
     # hot result starve a better cold hit (measured: cold held the 0.764 match
     # while hot's 0.56 filled the limit).
-    memory_arms = []
+    memory_arms: list[Any] = []
     if hot_enabled:
         memory_arms.append(
             HotMemoryArm(
@@ -669,8 +673,8 @@ def _build_recall_pipeline(
 
 
 def _bound_catch_up_results(
-    results: list[dict], max_chars: int
-) -> tuple[list[dict], bool, int]:
+    results: list[dict[str, Any]], max_chars: int
+) -> tuple[list[dict[str, Any]], bool, int]:
     """Keep the newest results within a character budget.
 
     The first item is always returned; if it alone exceeds the budget, only its
@@ -679,7 +683,7 @@ def _bound_catch_up_results(
     """
     if max_chars <= 0:
         return results, False, 0
-    kept: list[dict] = []
+    kept: list[dict[str, Any]] = []
     used = 0
     for item in results:
         encoded = dumps(item)
@@ -707,7 +711,7 @@ def _bound_catch_up_results(
 
 
 @_register("catch_up")
-async def _handle_catch_up(arguments: dict) -> list[TextContent]:
+async def _handle_catch_up(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
         return [
             TextContent(
@@ -777,11 +781,11 @@ async def _handle_catch_up(arguments: dict) -> list[TextContent]:
 
 
 @_register("forget")
-async def _handle_forget(arguments: dict) -> list[TextContent]:
+async def _handle_forget(arguments: dict[str, Any]) -> list[TextContent]:
     memory_id = str(arguments.get("memory_id") or "")
     point_id = str(arguments.get("point_id") or "")
     layer = str(arguments.get("layer") or "hot")
-    result: dict = {"success": True, "layer": layer, "errors": []}
+    result: dict[str, Any] = {"success": True, "layer": layer, "errors": []}
     if layer not in ("hot", "cold", "all"):
         result["success"] = False
         result["errors"].append("layer must be hot, cold or all")
@@ -862,7 +866,7 @@ async def _handle_forget(arguments: dict) -> list[TextContent]:
 
 
 @_register("set_memory_processed")
-async def _handle_set_memory_processed(arguments: dict) -> list[TextContent]:
+async def _handle_set_memory_processed(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
         return [
             TextContent(
@@ -894,7 +898,7 @@ async def _handle_set_memory_processed(arguments: dict) -> list[TextContent]:
                 text=dumps({"error": ERR_VALUE_INVALID}),
             )
         ]
-    results = []
+    results: list[dict[str, Any]] = []
     for mid in memory_ids:
         try:
             ok = await asyncio.to_thread(set_processed_bit, mid, bit, value)

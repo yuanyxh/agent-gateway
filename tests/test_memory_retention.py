@@ -6,19 +6,22 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import memory_lifecycle as lc  # noqa: E402
+from agent_gateway.services.memory import entities as memory_entities  # noqa: E402
 from agent_gateway.services.memory import hot as server_memory  # noqa: E402
+from agent_gateway.services.memory import link as memory_link  # noqa: E402
 from agent_gateway.services.memory import retention  # noqa: E402
 
 NOW = datetime(2026, 11, 1)
 
 
-def _row(access=0, idle_days=0, **extra):
+def _row(access: int = 0, idle_days: int = 0, **extra: Any) -> dict[str, Any]:
     return {
         "access_count": access,
         "last_accessed_at": (NOW - timedelta(days=idle_days)).isoformat(),
@@ -27,12 +30,12 @@ def _row(access=0, idle_days=0, **extra):
 
 
 class ArchiveStatusTest(unittest.TestCase):
-    def _run(self, metadata, status):
+    def _run(self, metadata: dict[str, Any], status: str) -> dict[str, Any]:
         hot = mock.Mock()
         hot.get.return_value = {"metadata": metadata}
-        written = {}
+        written: dict[str, Any] = {}
 
-        def capture(memory_id, meta):
+        def capture(memory_id: str, meta: dict[str, Any]) -> bool:
             written.update(meta)
             return True
 
@@ -40,16 +43,14 @@ class ArchiveStatusTest(unittest.TestCase):
             mock.patch.object(server_memory, "get_hot_memory", return_value=hot),
             mock.patch.object(server_memory, "_update_metadata", side_effect=capture),
             mock.patch.object(server_memory, "_mark_cold_stale", return_value=0),
-            mock.patch.object(server_memory.memory_link, "record_hot_status"),
-            mock.patch.object(
-                server_memory.memory_entities, "reconcile_superseded_memories"
-            ),
+            mock.patch.object(memory_link, "record_hot_status"),
+            mock.patch.object(memory_entities, "reconcile_superseded_memories"),
         ):
             result = server_memory.set_memory_status(["m1"], status)
         self.assertEqual(result["updated"], 1)
         return written
 
-    def test_archive_sets_the_flag_and_retires_the_entry(self):
+    def test_archive_sets_the_flag_and_retires_the_entry(self) -> None:
         written = self._run(
             {
                 lc.STATUS_FIELD: lc.STATUS_ACTIVE,
@@ -66,7 +67,7 @@ class ArchiveStatusTest(unittest.TestCase):
             lc.PROCESSED_SUMMARIZED_MASK | lc.PROCESSED_RETIRED_MASK,
         )
 
-    def test_restore_clears_the_archive_and_keeps_the_summarized_bit(self):
+    def test_restore_clears_the_archive_and_keeps_the_summarized_bit(self) -> None:
         written = self._run(
             {
                 lc.STATUS_FIELD: lc.STATUS_ARCHIVED,
@@ -81,25 +82,25 @@ class ArchiveStatusTest(unittest.TestCase):
         self.assertEqual(written[lc.ARCHIVED_AT_FIELD], "")
         self.assertEqual(written[lc.PROCESSED_FIELD], lc.PROCESSED_SUMMARIZED_MASK)
 
-    def test_unknown_status_is_rejected(self):
+    def test_unknown_status_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             server_memory.set_memory_status(["m1"], "lost")
 
 
 class DisputeStampTest(unittest.TestCase):
-    def test_dispute_writes_a_timestamp(self):
+    def test_dispute_writes_a_timestamp(self) -> None:
         hot = mock.Mock()
         hot.get.return_value = {"memory": "old", "metadata": {}}
-        written = {}
+        written: dict[str, Any] = {}
 
-        def capture(memory_id, meta):
+        def capture(memory_id: str, meta: dict[str, Any]) -> bool:
             written.update(meta)
             return True
 
         with (
             mock.patch.object(server_memory, "get_hot_memory", return_value=hot),
             mock.patch.object(server_memory, "_update_metadata", side_effect=capture),
-            mock.patch.object(server_memory.memory_link, "record_dispute"),
+            mock.patch.object(memory_link, "record_dispute"),
         ):
             ok = server_memory._mark_hot_disputed("m1", "m2", "conflict")
 
@@ -109,7 +110,7 @@ class DisputeStampTest(unittest.TestCase):
 
 
 class HotArchiveWriteTest(unittest.TestCase):
-    def test_protected_point_is_not_archived(self):
+    def test_protected_point_is_not_archived(self) -> None:
         from agent_gateway.services.memory import archive as server_archive
 
         point = mock.Mock()
@@ -123,20 +124,16 @@ class HotArchiveWriteTest(unittest.TestCase):
         hot.vector_store = vector_store
 
         with (
-            mock.patch.object(
-                server_archive.retention, "is_expired", return_value=True
-            ),
-            mock.patch.object(server_archive.memory_link, "record_hot_status"),
-            mock.patch.object(
-                server_archive.memory_entities, "reconcile_superseded_memories"
-            ),
+            mock.patch.object(retention, "is_expired", return_value=True),
+            mock.patch.object(memory_link, "record_hot_status"),
+            mock.patch.object(memory_entities, "reconcile_superseded_memories"),
         ):
             archived, _, _ = server_archive.run_archive_sync_impl(hot, None, NOW)
 
         self.assertEqual(archived, 0)
         vector_store.client.set_payload.assert_not_called()
 
-    def test_archive_writes_state_into_metadata(self):
+    def test_archive_writes_state_into_metadata(self) -> None:
         from agent_gateway.services.memory import archive as server_archive
 
         point = mock.Mock()
@@ -150,13 +147,9 @@ class HotArchiveWriteTest(unittest.TestCase):
         hot.vector_store = vector_store
 
         with (
-            mock.patch.object(
-                server_archive.retention, "is_expired", return_value=True
-            ),
-            mock.patch.object(server_archive.memory_link, "record_hot_status"),
-            mock.patch.object(
-                server_archive.memory_entities, "reconcile_superseded_memories"
-            ),
+            mock.patch.object(retention, "is_expired", return_value=True),
+            mock.patch.object(memory_link, "record_hot_status"),
+            mock.patch.object(memory_entities, "reconcile_superseded_memories"),
         ):
             archived, _, _ = server_archive.run_archive_sync_impl(hot, None, NOW)
 
@@ -172,7 +165,7 @@ class HotArchiveWriteTest(unittest.TestCase):
 
 
 class RetentionTest(unittest.TestCase):
-    def test_complete_recent_frequently_used_scores_high(self):
+    def test_complete_recent_frequently_used_scores_high(self) -> None:
         row = _row(
             access=10,
             idle_days=0,
@@ -185,13 +178,13 @@ class RetentionTest(unittest.TestCase):
         self.assertGreaterEqual(retention.quality_score(row, NOW), 0.7)
         self.assertEqual(retention.retention_days(0.9), 365)
 
-    def test_quality_buckets_map_to_the_plan_windows(self):
+    def test_quality_buckets_map_to_the_plan_windows(self) -> None:
         self.assertEqual(retention.retention_days(0.7), 365)
         self.assertEqual(retention.retention_days(0.5), 180)
         self.assertGreaterEqual(retention.retention_days(0.25), 30)
         self.assertLessEqual(retention.retention_days(0.25), 90)
 
-    def test_high_quality_entries_wait_out_the_long_window(self):
+    def test_high_quality_entries_wait_out_the_long_window(self) -> None:
         row = _row(
             access=10,
             idle_days=100,
@@ -203,19 +196,19 @@ class RetentionTest(unittest.TestCase):
 
         self.assertFalse(retention.is_expired(row, NOW))
 
-    def test_low_quality_entries_expire_inside_the_short_window(self):
+    def test_low_quality_entries_expire_inside_the_short_window(self) -> None:
         row = _row(access=0, idle_days=100)
 
         self.assertTrue(retention.is_expired(row, NOW))
 
-    def test_never_touched_entries_use_created_at(self):
+    def test_never_touched_entries_use_created_at(self) -> None:
         row = {"created_at": (NOW - timedelta(days=400)).isoformat()}
 
         self.assertTrue(retention.is_expired(row, NOW))
 
 
 class ContradictionBandTest(unittest.TestCase):
-    def test_only_rows_inside_the_band_survive(self):
+    def test_only_rows_inside_the_band_survive(self) -> None:
         rows = [
             {"id": "near", "score": 0.9, "metadata": {}},
             {"id": "band", "score": 0.6, "metadata": {}},
@@ -227,7 +220,7 @@ class ContradictionBandTest(unittest.TestCase):
 
         self.assertEqual([row["id"] for row in band], ["band"])
 
-    def test_inactive_rows_are_ignored(self):
+    def test_inactive_rows_are_ignored(self) -> None:
         rows = [
             {
                 "id": "old",
@@ -238,7 +231,7 @@ class ContradictionBandTest(unittest.TestCase):
 
         self.assertEqual(server_memory._contradiction_band(rows, "self"), [])
 
-    def test_row_without_a_score_is_ignored(self):
+    def test_row_without_a_score_is_ignored(self) -> None:
         rows = [{"id": "blank", "metadata": {}}]
 
         self.assertEqual(server_memory._contradiction_band(rows, "self"), [])

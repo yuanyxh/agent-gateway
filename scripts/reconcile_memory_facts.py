@@ -7,8 +7,10 @@ import argparse
 import json
 import os
 import sqlite3
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.services.memory import facts as fact_rules
 from agent_gateway.services.memory import store
@@ -39,20 +41,22 @@ def _backup(db_path: str, backup_dir: str = "") -> str:
     return str(target)
 
 
-def _meta(raw) -> dict:
+def _meta(raw: object) -> dict[str, Any]:
+    if not isinstance(raw, (str, bytes, bytearray)) or not raw:
+        return {}
     try:
-        loaded = json.loads(raw) if raw else {}
+        loaded = json.loads(raw)
     except (TypeError, ValueError):
         return {}
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _chunks(items: list[str], size: int = 500):
+def _chunks(items: list[str], size: int = 500) -> Iterator[list[str]]:
     for start in range(0, len(items), size):
         yield items[start : start + size]
 
 
-def _evidence(meta: dict) -> list[str]:
+def _evidence(meta: dict[str, Any]) -> list[str]:
     items = meta.get("evidence")
     if not isinstance(items, list):
         return []
@@ -60,12 +64,12 @@ def _evidence(meta: dict) -> list[str]:
 
 
 def _close(
-    connection,
+    connection: sqlite3.Connection,
     edge_id: int,
-    metadata: dict,
+    metadata: dict[str, Any],
     now: str,
     reason: str,
-    extra: dict | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     meta = dict(metadata)
     meta["closed_reason"] = reason
@@ -78,7 +82,9 @@ def _close(
     )
 
 
-def _disputed_older(connection) -> tuple[set[str], dict[str, str]]:
+def _disputed_older(
+    connection: sqlite3.Connection,
+) -> tuple[set[str], dict[str, str]]:
     rows = connection.execute(
         "SELECT from_id, to_id FROM memory_edges WHERE type='disputes'"
     ).fetchall()
@@ -103,14 +109,18 @@ def _disputed_older(connection) -> tuple[set[str], dict[str, str]]:
     return older, created
 
 
-def _fact_columns(connection) -> set[str]:
+def _fact_columns(connection: sqlite3.Connection) -> set[str]:
     return {
         str(row[1]) for row in connection.execute("PRAGMA table_info(memory_edges)")
     }
 
 
 def _resolve_subject_conflicts(
-    connection, from_id: str, now: str, *, dry_run: bool = False
+    connection: sqlite3.Connection,
+    from_id: str,
+    now: str,
+    *,
+    dry_run: bool = False,
 ) -> int:
     columns = _fact_columns(connection)
     v6 = {"slot", "confidence"} <= columns
@@ -118,13 +128,13 @@ def _resolve_subject_conflicts(
     slot_expr = "slot" if v6 else "''"
     confidence_expr = "confidence" if v6 else "NULL"
     functional_expr = "functional" if v7 else "NULL"
-    rows = connection.execute(
+    rows: list[tuple[Any, ...]] = connection.execute(
         f"SELECT edge_id, to_id, predicate, {slot_expr}, {functional_expr}, "
         f"{confidence_expr}, supports, valid_from, metadata FROM memory_edges "
         "WHERE from_id=? AND type='fact' AND valid_to IS NULL",
         (from_id,),
     ).fetchall()
-    groups: dict[tuple[str, str], list] = {}
+    groups: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
     for row in rows:
         (
             edge_id,
@@ -187,11 +197,11 @@ def run(
     cursor: str = "",
     offset: int = 0,
     backup_dir: str = "",
-) -> dict:
+) -> dict[str, Any]:
     if not Path(db_path).is_file():
         raise ValueError(f"database not found: {db_path}")
     now = datetime.now().isoformat()
-    report = {
+    report: dict[str, Any] = {
         "db": db_path,
         "dry_run": dry_run,
         "backup": None,
@@ -216,18 +226,17 @@ def run(
                 cursor_id = int(str(cursor).strip())
             except ValueError:
                 cursor_id = 0
-        total = int(
-            connection.execute(
-                "SELECT COUNT(*) FROM memory_edges WHERE type='fact' "
-                "AND valid_to IS NULL AND edge_id > ?",
-                (cursor_id,),
-            ).fetchone()[0]
-        )
+        total_row = connection.execute(
+            "SELECT COUNT(*) FROM memory_edges WHERE type='fact' "
+            "AND valid_to IS NULL AND edge_id > ?",
+            (cursor_id,),
+        ).fetchone()
+        total = int(total_row[0]) if total_row else 0
         query = (
             "SELECT edge_id, from_id, metadata FROM memory_edges WHERE type='fact' "
             "AND valid_to IS NULL AND edge_id > ? ORDER BY edge_id"
         )
-        params: list = [cursor_id]
+        params: list[Any] = [cursor_id]
         if int(limit or 0) > 0:
             query += " LIMIT ? OFFSET ?"
             params.extend([int(limit), int(offset or 0)])
@@ -245,7 +254,7 @@ def run(
         report["next_cursor"] = str(rows[-1][0]) if report["truncated"] else ""
         older_disputed, _created = _disputed_older(connection)
         evidence_ids: set[str] = set()
-        parsed_rows = []
+        parsed_rows: list[tuple[int, str, dict[str, Any], list[str]]] = []
         for edge_id, from_id, raw in rows:
             meta = _meta(raw)
             evidence = _evidence(meta)
@@ -265,8 +274,8 @@ def run(
         for edge_id, from_id, meta, evidence in parsed_rows:
             if not evidence:
                 continue
-            active = []
-            removed = []
+            active: list[str] = []
+            removed: list[str] = []
             for item in evidence:
                 status = statuses.get(item)
                 inactive = status is not None and status != "active"

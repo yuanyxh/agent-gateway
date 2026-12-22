@@ -7,19 +7,27 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.services.memory import consolidate, graph, store  # noqa: E402
+from agent_gateway.core import prompt_loader  # noqa: E402
+from agent_gateway.llm import client as llm_client  # noqa: E402
+from agent_gateway.services.memory import (  # noqa: E402
+    consolidate,
+    graph,
+    network_build,
+    store,
+)
 
 NOW = datetime(2026, 11, 1, 3, 0)
 NODE_IDS = ("n1", "n2", "n3", "n4")
 
 
 class _Base(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         for node_id in NODE_IDS:
@@ -31,12 +39,12 @@ class _Base(unittest.TestCase):
                 db_path=self.db,
             )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
 
 class ComponentsTest(unittest.TestCase):
-    def test_pairs_form_connected_groups_within_the_cap(self):
+    def test_pairs_form_connected_groups_within_the_cap(self) -> None:
         pairs = [("a", "b", 0.9), ("b", "c", 0.9), ("d", "e", 0.9)]
 
         groups = consolidate._components(pairs, 5)
@@ -45,14 +53,14 @@ class ComponentsTest(unittest.TestCase):
             {frozenset(group) for group in groups}, {frozenset("abc"), frozenset("de")}
         )
 
-    def test_groups_above_the_cap_are_dropped(self):
+    def test_groups_above_the_cap_are_dropped(self) -> None:
         pairs = [(str(i), str(i + 1), 0.9) for i in range(5)]
 
         self.assertEqual(consolidate._components(pairs, 3), [])
 
 
 class BandPairsTest(unittest.TestCase):
-    def test_only_pairs_inside_the_band_survive(self):
+    def test_only_pairs_inside_the_band_survive(self) -> None:
         rows = {
             "a": {"vector": [1.0, 0.0]},
             "b": {"vector": [0.7, 0.7]},
@@ -66,7 +74,7 @@ class BandPairsTest(unittest.TestCase):
             {(left, right) for _, left, right in pairs}, {("a", "b"), ("b", "c")}
         )
 
-    def test_limit_keeps_the_closest_pairs(self):
+    def test_limit_keeps_the_closest_pairs(self) -> None:
         rows = {
             "a": {"vector": [1.0, 0.0]},
             "b": {"vector": [0.7, 0.7]},
@@ -79,7 +87,7 @@ class BandPairsTest(unittest.TestCase):
 
 
 class SampleRelationsTest(_Base):
-    def _rows(self, same_vector=True):
+    def _rows(self, same_vector: bool = True) -> dict[str, dict[str, Any]]:
         return {
             node_id: {
                 "vector": [1.0, 0.0] if same_vector else [float(i), 1.0],
@@ -88,11 +96,11 @@ class SampleRelationsTest(_Base):
             for i, node_id in enumerate(NODE_IDS)
         }
 
-    def test_same_day_rerun_walks_the_same_pairs(self):
+    def test_same_day_rerun_walks_the_same_pairs(self) -> None:
         with (
             mock.patch.object(consolidate, "_hot_rows", return_value=self._rows()),
             mock.patch.object(consolidate, "_similarity_floor", return_value=0.9),
-            mock.patch.object(consolidate.graph, "add_edges", return_value=0),
+            mock.patch.object(graph, "add_edges", return_value=0),
         ):
             first = consolidate.sample_relations(db_path=self.db, now=NOW)
             second = consolidate.sample_relations(db_path=self.db, now=NOW)
@@ -102,7 +110,7 @@ class SampleRelationsTest(_Base):
             {pair[:2] for pair in second["pairs"]},
         )
 
-    def test_generated_summaries_are_excluded_from_sampling(self):
+    def test_generated_summaries_are_excluded_from_sampling(self) -> None:
         rows = {
             "n1": {
                 "vector": [1.0, 0.0],
@@ -119,14 +127,14 @@ class SampleRelationsTest(_Base):
                 return_value=[{"node_id": key} for key in rows],
             ),
             mock.patch.object(consolidate, "_similarity_floor", return_value=0.9),
-            mock.patch.object(consolidate.graph, "add_edges", return_value=0),
+            mock.patch.object(graph, "add_edges", return_value=0),
         ):
             result = consolidate.sample_relations(db_path=self.db, now=NOW)
 
         sampled = {node for pair in result["pairs"] for node in pair[:2]}
         self.assertNotIn("n1", sampled)
 
-    def test_pairs_below_the_floor_are_not_related(self):
+    def test_pairs_below_the_floor_are_not_related(self) -> None:
         rows = {
             "n1": {"vector": [1.0, 0.0], "payload": {"data": "a"}},
             "n2": {"vector": [0.0, 1.0], "payload": {"data": "b"}},
@@ -139,7 +147,7 @@ class SampleRelationsTest(_Base):
                 "active_hot",
                 return_value=[{"node_id": "n1"}, {"node_id": "n2"}],
             ),
-            mock.patch.object(consolidate.graph, "add_edges", return_value=0),
+            mock.patch.object(graph, "add_edges", return_value=0),
         ):
             result = consolidate.sample_relations(db_path=self.db, now=NOW)
 
@@ -147,33 +155,31 @@ class SampleRelationsTest(_Base):
 
 
 class CompressTest(_Base):
-    def _rows(self):
+    def _rows(self) -> dict[str, dict[str, Any]]:
         return {
             "n1": {"vector": [], "payload": {"data": "fact one"}},
             "n2": {"vector": [], "payload": {"data": "fact two"}},
         }
 
-    def test_summary_is_written_with_derived_from_edges(self):
+    def test_summary_is_written_with_derived_from_edges(self) -> None:
         with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                consolidate.llm_client,
+                llm_client,
                 "achat",
                 mock.AsyncMock(return_value='{"summary": "merged"}'),
             ),
             mock.patch.object(
-                consolidate.llm_client,
+                llm_client,
                 "parse_json",
                 return_value={"summary": "merged", "context": "why"},
             ),
-            mock.patch.object(consolidate.prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
             mock.patch(
                 "agent_gateway.services.memory.hot._write_memory",
                 return_value={"memory_id": "new"},
             ) as write,
-            mock.patch.object(consolidate.graph, "add_edges") as add_edges,
+            mock.patch.object(graph, "add_edges") as add_edges,
         ):
             written = asyncio.run(
                 consolidate.compress_clusters(
@@ -192,17 +198,13 @@ class CompressTest(_Base):
             {("new", "n1", "derived_from"), ("new", "n2", "derived_from")},
         )
 
-    def test_clusters_containing_generated_summaries_are_skipped(self):
+    def test_clusters_containing_generated_summaries_are_skipped(self) -> None:
         rows = self._rows()
         rows["n1"]["payload"]["generated_by"] = "consolidation"
         with (
-            mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                consolidate.llm_client, "achat", mock.AsyncMock()
-            ) as chat,
-            mock.patch.object(consolidate.prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", mock.AsyncMock()) as chat,
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
         ):
             written = asyncio.run(
                 consolidate.compress_clusters([["n1", "n2"]], rows, db_path=self.db)
@@ -211,16 +213,12 @@ class CompressTest(_Base):
         self.assertEqual(written, 0)
         chat.assert_not_called()
 
-    def test_fully_covered_cluster_is_skipped(self):
+    def test_fully_covered_cluster_is_skipped(self) -> None:
         with (
             mock.patch.object(consolidate, "_uncovered_members", return_value=[]),
-            mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                consolidate.llm_client, "achat", mock.AsyncMock()
-            ) as chat,
-            mock.patch.object(consolidate.prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", mock.AsyncMock()) as chat,
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
         ):
             written = asyncio.run(
                 consolidate.compress_clusters(
@@ -231,7 +229,7 @@ class CompressTest(_Base):
         self.assertEqual(written, 0)
         chat.assert_not_called()
 
-    def test_partially_covered_cluster_keeps_only_new_members(self):
+    def test_partially_covered_cluster_keeps_only_new_members(self) -> None:
         rows = {
             "n1": {"vector": [], "payload": {"data": "fact one"}},
             "n2": {"vector": [], "payload": {"data": "fact two"}},
@@ -241,25 +239,23 @@ class CompressTest(_Base):
             mock.patch.object(
                 consolidate, "_uncovered_members", return_value=["n2", "n3"]
             ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                consolidate.llm_client,
+                llm_client,
                 "achat",
                 mock.AsyncMock(return_value='{"summary": "merged"}'),
             ),
             mock.patch.object(
-                consolidate.llm_client,
+                llm_client,
                 "parse_json",
                 return_value={"summary": "merged"},
             ),
-            mock.patch.object(consolidate.prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
             mock.patch(
                 "agent_gateway.services.memory.hot._write_memory",
                 return_value={"memory_id": "new"},
             ),
-            mock.patch.object(consolidate.graph, "add_edges") as add_edges,
+            mock.patch.object(graph, "add_edges") as add_edges,
         ):
             written = asyncio.run(
                 consolidate.compress_clusters(
@@ -274,10 +270,8 @@ class CompressTest(_Base):
             {("new", "n2"), ("new", "n3")},
         )
 
-    def test_no_llm_means_no_compression(self):
-        with mock.patch.object(
-            consolidate.llm_client, "is_configured", return_value=False
-        ):
+    def test_no_llm_means_no_compression(self) -> None:
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
             written = asyncio.run(
                 consolidate.compress_clusters(
                     [["n1", "n2"]], self._rows(), db_path=self.db
@@ -288,7 +282,7 @@ class CompressTest(_Base):
 
 
 class DailyTest(_Base):
-    def test_daily_runs_the_stages_in_order(self):
+    def test_daily_runs_the_stages_in_order(self) -> None:
         sampled = {
             "pairs": [("n1", "n2", 0.8)],
             "edges": 1,
@@ -320,7 +314,7 @@ class DailyTest(_Base):
         self.assertIn("network", result)
         self.assertIn("synapses", result)
 
-    def test_build_uses_brain_pair_mode_config(self):
+    def test_build_uses_brain_pair_mode_config(self) -> None:
         built = {
             "pairs": [],
             "decisions": [],
@@ -343,22 +337,17 @@ class DailyTest(_Base):
             mock.patch.object(
                 consolidate, "merge_summaries", mock.AsyncMock(return_value=0)
             ),
-            mock.patch.object(
-                consolidate.network_build, "build_synapse_candidates", build
-            ),
-            mock.patch.object(
-                consolidate.network_build, "write_bridges", return_value=0
-            ),
-            mock.patch.object(
-                consolidate.network_build, "bridge_components", return_value=[]
-            ),
+            mock.patch.object(network_build, "build_synapse_candidates", build),
+            mock.patch.object(network_build, "write_bridges", return_value=0),
+            mock.patch.object(network_build, "bridge_components", return_value=[]),
         ):
             asyncio.run(consolidate.run_daily(db_path=self.db, now=NOW))
+        assert build.await_args is not None
         kwargs = build.await_args.kwargs
         self.assertEqual(kwargs["pair_mode"], "v3")
         self.assertEqual(kwargs["sparse_floor"], 0.0)
 
-    def test_orphan_sweep_prefers_single_member_oldest(self):
+    def test_orphan_sweep_prefers_single_member_oldest(self) -> None:
         built = {
             "pairs": [],
             "decisions": [],
@@ -372,32 +361,35 @@ class DailyTest(_Base):
             mock.patch.object(
                 consolidate, "memory_neuron_orphan_llm_pairs", return_value=40
             ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                consolidate.network_build, "orphan_neurons", return_value=["ep_x"]
+                network_build, "orphan_neurons", return_value=["ep_x"]
             ) as orphans,
             mock.patch.object(
-                consolidate.network_build,
+                network_build,
                 "build_synapse_candidates",
                 mock.AsyncMock(return_value=built),
             ) as build,
-            mock.patch.object(
-                consolidate.network_build, "write_synapses", return_value=2
-            ),
+            mock.patch.object(network_build, "write_synapses", return_value=2),
         ):
             result = asyncio.run(
                 consolidate._sweep_orphans(db_path=self.db, pair_mode="v3")
             )
         orphans.assert_called_once_with(self.db, 50, member_max=1, order="oldest")
+        assert build.await_args is not None
         self.assertEqual(build.await_args.kwargs["llm_limit"], 40)
         self.assertEqual(result["llm_pairs"], 40)
         self.assertEqual(result["member_max"], 1)
 
 
 class MergeBudgetTest(unittest.TestCase):
-    def _groups(self, summaries, *, total, per_episode):
+    def _groups(
+        self,
+        summaries: list[dict[str, Any]],
+        *,
+        total: int | None,
+        per_episode: int | None,
+    ) -> list[list[str]]:
         with (
             mock.patch.object(consolidate, "memory_max_summaries", return_value=total),
             mock.patch.object(
@@ -411,12 +403,12 @@ class MergeBudgetTest(unittest.TestCase):
                 for group in consolidate._merge_groups(summaries)
             ]
 
-    def test_without_budget_nothing_is_folded(self):
+    def test_without_budget_nothing_is_folded(self) -> None:
         summaries = [{"node_id": f"s{i}"} for i in range(5)]
 
         self.assertEqual(self._groups(summaries, total=None, per_episode=None), [])
 
-    def test_global_cap_keeps_the_newest_and_folds_the_rest(self):
+    def test_global_cap_keeps_the_newest_and_folds_the_rest(self) -> None:
         summaries = [{"node_id": f"s{i}"} for i in range(5)]
 
         self.assertEqual(
@@ -424,14 +416,14 @@ class MergeBudgetTest(unittest.TestCase):
             [["s2", "s3", "s4"]],
         )
 
-    def test_cap_of_one_folds_everything_into_a_single_summary(self):
+    def test_cap_of_one_folds_everything_into_a_single_summary(self) -> None:
         summaries = [{"node_id": f"s{i}"} for i in range(3)]
 
         self.assertEqual(
             self._groups(summaries, total=1, per_episode=None), [["s0", "s1", "s2"]]
         )
 
-    def test_each_episode_folds_on_its_own(self):
+    def test_each_episode_folds_on_its_own(self) -> None:
         summaries = [
             {"node_id": "a0", "metadata": {"episode_id": "ea"}},
             {"node_id": "a1", "metadata": {"episode_id": "ea"}},
@@ -446,7 +438,7 @@ class MergeBudgetTest(unittest.TestCase):
             [["a1", "a2"], ["b1", "b2"]],
         )
 
-    def test_nodes_at_the_level_ceiling_are_not_folded_again(self):
+    def test_nodes_at_the_level_ceiling_are_not_folded_again(self) -> None:
         summaries = [
             {"node_id": "s0", "metadata": {"level": 3}},
             {"node_id": "s1", "metadata": {"level": 0}},
@@ -461,19 +453,28 @@ class MergeBudgetTest(unittest.TestCase):
 class FakeHot:
     """Minimal mem0 surface used by the write path."""
 
-    def __init__(self, rows=None, similar=None):
-        self.rows = rows or {}
-        self.similar = similar or []
+    def __init__(
+        self,
+        rows: dict[str, Any] | None = None,
+        similar: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.rows: dict[str, Any] = rows or {}
+        self.similar: list[dict[str, Any]] = similar or []
         self.added: list[str] = []
         self.updated: list[str] = []
 
-    def search(self, _text, **_kwargs):
+    def search(self, _text: str, **_kwargs: Any) -> list[dict[str, Any]]:
         return self.similar
 
-    def get(self, memory_id):
+    def get(self, memory_id: str) -> Any:
         return self.rows.get(memory_id)
 
-    def update(self, memory_id, metadata=None, **_kwargs):
+    def update(
+        self,
+        memory_id: str,
+        metadata: dict[str, Any] | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, str]:
         row = self.rows.setdefault(
             memory_id, {"id": memory_id, "memory": "", "metadata": {}}
         )
@@ -481,7 +482,7 @@ class FakeHot:
         self.updated.append(memory_id)
         return {"message": "ok"}
 
-    def add(self, text, **kwargs):
+    def add(self, text: str, **kwargs: Any) -> dict[str, list[dict[str, str]]]:
         memory_id = f"m{len(self.added) + 1}"
         self.added.append(memory_id)
         self.rows[memory_id] = {
@@ -495,7 +496,7 @@ class FakeHot:
 class MergeRunTest(unittest.TestCase):
     """Runs the real write path: only the vector read and the LLM are stubbed."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         # The write path resolves the graph DB from GATEWAY_HOME, so the test store
         # and the production default must be the same file here.
@@ -504,11 +505,11 @@ class MergeRunTest(unittest.TestCase):
         for node_id in NODE_IDS:
             store.upsert_node(node_id, layer="hot", status="active")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._env.stop()
         self._tmp.cleanup()
 
-    def test_over_budget_summaries_fold_into_one_higher_level(self):
+    def test_over_budget_summaries_fold_into_one_higher_level(self) -> None:
         hot = FakeHot()
         nodes = [{"node_id": node, "metadata": {"level": 0}} for node in NODE_IDS[:3]]
         rows = {node: {"payload": {"data": f"fact {node}"}} for node in NODE_IDS}
@@ -520,7 +521,7 @@ class MergeRunTest(unittest.TestCase):
         edges = graph.neighbors("m1", types=("derived_from",), direction="down")
         self.assertEqual({edge["to_id"] for edge in edges}, {"n2", "n3"})
 
-    def test_deduped_fold_keeps_the_matched_summary_active(self):
+    def test_deduped_fold_keeps_the_matched_summary_active(self) -> None:
         hot = FakeHot(
             rows={
                 "n2": {
@@ -548,16 +549,18 @@ class MergeRunTest(unittest.TestCase):
         self.assertEqual(node["metadata"]["level"], 1)
         self.assertEqual(self._archived(), {"n3"})
 
-    def test_budget_gap_smaller_than_two_writes_nothing(self):
+    def test_budget_gap_smaller_than_two_writes_nothing(self) -> None:
         hot = FakeHot()
         nodes = [{"node_id": "n1", "metadata": {}}, {"node_id": "n2", "metadata": {}}]
         self._run(hot, total=2, nodes=nodes)
 
         self.assertEqual(hot.added, [])
 
-    def test_protected_summary_is_left_out_of_the_fold(self):
+    def test_protected_summary_is_left_out_of_the_fold(self) -> None:
         hot = FakeHot()
-        nodes = [{"node_id": node, "metadata": {"level": 0}} for node in NODE_IDS]
+        nodes: list[dict[str, Any]] = [
+            {"node_id": node, "metadata": {"level": 0}} for node in NODE_IDS
+        ]
         nodes[1]["metadata"]["protected"] = True
         rows = {node: {"payload": {"data": f"fact {node}"}} for node in NODE_IDS}
         self._run(hot, total=2, rows=rows, nodes=nodes)
@@ -566,7 +569,7 @@ class MergeRunTest(unittest.TestCase):
         self.assertEqual(self._archived(), {"n3", "n4"})
         self.assertEqual(store.get_nodes(["n2"])["n2"]["status"], "active")
 
-    def test_fold_writes_the_new_node_to_the_given_graph(self):
+    def test_fold_writes_the_new_node_to_the_given_graph(self) -> None:
         hot = FakeHot()
         nodes = [{"node_id": node, "metadata": {"level": 0}} for node in NODE_IDS[:3]]
         rows = {node: {"payload": {"data": f"fact {node}"}} for node in NODE_IDS}
@@ -579,7 +582,14 @@ class MergeRunTest(unittest.TestCase):
         return {node["node_id"] for node in store.list_nodes(status="archived")}
 
     def _run(
-        self, hot, *, total, per_episode=None, rows=None, nodes=None, db_path=None
+        self,
+        hot: FakeHot,
+        *,
+        total: int | None,
+        per_episode: int | None = None,
+        rows: dict[str, Any] | None = None,
+        nodes: list[dict[str, Any]] | None = None,
+        db_path: str | None = None,
     ) -> int:
         # The lifecycle write needs a live row per victim, as mem0 would have.
         for node_id in NODE_IDS:
@@ -611,7 +621,15 @@ class MergeRunTest(unittest.TestCase):
         ):
             return asyncio.run(consolidate.merge_summaries(db_path=db_path, now=NOW))
 
-    def _patch(self, hot, *, total, per_episode=None, rows=None, nodes=None):
+    def _patch(
+        self,
+        hot: FakeHot,
+        *,
+        total: int | None,
+        per_episode: int | None = None,
+        rows: dict[str, Any] | None = None,
+        nodes: list[dict[str, Any]] | None = None,
+    ) -> list[Any]:
         stack = [
             mock.patch.object(consolidate, "memory_max_summaries", return_value=total),
             mock.patch.object(
@@ -624,22 +642,18 @@ class MergeRunTest(unittest.TestCase):
             ),
             mock.patch.object(consolidate, "_summary_nodes", return_value=nodes or []),
             mock.patch.object(consolidate, "_hot_rows", return_value=rows or {}),
-            mock.patch.object(consolidate.prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", mock.AsyncMock(return_value="{}")),
             mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
-            mock.patch.object(
-                consolidate.llm_client, "achat", mock.AsyncMock(return_value="{}")
-            ),
-            mock.patch.object(
-                consolidate.llm_client, "parse_json", return_value={"summary": "folded"}
+                llm_client, "parse_json", return_value={"summary": "folded"}
             ),
         ]
         return stack
 
 
 class NearbyPairsTest(unittest.TestCase):
-    def test_neighbour_hits_are_band_filtered_and_deduplicated(self):
+    def test_neighbour_hits_are_band_filtered_and_deduplicated(self) -> None:
         rows = {
             "a": {"vector": [1.0, 0.0]},
             "b": {"vector": [1.0, 0.0]},
@@ -660,7 +674,7 @@ class NearbyPairsTest(unittest.TestCase):
 
         self.assertEqual(pairs, [(0.6, "a", "b")])
 
-    def test_missing_hot_layer_falls_back(self):
+    def test_missing_hot_layer_falls_back(self) -> None:
         self.assertIsNone(
             consolidate._nearby_band_pairs(
                 ["a", "b"], {"a": {}, "b": {}}, 0.4, 0.75, 10
@@ -669,18 +683,18 @@ class NearbyPairsTest(unittest.TestCase):
 
 
 class ProtectedTest(unittest.TestCase):
-    def test_protected_flag_wins(self):
+    def test_protected_flag_wins(self) -> None:
         self.assertTrue(consolidate._is_protected({"protected": True}, None))
         self.assertTrue(consolidate._is_protected({"metadata": {"protected": True}}, 9))
 
-    def test_importance_threshold_is_optional(self):
+    def test_importance_threshold_is_optional(self) -> None:
         self.assertFalse(consolidate._is_protected({"importance": 10}, None))
         self.assertTrue(consolidate._is_protected({"importance": 10}, 8))
         self.assertFalse(consolidate._is_protected({"importance": 5}, 8))
 
 
 class DryRunTest(unittest.TestCase):
-    def test_dry_run_reports_without_writing(self):
+    def test_dry_run_reports_without_writing(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             db = os.path.join(root, "graph.sqlite")
             rows = {
@@ -688,9 +702,7 @@ class DryRunTest(unittest.TestCase):
                 "n2": {"vector": [1.0, 0.0], "payload": {"data": "b"}},
             }
             with (
-                mock.patch.object(
-                    consolidate.llm_client, "is_configured", return_value=True
-                ),
+                mock.patch.object(llm_client, "is_configured", return_value=True),
                 mock.patch.object(
                     consolidate,
                     "active_hot",
@@ -708,7 +720,7 @@ class DryRunTest(unittest.TestCase):
                         return_value={"relation": "contradiction", "reason": "x"}
                     ),
                 ),
-                mock.patch.object(consolidate.graph, "add_edge") as add_edge,
+                mock.patch.object(graph, "add_edge") as add_edge,
                 mock.patch(
                     "agent_gateway.services.memory.hot._supersede_older"
                 ) as supersede,
@@ -724,7 +736,7 @@ class DryRunTest(unittest.TestCase):
 
 
 class UncoveredMembersTest(_Base):
-    def test_member_linked_to_a_summary_is_dropped(self):
+    def test_member_linked_to_a_summary_is_dropped(self) -> None:
         store.upsert_node(
             "sum",
             layer="hot",
@@ -736,22 +748,20 @@ class UncoveredMembersTest(_Base):
 
         self.assertEqual(consolidate._uncovered_members(["n1", "n2"], self.db), ["n2"])
 
-    def test_plain_memories_are_all_uncovered(self):
+    def test_plain_memories_are_all_uncovered(self) -> None:
         self.assertEqual(
             consolidate._uncovered_members(["n1", "n2"], self.db), ["n1", "n2"]
         )
 
 
 class ProtectedCandidateTest(_Base):
-    def test_protected_nodes_never_reach_the_judge(self):
+    def test_protected_nodes_never_reach_the_judge(self) -> None:
         rows = {
             "n1": {"vector": [1.0, 0.0], "payload": {"data": "a", "protected": True}},
             "n2": {"vector": [1.0, 0.0], "payload": {"data": "b"}},
         }
         with (
-            mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
                 consolidate,
                 "active_hot",
@@ -770,21 +780,20 @@ class ProtectedCandidateTest(_Base):
         ):
             asyncio.run(consolidate.detect_contradictions(db_path=self.db, now=NOW))
 
+        assert candidates.await_args is not None
         self.assertEqual(candidates.await_args.args[0], ["n2"])
         judge.assert_not_awaited()
 
 
 class ContradictionSkipTest(_Base):
-    def test_pairs_with_a_dispute_edge_are_not_judged_again(self):
+    def test_pairs_with_a_dispute_edge_are_not_judged_again(self) -> None:
         rows = {
             "n1": {"vector": [1.0, 0.0], "payload": {"data": "fact one"}},
             "n2": {"vector": [0.7, 0.7], "payload": {"data": "fact two"}},
         }
         graph.add_edge("n1", "n2", "disputes", db_path=self.db)
         with (
-            mock.patch.object(
-                consolidate.llm_client, "is_configured", return_value=True
-            ),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
                 consolidate,
                 "active_hot",
@@ -805,7 +814,7 @@ class ContradictionSkipTest(_Base):
 
 
 class WeeklyTest(_Base):
-    def test_dry_run_skips_forgetting_and_vacuum(self):
+    def test_dry_run_skips_forgetting_and_vacuum(self) -> None:
         with (
             mock.patch.object(
                 consolidate,
@@ -813,7 +822,7 @@ class WeeklyTest(_Base):
                 mock.AsyncMock(return_value={"pairs": 0, "disputes": 0}),
             ),
             mock.patch.object(consolidate, "forget_expired") as forget,
-            mock.patch.object(consolidate.store, "vacuum") as vacuum,
+            mock.patch.object(store, "vacuum") as vacuum,
         ):
             result = asyncio.run(
                 consolidate.run_weekly(db_path=self.db, now=NOW, dry_run=True)
@@ -823,7 +832,7 @@ class WeeklyTest(_Base):
         vacuum.assert_not_called()
         self.assertEqual(result["archived"], 0)
 
-    def test_weekly_combines_disputes_and_forgetting(self):
+    def test_weekly_combines_disputes_and_forgetting(self) -> None:
         with (
             mock.patch.object(
                 consolidate,
@@ -840,16 +849,14 @@ class WeeklyTest(_Base):
 
 
 class OrphanSweepTest(_Base):
-    def test_skips_without_llm(self):
-        with mock.patch.object(
-            consolidate.llm_client, "is_configured", return_value=False
-        ):
+    def test_skips_without_llm(self) -> None:
+        with mock.patch.object(llm_client, "is_configured", return_value=False):
             result = asyncio.run(
                 consolidate._sweep_orphans(db_path=self.db, pair_mode="v3")
             )
         self.assertEqual(result, {"skipped": "llm_unavailable"})
 
-    def test_skips_when_disabled(self):
+    def test_skips_when_disabled(self) -> None:
         with mock.patch.object(
             consolidate, "memory_neuron_orphan_sweep", return_value=0
         ):

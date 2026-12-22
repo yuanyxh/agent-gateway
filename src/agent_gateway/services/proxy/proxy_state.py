@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import json
+from typing import Any
 
 from aiohttp import web
 from agent_gateway.services.proxy.proxy_protocol import (
@@ -39,11 +40,11 @@ class _ProxyState:
     request: web.Request
     path: str
     api_format: str
-    provider: dict
+    provider: dict[str, Any]
     provider_format: str
-    request_body: dict
+    request_body: dict[str, Any]
     body_bytes: bytes
-    record_request_body: dict
+    record_request_body: dict[str, Any]
     note_parts: list[str]
     upstream: str
     #: Transparent entry (`/raw/*`): skip every content rewrite, recording still applies.
@@ -89,7 +90,7 @@ async def _prepare_request(
     """Read the body, resolve the protocol/provider, inject rules, and capture the record copy."""
     # Read the request body
     body_bytes = await request.read()
-    request_body = {}
+    request_body: dict[str, Any] = {}
     try:
         request_body = json.loads(body_bytes) if body_bytes else {}
     except json.JSONDecodeError:

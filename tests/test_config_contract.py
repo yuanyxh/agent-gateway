@@ -22,7 +22,7 @@ CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
 
 
 class ConfigContractTest(unittest.TestCase):
-    def _clean_env(self, tmp):
+    def _clean_env(self, tmp: str) -> None:
         patcher = mock.patch.dict(os.environ, {}, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -39,7 +39,7 @@ class ConfigContractTest(unittest.TestCase):
         config_loader.reset_cache()
         self.addCleanup(config_loader.reset_cache)
 
-    def test_contract_file_matches_registry(self):
+    def test_contract_file_matches_registry(self) -> None:
         payload = json.loads(
             (CONTRACTS_DIR / "config.json").read_text(encoding="utf-8")
         )
@@ -50,7 +50,7 @@ class ConfigContractTest(unittest.TestCase):
         self.assertEqual(payload["key_count"], len(payload["keys"]))
         self.assertGreaterEqual(payload["key_count"], 300)
 
-    def test_entries_have_complete_metadata(self):
+    def test_entries_have_complete_metadata(self) -> None:
         for path, entry in config_schema.CONFIG_KEYS.items():
             with self.subTest(path=path):
                 self.assertEqual(entry["path"], path)
@@ -72,7 +72,7 @@ class ConfigContractTest(unittest.TestCase):
                     self.assertIsInstance(entry["enum"], list)
                 self.assertIsInstance(entry["constraints"], dict)
 
-    def test_config_file_constants_have_single_source(self):
+    def test_config_file_constants_have_single_source(self) -> None:
         root = Path(__file__).resolve().parents[1]
         self.assertFalse(hasattr(storage, "AGENT_GATEWAY_CONFIG_FILE"))
         self.assertTrue(
@@ -100,13 +100,13 @@ class ConfigContractTest(unittest.TestCase):
                     hits.append(f"{path.relative_to(root)}: {token}")
         self.assertEqual(hits, [])
 
-    def test_proxy_client_objects_declare_replace_defaults(self):
+    def test_proxy_client_objects_declare_replace_defaults(self) -> None:
         for path in ("server.proxy.clientAccel", "server.proxy.clientText"):
             fields = config_schema.CONFIG_KEYS[path]["constraints"]["fields"]
             self.assertEqual(fields.get("replaceDefaults"), "boolean")
             self.assertEqual(fields.get("replace_defaults"), "boolean")
 
-    def test_scanner_finds_all_read_keys_and_reports_new_ones(self):
+    def test_scanner_finds_all_read_keys_and_reports_new_ones(self) -> None:
         discovered = config_schema.discover_config_keys()
         self.assertGreater(len(discovered), 250)
         self.assertEqual(config_schema.unregistered_config_keys(), [])
@@ -131,10 +131,11 @@ class ConfigContractTest(unittest.TestCase):
         self.assertIn("x.y", keys)
         self.assertIn("z.w", keys)
 
-    def test_yaml_fallback_mapping_matches_schema(self):
+    def test_yaml_fallback_mapping_matches_schema(self) -> None:
         for env, (path, kind) in config._YAML_FALLBACKS.items():
             entry = config_schema.CONFIG_KEYS.get(path)
             self.assertIsNotNone(entry, path)
+            assert entry is not None
             self.assertEqual(entry["env"], env, path)
             self.assertEqual(entry["env_serialization"], kind, path)
             self.assertTrue(entry["yaml_fallback"], path)
@@ -142,7 +143,7 @@ class ConfigContractTest(unittest.TestCase):
         self.assertEqual(eval_freeze["env"], "MEMORY_NEURON_EVAL_FREEZE")
         self.assertFalse(eval_freeze["yaml_fallback"])
 
-    def test_all_search_keys_are_registered(self):
+    def test_all_search_keys_are_registered(self) -> None:
         keys = config_schema.CONFIG_KEYS
         for path in (
             "search",
@@ -178,9 +179,12 @@ class ConfigContractTest(unittest.TestCase):
         for path in ("search.order.cjk", "search.runtime.timeoutSeconds"):
             entry = keys[path]
             self.assertEqual(entry["owner"], "shared")
-            self.assertTrue(entry["env"].startswith("GATEWAY_SEARCH_"))
+            env_name = entry["env"]
+            self.assertIsInstance(env_name, str)
+            assert isinstance(env_name, str)
+            self.assertTrue(env_name.startswith("GATEWAY_SEARCH_"))
 
-    def test_owner_boundaries_are_marked(self):
+    def test_owner_boundaries_are_marked(self) -> None:
         keys = config_schema.CONFIG_KEYS
         for path in (
             "memory.neuron.maxDepth",
@@ -197,7 +201,7 @@ class ConfigContractTest(unittest.TestCase):
         self.assertEqual(keys["quality.rules.minProseChars"]["owner"], "gateway")
         self.assertEqual(keys["memory.anchors.score.degreeWeight"]["owner"], "gateway")
 
-    def test_defaults_match_runtime_accessors(self):
+    def test_defaults_match_runtime_accessors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self._clean_env(tmp)
             expected = {
@@ -256,7 +260,7 @@ class ConfigContractTest(unittest.TestCase):
                             entry["default"],
                         )
 
-    def test_defaults_match_retrieval_and_search_sources(self):
+    def test_defaults_match_retrieval_and_search_sources(self) -> None:
         from agent_gateway.services.retrieval import tuning
         from agent_gateway.services.search import engine_config
 
@@ -305,7 +309,7 @@ class ConfigContractTest(unittest.TestCase):
                 config_schema.CONFIG_KEYS[f"{base}.warmup"]["default"], spec.warmup
             )
 
-    def test_cli_reports_no_unregistered_keys(self):
+    def test_cli_reports_no_unregistered_keys(self) -> None:
         from agent_gateway.cli import minod
 
         self.assertEqual(minod.main(["--check-config-schema"]), 0)

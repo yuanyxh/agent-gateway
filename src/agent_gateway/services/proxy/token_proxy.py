@@ -3,13 +3,13 @@
 import json
 import sys
 import time
+from collections.abc import Awaitable, Callable
 
 from aiohttp import web
 from agent_gateway.core import trace_context
 from agent_gateway.llm import client as llm_client  # noqa: F401 - 测试注入点
-from agent_gateway.services.proxy.proxy_usage import (
-    DB_PATH,
-    TOOL_OUTPUT_DB_PATH,
+from agent_gateway.services.proxy.usage_constants import DB_PATH, TOOL_OUTPUT_DB_PATH
+from agent_gateway.services.proxy.usage_db import (
     init_db,
     init_tool_output_db,
     record_gateway_log,
@@ -45,7 +45,10 @@ SLOW_REQUEST_MS = 60_000
 
 
 @web.middleware
-async def gateway_log_middleware(request, handler):
+async def gateway_log_middleware(
+    request: web.Request,
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+) -> web.StreamResponse:
     """Wrap all routes: catch exceptions (including aiohttp 413 over-limit) and record the gateway log, without changing the original behavior."""
     start = time.monotonic()
     trace_id = trace_context.new_id()
@@ -54,7 +57,8 @@ async def gateway_log_middleware(request, handler):
     path = request.path
     content_length = request.content_length or 0
     status_code = 0
-    error_type = error_message = None
+    error_type: str | None = None
+    error_message: str | None = None
     try:
         resp = await handler(request)
         status_code = resp.status
@@ -116,7 +120,7 @@ def create_app() -> web.Application:
     app.middlewares.append(gateway_log_middleware)
     # The upstream pool is process-wide, so it is closed once here, not per request.
     app.on_cleanup.append(_close_session)
-    handlers = {
+    handlers: dict[str, Callable[[web.Request], Awaitable[web.StreamResponse]]] = {
         "handle_health": handle_health,
         "handle_usage_summary": handle_usage_summary,
         "handle_usage_tools": handle_usage_tools,
@@ -128,7 +132,7 @@ def create_app() -> web.Application:
     return app
 
 
-def main():
+def main() -> None:
     if not UPSTREAM_URL and not PROVIDERS:
         logger.error(
             json.dumps(

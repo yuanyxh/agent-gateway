@@ -8,6 +8,7 @@ import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.services.memory import store
 
@@ -54,7 +55,7 @@ def _find_backup(db: Path) -> Path | None:
     return candidates[-1] if candidates else None
 
 
-def _rollback(db: Path) -> dict:
+def _rollback(db: Path) -> dict[str, Any]:
     backup = _find_backup(db)
     if backup is None:
         raise SystemExit(f"no v2 backup found for {db}")

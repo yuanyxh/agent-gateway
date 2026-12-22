@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import time
 import urllib.parse
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from agent_gateway.core.url_identity import url_id
 from agent_gateway.services.fetch import http
@@ -50,7 +52,7 @@ _record_failure = engine_layer._record_failure
 _record_success = engine_layer._record_success
 
 
-def proxy_status() -> dict:
+def proxy_status() -> dict[str, str]:
     return http.proxy_status()
 
 
@@ -60,16 +62,26 @@ def reset_http_state() -> None:
     reset_warm_state()
 
 
-def search_report(query: str, engines=None, min_results: int = 5):
+def search_report(
+    query: str,
+    engines: str | Sequence[str] | None = None,
+    min_results: int = 5,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     return engine_layer.search_report(query, engines, min_results)
 
 
-def search(query: str, engines=None, min_results: int = 5) -> list:
+def search(
+    query: str,
+    engines: str | Sequence[str] | None = None,
+    min_results: int = 5,
+) -> list[dict[str, Any]]:
     """Backward-compatible wrapper used by the knowledge pipeline."""
     return search_report(query, engines, min_results)[0]
 
 
-def fetch_markdown(url: str, max_chars: int = 6000, timeout: int = TIMEOUT) -> dict:
+def fetch_markdown(
+    url: str, max_chars: int = 6000, timeout: float = TIMEOUT
+) -> dict[str, Any]:
     host = urllib.parse.urlparse(url).netloc.lower()
     # Page fetches see the same transient SSL/EOF failures as search; retry once.
     final, raw, _ = http.get_text(
@@ -90,9 +102,9 @@ def websearch(
     limit: int = 5,
     fetch_top: int = 0,
     max_chars: int = 6000,
-    engines=None,
-    on_progress=None,
-) -> dict:
+    engines: str | Sequence[str] | None = None,
+    on_progress: Callable[[int, int, str], None] | None = None,
+) -> dict[str, Any]:
     """Search, then read the top `fetch_top` pages as Markdown (bounded by total budget)."""
     limit = max(1, min(int(limit), 10))
     fetch_top = max(0, min(int(fetch_top), 3))
@@ -117,8 +129,8 @@ def websearch(
     for result in results:
         result["id"] = url_id(result.get("url", ""))
     progress(2, f"{len(results)} results")
-    pages = []
-    page_errors = []
+    pages: list[dict[str, Any]] = []
+    page_errors: list[dict[str, Any]] = []
     budget = MAX_TOTAL_CHARS
     page_deadline = started + SEARCH_BUDGET + PAGE_BUDGET
     # A top result can be anti-bot protected; try a couple more before giving up.

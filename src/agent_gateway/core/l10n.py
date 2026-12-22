@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 from importlib.resources import files
 from pathlib import Path
 
@@ -83,7 +84,7 @@ def resolved_language(configured: str = "") -> str:
     return normalize(configured.strip() or ui_language().strip())
 
 
-def t(key: str, *, lang: str | None = None, **values) -> str:
+def t(key: str, *, lang: str | None = None, **values: object) -> str:
     """Render `key` in the given (or current) language, falling back to the baseline per key."""
     entry = CATALOG.get(key)
     if entry is None:
@@ -121,7 +122,7 @@ def compact_number(n: int, lang: str) -> str:
     return str(n)
 
 
-def _render(template: str, values: dict[str, object], key: str) -> str:
+def _render(template: str, values: dict[str, Any], key: str) -> str:
     def replace(match: re.Match[str]) -> str:
         name, spec = match.group(1), match.group(2)
         if name not in values:

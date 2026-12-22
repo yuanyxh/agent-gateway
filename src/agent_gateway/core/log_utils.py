@@ -17,7 +17,12 @@ from agent_gateway.core.paths import gateway_cache
 _CACHE_BASE = str(gateway_cache())
 
 
-def setup_logging(name: str, level=logging.INFO, json_format=False, path=None):
+def setup_logging(
+    name: str,
+    level: int = logging.INFO,
+    json_format: bool = False,
+    path: str | None = None,
+) -> logging.Logger:
     root = logging.getLogger(name)
     root.setLevel(level)
     if root.handlers:
@@ -48,7 +53,7 @@ def setup_logging(name: str, level=logging.INFO, json_format=False, path=None):
     return root
 
 
-def write_error_log(log_path: str, entry: dict):
+def write_error_log(log_path: str, entry: dict[str, object]) -> None:
     entry["timestamp"] = format_utc_timestamp()
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     with open(log_path, "a", encoding="utf-8") as f:

@@ -10,10 +10,13 @@ from agent_gateway.services.memory import network, store
 
 
 def _cfg_float(path: str, default: float) -> float:
-    try:
-        return float(config.raw(path, default))
-    except (TypeError, ValueError):
-        return default
+    raw = config.raw(path, default)
+    if isinstance(raw, (int, float, str)):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return default
+    return default
 
 
 DECAY_BASE = _cfg_float("memory.forgetting.decayBase", 0.9)
@@ -53,7 +56,7 @@ def initial_stability(importance: int) -> float:
     )
 
 
-def _parse(value) -> datetime | None:
+def _parse(value: object) -> datetime | None:
     if isinstance(value, datetime):
         return value
     try:
@@ -67,14 +70,16 @@ def as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def days_between(start, now: datetime) -> float:
+def days_between(start: object, now: datetime) -> float:
     parsed = _parse(start)
     if parsed is None:
         return 0.0
     return max(0.0, (as_utc(now) - as_utc(parsed)).total_seconds() / 86400)
 
 
-def apply_decay_v3(*, now: datetime | None = None, db_path: str | None = None) -> dict:
+def apply_decay_v3(
+    *, now: datetime | None = None, db_path: str | None = None
+) -> dict[str, int | float]:
     now = as_utc(now) if now else datetime.now(timezone.utc)
     last = network.get_meta("last_decay_at", db_path=db_path)
     if not last:

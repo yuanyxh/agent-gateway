@@ -9,7 +9,8 @@ import tempfile
 import unittest
 
 from agent_gateway.services.graph import resolver
-from agent_gateway.services.graph.indexer import ProjectIndex
+from agent_gateway.services.graph.analysis import ProjectIndex
+from agent_gateway.services.graph.model import FileAnalysis
 from agent_gateway.services.graph.parsers import (
     EXTENSIONS,
     PARSERS,
@@ -23,9 +24,11 @@ from agent_gateway.services.graph.parsers import (
 from agent_gateway.services.graph import tools as graph_tools
 
 
-def _index(root: str, files: dict[str, bytes]) -> tuple[ProjectIndex, dict]:
+def _index(
+    root: str, files: dict[str, bytes]
+) -> tuple[ProjectIndex, dict[str, FileAnalysis]]:
     index = ProjectIndex(root)
-    analyses = {}
+    analyses: dict[str, FileAnalysis] = {}
     for rel_path, source in files.items():
         lang = EXTENSIONS[os.path.splitext(rel_path)[1].lower()]
         analysis = PARSERS[lang](source, rel_path)
@@ -35,7 +38,7 @@ def _index(root: str, files: dict[str, bytes]) -> tuple[ProjectIndex, dict]:
 
 
 class ParserRegressionTest(unittest.TestCase):
-    def test_ts_arrow_body_references_and_local_scope(self):
+    def test_ts_arrow_body_references_and_local_scope(self) -> None:
         source = (
             b"const h = () => { foo(); };\n"
             b"const x = make(1);\n"
@@ -48,7 +51,7 @@ class ParserRegressionTest(unittest.TestCase):
         self.assertIn("h", names)
         self.assertNotIn("inner", names)
 
-    def test_ts_import_aliases_namespace_and_types(self):
+    def test_ts_import_aliases_namespace_and_types(self) -> None:
         source = (
             b'import { Foo as Bar } from "./a";\n'
             b'import * as ns from "./b";\n'
@@ -65,7 +68,7 @@ class ParserRegressionTest(unittest.TestCase):
         self.assertIn(("Prop", "type_ref"), refs)
         self.assertNotIn(("Y<Zed>", "extends"), refs)
 
-    def test_vue_script_lang_and_multiple_blocks(self):
+    def test_vue_script_lang_and_multiple_blocks(self) -> None:
         source = b"""<script lang="ts">
 interface Shape { x: number }
 const a: Shape = { x: 1 }
@@ -84,20 +87,20 @@ const go = () => { save(); }
         self.assertIn(("save", "call"), refs)
         self.assertIn(("UserCard", "type_ref"), refs)
 
-    def test_objc_comment_apostrophes_do_not_hide_code(self):
+    def test_objc_comment_apostrophes_do_not_hide_code(self) -> None:
         source = b"// don't edit\n[obj foo];\n// won't work\n[obj bar];\n"
         analysis = objc.parse(source, "a.m")
         refs = {item.raw_name for item in analysis.references}
         self.assertTrue({"foo", "bar"} <= refs)
 
-    def test_kotlin_member_call_not_filtered(self):
+    def test_kotlin_member_call_not_filtered(self) -> None:
         source = b"class S { fun go() { scanner.run(); println(x) } }\n"
         analysis = kotlin.parse(source, "a.kt")
         refs = {(item.raw_name, item.receiver) for item in analysis.references}
         self.assertIn(("run", "scanner"), refs)
         self.assertNotIn(("println", None), refs)
 
-    def test_java_type_refs_include_bare_and_qualified(self):
+    def test_java_type_refs_include_bare_and_qualified(self) -> None:
         source = (
             b"class B { Foo f; com.acme.Widget w; Foo make(Bar b) { return null; } }\n"
         )
@@ -111,13 +114,13 @@ const go = () => { save(); }
         self.assertIn(("Bar", "type_ref", "make"), refs)
         self.assertNotIn(("com", "type_ref", "B"), refs)
 
-    def test_ts_object_literal_method_not_symbol(self):
+    def test_ts_object_literal_method_not_symbol(self) -> None:
         source = b"const api = { get() { return 1; } };\nfunction get() {}\n"
         analysis = typescript.parse(source, "a.ts")
         names = [(item.name, item.kind, item.start_line) for item in analysis.symbols]
         self.assertEqual(names, [("get", "function", 2)])
 
-    def test_ts_type_parameters_not_recorded_as_refs(self):
+    def test_ts_type_parameters_not_recorded_as_refs(self) -> None:
         source = (
             b"class Box<TValue, TKey extends Base> {\n"
             b"  get<KArg extends Limit>(key: KArg): TValue { return null; }\n"
@@ -136,20 +139,20 @@ const go = () => { save(); }
         self.assertIn("Limit", refs)
         self.assertIn("Default", refs)
 
-    def test_python_metaclass_is_not_extends(self):
+    def test_python_metaclass_is_not_extends(self) -> None:
         analysis = python.parse(b"class Foo(Base, metaclass=Meta):\n    pass\n", "a.py")
         refs = {(item.raw_name, item.kind) for item in analysis.references}
         self.assertIn(("Base", "extends"), refs)
         self.assertNotIn(("Meta", "extends"), refs)
 
-    def test_python_import_alias(self):
+    def test_python_import_alias(self) -> None:
         analysis = python.parse(b"from pkg.core import run as go\n", "a.py")
         imports = [(item.module, item.names, item.aliases) for item in analysis.imports]
         self.assertIn(("pkg.core", ("run",), (("go", "run"),)), imports)
 
 
 class ResolverRegressionTest(unittest.TestCase):
-    def test_import_alias_and_namespace_bind(self):
+    def test_import_alias_and_namespace_bind(self) -> None:
         files = {
             "pkg/a.py": b"from pkg.b import run as go\n\ndef use():\n    go()\n",
             "pkg/b.py": b"def run():\n    pass\n",
@@ -165,7 +168,7 @@ class ResolverRegressionTest(unittest.TestCase):
         ts = [edge for edge in ts_edges if edge["raw_name"] == "run"]
         self.assertEqual(ts[0]["to_path"], "web/b.ts")
 
-    def test_import_alias_does_not_shadow_local(self):
+    def test_import_alias_does_not_shadow_local(self) -> None:
         files = {
             "pkg/a.py": (
                 b"from pkg.mod import log as run\n"
@@ -180,7 +183,7 @@ class ResolverRegressionTest(unittest.TestCase):
         self.assertEqual(calls[0]["resolver"], "import_scoped")
         self.assertEqual(calls[0]["to_path"], "pkg/mod.py")
 
-    def test_same_line_calls_keep_both_receivers(self):
+    def test_same_line_calls_keep_both_receivers(self) -> None:
         files = {
             "app.py": (
                 b"class A:\n    def run(self):\n        pass\n"
@@ -194,7 +197,7 @@ class ResolverRegressionTest(unittest.TestCase):
         calls = [edge for edge in edges if edge["raw_name"] == "run"]
         self.assertEqual(len(calls), 2)
 
-    def test_re_export_alias_binds(self):
+    def test_re_export_alias_binds(self) -> None:
         files = {
             "pkg/core.py": b"def run():\n    pass\n",
             "pkg/facade.py": b"from pkg.core import run as go\n",
@@ -207,7 +210,7 @@ class ResolverRegressionTest(unittest.TestCase):
         self.assertEqual(calls[0]["resolver"], "re_export")
         self.assertEqual(calls[0]["to_path"], "pkg/core.py")
 
-    def test_module_alias_receiver_binds(self):
+    def test_module_alias_receiver_binds(self) -> None:
         files = {
             "pkg/core.py": b"def run():\n    pass\n",
             "pkg/use.py": b"import pkg.core as c\n\ndef go():\n    c.run()\n",
@@ -218,7 +221,7 @@ class ResolverRegressionTest(unittest.TestCase):
         calls = [edge for edge in edges if edge["raw_name"] == "run"]
         self.assertEqual(calls[0]["to_path"], "pkg/core.py")
 
-    def test_explicit_extension_and_mjs_import(self):
+    def test_explicit_extension_and_mjs_import(self) -> None:
         files = {
             "web/a.mjs": b'import { run } from "./b.mjs";\nrun();\n',
             "web/b.mjs": b"export function run() {}\n",
@@ -229,7 +232,7 @@ class ResolverRegressionTest(unittest.TestCase):
         calls = [edge for edge in edges if edge["raw_name"] == "run"]
         self.assertEqual(calls[0]["to_path"], "web/b.mjs")
 
-    def test_self_binding_uses_enclosing_type(self):
+    def test_self_binding_uses_enclosing_type(self) -> None:
         source = b"""class A:
     def run(self):
         pass
@@ -242,9 +245,10 @@ class B:
         line = next(item.line for item in analysis.references if item.raw_name == "run")
         scope = resolver._type_scope(analysis, line)
         self.assertIsNotNone(scope)
+        assert scope is not None
         self.assertEqual(scope.name, "B")
 
-    def test_export_reference_is_not_an_edge(self):
+    def test_export_reference_is_not_an_edge(self) -> None:
         files = {"lib/a.js": b"module.exports = run;\nfunction run() {}\n"}
         with tempfile.TemporaryDirectory() as root:
             index, analyses = _index(root, files)
@@ -253,7 +257,7 @@ class B:
 
 
 class IndexerPrepareTest(unittest.TestCase):
-    def test_cache_respects_requested_language(self):
+    def test_cache_respects_requested_language(self) -> None:
         source = b"<script>const a = 1;</script>\n"
         with tempfile.TemporaryDirectory() as root:
             with open(os.path.join(root, "x.vue"), "wb") as handle:
@@ -263,7 +267,7 @@ class IndexerPrepareTest(unittest.TestCase):
             analysis, _ = index.analyze_bytes("x.vue", "typescript", source)
         self.assertNotEqual(analysis.lang, "vue")
 
-    def test_remove_drops_deleted_symbols(self):
+    def test_remove_drops_deleted_symbols(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             for name, source in (
                 ("a.py", b"def one():\n    two()\n"),
@@ -280,7 +284,7 @@ class IndexerPrepareTest(unittest.TestCase):
             _, unresolved = resolver.resolve_file(analysis, index)
         self.assertTrue(any(item["raw_name"] == "two" for item in unresolved))
 
-    def test_remove_directory_drops_descendant_files(self):
+    def test_remove_directory_drops_descendant_files(self) -> None:
         files = {
             "pkg/a.py": b"def alpha():\n    pass\n",
             "pkg/sub/b.py": b"def beta():\n    pass\n",
@@ -323,7 +327,12 @@ CREATE TABLE unresolved (
 """
 
 
-def _make_db(root: str, symbols, edges, files=None) -> str:
+def _make_db(
+    root: str,
+    symbols: list[tuple[str, str, str, str, int, int]],
+    edges: list[tuple[str, str, str, str, int, int, float, str, str]],
+    files: list[str] | None = None,
+) -> str:
     path = os.path.join(root, ".agent-gateway", "graph.sqlite")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     connection = sqlite3.connect(path)
@@ -352,14 +361,14 @@ def _make_db(root: str, symbols, edges, files=None) -> str:
 
 
 class GraphToolRegressionTest(unittest.TestCase):
-    def test_dotted_filename_lookup_hits_file(self):
+    def test_dotted_filename_lookup_hits_file(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             _make_db(root, [], [], files=["docs/README.md"])
             result = graph_tools.tool_project_lookup(root, "README.md")
         self.assertEqual(result["results"][0]["kind"], "file")
         self.assertEqual(result["results"][0]["file"], "docs/README.md")
 
-    def test_class_method_target_uses_owner_range(self):
+    def test_class_method_target_uses_owner_range(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             _make_db(
                 root,
@@ -376,7 +385,7 @@ class GraphToolRegressionTest(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["target"]["file"], "pkg/a.py")
 
-    def test_both_direction_keeps_callee_with_limit(self):
+    def test_both_direction_keeps_callee_with_limit(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             _make_db(
                 root,
@@ -431,7 +440,7 @@ class GraphToolRegressionTest(unittest.TestCase):
         }
         self.assertIn("callee", names)
 
-    def test_callee_line_uses_symbol_start(self):
+    def test_callee_line_uses_symbol_start(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             _make_db(
                 root,
@@ -451,7 +460,7 @@ class GraphToolRegressionTest(unittest.TestCase):
         self.assertEqual(item["symbol"], "callee")
         self.assertEqual(item["line"], 30)
 
-    def test_stale_edge_counted_once_across_directions(self):
+    def test_stale_edge_counted_once_across_directions(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             _make_db(
                 root,

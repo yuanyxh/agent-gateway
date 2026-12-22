@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable
+
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import (
@@ -29,6 +31,11 @@ logger = setup_logging("server")
 _DEFAULT_TIER_PENALTY = {"active": 1.0, "warm": 0.85, "archive": 0.60, "trash": 0.0}
 
 
+def _hot_memory() -> Any:
+    getter: Callable[[], Any] = server_state.get_hot_memory
+    return getter()
+
+
 def hop_decay() -> float:
     return tuning.float_value("associative.hopDecay", 0.75)
 
@@ -44,12 +51,12 @@ def tier_penalty() -> dict[str, float]:
 def soft_seeds(
     query: Query,
     *,
-    hot,
+    hot: Any,
     exclude: set[str],
     floor: float | None = None,
     limit: int = 5,
     db_path: str | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     if hot is None:
         return []
     if floor is None:
@@ -66,7 +73,7 @@ def soft_seeds(
         logger.warning(f"Associative soft seed search failed: {e}")
         return []
     rows = raw if isinstance(raw, list) else raw.get("results", [])
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for row in rows:
         if isinstance(row, str):
             continue
@@ -96,14 +103,14 @@ def soft_seeds(
 
 
 def spread(
-    seeds: list[dict],
+    seeds: list[dict[str, Any]],
     *,
     db_path: str | None = None,
     depth: int | None = None,
     beam: int | None = None,
     floor: float | None = None,
     visited_cap: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     depth = depth or config.memory_neuron_max_depth()
     beam = beam or config.memory_neuron_beam()
     floor = config.memory_neuron_activation_floor() if floor is None else floor
@@ -112,7 +119,7 @@ def spread(
     edges_per_neuron = tuning.int_value("associative.edgesPerNeuron", 8)
     decay = hop_decay() * neighbor_heat_factor()
     activation: dict[str, float] = {}
-    paths: dict[str, list[dict]] = {}
+    paths: dict[str, list[dict[str, Any]]] = {}
     for seed in seeds:
         neuron_id = seed.get("neuron_id") or ""
         if not neuron_id:
@@ -180,11 +187,11 @@ def spread(
     }
 
 
-def _points(hot, node_ids: list[str]) -> dict[str, dict]:
+def _points(hot: Any, node_ids: list[str]) -> dict[str, dict[str, Any]]:
     if hot is None or not node_ids:
         return {}
     client = hot.vector_store.client
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, Any]] = {}
     for start in range(0, len(node_ids), 100):
         batch = node_ids[start : start + 100]
         try:
@@ -207,12 +214,12 @@ def _points(hot, node_ids: list[str]) -> dict[str, dict]:
 
 
 def score_members(
-    activated: list[dict],
-    query_vec,
+    activated: list[dict[str, Any]],
+    query_vec: Any,
     *,
     min_score: float,
     reader_agent: str = "unknown",
-    hot,
+    hot: Any,
     include_archived: bool = False,
     exclude: set[str] | None = None,
     db_path: str | None = None,
@@ -225,7 +232,7 @@ def score_members(
         db_path=db_path,
     )
     member_ids: list[str] = []
-    members: dict[str, dict] = {}
+    members: dict[str, dict[str, Any]] = {}
     for rows in by_neuron.values():
         for member in rows:
             member_ids.append(member["node_id"])
@@ -288,7 +295,7 @@ def score_members(
     return list(out.values())
 
 
-def _refine(result: dict, *, db_path: str | None) -> dict:
+def _refine(result: dict[str, Any], *, db_path: str | None) -> dict[str, Any]:
     """Run the attractor from the strongest spread results, keeping spread paths."""
     items = result.get("activated") or []
     if not items:
@@ -315,9 +322,9 @@ def _refine(result: dict, *, db_path: str | None) -> dict:
 def associative_expand(
     query: Query,
     items: list[RetrievedItem],
-    filters: dict | None = None,
+    filters: dict[str, Any] | None = None,
     *,
-    hot=None,
+    hot: Any = None,
     db_path: str | None = None,
 ) -> list[RetrievedItem]:
     if not config.memory_neuron_enabled():
@@ -325,15 +332,15 @@ def associative_expand(
     query_vec = server_embed.embed_query(query.text)
     if query_vec is None:
         return []
-    hot = hot if hot is not None else server_state.get_hot_memory()
+    hot = hot if hot is not None else _hot_memory()
     if hot is None:
         return []
-    from agent_gateway.services.retrieval.arms.recall import floors_for
+    from agent_gateway.services.retrieval.gate.thresholds import floors_for
 
     min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
     known = {item.id for item in items}
-    seeds: list[dict] = []
+    seeds: list[dict[str, Any]] = []
     for item in items[:3]:  # overfit-allow: 联想种子固定取前 3 个召回项，非内容截断
         neuron_id = network.neuron_of(item.id, db_path=db_path)
         if neuron_id:

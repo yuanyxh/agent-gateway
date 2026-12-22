@@ -8,6 +8,7 @@ import re
 import sqlite3
 import unicodedata
 from datetime import datetime
+from typing import Any
 
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
@@ -89,7 +90,7 @@ def normalize_entity_name(name: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
-def _json_dict(raw) -> dict:
+def _json_dict(raw: Any) -> dict[str, Any]:
     try:
         loaded = json.loads(raw) if raw else {}
     except (TypeError, ValueError):
@@ -97,8 +98,8 @@ def _json_dict(raw) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _merge_evidence_metadata(first, second) -> str:
-    merged: dict = {}
+def _merge_evidence_metadata(first: Any, second: Any) -> str:
+    merged: dict[str, Any] = {}
     evidence: list[str] = []
     for raw in (first, second):
         loaded = _json_dict(raw)
@@ -118,11 +119,11 @@ def _merge_evidence_metadata(first, second) -> str:
 
 
 def _merge_edge_metadata(
-    connection, first, second, fallback_supports: int
+    connection: sqlite3.Connection, first: Any, second: Any, fallback_supports: int
 ) -> tuple[str, int]:
     from agent_gateway.services.memory import entities as entity_store
 
-    merged: dict = {}
+    merged: dict[str, Any] = {}
     evidence: list[str] = []
     for raw in (first, second):
         loaded = _json_dict(raw)
@@ -152,7 +153,7 @@ def _merge_edge_metadata(
     return json.dumps(merged, ensure_ascii=False), fallback_supports
 
 
-def _follow_merged(connection, entity_id: str) -> str:
+def _follow_merged(connection: sqlite3.Connection, entity_id: str) -> str:
     current = str(entity_id or "")
     seen: set[str] = set()
     while current and current not in seen:
@@ -169,7 +170,7 @@ def _follow_merged(connection, entity_id: str) -> str:
     return current
 
 
-def find_exact_entity(connection, name: str) -> str | None:
+def find_exact_entity(connection: sqlite3.Connection, name: str) -> str | None:
     raw = str(name or "").strip()
     if not raw:
         return None
@@ -228,11 +229,11 @@ def _like_escape(text: str) -> str:
 
 
 def semantic_candidates(
-    connection,
+    connection: sqlite3.Connection,
     name: str,
     *,
     limit: int | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     key = normalize_entity_name(name)
     if len(key) < 2:
         return []
@@ -250,7 +251,7 @@ def semantic_candidates(
         "OR e.name LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\' LIMIT ?",
         (full, prefix_like, full, prefix_like, scan_limit),
     ).fetchall()
-    scored = []
+    scored: list[dict[str, Any]] = []
     for entity_id, cand_name, kind, raw_meta in rows:
         if _json_dict(raw_meta).get("merged_into"):
             continue
@@ -281,7 +282,7 @@ def semantic_candidates(
 
 async def judge_merge_candidate(
     name_a: str, kind_a: str, name_b: str, kind_b: str
-) -> dict | None:
+) -> dict[str, Any] | None:
     if not llm_client.is_configured():
         return None
     try:
@@ -310,19 +311,20 @@ async def judge_merge_candidate(
     if not isinstance(parsed, dict) or "same_entity" not in parsed:
         logger.warning("[entity_merge] judgment returned invalid JSON")
         return None
+    data: dict[str, Any] = parsed
     try:
-        confidence = float(parsed.get("confidence") or 0.0)
+        confidence = float(data.get("confidence") or 0.0)
     except (TypeError, ValueError):
         confidence = 0.0
     return {
-        "same_entity": bool(parsed.get("same_entity")),
+        "same_entity": bool(data.get("same_entity")),
         "confidence": max(0.0, min(1.0, confidence)),
-        "reason": str(parsed.get("reason") or ""),
+        "reason": str(data.get("reason") or ""),
     }
 
 
 def _insert_merge_record(
-    connection,
+    connection: sqlite3.Connection,
     source_id: str,
     target_id: str,
     *,
@@ -330,7 +332,7 @@ def _insert_merge_record(
     reason: str,
     score: float | None,
     now: str,
-    metadata: dict | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> int:
     cursor = connection.execute(
         "INSERT INTO entity_merges (source_id, target_id, decision, reason, "
@@ -395,7 +397,9 @@ def record_merge_candidate(
     return True
 
 
-def _merge_v6_columns(keep: tuple, incoming: tuple) -> tuple:
+def _merge_v6_columns(
+    keep: tuple[Any, ...], incoming: tuple[Any, ...]
+) -> tuple[Any, ...]:
     (
         keep_category,
         keep_slot,
@@ -429,7 +433,9 @@ def _merge_v6_columns(keep: tuple, incoming: tuple) -> tuple:
     return (category, slot, polarity, confidence, worthy, reason, functional)
 
 
-def _enforce_single_value_slots(connection, from_ids: set[str], now: str) -> None:
+def _enforce_single_value_slots(
+    connection: sqlite3.Connection, from_ids: set[str], now: str
+) -> None:
     from agent_gateway.services.memory import entities as entity_store
 
     for from_id in sorted(from_ids):
@@ -439,7 +445,7 @@ def _enforce_single_value_slots(connection, from_ids: set[str], now: str) -> Non
             "WHERE from_id=? AND type='fact' AND valid_to IS NULL",
             (from_id,),
         ).fetchall()
-        groups: dict[tuple[str, str], list] = {}
+        groups: dict[tuple[str, str], list[Any]] = {}
         for row in rows:
             (
                 edge_id,
@@ -494,7 +500,7 @@ def merge_entities(
     db_path: str | None = None,
     refresh_embedding: bool = False,
     allow_blocked_target: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     source = str(source_id or "")
     target = str(target_id or "")
     if not source or not target or source == target:
@@ -801,7 +807,7 @@ def merge_entities(
     }
 
 
-def _entity_blocked(connection, entity_id: str) -> bool:
+def _entity_blocked(connection: sqlite3.Connection, entity_id: str) -> bool:
     row = connection.execute(
         "SELECT status, protected, implicit FROM anchors WHERE entity_id=?",
         (entity_id,),
@@ -814,7 +820,7 @@ def _entity_blocked(connection, entity_id: str) -> bool:
 
 def _load_merge_candidates(
     entity_id: str, name: str, db_path: str | None
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     with store.connect(db_path) as connection:
         exists = connection.execute(
             "SELECT 1 FROM entities WHERE entity_id=?", (entity_id,)

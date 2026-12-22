@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.retrieval.types import RetrievedItem  # noqa: E402
+from mcp.types import TextContent  # noqa: E402
 
 RECALL_TOP_KEYS = {
     "status",
@@ -58,6 +60,10 @@ RECALL_ITEM_KEYS = {
 RECALL_META_KEYS = {"tags", "status", "confidence"}
 
 
+async def _call_recall(arguments: dict[str, Any]) -> list[TextContent]:
+    return await server_memory._handle_recall(arguments)
+
+
 def _item() -> RetrievedItem:
     return RetrievedItem(
         id="m1",
@@ -90,7 +96,7 @@ def _item() -> RetrievedItem:
 
 
 class RecallResponseTest(unittest.TestCase):
-    def test_item_keeps_only_decision_fields(self):
+    def test_item_keeps_only_decision_fields(self) -> None:
         out = _item().to_result()
 
         self.assertLessEqual(set(out), RECALL_ITEM_KEYS)
@@ -101,18 +107,18 @@ class RecallResponseTest(unittest.TestCase):
         self.assertNotIn("match_kind", out)
         self.assertNotIn("heat_score", out)
 
-    def test_rescued_flag_is_returned(self):
+    def test_rescued_flag_is_returned(self) -> None:
         item = _item()
         item.extra["rerank_rescued"] = True
 
         self.assertTrue(item.to_result()["rerank_rescued"])
 
-    def test_metadata_keeps_only_tags_status_confidence(self):
+    def test_metadata_keeps_only_tags_status_confidence(self) -> None:
         out = _item().to_result()
 
         self.assertEqual(set(out["metadata"]), RECALL_META_KEYS)
 
-    def test_handler_returns_only_top_level_decision_keys(self):
+    def test_handler_returns_only_top_level_decision_keys(self) -> None:
         pipeline = mock.Mock()
         pipeline.run_query.return_value = {
             "status": "ok",
@@ -130,15 +136,13 @@ class RecallResponseTest(unittest.TestCase):
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)
             ),
         ):
-            result = asyncio.run(
-                server_memory._handle_recall({"keywords": ["q"], "max_chars": 0})
-            )
+            result = asyncio.run(_call_recall({"keywords": ["q"], "max_chars": 0}))
 
         data = json.loads(result[0].text)
         self.assertEqual(set(data), RECALL_TOP_KEYS)
         self.assertLessEqual(set(data["results"][0]), RECALL_ITEM_KEYS)
 
-    def test_hint_is_added_only_when_the_status_needs_it(self):
+    def test_hint_is_added_only_when_the_status_needs_it(self) -> None:
         pipeline = mock.Mock()
         pipeline.run_query.return_value = {
             "status": "empty",
@@ -157,16 +161,14 @@ class RecallResponseTest(unittest.TestCase):
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)
             ),
         ):
-            result = asyncio.run(
-                server_memory._handle_recall({"keywords": ["q"], "max_chars": 0})
-            )
+            result = asyncio.run(_call_recall({"keywords": ["q"], "max_chars": 0}))
 
         data = json.loads(result[0].text)
         self.assertEqual(set(data), RECALL_TOP_KEYS | {"hint"})
 
 
 class LookupItemShapeTest(unittest.TestCase):
-    def test_lookup_decision_fields_survive_shaping(self):
+    def test_lookup_decision_fields_survive_shaping(self) -> None:
         out = RetrievedItem(
             id="project_lookup:a.py:function:scan:10",
             kind="function",

@@ -5,15 +5,18 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 
 import asyncio
 import unittest
+from typing import Any
 
 from agent_gateway.services.mcp import server
 from agent_gateway.services.mcp.server_tool_schema import build_tools
 
 
-def _unwrap_optional(schema):
+def _unwrap_optional(schema: dict[str, Any]) -> dict[str, Any]:
     """MCPServer renders `X | None` as anyOf; compare against the concrete branch."""
     if isinstance(schema, dict) and schema.get("anyOf"):
-        concrete = [item for item in schema["anyOf"] if item.get("type") != "null"]
+        concrete: list[dict[str, Any]] = [
+            item for item in schema["anyOf"] if item.get("type") != "null"
+        ]
         if len(concrete) == 1:
             merged = dict(concrete[0])
             if "description" in schema:
@@ -22,7 +25,7 @@ def _unwrap_optional(schema):
     return schema
 
 
-def _old_schemas():
+def _old_schemas() -> dict[str, dict[str, Any]]:
     return {
         tool.name: tool.model_dump(by_alias=True, exclude_none=True)["inputSchema"]
         for tool in build_tools()
@@ -32,7 +35,7 @@ def _old_schemas():
 MESH_TOOL_PREFIX = "service_"
 
 
-def _new_schemas():
+def _new_schemas() -> dict[str, dict[str, Any]]:
     # Mesh tools have no legacy schema; test_mesh_tools.py covers their wiring.
     return {
         tool.name: tool.input_schema
@@ -42,10 +45,10 @@ def _new_schemas():
 
 
 class ToolSchemaParityTest(unittest.TestCase):
-    def test_same_tool_names(self):
+    def test_same_tool_names(self) -> None:
         self.assertEqual(set(_old_schemas()), set(_new_schemas()))
 
-    def test_properties_and_required_match(self):
+    def test_properties_and_required_match(self) -> None:
         old, new = _old_schemas(), _new_schemas()
         for name in sorted(old):
             with self.subTest(tool=name):
@@ -58,7 +61,7 @@ class ToolSchemaParityTest(unittest.TestCase):
                     set(new[name].get("required", [])),
                 )
 
-    def test_property_shape_matches(self):
+    def test_property_shape_matches(self) -> None:
         old, new = _old_schemas(), _new_schemas()
         for name in sorted(old):
             for key, expected in old[name].get("properties", {}).items():

@@ -17,6 +17,9 @@ import os
 import threading
 import time
 from collections import OrderedDict
+from typing import Any
+
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 
 import numpy as np
@@ -130,14 +133,14 @@ def _int_env(name: str, default: int) -> int:
 #: Seconds without an active session before the model is released; 0 = keep resident.
 IDLE_UNLOAD_SECONDS = config.embedder_idle_unload_seconds()
 
-_shared_embedder = None
+_shared_embedder: TextEmbedding | None = None
 _embedder_users = 0
 _embedder_last_used = time.monotonic()
 _embedder_lock = threading.RLock()
 _unload_thread: threading.Thread | None = None
 
 
-def _get_shared_embedder():
+def _get_shared_embedder() -> TextEmbedding | None:
     """Load the model on first use.
 
     Optimizations: enable_cpu_mem_arena=False disables ONNX Runtime's CPU arena
@@ -164,7 +167,7 @@ def _get_shared_embedder():
         return _shared_embedder
 
 
-def _ensure_unload_thread():
+def _ensure_unload_thread() -> None:
     global _unload_thread
     if IDLE_UNLOAD_SECONDS <= 0:
         return
@@ -176,7 +179,7 @@ def _ensure_unload_thread():
             _unload_thread.start()
 
 
-def _unload_loop():
+def _unload_loop() -> None:
     interval = max(5.0, min(60.0, IDLE_UNLOAD_SECONDS / 2))
     while True:
         time.sleep(interval)
@@ -205,7 +208,7 @@ def unload_if_idle(now: float | None = None) -> bool:
 
 
 @contextmanager
-def embedder_session():
+def embedder_session() -> Iterator[TextEmbedding | None]:
     """Yield the shared embedder for the duration of one call.
 
     The model is not unloaded while any session is active, so long batch jobs keep
@@ -235,7 +238,13 @@ class PooledEmbedder:
     def __init__(self, embedding_size: int):
         self.embedding_size = embedding_size
 
-    def embed(self, documents, action=None, **kwargs):
+    def embed(
+        self,
+        documents: str | Iterable[object],
+        action: str | None = None,
+        **kwargs: Any,
+    ) -> Iterator[np.ndarray]:
+        docs: list[object]
         if isinstance(documents, str):
             docs = [documents]
         else:

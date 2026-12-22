@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import numpy as np
@@ -33,14 +34,22 @@ VECTORS = {
 
 
 class _Point:
-    def __init__(self, point_id, vector, payload):
+    def __init__(
+        self, point_id: str, vector: list[float], payload: dict[str, str]
+    ) -> None:
         self.id = point_id
         self.vector = vector
         self.payload = payload
 
 
 class _Client:
-    def retrieve(self, collection_name, ids, with_payload, with_vectors):
+    def retrieve(
+        self,
+        collection_name: str,
+        ids: list[str],
+        with_payload: bool,
+        with_vectors: bool,
+    ) -> list[_Point]:
         return [
             _Point(point_id, VECTORS[point_id], {"data": point_id})
             for point_id in ids
@@ -49,18 +58,18 @@ class _Client:
 
 
 class _VectorStore:
-    def __init__(self):
+    def __init__(self) -> None:
         self.client = _Client()
         self.collection_name = "mem0"
 
 
 class _Hot:
-    def __init__(self):
+    def __init__(self) -> None:
         self.vector_store = _VectorStore()
 
 
 class _Base(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
         for node_id, episode in (
@@ -94,12 +103,12 @@ class _Base(unittest.TestCase):
         )
         self.hot = _Hot()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
 
 class SpreadTest(_Base):
-    def test_strong_chain_reaches_and_weak_chain_fades(self):
+    def test_strong_chain_reaches_and_weak_chain_fades(self) -> None:
         result = associative.spread(
             [
                 {
@@ -119,7 +128,7 @@ class SpreadTest(_Base):
         self.assertEqual(len(by_id["ep_c"]["path"]), 3)
         self.assertFalse(result["truncated"])
 
-    def test_stronger_second_path_wins_over_first_reach(self):
+    def test_stronger_second_path_wins_over_first_reach(self) -> None:
         network.upsert_synapse(
             {"from_neuron": "x", "to_neuron": "z", "weight": 0.3},
             db_path=self.db,
@@ -143,7 +152,7 @@ class SpreadTest(_Base):
         hop = associative.hop_decay() * associative.neighbor_heat_factor()
         self.assertAlmostEqual(by_id["z"], hop**2, places=4)
 
-    def test_visited_cap_truncates(self):
+    def test_visited_cap_truncates(self) -> None:
         result = associative.spread(
             [{"neuron_id": "ep_a", "activation": 1.0}],
             db_path=self.db,
@@ -157,7 +166,7 @@ class SpreadTest(_Base):
 
 
 class ScoreTest(_Base):
-    def test_tier_penalty_and_archive_filter(self):
+    def test_tier_penalty_and_archive_filter(self) -> None:
         network.upsert_activation(
             "b1", {"tier": "warm", "strength": 0.3}, db_path=self.db
         )
@@ -194,7 +203,7 @@ class ScoreTest(_Base):
         )
         self.assertIn("c1", {item.id for item in included})
 
-    def test_exclude_drops_already_returned_members(self):
+    def test_exclude_drops_already_returned_members(self) -> None:
         activated = [
             {"neuron_id": "ep_a", "activation": 0.6, "path": [{"neuron": "ep_a"}]},
         ]
@@ -210,7 +219,7 @@ class ScoreTest(_Base):
 
 
 class ReinforceTest(_Base):
-    def test_reinforce_after_recall_updates_memory_and_path(self):
+    def test_reinforce_after_recall_updates_memory_and_path(self) -> None:
         network.upsert_activation(
             "a1", {"strength": 0.2, "tier": "active"}, db_path=self.db
         )
@@ -232,13 +241,13 @@ class ReinforceTest(_Base):
         ]
         result = strength.reinforce_after_recall(items, db_path=self.db)
         self.assertEqual(result, {"memories": 1, "synapses": 1})
-        self.assertGreater(
-            network.get_activation("a1", db_path=self.db)["strength"], 0.2
-        )
+        activation = network.get_activation("a1", db_path=self.db)
+        assert activation is not None
+        self.assertGreater(activation["strength"], 0.2)
         after = network.synapses_of("ep_a", db_path=self.db)[0]["weight"]
         self.assertGreater(after, before)
 
-    def test_disabled_skips_reinforcement(self):
+    def test_disabled_skips_reinforcement(self) -> None:
         before = network.get_activation("a1", db_path=self.db)
         with mock.patch.object(config, "memory_neuron_enabled", return_value=False):
             result = strength.reinforce_after_recall([{"id": "a1"}], db_path=self.db)
@@ -247,7 +256,7 @@ class ReinforceTest(_Base):
 
 
 class OutputTest(unittest.TestCase):
-    def test_result_exposes_path_and_hops(self):
+    def test_result_exposes_path_and_hops(self) -> None:
         item = RetrievedItem(
             id="m1",
             kind="memory",
@@ -270,7 +279,7 @@ class OutputTest(unittest.TestCase):
 
 
 class SwitchTest(_Base):
-    def test_disabled_returns_empty(self):
+    def test_disabled_returns_empty(self) -> None:
         with mock.patch.object(config, "memory_neuron_enabled", return_value=False):
             result = associative.associative_expand(
                 mock.Mock(text="query", root_text="query"),
@@ -283,11 +292,11 @@ class SwitchTest(_Base):
 
 
 class SoftSeedDbPathTest(_Base):
-    def test_soft_seeds_resolve_in_given_db(self):
+    def test_soft_seeds_resolve_in_given_db(self) -> None:
         default_db = os.path.join(self._tmp.name, "default.sqlite")
 
         class Hot:
-            def search(self, *args, **kwargs):
+            def search(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
                 return [{"id": "a1", "score": 0.9}]
 
         with mock.patch.object(store, "graph_db_path", return_value=Path(default_db)):

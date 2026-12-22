@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -14,14 +15,14 @@ from agent_gateway.services.retrieval.fusion.score import SignalWeightedFusion  
 from agent_gateway.services.retrieval.types import ArmResult, RetrievedItem  # noqa: E402
 
 
-def item(item_id, score, **extra):
+def item(item_id: str, score: float, **extra: Any) -> RetrievedItem:
     return RetrievedItem(
         id=item_id, kind="memory", score=score, score_kind="dense", extra=extra
     )
 
 
 class SignalWeightedFusionTest(unittest.TestCase):
-    def test_zero_weights_keep_plain_score_order(self):
+    def test_zero_weights_keep_plain_score_order(self) -> None:
         fusion = SignalWeightedFusion()
         arms = [
             ArmResult(
@@ -37,7 +38,7 @@ class SignalWeightedFusionTest(unittest.TestCase):
 
         self.assertEqual([row.id for row in fused], ["high", "low"])
 
-    def test_access_signal_promotes_a_frequently_used_memory(self):
+    def test_access_signal_promotes_a_frequently_used_memory(self) -> None:
         fusion = SignalWeightedFusion(access=1.0)
         arms = [
             ArmResult(
@@ -53,7 +54,7 @@ class SignalWeightedFusionTest(unittest.TestCase):
 
         self.assertEqual(fused[0].id, "frequent")
 
-    def test_recency_signal_promotes_a_recently_used_memory(self):
+    def test_recency_signal_promotes_a_recently_used_memory(self) -> None:
         fusion = SignalWeightedFusion(recency=1.0)
         now = datetime.now()
         arms = [
@@ -78,7 +79,7 @@ class SignalWeightedFusionTest(unittest.TestCase):
 
         self.assertEqual(fused[0].id, "recent")
 
-    def test_quality_signal_promotes_a_scored_memory(self):
+    def test_quality_signal_promotes_a_scored_memory(self) -> None:
         fusion = SignalWeightedFusion(quality=1.0)
         arms = [
             ArmResult(

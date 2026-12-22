@@ -9,6 +9,7 @@ import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 TITLE_CHARS = 120
 
@@ -128,11 +129,11 @@ def backup_path(db_path: Path, trash_dir: Path) -> Path:
     return target
 
 
-def run(db_path: Path, *, apply: bool, trash_dir: Path) -> dict:
+def run(db_path: Path, *, apply: bool, trash_dir: Path) -> dict[str, Any]:
     connection = connect(str(db_path))
     try:
         ensure_tables(connection)
-        report = {
+        report: dict[str, Any] = {
             "db": str(db_path),
             "apply": apply,
             "dangling_edges": dangling_count(connection),

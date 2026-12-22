@@ -20,6 +20,7 @@ import json
 import sys
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 METRICS = ("hit@1", "hit@3", "hit@5", "hit@10", "mrr")
 
@@ -34,8 +35,8 @@ def default_items() -> Path:
     return gateway_home() / "known_items.jsonl"
 
 
-def post(url: str, body: dict, session: str = "") -> tuple[str, str]:
-    headers = {
+def post(url: str, body: dict[str, Any], session: str = "") -> tuple[str, str]:
+    headers: dict[str, str] = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
     }
@@ -66,7 +67,7 @@ def open_session(url: str) -> str:
     return session
 
 
-def recall(url: str, session: str, query: str, limit: int) -> dict:
+def recall(url: str, session: str, query: str, limit: int) -> dict[str, Any]:
     _, out = post(
         url,
         {
@@ -80,7 +81,8 @@ def recall(url: str, session: str, query: str, limit: int) -> dict:
         },
         session,
     )
-    return json.loads(json.loads(out)["result"]["content"][0]["text"])
+    data: dict[str, Any] = json.loads(json.loads(out)["result"]["content"][0]["text"])
+    return data
 
 
 def score(ranks: list[int | None]) -> dict[str, float]:

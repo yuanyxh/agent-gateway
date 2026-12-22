@@ -24,7 +24,7 @@ MODEL_NAME = "bge-reranker-base-int8"
 MAX_TOKENS = 512
 
 _lock = threading.Lock()
-_instance: object | None = None
+_instance: CrossEncoderReranker | None = None
 _failed = False
 _failed_at = 0.0
 #: A missing model is often installed while the app is running; do not cache
@@ -99,12 +99,12 @@ def get_reranker() -> CrossEncoderReranker | None:
     """The shared reranker, or None when the model is unavailable."""
     global _instance, _failed, _failed_at
     if _instance is not None:
-        return _instance  # type: ignore[return-value]
+        return _instance
     if _failed and time.monotonic() - _failed_at < RETRY_SECONDS:
         return None
     with _lock:
         if _instance is not None:
-            return _instance  # type: ignore[return-value]
+            return _instance
         if _failed and time.monotonic() - _failed_at < RETRY_SECONDS:
             return None
         try:
@@ -116,7 +116,7 @@ def get_reranker() -> CrossEncoderReranker | None:
             logger.warning(
                 f"[rerank] unavailable at {model_dir()}, keeping fused order: {e!r}"
             )
-    return _instance  # type: ignore[return-value]
+    return _instance
 
 
 __all__ = [

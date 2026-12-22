@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import math
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
@@ -14,15 +15,21 @@ logger = setup_logging("server")
 
 
 def _cfg_float(path: str, default: float) -> float:
+    raw = config.raw(path, default)
+    if not isinstance(raw, (int, float, str)):
+        return default
     try:
-        return float(config.raw(path, default))
-    except (TypeError, ValueError):
+        return float(raw)
+    except ValueError:
         return default
 
 
 def _cfg_int(path: str, default: int) -> int:
+    raw = config.raw(path, default)
+    if not isinstance(raw, (int, float, str)):
+        return default
     try:
-        return int(config.raw(path, default))
+        return int(raw)
     except (TypeError, ValueError):
         return default
 
@@ -61,7 +68,7 @@ def apply_decay(
     *,
     now: datetime | None = None,
     db_path: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     now = _now(now)
     last = network.get_meta("last_decay_at", db_path=db_path)
     if not last:
@@ -199,11 +206,11 @@ def coactivate(
 
 
 def reinforce_after_recall(
-    items: list[dict],
+    items: list[dict[str, Any]],
     *,
     now: datetime | None = None,
     db_path: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     if not config.memory_neuron_enabled():
         return {"memories": 0, "synapses": 0}
     now = _now(now)
@@ -232,7 +239,7 @@ def reinforce_after_recall(
 
 
 def coactivate_recalled(
-    items: list[dict],
+    items: list[dict[str, Any]],
     *,
     limit: int = 5,
     db_path: str | None = None,
@@ -265,7 +272,7 @@ def apply_ltd(
     delta: float = LTD_DELTA,
     now: datetime | None = None,
     db_path: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Weaken the synapses around one memory and halve its stability."""
     now = _now(now)
     neuron_id = network.neuron_of(memory_id, db_path=db_path)

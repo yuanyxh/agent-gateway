@@ -5,13 +5,14 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 
 import asyncio
 import unittest
+from typing import Any
 
 from mcp.server import MCPServer
-from mcp.types import TextContent
+from mcp.types import CallToolResult, TextContent
 
 from agent_gateway.services.mcp.server_tools import register_tools
 
-MINIMAL_ARGS = {
+MINIMAL_ARGS: dict[str, dict[str, Any]] = {
     "remember": {"content": "fact"},
     "remember_batch": {"memories": [{"content": "fact"}]},
     "recall": {"keywords": ["k"]},
@@ -31,32 +32,35 @@ MINIMAL_ARGS = {
 
 
 class ToolDispatchTest(unittest.TestCase):
-    def _server(self):
+    def _server(self) -> tuple[MCPServer, list[dict[str, Any]]]:
         mcp = MCPServer("probe")
-        seen = []
+        seen: list[dict[str, Any]] = []
 
-        async def fake(arguments):
+        async def fake(arguments: dict[str, Any]) -> list[TextContent]:
             seen.append(arguments)
             return [TextContent(type="text", text="ok")]
 
         register_tools(mcp, {name: fake for name in MINIMAL_ARGS})
         return mcp, seen
 
-    def test_every_tool_forwards_arguments(self):
+    def test_every_tool_forwards_arguments(self) -> None:
         for name, args in MINIMAL_ARGS.items():
             with self.subTest(tool=name):
                 mcp, seen = self._server()
                 result = asyncio.run(mcp.call_tool(name, dict(args)))
+                assert isinstance(result, CallToolResult)
                 self.assertFalse(result.is_error)
-                self.assertEqual(result.content[0].text, "ok")
+                content = result.content[0]
+                assert isinstance(content, TextContent)
+                self.assertEqual(content.text, "ok")
                 self.assertEqual(len(seen), 1)
 
-    def test_remember_forwards_content(self):
+    def test_remember_forwards_content(self) -> None:
         mcp, seen = self._server()
         asyncio.run(mcp.call_tool("remember", {"content": "fact"}))
         self.assertEqual(seen[0]["content"], "fact")
 
-    def test_optional_arguments_are_omitted_when_unset(self):
+    def test_optional_arguments_are_omitted_when_unset(self) -> None:
         mcp, seen = self._server()
         asyncio.run(mcp.call_tool("project_lookup", {"path": "/tmp"}))
         self.assertEqual(set(seen[0]), {"path", "limit"})

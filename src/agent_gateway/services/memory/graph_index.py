@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -13,8 +15,15 @@ MAX_EDGES = 2_000_000
 
 class GraphIndex:
     def __init__(
-        self, nodes, indptr, indices, weights, polarity, synapse_ids=None, forward=None
-    ):
+        self,
+        nodes: list[str],
+        indptr: np.ndarray,
+        indices: np.ndarray,
+        weights: np.ndarray,
+        polarity: np.ndarray,
+        synapse_ids: np.ndarray | None = None,
+        forward: np.ndarray | None = None,
+    ) -> None:
         self.nodes = nodes
         self.index = {name: position for position, name in enumerate(nodes)}
         self.indptr = indptr
@@ -30,7 +39,7 @@ class GraphIndex:
         self.built_at = time.monotonic()
 
     @classmethod
-    def from_rows(cls, rows) -> "GraphIndex":
+    def from_rows(cls, rows: Iterable[Sequence[Any]]) -> "GraphIndex":
         rows = list(rows)
         if not rows:
             return cls(
@@ -76,7 +85,9 @@ class GraphIndex:
         )
 
     @classmethod
-    def load(cls, db_path: str | None = None, *, max_edges: int = MAX_EDGES):
+    def load(
+        cls, db_path: str | None = None, *, max_edges: int = MAX_EDGES
+    ) -> "GraphIndex":
         position: dict[str, int] = {}
         nodes: list[str] = []
         with store.connect(db_path) as connection:
@@ -145,7 +156,7 @@ class GraphIndex:
             return 0
         return int(self.indptr[position + 1] - self.indptr[position])
 
-    def neighbors(self, neuron_id: str, *, limit: int = 8) -> list[dict]:
+    def neighbors(self, neuron_id: str, *, limit: int = 8) -> list[dict[str, Any]]:
         """Outgoing and incoming links, each capped at `limit` like the SQL path."""
         position = self.index.get(neuron_id)
         if position is None:
@@ -158,7 +169,7 @@ class GraphIndex:
         weights = self.weights[start:end]
         forward = self.forward[start:end]
         ids = self.synapse_ids[start:end].astype(np.int64)
-        links: list[dict] = []
+        links: list[dict[str, Any]] = []
         per_direction = min(max(1, limit), span)
         for wanted in (1, 0):
             offsets = np.nonzero(forward == wanted)[0]
@@ -185,7 +196,7 @@ class GraphIndex:
         limit: int = 20,
         budget: int = 500,
         decay: float = 0.85,
-    ) -> dict:
+    ) -> dict[str, Any]:
         start = self.index.get(neuron_id)
         if start is None:
             return {
