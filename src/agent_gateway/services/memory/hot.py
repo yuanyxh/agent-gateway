@@ -15,7 +15,7 @@ import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from agent_gateway.llm import client as llm_client
@@ -138,6 +138,11 @@ def _patch_mem0_fastembed() -> None:
 
         def _optimized_embed(self: Any, text: Any, memory_action: Any = None) -> Any:
             normalized = str(text).replace("\n", " ")
+            if memory_action in ("search", "query"):
+                cached = embed_query(normalized)
+                if cached is None:
+                    raise RuntimeError("embedder returned no vector")
+                return cached.tolist()
             vectors = list(self.dense_model.embed([normalized], action=memory_action))
             if not vectors:
                 raise RuntimeError("embedder returned no vector")
@@ -560,12 +565,30 @@ def _active_similar(
     return similar
 
 
+_HOT_IDENTITY_KEYS = frozenset({"user_id", "agent_id", "run_id", "actor_id"})
+
+
 def _update_metadata(memory_id: str, meta: dict[str, Any]) -> bool:
-    """Metadata-only update; mem0 skips re-embedding when data is None."""
-    if not get_hot_memory():
+    """Patch payload in place; mem0 update would re-embed the stored text."""
+    hot = get_hot_memory()
+    if not hot:
         return False
     try:
-        get_hot_memory().update(memory_id, metadata=meta)
+        store = getattr(hot, "vector_store", None)
+        if store is None:
+            return False
+        existing = store.get(vector_id=memory_id)
+        if existing is None:
+            return False
+        clean = {
+            key: value for key, value in meta.items() if key not in _HOT_IDENTITY_KEYS
+        }
+        clean["updated_at"] = datetime.now(timezone.utc).isoformat()
+        store.client.set_payload(
+            collection_name=store.collection_name,
+            payload=clean,
+            points=[memory_id],
+        )
         return True
     except Exception as e:
         logger.warning(f"Metadata update failed for {memory_id}: {e}")
@@ -1077,12 +1100,7 @@ def _mark_hot_disputed(memory_id: str, disputed_by: str, reason: str) -> bool:
 
 
 def set_processed_bit(memory_id: str, bit: int, value: int) -> bool:
-    """Set/reset a specific bit of a memory's metadata['processed'] (bit0=summarized).
-
-    Via mem0 update it changes only the payload without rebuilding vectors (data=None
-    skips embed), and is idempotent; shared by the HTTP endpoint and the MCP tool, a
-    single implementation.
-    """
+    """Set or reset one bit of metadata['processed'] in the stored payload."""
     if not get_hot_memory():
         return False
     if not (0 <= bit <= PROCESSED_MAX_BIT):
@@ -1099,8 +1117,7 @@ def set_processed_bit(memory_id: str, bit: int, value: int) -> bool:
             return memory_archive.update_archived_payload(
                 get_hot_memory(), memory_id, meta
             )
-        get_hot_memory().update(memory_id, metadata=meta)
-        return True
+        return _update_metadata(memory_id, meta)
     except Exception as e:
         logger.warning(
             f"failed to set processed bit {memory_id} bit={bit} value={value}: {e}"

@@ -450,6 +450,31 @@ class MergeBudgetTest(unittest.TestCase):
         )
 
 
+class _FakeStoreClient:
+    def __init__(self, hot: "FakeHot") -> None:
+        self._hot = hot
+
+    def set_payload(
+        self, collection_name: str, payload: dict[str, Any], points: list[str]
+    ) -> None:
+        for point in points:
+            row = self._hot.rows.get(point)
+            if row is not None:
+                meta = row.setdefault("metadata", {})
+                meta.update(payload)
+
+
+class _FakeVectorStore:
+    collection_name = "hot"
+
+    def __init__(self, hot: "FakeHot") -> None:
+        self.client = _FakeStoreClient(hot)
+        self._hot = hot
+
+    def get(self, vector_id: str) -> Any:
+        return self._hot.rows.get(vector_id)
+
+
 class FakeHot:
     """Minimal mem0 surface used by the write path."""
 
@@ -461,26 +486,13 @@ class FakeHot:
         self.rows: dict[str, Any] = rows or {}
         self.similar: list[dict[str, Any]] = similar or []
         self.added: list[str] = []
-        self.updated: list[str] = []
+        self.vector_store = _FakeVectorStore(self)
 
     def search(self, _text: str, **_kwargs: Any) -> list[dict[str, Any]]:
         return self.similar
 
     def get(self, memory_id: str) -> Any:
         return self.rows.get(memory_id)
-
-    def update(
-        self,
-        memory_id: str,
-        metadata: dict[str, Any] | None = None,
-        **_kwargs: Any,
-    ) -> dict[str, str]:
-        row = self.rows.setdefault(
-            memory_id, {"id": memory_id, "memory": "", "metadata": {}}
-        )
-        row["metadata"] = dict(metadata or {})
-        self.updated.append(memory_id)
-        return {"message": "ok"}
 
     def add(self, text: str, **kwargs: Any) -> dict[str, list[dict[str, str]]]:
         memory_id = f"m{len(self.added) + 1}"
