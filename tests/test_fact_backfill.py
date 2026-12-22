@@ -382,6 +382,141 @@ class FactBackfillTest(unittest.TestCase):
         self.assertEqual(summary["entity_merges"]["examined"], 1)
         self.assertEqual(summary["entity_merges"]["candidates"], 1)
 
+    def test_merge_entities_rejects_blocked_and_confident_mismatch(self) -> None:
+        with store.connect(self.db) as connection:
+            for name, kind in (
+                ("Claude Code", "other"),
+                ("Claude Code 2.1.236", "other"),
+                ("星野 A2 Pro", "device"),
+                ("星野 A3", "device"),
+            ):
+                connection.execute(
+                    "INSERT INTO entities "
+                    "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
+                    "VALUES (?, ?, ?, '[]', '{}', 't', 't')",
+                    (entities.entity_id(name), name, kind),
+                )
+            connection.commit()
+        rows = [
+            (entities.entity_id("Claude Code"), "Claude Code", "other"),
+            (entities.entity_id("星野 A3"), "星野 A3", "device"),
+        ]
+        result = {
+            "examined": 0,
+            "merged": 0,
+            "candidates": 0,
+            "rejected": 0,
+            "skipped": 0,
+        }
+        with mock.patch.object(
+            entity_merge,
+            "judge_merge_candidate",
+            new=mock.AsyncMock(
+                return_value={
+                    "same_entity": False,
+                    "confidence": 0.9,
+                    "reason": "different",
+                }
+            ),
+        ) as judge:
+            asyncio.run(
+                backfill._judge_entities(
+                    list(rows), self.db, dry_run=False, force=False, result=result
+                )
+            )
+        self.assertEqual(judge.await_count, 1)
+        self.assertEqual(result["rejected"], 2)
+        self.assertEqual(result["candidates"], 0)
+        with mock.patch.object(
+            entity_merge, "judge_merge_candidate", new=mock.AsyncMock()
+        ) as second_judge:
+            second = {
+                "examined": 0,
+                "merged": 0,
+                "candidates": 0,
+                "rejected": 0,
+                "skipped": 0,
+            }
+            asyncio.run(
+                backfill._judge_entities(
+                    list(rows), self.db, dry_run=False, force=False, result=second
+                )
+            )
+        self.assertEqual(second_judge.await_count, 0)
+        self.assertEqual(second["skipped"], 2)
+        with store.connect(self.db) as connection:
+            decisions = {
+                (str(row[0]), str(row[1]), row[2])
+                for row in connection.execute(
+                    "SELECT decision, reason, score FROM entity_merges"
+                ).fetchall()
+            }
+        self.assertEqual(
+            decisions,
+            {
+                ("rejected", "target_extends_source", None),
+                ("rejected", "not_same_entity", 0.9),
+            },
+        )
+
+    def test_merge_entities_auto_resolves_unavailable_candidate(self) -> None:
+        with store.connect(self.db) as connection:
+            target = entities.entity_id("星野 C2 Pro")
+            source = entities.entity_id("星野 C3")
+            for eid, name in ((target, "星野 C2 Pro"), (source, "星野 C3")):
+                connection.execute(
+                    "INSERT INTO entities "
+                    "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
+                    "VALUES (?, ?, 'device', '[]', '{}', 't', 't')",
+                    (eid, name),
+                )
+            connection.commit()
+        entity_merge.record_merge_candidate(
+            source, target, reason="judge_unavailable", db_path=self.db
+        )
+        result = {
+            "examined": 0,
+            "merged": 0,
+            "candidates": 0,
+            "rejected": 0,
+            "skipped": 0,
+        }
+        with (
+            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=None),
+            mock.patch.object(
+                entity_merge,
+                "judge_merge_candidate",
+                new=mock.AsyncMock(
+                    return_value={
+                        "same_entity": True,
+                        "confidence": 0.9,
+                        "reason": "same",
+                    }
+                ),
+            ),
+        ):
+            asyncio.run(
+                backfill._judge_entities(
+                    [(source, "星野 C3", "device")],
+                    self.db,
+                    dry_run=False,
+                    force=False,
+                    result=result,
+                )
+            )
+        with store.connect(self.db) as connection:
+            rows = connection.execute(
+                "SELECT decision FROM entity_merges ORDER BY merge_id"
+            ).fetchall()
+            meta = json.loads(
+                connection.execute(
+                    "SELECT metadata FROM entities WHERE entity_id=?", (source,)
+                ).fetchone()[0]
+            )
+        self.assertEqual(result["merged"], 1)
+        self.assertEqual(rows, [("approved",), ("auto",)])
+        self.assertEqual(meta["merged_into"], target)
+
     def test_rollback_invalid_auto_merge_restores_snapshot_state(self) -> None:
         with store.connect(self.db) as connection:
             source = entities._ensure_entity(connection, "LangChain", "t")
