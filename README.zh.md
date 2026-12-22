@@ -57,7 +57,7 @@
 - Token 代理在 `/v1/*` 接收 Anthropic 与 OpenAI 两种协议流量，并提供 `/open/*` 与 `/raw/*` 别名；`/raw` 透明转发，跳过全部内容改写。
 - 请求按精确模型名在多 provider 间路由，可重映射上游模型。Provider URL 只写基础地址、不带协议路径，代理根据客户端与 provider 协议拼接 `v1/messages` 或 `v1/chat/completions`。
 - 流式响应、`gzip`/`deflate`/`br`/`zstd` 解码、SSE 用量提取与逐请求记账统一在一处处理。
-- 可选改写包括向每条真实用户消息注入规则、工具输出压缩、重复 skill 去重以及逐请求注记改写内容。请求 profile 可跳过全部内容改写并覆盖路由模型：Claude Code 安全分类器 profile（白名单客户端、非流式、无 tools、消息数不超过 2）跳过所有改写并改路由到配置的分类器模型（`server.proxy.classifierModel` / `MODEL_PROXY_CLASSIFIER_MODEL`；留空保持请求原模型），保证严格 verdict 格式不被破坏；只返回单个 JSON 对象的结构化回复同样跳过注记。
+- 可选改写包括向每条真实用户消息注入规则、工具输出压缩、重复 skill 去重以及逐请求注记改写内容。请求 profile 可跳过全部内容改写并覆盖路由模型：Claude Code 安全分类器 profile（白名单客户端、非流式、无 tools、消息数不超过 2）跳过所有改写并改路由到配置的分类器模型（`server.proxy.classifierModel` / `MODEL_PROXY_CLASSIFIER_MODEL`；留空保持请求原模型），保证严格 verdict 格式不被破坏；分类器 profile 还把小于 256 的 `max_tokens` 提升到 256，并在非流式 200 响应侧把含唯一明确 `<severity>N</severity>` 的输出归一化为严格 verdict（不可修复时原样透传，保持 fail-closed），Claude 专属逻辑集中在 `proxy_claude_classifier.py`；只返回单个 JSON 对象的结构化回复同样跳过注记。
 - 用量写入 SQLite，通过 `/usage/summary`、`/usage/tools`、`/usage/layers` 查询。每个请求都有追踪 id：响应头带 `X-Trace-Id`，同一 id 写入用量表与网关日志表。
 - 直接 LLM 调用统一走同一客户端：单次读取超时来自 `llm.timeout` 且连接阶段有短上限；仅瞬时故障（超时、连接/协议错误、HTTP 429 与 5xx）按指数退避重试，且只有后台调用方最多尝试两次；HTTP 400/401/402/403 与其他失败不重试。失败携带结构化分类（`timeout_read`/`timeout_connect`/`timeout_write`/`timeout_pool`、`connection`、`protocol`、`http_auth`/`http_quota`/`http_rate_limit`/`http_client`/`http_server`、`invalid_response`、`no_choices`、`no_content`、`empty`、`truncated`、`unconfigured`、`unknown`），并在 `llm_client.log` 写入结构化 JSON 行（`llm_call_ok`/`llm_call_retry`/`llm_call_failed`/`llm_not_configured`，含 timestamp、label、kind、attempt/attempts、duration 与重试延迟）。
 

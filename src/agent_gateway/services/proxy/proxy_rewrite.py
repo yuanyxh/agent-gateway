@@ -414,6 +414,13 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             except Exception as e:  # noqa: BLE001
                                 stream_error = f"convert_error: {e}"
                                 payload = bytes(raw_body)
+                            guard = (
+                                state.policy.response_guard
+                                if state.policy is not None
+                                else None
+                            )
+                            if upstream_resp.status < 400 and guard is not None:
+                                payload = guard(payload)
                             await response.write(payload)
                             collected_body.extend(payload)
                         else:
@@ -431,34 +438,54 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                     note_sink = NoteBodyBuffer(
                                         state.note_parts, ui_language()
                                     )
-                            async for chunk in upstream_resp.content.iter_any():
-                                last_chunk_at = time.monotonic()
-                                # 留体用于用量解析与错误定位（含非流式 200）。
-                                collected_body.extend(chunk)
+                            guard = (
+                                state.policy.response_guard
+                                if state.policy is not None
+                                else None
+                            )
+                            if (
+                                guard is not None
+                                and not is_sse
+                                and upstream_resp.status < 400
+                            ):
+                                raw_body = bytearray()
+                                async for chunk in upstream_resp.content.iter_any():
+                                    last_chunk_at = time.monotonic()
+                                    raw_body.extend(chunk)
+                                payload = guard(bytes(raw_body))
+                                collected_body.extend(payload)
+                                await response.write(payload)
+                            else:
+                                async for chunk in upstream_resp.content.iter_any():
+                                    last_chunk_at = time.monotonic()
+                                    # 留体用于用量解析与错误定位（含非流式 200）。
+                                    collected_body.extend(chunk)
+                                    if note_sink is not None:
+                                        out = note_sink.feed(chunk)
+                                        if out:
+                                            await response.write(out)
+                                    else:
+                                        await response.write(chunk)
                                 if note_sink is not None:
-                                    out = note_sink.feed(chunk)
-                                    if out:
-                                        await response.write(out)
-                                else:
-                                    await response.write(chunk)
-                            if note_sink is not None:
-                                sink_tail = note_sink.finish()
-                                if sink_tail:
-                                    await response.write(sink_tail)
-                                message_starts = getattr(note_sink, "message_starts", 0)
-                                if message_starts > 1:
-                                    logger.warning(
-                                        json.dumps(
-                                            {
-                                                "msg": "stream_multiple_message_start",
-                                                "count": message_starts,
-                                                "model": state.request_body.get(
-                                                    "model", ""
-                                                ),
-                                                "path": state.request.path,
-                                            }
-                                        )
+                                    sink_tail = note_sink.finish()
+                                    if sink_tail:
+                                        await response.write(sink_tail)
+                                    message_starts = getattr(
+                                        note_sink, "message_starts", 0
                                     )
+                                    if message_starts > 1:
+                                        logger.warning(
+                                            json.dumps(
+                                                {
+                                                    "msg": "stream_multiple_message_start",
+                                                    "count": message_starts,
+                                                    "model": state.request_body.get(
+                                                        "model", ""
+                                                    ),
+                                                    "path": state.request.path,
+                                                }
+                                            )
+                                        )
 
                     except (
                         ConnectionResetError,

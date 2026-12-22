@@ -659,6 +659,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         sent = self.upstream.requests[0]["body"]
         self.assertEqual(sent["model"], "test-flash")
         self.assertEqual(sent["thinking"], {"type": "disabled"})
+        self.assertEqual(sent["max_tokens"], 256)
         self.assertNotIn("reasoning_effort", sent)
         self.assertNotIn("output_config", sent)
         dumped = json.dumps(sent, ensure_ascii=False)
@@ -694,6 +695,41 @@ class ClassifierInjectionTests(ProxyTestBase):
                 "requested=test-sonnet-5 override=test-flash",
             ),
         )
+
+    async def test_classifier_verdict_is_repaired_before_return(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "test-flash",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "<thinking>safe enough</thinking>safe <severity>12</severity>.",
+                    }
+                ],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
+            json={
+                "model": "test-sonnet-5",
+                "max_tokens": 64,
+                "stream": False,
+                "messages": [
+                    {"role": "user", "content": "<transcript>verify</transcript>"},
+                    {"role": "assistant", "content": "safe"},
+                ],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        body = await resp.json()
+        self.assertEqual(body["content"][0]["text"], "<severity>12</severity>")
+        self.assertEqual(body["stop_reason"], "end_turn")
 
     async def test_unlisted_client_keeps_rewrites(self) -> None:
         setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", True)
