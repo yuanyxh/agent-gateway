@@ -14,6 +14,12 @@ from agent_gateway.services.graph.model import (
     Reference,
     SymbolDef,
 )
+from agent_gateway.services.graph.parsers.common import (
+    add_symbol as _add_symbol,
+    compact as _compact,
+    named as _named,
+    text as _text,
+)
 
 _LANGUAGES = {
     "typescript": Language(tree_sitter_typescript.language_typescript()),
@@ -81,25 +87,6 @@ BUILTIN_CALLS = frozenset(
         "Object",
     }
 )
-
-
-def _text(source: bytes, node: Node) -> str:
-    return source[node.start_byte : node.end_byte].decode("utf-8", "replace")
-
-
-def _compact(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _position(node: Node) -> tuple[int, int]:
-    return node.start_point[0] + 1, node.end_point[0] + 1
-
-
-def _named(node: Node, kind: str) -> Node | None:
-    for child in node.named_children:
-        if child.type == kind:
-            return child
-    return None
 
 
 def _header(source: bytes, node: Node) -> str:
@@ -236,26 +223,6 @@ def _type_params(node: Node, source: bytes) -> tuple[set[str], list[Node]]:
         if default is not None:
             constraints.append(default)
     return names, constraints
-
-
-def _add_symbol(
-    analysis: FileAnalysis,
-    name: str,
-    kind: str,
-    signature: str,
-    node: Node,
-) -> SymbolDef:
-    start, end = _position(node)
-    symbol = SymbolDef(
-        path=analysis.path,
-        name=name,
-        kind=kind,
-        signature=signature,
-        start_line=start,
-        end_line=end,
-    )
-    analysis.symbols.append(symbol)
-    return symbol
 
 
 def _string_value(node: Node, source: bytes) -> str:

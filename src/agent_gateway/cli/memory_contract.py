@@ -12,6 +12,7 @@ from agent_gateway.core.conventions import (
     DOMAIN_STATUSES,
     ERROR_NAMESPACES,
     ERROR_SNAPSHOT_LOCKED,
+    SCHEDULE_RUN_LOG_FIELDS,
     TIMESTAMP_FORMAT,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
@@ -312,16 +313,7 @@ def _schedules_section() -> dict[str, Any]:
             "fields": ["last_started_at", "last_finished_at", "next_run_at"],
         },
         "log_event": "schedule_run",
-        "log_fields": [
-            "msg",
-            "trace_id",
-            "task",
-            "status",
-            "started_at",
-            "ended_at",
-            "elapsed_ms",
-            "error",
-        ],
+        "log_fields": list(SCHEDULE_RUN_LOG_FIELDS),
         "conventions_ref": "conventions.json",
     }
 

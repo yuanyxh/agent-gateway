@@ -20,62 +20,26 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import urllib.request
 from collections import defaultdict
-from itertools import count
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import _common  # noqa: E402
+
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
-COUNTER = count(660000)
 LOW, HIGH, STEP = 0.10, 0.90, 0.02
 
 
 def call_tool(endpoint: str, query: str, limit: int) -> dict[str, Any]:
-    body = {
-        "jsonrpc": "2.0",
-        "id": next(COUNTER),
-        "method": "tools/call",
-        "params": {
-            "name": "recall",
-            "arguments": {"keywords": [], "query": query, "limit": limit},
-        },
-    }
-    request = urllib.request.Request(
+    return _common.call_tool(
         endpoint,
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        },
+        "recall",
+        {"keywords": [], "query": query, "limit": limit},
+        timeout=60,
+        raise_on_error=False,
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        raw = response.read().decode()
-    payload = _jsonrpc_payload(raw)
-    content = (payload.get("result") or {}).get("content") or [{}]
-    text: str = content[0].get("text", "")
-    parsed: dict[str, Any] = json.loads(text)
-    return parsed
-
-
-def _jsonrpc_payload(raw: str) -> dict[str, Any]:
-    """The JSON-RPC response, from a plain body or from an SSE event stream."""
-    if not raw.lstrip().startswith("event:") and "\ndata:" not in raw:
-        parsed: dict[str, Any] = json.loads(raw)
-        return parsed
-    for event in reversed(raw.split("\n\n")):
-        lines = [line[5:] for line in event.splitlines() if line.startswith("data:")]
-        if not lines:
-            continue
-        try:
-            candidate = json.loads("\n".join(lines))
-        except ValueError:
-            continue
-        if isinstance(candidate, dict) and (
-            "result" in candidate or "error" in candidate
-        ):
-            return candidate
-    raise ValueError(f"No JSON-RPC response in: {raw[:200]!r}")
 
 
 def _trace_row(trace_id: str, trace_dir: Path) -> dict[str, Any] | None:

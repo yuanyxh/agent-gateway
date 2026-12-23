@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
+from agent_gateway.core.config_defaults import RETRIEVAL_DEFAULTS
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.retrieval import trace as trace_mod
 from agent_gateway.services.retrieval import tuning
@@ -36,22 +37,7 @@ def _rerank_rescue_stopwords() -> frozenset[str]:
     )
 
 
-_DEFAULT_STOPWORDS = [
-    "the",
-    "a",
-    "an",
-    "of",
-    "to",
-    "in",
-    "on",
-    "at",
-    "by",
-    "for",
-    "is",
-    "and",
-    "or",
-    "with",
-]
+_DEFAULT_STOPWORDS = list(RETRIEVAL_DEFAULTS["pipeline.rerankRescue.stopwords"])
 
 
 def _term_coverage(content: str, needles: list[str]) -> float:

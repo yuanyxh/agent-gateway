@@ -9,12 +9,14 @@ import os
 import sqlite3
 import sys
 import tempfile
-import urllib.request
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
-from itertools import count
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import _common  # noqa: E402
 
 SANDBOX = Path(
     os.environ.get(
@@ -24,7 +26,6 @@ SANDBOX = Path(
 )
 GRAPH_DB = SANDBOX / "home/memory_graph.sqlite"
 IDS_FILE = SANDBOX / "ids.jsonl"
-COUNTER = count(1)
 
 DEFAULT_CHAINS = Path(__file__).with_name("episode_sandbox_chains.json")
 
@@ -39,29 +40,13 @@ def load_chains(path: str) -> list[dict[str, Any]]:
 
 def call(tool: str, arguments: dict[str, Any], timeout: float = 60) -> dict[str, Any]:
     endpoint = os.environ.get("EPISODE_MCP", "http://127.0.0.1:9011/mcp")
-    body = {
-        "jsonrpc": "2.0",
-        "id": next(COUNTER),
-        "method": "tools/call",
-        "params": {"name": tool, "arguments": arguments},
-    }
-    request = urllib.request.Request(
+    return _common.call_tool(
         endpoint,
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        },
+        tool,
+        arguments,
+        timeout=timeout,
+        error_chars=300,
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload: dict[str, Any] = json.loads(response.read().decode())
-    result: dict[str, Any] = payload.get("result") or {}
-    content = result.get("content") or [{}]
-    text: str = content[0].get("text", "")
-    if result.get("isError"):
-        raise RuntimeError(text[:300])
-    parsed: dict[str, Any] = json.loads(text)
-    return parsed
 
 
 def seed(chains: list[dict[str, Any]]) -> int:

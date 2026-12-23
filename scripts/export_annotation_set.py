@@ -16,10 +16,13 @@ import os
 import re
 import sys
 import time
-import urllib.request
 from collections import defaultdict
-from itertools import count
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import _common  # noqa: E402
 
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
 PROJECTS = os.environ.get("CLAUDE_PROJECTS_DIR", "~/.claude/projects")
@@ -27,7 +30,6 @@ SUMMARY_CHARS = 120
 
 CJK_RE = re.compile(r"[一-鿿]")
 LATIN_RE = re.compile(r"[A-Za-z]")
-COUNTER = count(880000)
 
 
 def query_kind(text: str) -> str:
@@ -148,29 +150,12 @@ def stratified(queries: list[dict[str, Any]], count: int) -> list[dict[str, Any]
 
 
 def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict[str, Any]:
-    body = {
-        "jsonrpc": "2.0",
-        "id": next(COUNTER),
-        "method": "tools/call",
-        "params": {"name": tool, "arguments": {"query": query, "limit": limit}},
-    }
-    request = urllib.request.Request(
+    return _common.call_tool(
         endpoint,
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        },
+        tool,
+        {"query": query, "limit": limit},
+        timeout=40,
     )
-    with urllib.request.urlopen(request, timeout=40) as response:
-        payload: dict[str, Any] = json.loads(response.read().decode())
-    result: dict[str, Any] = payload.get("result") or {}
-    content = result.get("content") or [{}]
-    text: str = content[0].get("text", "")
-    if result.get("isError"):
-        raise RuntimeError(text[:200])
-    parsed: dict[str, Any] = json.loads(text)
-    return parsed
 
 
 def summarize(text: str) -> str:

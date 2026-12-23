@@ -14,12 +14,15 @@ import os
 import random
 import re
 import sqlite3
-import urllib.request
+import sys
 from collections import Counter, defaultdict
 from datetime import datetime
-from itertools import count
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import _common  # noqa: E402
 
 GRAPH_DB = os.environ.get("MEMORY_GRAPH_DB", "")
 OUT_DIR = Path(
@@ -29,7 +32,6 @@ OUT_DIR = Path(
     )
 )
 MCP_ENDPOINT = os.environ.get("EPISODE_MCP", "http://127.0.0.1:9013/mcp")
-COUNTER = count(1)
 DEFAULT_CUTS = (8, 10, 12, 16)
 DEFAULT_NOISE = ("", "处理", "调整", "补充")
 
@@ -276,29 +278,13 @@ def simulate(
 
 
 def call(tool: str, arguments: dict[str, Any], timeout: float = 120) -> dict[str, Any]:
-    body = {
-        "jsonrpc": "2.0",
-        "id": next(COUNTER),
-        "method": "tools/call",
-        "params": {"name": tool, "arguments": arguments},
-    }
-    request = urllib.request.Request(
+    return _common.call_tool(
         MCP_ENDPOINT,
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        },
+        tool,
+        arguments,
+        timeout=timeout,
+        error_chars=300,
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload: dict[str, Any] = json.loads(response.read().decode())
-    result: dict[str, Any] = payload.get("result") or {}
-    content = result.get("content") or [{}]
-    text: str = content[0].get("text", "")
-    if result.get("isError"):
-        raise RuntimeError(text[:300])
-    parsed: dict[str, Any] = json.loads(text)
-    return parsed
 
 
 def seed(config: dict[str, Any]) -> int:

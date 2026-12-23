@@ -10,6 +10,9 @@ from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
     DOMAIN_STATUSES,
     ERROR_NAMESPACES,
+    HEALTH_QUALITY_FIELDS,
+    QUALITY_BATCH_LOG_FIELDS,
+    QUALITY_SCORE_LOG_FIELDS,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
 )
@@ -260,35 +263,8 @@ def quality_contract() -> dict[str, Any]:
         "logs": {
             "status_values": list(DOMAIN_STATUSES["quality_log"]),
             "events": {
-                "quality_score": {
-                    "fields": [
-                        "msg",
-                        "trace_id",
-                        "profile",
-                        "status",
-                        "ok",
-                        "score",
-                        "category",
-                        "types",
-                        "engine",
-                        "cached",
-                        "truncated",
-                        "error_code",
-                        "elapsed_ms",
-                    ]
-                },
-                "quality_batch": {
-                    "fields": [
-                        "msg",
-                        "trace_id",
-                        "profile",
-                        "caller",
-                        "total",
-                        "ok",
-                        "failed",
-                        "elapsed_ms",
-                    ]
-                },
+                "quality_score": {"fields": list(QUALITY_SCORE_LOG_FIELDS)},
+                "quality_batch": {"fields": list(QUALITY_BATCH_LOG_FIELDS)},
             },
             "trace": {
                 "header": TRACE_ID_HEADER,
@@ -297,15 +273,7 @@ def quality_contract() -> dict[str, Any]:
         },
         "health": {
             "path": "/health",
-            "quality_fields": [
-                "enabled",
-                "profiles",
-                "llm_configured",
-                "cache_enabled",
-                "store_ok",
-                "store_error",
-                "circuit_open",
-            ],
+            "quality_fields": list(HEALTH_QUALITY_FIELDS),
             "conventions_ref": "health",
         },
     }

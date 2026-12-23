@@ -13,6 +13,13 @@ from agent_gateway.services.graph.model import (
     Reference,
     SymbolDef,
 )
+from agent_gateway.services.graph.parsers.common import (
+    compact as _compact,
+    named as _named,
+    position as _position,
+    same_node as _same_node,
+    text as _text,
+)
 
 _LANGUAGE = Language(tree_sitter_python.language())
 _PARSER = Parser(_LANGUAGE)
@@ -101,31 +108,6 @@ BUILTIN_TYPES = frozenset(
 )
 
 
-def _text(source: bytes, node: Node) -> str:
-    return source[node.start_byte : node.end_byte].decode("utf-8", "replace")
-
-
-def _compact(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _named(node: Node, kind: str) -> Node | None:
-    for child in node.named_children:
-        if child.type == kind:
-            return child
-    return None
-
-
-def _same_node(left: Node | None, right: Node | None) -> bool:
-    if left is None or right is None:
-        return False
-    return (
-        left.start_byte == right.start_byte
-        and left.end_byte == right.end_byte
-        and left.type == right.type
-    )
-
-
 def _call_receiver(node: Node, source: bytes) -> str | None:
     """Root receiver of a member call, e.g. facade in facade.run()."""
     if node.type != "attribute":
@@ -202,10 +184,6 @@ def _signature(node: Node, source: bytes, name: str, kind: str) -> str | None:
             return name + ": " + _compact(_text(source, type_node))
         return name
     return None
-
-
-def _position(node: Node) -> tuple[int, int]:
-    return node.start_point[0] + 1, node.end_point[0] + 1
 
 
 def _add_imports(node: Node, source: bytes, analysis: FileAnalysis) -> None:

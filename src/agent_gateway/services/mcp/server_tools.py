@@ -63,6 +63,125 @@ def _compact(arguments: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in arguments.items() if v is not None}
 
 
+MemoryTaskType = Literal[
+    "bug",
+    "feature",
+    "refactor",
+    "maintenance",
+    "review",
+    "test",
+    "deploy",
+    "config",
+    "research",
+    "doc",
+]
+MemoryRole = Literal[
+    "background",
+    "fact",
+    "requirement",
+    "confirmation",
+    "feedback",
+    "verification",
+    "root_cause",
+    "conclusion",
+    "progress",
+    "decision",
+]
+MemoryInteraction = Literal[
+    "instruction",
+    "confirmation",
+    "correction",
+    "prohibition",
+    "preference",
+]
+TaskTypeParam = Annotated[
+    MemoryTaskType | None, Field(description=TASK_TYPE_DESCRIPTION)
+]
+RoleParam = Annotated[MemoryRole | None, Field(description=ROLE_DESCRIPTION)]
+LanguageParam = Annotated[
+    Literal["zh", "en", "mixed"] | None,
+    Field(description="Optional language; detected from content when omitted."),
+]
+InteractionParam = Annotated[
+    MemoryInteraction | None,
+    Field(description="Optional user-interaction type."),
+]
+SubsystemParam = Annotated[
+    str | None,
+    Field(description="Optional subsystem name declared by the project."),
+]
+TicketParam = Annotated[
+    str | None,
+    Field(description="Optional work-item id, e.g. a tracker key."),
+]
+SessionIdParam = Annotated[str | None, Field(description="Optional session id.")]
+EpisodeIdParam = Annotated[
+    str | None,
+    Field(description="Optional group key; memories sharing it are recalled together."),
+]
+ProjectParam = Annotated[
+    str | None,
+    Field(description="Optional project dimension, recorded for grouping."),
+]
+TaskParam = Annotated[
+    str | None,
+    Field(description="Optional task dimension, recorded for grouping."),
+]
+BatchEpisodeIdParam = Annotated[
+    str | None,
+    Field(
+        description=(
+            "Optional group key applied to every memory in the batch that "
+            "does not set its own."
+        )
+    ),
+]
+BatchProjectParam = Annotated[
+    str | None,
+    Field(
+        description=(
+            "Optional project dimension applied to every memory in the batch "
+            "that does not set its own."
+        )
+    ),
+]
+BatchTaskParam = Annotated[
+    str | None,
+    Field(
+        description=(
+            "Optional task dimension applied to every memory in the batch that "
+            "does not set its own."
+        )
+    ),
+]
+RecallTaskTypeParam = Annotated[
+    MemoryTaskType | None, Field(description=RECALL_TASK_TYPE_DESCRIPTION)
+]
+RecallRoleParam = Annotated[
+    MemoryRole | None, Field(description=RECALL_ROLE_DESCRIPTION)
+]
+RecallLanguageParam = Annotated[
+    Literal["zh", "en", "mixed"] | None,
+    Field(description=RECALL_LANGUAGE_DESCRIPTION),
+]
+RecallProjectParam = Annotated[
+    str | None, Field(description=RECALL_PROJECT_DESCRIPTION)
+]
+RecallTaskParam = Annotated[
+    str | None,
+    Field(description="Rank memories recorded for this task higher."),
+]
+RecallSubsystemParam = Annotated[
+    str | None,
+    Field(description="Rank memories from this subsystem higher."),
+]
+RecallTicketParam = Annotated[str | None, Field(description=RECALL_TICKET_DESCRIPTION)]
+RecallSessionIdParam = Annotated[
+    str | None,
+    Field(description="Rank memories from this session higher."),
+]
+
+
 def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
     def tool(
         **kwargs: Any,
@@ -105,78 +224,16 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
         ] = False,
         supersedes: list[str] | None = None,
         disputed_by: list[str] | None = None,
-        episode_id: Annotated[
-            str | None,
-            Field(
-                description="Optional group key; memories sharing it are recalled together."
-            ),
-        ] = None,
-        project: Annotated[
-            str | None,
-            Field(description="Optional project dimension, recorded for grouping."),
-        ] = None,
-        task: Annotated[
-            str | None,
-            Field(description="Optional task dimension, recorded for grouping."),
-        ] = None,
-        subsystem: Annotated[
-            str | None,
-            Field(description="Optional subsystem name declared by the project."),
-        ] = None,
-        task_type: Annotated[
-            Literal[
-                "bug",
-                "feature",
-                "refactor",
-                "maintenance",
-                "review",
-                "test",
-                "deploy",
-                "config",
-                "research",
-                "doc",
-            ]
-            | None,
-            Field(description=TASK_TYPE_DESCRIPTION),
-        ] = None,
-        ticket: Annotated[
-            str | None,
-            Field(description="Optional work-item id, e.g. a tracker key."),
-        ] = None,
-        language: Annotated[
-            Literal["zh", "en", "mixed"] | None,
-            Field(description="Optional language; detected from content when omitted."),
-        ] = None,
-        interaction: Annotated[
-            Literal[
-                "instruction",
-                "confirmation",
-                "correction",
-                "prohibition",
-                "preference",
-            ]
-            | None,
-            Field(description="Optional user-interaction type."),
-        ] = None,
-        session_id: Annotated[
-            str | None, Field(description="Optional session id.")
-        ] = None,
-        role: Annotated[
-            Literal[
-                "background",
-                "fact",
-                "requirement",
-                "confirmation",
-                "feedback",
-                "verification",
-                "root_cause",
-                "conclusion",
-                "progress",
-                "decision",
-            ]
-            | None,
-            Field(description=ROLE_DESCRIPTION),
-        ] = None,
+        episode_id: EpisodeIdParam = None,
+        project: ProjectParam = None,
+        task: TaskParam = None,
+        subsystem: SubsystemParam = None,
+        task_type: TaskTypeParam = None,
+        ticket: TicketParam = None,
+        language: LanguageParam = None,
+        interaction: InteractionParam = None,
+        session_id: SessionIdParam = None,
+        role: RoleParam = None,
     ) -> str:
         return await _run(
             handlers,
@@ -219,91 +276,16 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
                 json_schema_extra={"items": MEMORY_ITEM_SCHEMA},
             ),
         ],
-        episode_id: Annotated[
-            str | None,
-            Field(
-                description=(
-                    "Optional group key applied to every memory in the batch that "
-                    "does not set its own."
-                )
-            ),
-        ] = None,
-        project: Annotated[
-            str | None,
-            Field(
-                description=(
-                    "Optional project dimension applied to every memory in the "
-                    "batch that does not set its own."
-                )
-            ),
-        ] = None,
-        task: Annotated[
-            str | None,
-            Field(
-                description=(
-                    "Optional task dimension applied to every memory in the batch "
-                    "that does not set its own."
-                )
-            ),
-        ] = None,
-        subsystem: Annotated[
-            str | None,
-            Field(description="Optional subsystem name declared by the project."),
-        ] = None,
-        task_type: Annotated[
-            Literal[
-                "bug",
-                "feature",
-                "refactor",
-                "maintenance",
-                "review",
-                "test",
-                "deploy",
-                "config",
-                "research",
-                "doc",
-            ]
-            | None,
-            Field(description=TASK_TYPE_DESCRIPTION),
-        ] = None,
-        ticket: Annotated[
-            str | None,
-            Field(description="Optional work-item id, e.g. a tracker key."),
-        ] = None,
-        language: Annotated[
-            Literal["zh", "en", "mixed"] | None,
-            Field(description="Optional language; detected from content when omitted."),
-        ] = None,
-        interaction: Annotated[
-            Literal[
-                "instruction",
-                "confirmation",
-                "correction",
-                "prohibition",
-                "preference",
-            ]
-            | None,
-            Field(description="Optional user-interaction type."),
-        ] = None,
-        session_id: Annotated[
-            str | None, Field(description="Optional session id.")
-        ] = None,
-        role: Annotated[
-            Literal[
-                "background",
-                "fact",
-                "requirement",
-                "confirmation",
-                "feedback",
-                "verification",
-                "root_cause",
-                "conclusion",
-                "progress",
-                "decision",
-            ]
-            | None,
-            Field(description=ROLE_DESCRIPTION),
-        ] = None,
+        episode_id: BatchEpisodeIdParam = None,
+        project: BatchProjectParam = None,
+        task: BatchTaskParam = None,
+        subsystem: SubsystemParam = None,
+        task_type: TaskTypeParam = None,
+        ticket: TicketParam = None,
+        language: LanguageParam = None,
+        interaction: InteractionParam = None,
+        session_id: SessionIdParam = None,
+        role: RoleParam = None,
     ) -> str:
         return await _run(
             handlers,
@@ -357,62 +339,14 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
         agent_id: Annotated[
             str, Field(description="Required when visibility=agent-specific.")
         ] = "unknown",
-        project: Annotated[
-            str | None,
-            Field(description=RECALL_PROJECT_DESCRIPTION),
-        ] = None,
-        ticket: Annotated[
-            str | None,
-            Field(description=RECALL_TICKET_DESCRIPTION),
-        ] = None,
-        language: Annotated[
-            Literal["zh", "en", "mixed"] | None,
-            Field(description=RECALL_LANGUAGE_DESCRIPTION),
-        ] = None,
-        subsystem: Annotated[
-            str | None,
-            Field(description="Rank memories from this subsystem higher."),
-        ] = None,
-        task: Annotated[
-            str | None,
-            Field(description="Rank memories recorded for this task higher."),
-        ] = None,
-        task_type: Annotated[
-            Literal[
-                "bug",
-                "feature",
-                "refactor",
-                "maintenance",
-                "review",
-                "test",
-                "deploy",
-                "config",
-                "research",
-                "doc",
-            ]
-            | None,
-            Field(description=RECALL_TASK_TYPE_DESCRIPTION),
-        ] = None,
-        role: Annotated[
-            Literal[
-                "background",
-                "fact",
-                "requirement",
-                "confirmation",
-                "feedback",
-                "verification",
-                "root_cause",
-                "conclusion",
-                "progress",
-                "decision",
-            ]
-            | None,
-            Field(description=RECALL_ROLE_DESCRIPTION),
-        ] = None,
-        session_id: Annotated[
-            str | None,
-            Field(description="Rank memories from this session higher."),
-        ] = None,
+        project: RecallProjectParam = None,
+        ticket: RecallTicketParam = None,
+        language: RecallLanguageParam = None,
+        subsystem: RecallSubsystemParam = None,
+        task: RecallTaskParam = None,
+        task_type: RecallTaskTypeParam = None,
+        role: RecallRoleParam = None,
+        session_id: RecallSessionIdParam = None,
     ) -> str:
         return await _run(
             handlers,

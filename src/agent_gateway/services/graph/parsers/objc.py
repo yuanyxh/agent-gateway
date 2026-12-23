@@ -12,6 +12,7 @@ from agent_gateway.services.graph.model import (
     Reference,
     SymbolDef,
 )
+from agent_gateway.services.graph.parsers.common import compact as _compact
 
 SYSTEM_PREFIXES = ("NS", "UI", "CA", "CF")
 
@@ -92,10 +93,6 @@ def _mask(text: str) -> str:
         else:
             index += 1
     return "".join(chars)
-
-
-def _compact(text: str) -> str:
-    return " ".join(text.split())
 
 
 def _line_starts(text: str) -> list[int]:

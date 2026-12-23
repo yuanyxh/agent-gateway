@@ -13,6 +13,13 @@ from agent_gateway.services.graph.model import (
     Reference,
     SymbolDef,
 )
+from agent_gateway.services.graph.parsers.common import (
+    add_symbol as _add_symbol,
+    header as _header,
+    named as _named,
+    same_node as _same_node,
+    text as _text,
+)
 
 _language = Language(tree_sitter_kotlin.language())
 _parser = Parser(_language)
@@ -90,35 +97,6 @@ BUILTIN_TYPES = frozenset(
         "Unit",
     }
 )
-
-
-def _text(source: bytes, node: Node) -> str:
-    return source[node.start_byte : node.end_byte].decode("utf-8", "replace")
-
-
-def _compact(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _position(node: Node) -> tuple[int, int]:
-    return node.start_point[0] + 1, node.end_point[0] + 1
-
-
-def _named(node: Node, kind: str) -> Node | None:
-    for child in node.named_children:
-        if child.type == kind:
-            return child
-    return None
-
-
-def _same_node(left: Node | None, right: Node | None) -> bool:
-    if left is None or right is None:
-        return False
-    return (
-        left.start_byte == right.start_byte
-        and left.end_byte == right.end_byte
-        and left.type == right.type
-    )
 
 
 def _contains_token(node: Node, token: str) -> bool:
@@ -199,11 +177,6 @@ def _property_end(node: Node) -> int | None:
     return end
 
 
-def _header(source: bytes, node: Node, end_byte: int | None) -> str:
-    end = end_byte if end_byte is not None else node.end_byte
-    return _compact(source[node.start_byte : end].decode("utf-8", "replace"))
-
-
 def _add_type_refs(
     node: Node,
     source: bytes,
@@ -263,26 +236,6 @@ def _add_import(node: Node, source: bytes, analysis: FileAnalysis) -> None:
             aliases=aliases,
         )
     )
-
-
-def _add_symbol(
-    analysis: FileAnalysis,
-    name: str,
-    kind: str,
-    signature: str | None,
-    node: Node,
-) -> SymbolDef:
-    start, end = _position(node)
-    symbol = SymbolDef(
-        path=analysis.path,
-        name=name,
-        kind=kind,
-        signature=signature,
-        start_line=start,
-        end_line=end,
-    )
-    analysis.symbols.append(symbol)
-    return symbol
 
 
 def _function_kind(enclosing: SymbolDef | None) -> str:

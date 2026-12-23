@@ -542,6 +542,45 @@ def _log_attempt_failure(
     )
 
 
+def _advance_attempt(
+    label: str,
+    failure: _Failure | None,
+    attempt: int,
+    policy: RetryPolicy,
+    started: float,
+) -> tuple[str, float]:
+    if failure is None:
+        _emit_log(
+            "llm_call_ok",
+            label=label,
+            attempt=attempt,
+            attempts=policy.max_attempts,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        return "ok", 0.0
+    if attempt < policy.max_attempts and failure.retryable:
+        delay = policy.delay_after(attempt)
+        _log_attempt_failure(
+            label,
+            failure,
+            attempt=attempt,
+            attempts=policy.max_attempts,
+            started=started,
+            event="llm_call_retry",
+            delay_ms=int(delay * 1000),
+        )
+        return "retry", delay
+    _log_attempt_failure(
+        label,
+        failure,
+        attempt=attempt,
+        attempts=policy.max_attempts,
+        started=started,
+        event="llm_call_failed",
+    )
+    return "fail", 0.0
+
+
 # ---------------------------------------------------------------------------
 # Calls
 # ---------------------------------------------------------------------------
@@ -601,37 +640,13 @@ def _run_sync_chat(
             failure: _Failure | None = _failure_from_exception(exc)
         else:
             text, failure = _interpret_response(resp, tgt, raise_on_error=strict)
-        if failure is None:
-            _emit_log(
-                "llm_call_ok",
-                label=label,
-                attempt=attempt,
-                attempts=policy.max_attempts,
-                duration_ms=int((time.monotonic() - started) * 1000),
-            )
+        status, delay = _advance_attempt(label, failure, attempt, policy, started)
+        if status == "ok":
             return text, None
-        if attempt < policy.max_attempts and failure.retryable:
-            delay = policy.delay_after(attempt)
-            _log_attempt_failure(
-                label,
-                failure,
-                attempt=attempt,
-                attempts=policy.max_attempts,
-                started=started,
-                event="llm_call_retry",
-                delay_ms=int(delay * 1000),
-            )
+        if status == "retry":
             if delay > 0:
                 time.sleep(delay)
             continue
-        _log_attempt_failure(
-            label,
-            failure,
-            attempt=attempt,
-            attempts=policy.max_attempts,
-            started=started,
-            event="llm_call_failed",
-        )
         return None, failure
     return None, None
 
@@ -770,37 +785,13 @@ async def achat(
     started = time.monotonic()
     for attempt in range(1, policy.max_attempts + 1):
         text, failure = await _async_attempt(body, tgt, http_timeout)
-        if failure is None:
-            _emit_log(
-                "llm_call_ok",
-                label=label,
-                attempt=attempt,
-                attempts=policy.max_attempts,
-                duration_ms=int((time.monotonic() - started) * 1000),
-            )
+        status, delay = _advance_attempt(label, failure, attempt, policy, started)
+        if status == "ok":
             return text
-        if attempt < policy.max_attempts and failure.retryable:
-            delay = policy.delay_after(attempt)
-            _log_attempt_failure(
-                label,
-                failure,
-                attempt=attempt,
-                attempts=policy.max_attempts,
-                started=started,
-                event="llm_call_retry",
-                delay_ms=int(delay * 1000),
-            )
+        if status == "retry":
             if delay > 0:
                 await asyncio.sleep(delay)
             continue
-        _log_attempt_failure(
-            label,
-            failure,
-            attempt=attempt,
-            attempts=policy.max_attempts,
-            started=started,
-            event="llm_call_failed",
-        )
         return None
     return None
 

@@ -259,6 +259,43 @@ def _close_quietly(client: QdrantClient | None) -> None:
             pass
 
 
+def _prepare_clients(
+    cold_path: str,
+    cold_client: QdrantClient | None,
+    hot_path: str,
+    hot_client: QdrantClient | None,
+) -> dict[str, tuple[QdrantClient | None, bool]]:
+    clients: dict[str, tuple[QdrantClient | None, bool]] = {}
+    for store_id, path, provided in (
+        ("cold", cold_path, cold_client),
+        ("hot", hot_path, hot_client),
+    ):
+        if provided is not None:
+            clients[store_id] = (provided, False)
+        elif store_id == "hot" and not os.path.isdir(path) and os.path.isdir(cold_path):
+            clients[store_id] = (None, False)
+        else:
+            clients[store_id] = (_open_client(path, store_id), True)
+    return clients
+
+
+def _persist_manifest(
+    target: Path,
+    manifest: dict[str, JsonValue],
+    *,
+    status: str | None = None,
+    error_code: str | None = None,
+    refresh: bool = False,
+) -> None:
+    if status is not None:
+        manifest["status"] = status
+    if error_code is not None:
+        manifest["error_code"] = error_code
+    if refresh:
+        _refresh_manifest_totals(manifest)
+    _atomic_write_json(target / MANIFEST_NAME, manifest)
+
+
 def _key_of(store: str, name: str) -> str:
     return f"{store}:{name}"
 
@@ -975,36 +1012,8 @@ def export_snapshot(
                     if time_budget_seconds is not None
                     else None
                 )
-        if manifest is not None:
-            for store_id, path, provided in (
-                ("cold", cold_path, cold_client),
-                ("hot", hot_path, hot_client),
-            ):
-                if provided is not None:
-                    clients[store_id] = (provided, False)
-                elif (
-                    store_id == "hot"
-                    and not os.path.isdir(path)
-                    and os.path.isdir(cold_path)
-                ):
-                    clients[store_id] = (None, False)
-                else:
-                    clients[store_id] = (_open_client(path, store_id), True)
-        else:
-            for store_id, path, provided in (
-                ("cold", cold_path, cold_client),
-                ("hot", hot_path, hot_client),
-            ):
-                if provided is not None:
-                    clients[store_id] = (provided, False)
-                elif (
-                    store_id == "hot"
-                    and not os.path.isdir(path)
-                    and os.path.isdir(cold_path)
-                ):
-                    clients[store_id] = (None, False)
-                else:
-                    clients[store_id] = (_open_client(path, store_id), True)
+        clients.update(_prepare_clients(cold_path, cold_client, hot_path, hot_client))
+        if manifest is None:
             collections: list[dict[str, JsonValue]] = []
             for store_id in STORE_IDS:
                 client = clients[store_id][0]
@@ -1047,7 +1056,7 @@ def export_snapshot(
                     else None
                 ),
             )
-            _atomic_write_json(target / MANIFEST_NAME, manifest)
+            _persist_manifest(target, manifest)
 
         budget_value = manifest.get("time_budget_seconds")
         budget = (
@@ -1184,41 +1193,44 @@ def export_snapshot(
                     collection["status"] = "complete"
                     break
                 collection["status"] = "incomplete"
-                _refresh_manifest_totals(manifest)
-                manifest["status"] = "incomplete"
-                manifest["error_code"] = ""
-                _atomic_write_json(target / MANIFEST_NAME, manifest)
+                _persist_manifest(
+                    target, manifest, status="incomplete", error_code="", refresh=True
+                )
                 if budget is not None and time.monotonic() - started >= budget:
-                    manifest["status"] = "incomplete"
-                    manifest["error_code"] = ERROR_SNAPSHOT_TIMEOUT
-                    _refresh_manifest_totals(manifest)
-                    _atomic_write_json(target / MANIFEST_NAME, manifest)
+                    _persist_manifest(
+                        target,
+                        manifest,
+                        status="incomplete",
+                        error_code=ERROR_SNAPSHOT_TIMEOUT,
+                        refresh=True,
+                    )
                     raise SnapshotError(
                         ERROR_SNAPSHOT_TIMEOUT,
                         "snapshot export time budget exceeded; resume with same target_dir",
                     )
             collection["status"] = "complete"
             collection["cursor"] = None
-            _refresh_manifest_totals(manifest)
-            _atomic_write_json(target / MANIFEST_NAME, manifest)
+            _persist_manifest(target, manifest, refresh=True)
         for collection in export_collections:
             exported = _int_of(collection.get("point_count"))
             expected = _int_of(collection.get("expected_point_count"))
             if exported != expected:
-                manifest["status"] = "failed"
-                manifest["error_code"] = ERROR_SNAPSHOT_POINT_MISMATCH
-                _refresh_manifest_totals(manifest)
-                _atomic_write_json(target / MANIFEST_NAME, manifest)
+                _persist_manifest(
+                    target,
+                    manifest,
+                    status="failed",
+                    error_code=ERROR_SNAPSHOT_POINT_MISMATCH,
+                    refresh=True,
+                )
                 raise SnapshotError(
                     ERROR_SNAPSHOT_POINT_MISMATCH,
                     f"collection {collection.get('name')} exported {exported} != expected {expected}",
                 )
-        manifest["status"] = "complete"
-        manifest["error_code"] = ""
         for collection in export_collections:
             collection["cursor"] = None
-        _refresh_manifest_totals(manifest)
-        _atomic_write_json(target / MANIFEST_NAME, manifest)
+        _persist_manifest(
+            target, manifest, status="complete", error_code="", refresh=True
+        )
         schedule_status.finish(
             "snapshot_export",
             "ok",

@@ -13,6 +13,14 @@ from agent_gateway.services.graph.model import (
     Reference,
     SymbolDef,
 )
+from agent_gateway.services.graph.parsers.common import (
+    add_symbol as _add_symbol,
+    compact as _compact,
+    header as _header,
+    named as _named,
+    same_node as _same_node,
+    text as _text,
+)
 
 _LANGUAGE = Language(tree_sitter_swift.language())
 _PARSER = Parser(_LANGUAGE)
@@ -75,35 +83,6 @@ BUILTIN_TYPES = frozenset(
         "Void",
     }
 )
-
-
-def _text(source: bytes, node: Node) -> str:
-    return source[node.start_byte : node.end_byte].decode("utf-8", "replace")
-
-
-def _compact(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _position(node: Node) -> tuple[int, int]:
-    return node.start_point[0] + 1, node.end_point[0] + 1
-
-
-def _named(node: Node, kind: str) -> Node | None:
-    for child in node.named_children:
-        if child.type == kind:
-            return child
-    return None
-
-
-def _same_node(left: Node | None, right: Node | None) -> bool:
-    if left is None or right is None:
-        return False
-    return (
-        left.start_byte == right.start_byte
-        and left.end_byte == right.end_byte
-        and left.type == right.type
-    )
 
 
 def _declaration_kind(node: Node) -> str | None:
@@ -178,11 +157,6 @@ def _assign_start(node: Node) -> int | None:
     return None
 
 
-def _header(source: bytes, node: Node, end_byte: int | None) -> str:
-    end = end_byte if end_byte is not None else node.end_byte
-    return _compact(source[node.start_byte : end].decode("utf-8", "replace"))
-
-
 def _name_node(node: Node) -> Node | None:
     for child in node.named_children:
         if child.type in ("type_identifier", "simple_identifier"):
@@ -224,26 +198,6 @@ def _add_import(node: Node, source: bytes, analysis: FileAnalysis) -> None:
                 line=node.start_point[0] + 1,
             )
         )
-
-
-def _add_symbol(
-    analysis: FileAnalysis,
-    name: str,
-    kind: str,
-    signature: str | None,
-    node: Node,
-) -> SymbolDef:
-    start, end = _position(node)
-    symbol = SymbolDef(
-        path=analysis.path,
-        name=name,
-        kind=kind,
-        signature=signature,
-        start_line=start,
-        end_line=end,
-    )
-    analysis.symbols.append(symbol)
-    return symbol
 
 
 def _method_kind(enclosing: SymbolDef | None) -> str:

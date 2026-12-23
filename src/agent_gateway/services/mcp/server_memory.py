@@ -149,20 +149,24 @@ def _register(name: str) -> Callable[[ToolHandler], ToolHandler]:
     return decorator
 
 
+def _hot_not_ready_response() -> list[TextContent]:
+    return [
+        TextContent(
+            type="text",
+            text=dumps(
+                {
+                    "error": ERR_HOT_LAYER_NOT_READY,
+                    "retry_after_seconds": HOT_INIT_RUNTIME_COOLDOWN,
+                }
+            ),
+        )
+    ]
+
+
 @_register("remember")
 async def _handle_remember(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
-        return [
-            TextContent(
-                type="text",
-                text=dumps(
-                    {
-                        "error": ERR_HOT_LAYER_NOT_READY,
-                        "retry_after_seconds": HOT_INIT_RUNTIME_COOLDOWN,
-                    }
-                ),
-            )
-        ]
+        return _hot_not_ready_response()
     now_iso = datetime.now().isoformat()
     result = _write_memory(arguments, now_iso)
     if result.get("memory_id") and not result.get("deduped"):
@@ -179,17 +183,7 @@ async def _handle_remember(arguments: dict[str, Any]) -> list[TextContent]:
 @_register("remember_batch")
 async def _handle_remember_batch(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
-        return [
-            TextContent(
-                type="text",
-                text=dumps(
-                    {
-                        "error": ERR_HOT_LAYER_NOT_READY,
-                        "retry_after_seconds": HOT_INIT_RUNTIME_COOLDOWN,
-                    }
-                ),
-            )
-        ]
+        return _hot_not_ready_response()
     memories = arguments.get("memories", [])
     if not memories:
         return [
@@ -727,17 +721,7 @@ def _bound_catch_up_results(
 @_register("catch_up")
 async def _handle_catch_up(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
-        return [
-            TextContent(
-                type="text",
-                text=dumps(
-                    {
-                        "error": ERR_HOT_LAYER_NOT_READY,
-                        "retry_after_seconds": HOT_INIT_RUNTIME_COOLDOWN,
-                    }
-                ),
-            )
-        ]
+        return _hot_not_ready_response()
     since_days = arguments.get("since_days", 3)
     include_superseded = bool(arguments.get("include_superseded", False))
     agent_id = str(arguments.get("agent_id") or "unknown")
@@ -882,17 +866,7 @@ async def _handle_forget(arguments: dict[str, Any]) -> list[TextContent]:
 @_register("set_memory_processed")
 async def _handle_set_memory_processed(arguments: dict[str, Any]) -> list[TextContent]:
     if not await ensure_hot_memory():
-        return [
-            TextContent(
-                type="text",
-                text=dumps(
-                    {
-                        "error": ERR_HOT_LAYER_NOT_READY,
-                        "retry_after_seconds": HOT_INIT_RUNTIME_COOLDOWN,
-                    }
-                ),
-            )
-        ]
+        return _hot_not_ready_response()
     memory_ids = arguments.get("memory_ids", [])
     bit = int(arguments.get("bit", 0))
     value = int(arguments.get("value", 1))

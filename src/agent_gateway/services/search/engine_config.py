@@ -31,6 +31,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.config_defaults import (
+    SEARCH_ENGINE_DEFAULTS,
+    SEARCH_ORDER_DEFAULTS,
+    SEARCH_RUNTIME_CONCURRENCY,
+    SEARCH_RUNTIME_PARALLEL,
+    SEARCH_RUNTIME_TIMEOUT_SECONDS,
+)
 
 logger = logging.getLogger("gateway.search_config")
 
@@ -54,72 +61,17 @@ class ProviderSpec:
 class SearchRuntime:
     """Cascade-wide limits; every engine and provider is subject to the same rules."""
 
-    timeout_seconds: float = 25.0
-    parallel: bool = False
-    concurrency: int = 4
+    timeout_seconds: float = SEARCH_RUNTIME_TIMEOUT_SECONDS
+    parallel: bool = SEARCH_RUNTIME_PARALLEL
+    concurrency: int = SEARCH_RUNTIME_CONCURRENCY
 
 
 DEFAULT_ENGINES: dict[str, EngineSpec] = {
-    "bing": EngineSpec(
-        "https://www.bing.com/search?q={q}&count=10",
-        "https://www.bing.com/",
-        "bing",
-        1.2,
-    ),
-    "duckduckgo": EngineSpec(
-        "https://html.duckduckgo.com/html/?q={q}",
-        "https://html.duckduckgo.com/html/",
-        "duckduckgo",
-        2.5,
-    ),
-    "brave": EngineSpec(
-        "https://search.brave.com/search?q={q}",
-        "https://search.brave.com/",
-        "brave",
-        2.5,
-    ),
-    "sogou": EngineSpec(
-        "https://www.sogou.com/web?query={q}", "https://www.sogou.com/", "sogou", 2.0
-    ),
-    "so360": EngineSpec(
-        "https://www.so.com/s?q={q}", "https://www.so.com/", "so360", 1.5
-    ),
-    "baidu": EngineSpec(
-        "https://www.baidu.com/s?wd={q}&rn=10",
-        "https://www.baidu.com/",
-        "baidu",
-        2.0,
-        True,
-    ),
-    "marginalia": EngineSpec(
-        "https://old-search.marginalia.nu/search?query={q}",
-        "https://old-search.marginalia.nu/",
-        "marginalia",
-        1.5,
-    ),
+    name: EngineSpec(**spec) for name, spec in SEARCH_ENGINE_DEFAULTS.items()
 }
 
 DEFAULT_ORDER: dict[str, tuple[str, ...]] = {
-    "cjk": (
-        "sogou",
-        "google",
-        "so360",
-        "baidu",
-        "bing",
-        "marginalia",
-        "brave",
-        "duckduckgo",
-    ),
-    "latin": (
-        "bing",
-        "google",
-        "marginalia",
-        "brave",
-        "duckduckgo",
-        "sogou",
-        "so360",
-        "baidu",
-    ),
+    name: tuple(order) for name, order in SEARCH_ORDER_DEFAULTS.items()
 }
 
 
@@ -205,9 +157,9 @@ def load_runtime() -> SearchRuntime:
             return default
 
     return SearchRuntime(
-        timeout_seconds=_float("timeoutSeconds", 25.0, 1.0),
-        parallel=bool(raw.get("parallel", False)),
-        concurrency=_int("concurrency", 4, 1, 8),
+        timeout_seconds=_float("timeoutSeconds", SEARCH_RUNTIME_TIMEOUT_SECONDS, 1.0),
+        parallel=bool(raw.get("parallel", SEARCH_RUNTIME_PARALLEL)),
+        concurrency=_int("concurrency", SEARCH_RUNTIME_CONCURRENCY, 1, 8),
     )
 
 

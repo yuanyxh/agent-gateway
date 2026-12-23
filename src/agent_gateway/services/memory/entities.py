@@ -386,13 +386,12 @@ def _fact_meta(
     return json.dumps(_apply_fact_meta(meta, columns), ensure_ascii=False)
 
 
-def _reopen_fact_meta(
+def _reopened_meta(
     existing: Any,
     evidence_items: list[str],
-    columns: dict[str, Any],
     now: str,
     dropped: list[str] | None = None,
-) -> str:
+) -> dict[str, Any]:
     meta = _load_fact_meta(existing)
     seen = list(dict.fromkeys(str(item) for item in evidence_items if str(item)))
     archived: dict[str, Any] = {}
@@ -418,6 +417,17 @@ def _reopen_fact_meta(
     meta["reopen_count"] = int(meta.get("reopen_count") or 0) + 1
     meta["reopened_at"] = now
     meta["evidence"] = seen
+    return meta
+
+
+def _reopen_fact_meta(
+    existing: Any,
+    evidence_items: list[str],
+    columns: dict[str, Any],
+    now: str,
+    dropped: list[str] | None = None,
+) -> str:
+    meta = _reopened_meta(existing, evidence_items, now, dropped)
     return json.dumps(_apply_fact_meta(meta, columns), ensure_ascii=False)
 
 
@@ -812,29 +822,7 @@ def reconcile_superseded_memories(
 def _restore_edge_meta(
     existing: Any, evidence_items: list[str], now: str, dropped: list[str]
 ) -> str:
-    meta = _load_fact_meta(existing)
-    seen = list(dict.fromkeys(str(item) for item in evidence_items if str(item)))
-    archived: dict[str, Any] = {}
-    for key in ("closed_reason", "closed_at"):
-        value = meta.pop(key, None)
-        if value not in (None, ""):
-            archived[key] = value
-    for key in ("superseded_memory_ids", "superseded_evidence"):
-        value = meta.pop(key, None)
-        if value not in (None, "", []):
-            archived[key] = value
-    dropped_items = list(dict.fromkeys(str(item) for item in dropped if str(item)))
-    if dropped_items:
-        archived["inactive_evidence"] = dropped_items
-    if archived:
-        history = meta.get("reopen_history")
-        if not isinstance(history, list):
-            history = []
-        history.append(archived)
-        meta["reopen_history"] = history
-    meta["reopen_count"] = int(meta.get("reopen_count") or 0) + 1
-    meta["reopened_at"] = now
-    meta["evidence"] = seen
+    meta = _reopened_meta(existing, evidence_items, now, dropped)
     return json.dumps(meta, ensure_ascii=False)
 
 

@@ -6,9 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
-from datetime import datetime
-from pathlib import Path
 
+from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.services.memory import store
 
 
@@ -107,12 +106,7 @@ def main() -> int:
         print(" ".join(f"{key}={value}" for key, value in counts.items()))
         return 0
 
-    source = Path(args.db)
-    backup = source.with_name(
-        f"{source.stem}.pre-v4-{datetime.now():%Y%m%d%H%M%S}.sqlite"
-    )
-    with sqlite3.connect(args.db) as connection:
-        connection.execute("VACUUM INTO ?", (str(backup),))
+    backup = memory_backup.backup_database(args.db, "pre-v4")
 
     with store.connect(args.db) as connection:
         importance = _backfill_importance(connection)

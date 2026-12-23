@@ -11,6 +11,13 @@ from pathlib import Path
 
 from agent_gateway.core import paths
 from agent_gateway.core.config import get, yaml_value
+from agent_gateway.core.config_defaults import (
+    CacheConfig as CacheConfig,
+    LlmConfig as LlmConfig,
+    ObserveConfig as ObserveConfig,
+    QUALITY_PIPELINE,
+    RuleConfig as RuleConfig,
+)
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.quality.types import DimensionSpec, QualityProfile
 
@@ -18,7 +25,7 @@ logger = setup_logging("quality_config")
 
 DEFAULT_PROMPT = "quality_score"
 DEFAULT_PROFILE_NAME = "default"
-DEFAULT_PIPELINE = ("rules", "llm")
+DEFAULT_PIPELINE = QUALITY_PIPELINE
 DEFAULT_MAX_CHARS = 12000
 MAX_CHARS_CAP = 60000
 MIN_CHARS_FLOOR = 500
@@ -38,42 +45,6 @@ DEFAULT_DIMENSIONS: tuple[DimensionSpec, ...] = (
     DimensionSpec("density", 0.20, "Information density without filler"),
     DimensionSpec("actionability", 0.15, "Usable methods or conclusions"),
 )
-
-
-@dataclass(frozen=True)
-class LlmConfig:
-    timeout: float = 60.0
-    max_tokens: int = 1024
-    concurrency: int = 4
-    max_attempts: int = 2
-    circuit_threshold: int = 5
-    circuit_cooldown: float = 30.0
-
-
-@dataclass(frozen=True)
-class RuleConfig:
-    min_chars: int = 200
-    min_prose_chars: int = 400
-    min_prose_ratio: float = 0.30
-    reference_ratio: float = 0.45
-    reference_prose_ceiling: float = 0.30
-    non_article_cap: float = 45.0
-    gate_deficient_cap: float = 55.0
-    link_heavy_ratio: float = 0.5
-    low_variety_min_lines: int = 5
-    low_variety_ratio: float = 0.5
-
-
-@dataclass(frozen=True)
-class CacheConfig:
-    enabled: bool = True
-    ttl_days: int = 30
-    max_entries: int = 20000
-
-
-@dataclass(frozen=True)
-class ObserveConfig:
-    stats_retention_days: int = 30
 
 
 @dataclass(frozen=True)

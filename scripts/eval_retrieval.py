@@ -16,39 +16,25 @@ import argparse
 import json
 import math
 import sys
-import urllib.request
 from collections import Counter
-from itertools import count
+from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import _common  # noqa: E402
+
 DEFAULT_ENDPOINT = "http://127.0.0.1:9001/mcp"
-COUNTER = count(770000)
 GAIN = {"relevant": 2.0, "partial": 1.0}
 
 
 def call_tool(endpoint: str, tool: str, query: str, limit: int) -> dict[str, Any]:
-    body = {
-        "jsonrpc": "2.0",
-        "id": next(COUNTER),
-        "method": "tools/call",
-        "params": {"name": tool, "arguments": {"query": query, "limit": limit}},
-    }
-    request = urllib.request.Request(
+    return _common.call_tool(
         endpoint,
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        },
+        tool,
+        {"query": query, "limit": limit},
+        timeout=40,
     )
-    with urllib.request.urlopen(request, timeout=40) as response:
-        payload: dict[str, Any] = json.loads(response.read().decode())
-    result: dict[str, Any] = payload.get("result") or {}
-    text = (result.get("content") or [{}])[0].get("text", "")
-    if result.get("isError"):
-        raise RuntimeError(text[:200])
-    data: dict[str, Any] = json.loads(text)
-    return data
 
 
 def load_gold(path: str) -> list[dict[str, Any]]:
