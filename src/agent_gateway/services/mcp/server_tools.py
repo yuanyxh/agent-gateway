@@ -376,8 +376,15 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
     @tool(name="anchor_get", description=TOOL_DESCRIPTIONS["anchor_get"])
     async def anchor_get(
         anchor: Annotated[str, Field(description=param_text("param.anchor"))],
+        refresh: Annotated[
+            bool, Field(default=False, description=param_text("param.refresh"))
+        ] = False,
     ) -> str:
-        return await _run(handlers, "anchor_get", {"anchor": anchor})
+        return await _run(
+            handlers,
+            "anchor_get",
+            _compact({"anchor": anchor, "refresh": refresh}),
+        )
 
     @tool(name="anchor_list", description=TOOL_DESCRIPTIONS["anchor_list"])
     async def anchor_list(

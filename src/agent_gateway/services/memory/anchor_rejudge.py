@@ -9,8 +9,11 @@ import time
 from typing import Any
 
 from agent_gateway.core import prompt_loader
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import anchor_validation, anchors, facts, store
+
+logger = setup_logging("server")
 
 REJUDGE_MAX_BATCH_SIZE = 40
 REJUDGE_MAX_CONCURRENCY = 2
@@ -479,11 +482,38 @@ def _apply_auto_outcomes(
     now: float,
     summary: dict[str, Any],
 ) -> None:
+    affected_edge_ids: set[int] = set()
+    for batch, updates, ok in outcomes:
+        if ok:
+            affected_edge_ids.update(int(key) for key in updates)
+        else:
+            affected_edge_ids.update(int(row["edge_id"]) for row in batch)
+    anchor_ids: set[str] = set()
     with store.connect(db_path) as connection:
+        if affected_edge_ids:
+            ids = sorted(affected_edge_ids)
+            for start in range(0, len(ids), 500):
+                chunk = ids[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                anchor_ids.update(
+                    str(row[0])
+                    for row in connection.execute(
+                        "SELECT DISTINCT from_id FROM memory_edges "
+                        f"WHERE edge_id IN ({placeholders})",
+                        chunk,
+                    ).fetchall()
+                )
         stats = apply_rejudge_outcomes(
             connection, outcomes, now=now, track_anchor_retry=True, commit=False
         )
         connection.commit()
+    if anchor_ids:
+        try:
+            from agent_gateway.services.memory import anchor_summary
+
+            anchor_summary.on_anchor_facts_changed(anchor_ids, db_path=db_path)
+        except Exception as e:  # noqa: BLE001 - summary trigger is best-effort
+            logger.warning(f"[anchor_summary] rejudge trigger failed: {e}")
     for key, value in stats.items():
         summary[key] += value
 

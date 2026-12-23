@@ -12,7 +12,14 @@ from agent_gateway.core.prompt_template import (
 )
 
 BASELINE_LANG = "zh-Hans"
-PROMPT_GROUPS = ("translation", "rss", "memory_summary", "memory_brain", "quality")
+PROMPT_GROUPS = (
+    "translation",
+    "rss",
+    "memory_summary",
+    "memory_brain",
+    "memory_anchor",
+    "quality",
+)
 PROMPTS_ROOT = Path(__file__).resolve().parent.parent / "prompts"
 
 

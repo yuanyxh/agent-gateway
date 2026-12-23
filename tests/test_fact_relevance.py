@@ -21,12 +21,13 @@ class FactEmbeddingSchemaTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.db = os.path.join(self._tmp.name, "memory_graph.sqlite")
 
-    def test_v8_database_upgrades_to_v9_with_backup(self) -> None:
+    def test_v8_database_upgrades_to_current_with_backup(self) -> None:
         with store.connect(self.db):
             pass
         connection = sqlite3.connect(self.db)
         try:
             connection.execute("DROP TABLE fact_embeddings")
+            connection.execute("DROP TABLE anchor_summaries")
             connection.execute("PRAGMA user_version=8")
             connection.commit()
         finally:
@@ -34,11 +35,16 @@ class FactEmbeddingSchemaTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             tables = store.table_names(connection)
-        self.assertEqual(version, 9)
-        self.assertEqual(store.SCHEMA_VERSION, 9)
+        self.assertEqual(version, store.SCHEMA_VERSION)
+        self.assertEqual(store.SCHEMA_VERSION, 10)
         self.assertIn("fact_embeddings", tables)
-        backups = list(Path(self._tmp.name).glob("memory_graph.pre-v9-*.sqlite"))
-        self.assertEqual(len(backups), 1)
+        self.assertIn("anchor_summaries", tables)
+        self.assertEqual(
+            len(list(Path(self._tmp.name).glob("memory_graph.pre-v9-*.sqlite"))), 1
+        )
+        self.assertEqual(
+            len(list(Path(self._tmp.name).glob("memory_graph.pre-v10-*.sqlite"))), 1
+        )
 
 
 class FactEmbeddingBackfillTest(unittest.TestCase):

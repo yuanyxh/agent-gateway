@@ -23,7 +23,7 @@
     "time_format": "UTC RFC3339 milliseconds",
     "trace_header": "X-Trace-Id"
   },
-  "route_count": 39,
+  "route_count": 40,
   "services": [
     "mcp",
     "mesh",
@@ -867,6 +867,52 @@
       "streaming": false,
       "sse": false,
       "notes": "read-only archive/consolidation/replay/pending_reconcile status"
+    },
+    {
+      "path": "/api/memory/anchor-summaries",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memory_anchor_summaries",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {},
+      "response": {
+        "format": "json",
+        "success_envelope": true,
+        "fields": {
+          "ok": "boolean",
+          "queue": {
+            "size": "integer",
+            "max": "integer",
+            "dropped": "integer",
+            "enqueued": "integer",
+            "completed": "integer",
+            "failed": "integer",
+            "deduped": "integer"
+          },
+          "inflight": "array",
+          "db": {
+            "rows": "integer",
+            "ok": "integer",
+            "error": "integer",
+            "stale": "integer",
+            "missing": "integer",
+            "oldest_stale_updated_at": "string|null"
+          }
+        }
+      },
+      "error_codes": [
+        "internal_error"
+      ],
+      "status_codes": [
+        200
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "read-only anchor summary refresh queue and cache status"
     },
     {
       "path": "/api/memory/snapshot/export",

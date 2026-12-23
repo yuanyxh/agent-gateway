@@ -525,6 +525,41 @@ def _routes() -> list[dict[str, Any]]:
     )
     routes.append(
         _route(
+            "/api/memory/anchor-summaries",
+            ("GET",),
+            service="mcp",
+            handler="api_memory_anchor_summaries",
+            response={
+                "format": "json",
+                "success_envelope": True,
+                "fields": {
+                    "ok": "boolean",
+                    "queue": {
+                        "size": "integer",
+                        "max": "integer",
+                        "dropped": "integer",
+                        "enqueued": "integer",
+                        "completed": "integer",
+                        "failed": "integer",
+                        "deduped": "integer",
+                    },
+                    "inflight": "array",
+                    "db": {
+                        "rows": "integer",
+                        "ok": "integer",
+                        "error": "integer",
+                        "stale": "integer",
+                        "missing": "integer",
+                        "oldest_stale_updated_at": "string|null",
+                    },
+                },
+            },
+            errors=[ERROR_INTERNAL],
+            notes="read-only anchor summary refresh queue and cache status",
+        )
+    )
+    routes.append(
+        _route(
             "/api/memory/snapshot/export",
             ("POST",),
             service="mcp",

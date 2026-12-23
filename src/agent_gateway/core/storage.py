@@ -19,7 +19,7 @@ SUMMARIZE_LAST_RUN_FILE = "summarize_last_run"
 SUMMARIZE_LOCK_FILE = "summarize.lock"
 RUNTIME_DIR = "runtime"
 MEMORY_SNAPSHOT_DIR = "snapshots/memory"
-MEMORY_SCHEMA_VERSION = 9
+MEMORY_SCHEMA_VERSION = 10
 DATA_CONTRACT_SCHEMA_VERSION = 1
 
 MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
@@ -89,6 +89,13 @@ MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
         "tables": ["fact_embeddings"],
         "description": "persisted fact embeddings for local anchor relevance",
         "backup": "pre-v9",
+    },
+    {
+        "version": 10,
+        "kind": "table",
+        "tables": ["anchor_summaries"],
+        "description": "cached LLM summaries per anchor",
+        "backup": "pre-v10",
     },
 )
 

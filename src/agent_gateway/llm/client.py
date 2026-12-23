@@ -279,6 +279,14 @@ def is_configured(target: LLMTarget | None = None) -> bool:
     return (target or default_target()).configured
 
 
+def model_identity() -> str:
+    """Configured main-model name used to key cached anchor summaries."""
+    target = default_target()
+    if not target.configured:
+        return ""
+    return str(target.model or "").strip()
+
+
 # ---------------------------------------------------------------------------
 # Request construction
 # ---------------------------------------------------------------------------

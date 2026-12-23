@@ -56,6 +56,10 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
         "are dropped when the primary results fill the budget"
     ),
     "param.anchor": "Anchor entity ID, canonical name, or alias.",
+    "param.refresh": (
+        "Request an asynchronous background summary refresh; returns current cache "
+        "without waiting; default false"
+    ),
     "param.anchor_query": "Optional substring to filter anchors by name or alias.",
     "param.anchor_limit": "Max anchors returned; default 20, max 100",
     "param.anchor_include_implicit": (

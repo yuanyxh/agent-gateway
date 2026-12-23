@@ -1004,12 +1004,17 @@
     },
     {
       "name": "anchor_get",
-      "description": "Trigger: you need all active anchor-worthy facts and supporting memories for one memory anchor. Accepts an anchor entity ID, canonical name, or alias.",
+      "description": "Trigger: you need all active anchor-worthy facts, supporting memories, related anchor profiles, and the cached profile summary for one memory anchor. Accepts an anchor entity ID, canonical name, or alias.",
       "input_schema": {
         "properties": {
           "anchor": {
             "description": "Anchor entity ID, canonical name, or alias.",
             "type": "string"
+          },
+          "refresh": {
+            "default": false,
+            "description": "Request an asynchronous background summary refresh; returns current cache without waiting; default false",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1021,9 +1026,12 @@
         "anchor"
       ],
       "properties": [
-        "anchor"
+        "anchor",
+        "refresh"
       ],
-      "defaults": {},
+      "defaults": {
+        "refresh": false
+      },
       "category": "memory_anchor",
       "source": "services.mcp.server_tools.register_tools",
       "error_codes": [
@@ -1035,13 +1043,14 @@
         "fields": [
           "ok",
           "anchor",
-          "error_code"
+          "error_code",
+          "summary_refresh_requested"
         ]
       }
     },
     {
       "name": "anchor_list",
-      "description": "Trigger: you need to inspect or search memory anchors. Lists active anchors; the implicit self anchor is hidden by default.",
+      "description": "Trigger: you need to inspect or search memory anchors. Lists active anchors with cached summary previews and refresh status; the implicit self anchor is hidden by default.",
       "input_schema": {
         "properties": {
           "query": {
