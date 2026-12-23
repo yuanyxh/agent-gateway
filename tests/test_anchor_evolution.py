@@ -11,8 +11,14 @@ from typing import Any
 from unittest import mock
 
 from agent_gateway.core import embedder as server_embed
-from agent_gateway.llm import client as llm_client
-from agent_gateway.services.memory import anchors, entities, entity_merge, facts, store
+from agent_gateway.services.memory import (
+    anchors,
+    entities,
+    entity_merge,
+    fact_relevance,
+    facts,
+    store,
+)
 from tests.test_schema_v6 import V5_EDGE_TABLE
 
 
@@ -60,7 +66,7 @@ class AnchorEvolutionTest(unittest.TestCase):
             connection.close()
         with store.connect(self.db) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 8)
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertEqual(
             len(list(Path(self._tmp.name).glob("graph.pre-v6-*.sqlite"))), 1
         )
@@ -250,9 +256,8 @@ class AnchorEvolutionTest(unittest.TestCase):
             },
             "m7",
         )
-        with (
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(llm_client, "chat", side_effect=TimeoutError("slow")),
+        with mock.patch.object(
+            fact_relevance.rerank, "get_reranker", return_value=None
         ):
             profiles, _ = anchors.recall_anchors(
                 "我准备去西藏摄影",

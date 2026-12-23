@@ -301,25 +301,6 @@
       }
     },
     {
-      "key": "anchor_relevance",
-      "group": "memory_brain",
-      "placeholders": [
-        "query_text",
-        "facts_text"
-      ],
-      "json_keys": [
-        "relevant"
-      ],
-      "languages": [
-        "zh-Hans",
-        "en"
-      ],
-      "file_sha256": {
-        "zh-Hans": "55b320d4e01e5c9fb93253b11ecda2190c2a95c03b93967add321ccf26ad4617",
-        "en": "b6b607e1b1bdb024ea045b93502d1f651839dab1d8365508be24a748c3b0ff94"
-      }
-    },
-    {
       "key": "anchor_validate",
       "group": "memory_brain",
       "placeholders": [
@@ -656,16 +637,6 @@
       "key": "quality_judge_user",
       "language": "zh-Hans",
       "sha256": "3d22906f24427ae4296b1a43ceeeeb6f99f466b5f40a9181646838bec97b1056"
-    },
-    {
-      "key": "anchor_relevance",
-      "language": "en",
-      "sha256": "b6b607e1b1bdb024ea045b93502d1f651839dab1d8365508be24a748c3b0ff94"
-    },
-    {
-      "key": "anchor_relevance",
-      "language": "zh-Hans",
-      "sha256": "55b320d4e01e5c9fb93253b11ecda2190c2a95c03b93967add321ccf26ad4617"
     },
     {
       "key": "anchor_validate",

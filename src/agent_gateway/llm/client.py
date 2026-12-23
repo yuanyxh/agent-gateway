@@ -62,7 +62,7 @@ ANTHROPIC_VERSION = "2023-06-01"
 #: Default timeout (seconds) comes from config `llm.timeout` via `llm_timeout()`
 #: on every call; `DEFAULT_SYNC_TIMEOUT` is the import-time snapshot kept for
 #: contract export and summarize constants. Callers that pass `timeout=` own
-#: the bound explicitly (e.g. recall relevance caps latency).
+#: the bound explicitly (e.g. a caller-specific short deadline).
 DEFAULT_SYNC_TIMEOUT = llm_timeout()
 #: Connect phase is bounded separately so a short read cap does not make
 #: connect+read total roughly twice the configured value.

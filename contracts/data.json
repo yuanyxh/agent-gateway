@@ -1,7 +1,7 @@
 {
   "package": "agent-gateway",
   "contract_version": 1,
-  "schema_version": 8,
+  "schema_version": 9,
   "data_contract_schema_version": 1,
   "files": [
     {
@@ -176,19 +176,29 @@
         ]
       },
       "backup": "pre-v8"
+    },
+    {
+      "version": 9,
+      "kind": "table",
+      "tables": [
+        "fact_embeddings"
+      ],
+      "description": "persisted fact embeddings for local anchor relevance",
+      "backup": "pre-v9"
     }
   ],
   "migration_runtime": {
-    "memory_schema_version": 8,
+    "memory_schema_version": 9,
     "backup_method": "VACUUM INTO",
     "backup_versions": [
       "pre-v4",
       "pre-v5",
       "pre-v6",
       "pre-v7",
-      "pre-v8"
+      "pre-v8",
+      "pre-v9"
     ],
-    "sqlite_user_version": 8
+    "sqlite_user_version": 9
   },
   "qdrant": {
     "stores": {

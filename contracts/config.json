@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 361,
+  "key_count": 355,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -966,24 +966,6 @@
       },
       "description": "env-mapped configuration with YAML fallback"
     },
-    "memory.anchors.recall.relevance": {
-      "path": "memory.anchors.recall.relevance",
-      "type": "boolean",
-      "default": true,
-      "env": "MEMORY_ANCHORS_RECALL_RELEVANCE",
-      "env_serialization": "text",
-      "yaml_fallback": true,
-      "owner": "shared",
-      "writable_by": [
-        "host",
-        "gateway"
-      ],
-      "shared": true,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": "env-mapped configuration with YAML fallback"
-    },
     "memory.anchors.recall.maxFacts": {
       "path": "memory.anchors.recall.maxFacts",
       "type": "integer",
@@ -1092,101 +1074,6 @@
       "enum": null,
       "nullable": false,
       "constraints": {},
-      "description": ""
-    },
-    "memory.anchors.relevance.timeoutSeconds": {
-      "path": "memory.anchors.relevance.timeoutSeconds",
-      "type": "number",
-      "default": 2.5,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 0.1
-      },
-      "description": ""
-    },
-    "memory.anchors.relevance.failureCooldownSeconds": {
-      "path": "memory.anchors.relevance.failureCooldownSeconds",
-      "type": "number",
-      "default": 30.0,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 0.0
-      },
-      "description": ""
-    },
-    "memory.anchors.relevance.maxCandidates": {
-      "path": "memory.anchors.relevance.maxCandidates",
-      "type": "integer",
-      "default": 20,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 1
-      },
-      "description": ""
-    },
-    "memory.anchors.relevance.cacheSize": {
-      "path": "memory.anchors.relevance.cacheSize",
-      "type": "integer",
-      "default": 128,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 1
-      },
-      "description": ""
-    },
-    "memory.anchors.relevance.cacheTtlSeconds": {
-      "path": "memory.anchors.relevance.cacheTtlSeconds",
-      "type": "integer",
-      "default": 600,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 1
-      },
       "description": ""
     },
     "memory.rankSignal.recency": {
@@ -7039,15 +6926,10 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 203,
+      "count": 198,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
-        "memory.anchors.relevance.cacheSize",
-        "memory.anchors.relevance.cacheTtlSeconds",
-        "memory.anchors.relevance.failureCooldownSeconds",
-        "memory.anchors.relevance.maxCandidates",
-        "memory.anchors.relevance.timeoutSeconds",
         "memory.anchors.score.degreeWeight",
         "memory.anchors.score.importanceWeight",
         "memory.anchors.score.mentionsWeight",
@@ -7276,7 +7158,7 @@
       ]
     },
     "shared": {
-      "count": 134,
+      "count": 133,
       "keys": [
         "language",
         "llm.apiKey",
@@ -7297,7 +7179,6 @@
         "memory.anchors.recall.maxChars",
         "memory.anchors.recall.maxFacts",
         "memory.anchors.recall.maxRelated",
-        "memory.anchors.recall.relevance",
         "memory.brain.attractor",
         "memory.brain.buffer",
         "memory.brain.forgetting",

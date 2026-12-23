@@ -98,10 +98,6 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
         "text",
     ),
     "MEMORY_ANCHORS_RECALL_MAX_CHARS": ("memory.anchors.recall.maxChars", "text"),
-    "MEMORY_ANCHORS_RECALL_RELEVANCE": (
-        "memory.anchors.recall.relevance",
-        "text",
-    ),
     "MEMORY_ANCHORS_RECALL_MAX_FACTS": (
         "memory.anchors.recall.maxFacts",
         "text",
@@ -803,10 +799,6 @@ def memory_anchors_recall_max_related() -> int:
 
 def memory_anchors_recall_max_chars() -> int:
     return max(0, _int(get("MEMORY_ANCHORS_RECALL_MAX_CHARS", ""), 2000))
-
-
-def memory_anchors_recall_relevance() -> bool:
-    return _flag(get("MEMORY_ANCHORS_RECALL_RELEVANCE", ""), True)
 
 
 def memory_anchors_recall_max_facts() -> int:

@@ -241,6 +241,15 @@ CREATE TABLE IF NOT EXISTS entity_merges (
 );
 CREATE INDEX IF NOT EXISTS idx_entity_merges_source ON entity_merges(source_id);
 CREATE INDEX IF NOT EXISTS idx_entity_merges_target ON entity_merges(target_id);
+
+CREATE TABLE IF NOT EXISTS fact_embeddings (
+  edge_id INTEGER PRIMARY KEY,
+  model TEXT NOT NULL,
+  dims INTEGER NOT NULL,
+  text_hash TEXT NOT NULL,
+  vector BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+);
 """
 
 #: Created after `_ensure_columns`, so old tables get their new columns first.
@@ -513,6 +522,22 @@ def _backup_before_upgrade_v8(
     connection.execute("VACUUM INTO ?", (str(target),))
 
 
+def _backup_before_upgrade_v9(
+    connection: sqlite3.Connection, path: str, version: int
+) -> None:
+    """Back up existing data once before the v9 fact embedding table is added."""
+    if version <= 0 or version >= 9:
+        return
+    source = Path(path)
+    if not source.is_file():
+        return
+    if list(source.parent.glob(f"{source.stem}.pre-v9-*.sqlite")):
+        return
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    target = source.with_name(f"{source.stem}.pre-v9-{stamp}.sqlite")
+    connection.execute("VACUUM INTO ?", (str(target),))
+
+
 def backfill_aliases_v5(connection: sqlite3.Connection, now: str | None = None) -> int:
     """Seed entity_aliases from entities.name and entities.aliases JSON."""
     from agent_gateway.services.memory.entities import normalize
@@ -659,6 +684,7 @@ def connect(
             _backup_before_upgrade_v6(connection, path, version)
             _backup_before_upgrade_v7(connection, path, version)
             _backup_before_upgrade_v8(connection, path, version)
+            _backup_before_upgrade_v9(connection, path, version)
             connection.executescript(SCHEMA)
             ensure_columns(connection)
             upgrade_edges_v4(connection)

@@ -605,7 +605,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertTrue(0.0 <= config.memory_anchors_fuzzy_floor() <= 1.0)
         self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
 
-    def test_recall_max_facts_tracks_config_and_relevance_override(self) -> None:
+    def test_recall_max_facts_tracks_config(self) -> None:
         with mock.patch.object(
             config, "get", side_effect=lambda key, default="", raw="12": "12"
         ):
@@ -618,10 +618,6 @@ class ProfileAndBudgetTests(unittest.TestCase):
             config, "get", side_effect=lambda key, default="", raw="50": "50"
         ):
             self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
-        with mock.patch.object(
-            config, "get", side_effect=lambda key, default="": "false"
-        ):
-            self.assertFalse(config.memory_anchors_recall_relevance())
 
 
 if __name__ == "__main__":

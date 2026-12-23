@@ -39,14 +39,6 @@ class PromptContractsTest(unittest.TestCase):
             ):
                 self.assertIn(token, template.text)
 
-    def test_anchor_relevance_template_declares_keys(self) -> None:
-        for lang in ("zh-Hans", "en"):
-            template = load_raw("anchor_relevance", lang)
-            self.assertEqual(set(template.placeholders), {"query_text", "facts_text"})
-            self.assertIn("relevant", template.json_keys)
-            for token in ("edge_id", "predicate", "confidence", "valid_from"):
-                self.assertIn(token, template.text)
-
     def test_entity_extract_requires_classification_fields(self) -> None:
         for lang in ("zh-Hans", "en"):
             template = load_raw("entity_extract", lang)

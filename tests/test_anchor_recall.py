@@ -3,18 +3,19 @@
 import json
 import os
 import tempfile
-import time
 import unittest
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any, TypeVar
 from unittest import mock
 
+import numpy as np
+
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
 import asyncio  # noqa: E402
 
-from agent_gateway.core import config, prompt_loader  # noqa: E402
+from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
@@ -22,6 +23,7 @@ from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     anchors,
     entities,
+    fact_relevance,
     store,
 )
 
@@ -145,6 +147,11 @@ class AnchorRecallTest(unittest.TestCase):
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
+        rerank_patch = mock.patch.object(
+            fact_relevance.rerank, "get_reranker", return_value=None
+        )
+        rerank_patch.start()
+        self.addCleanup(rerank_patch.stop)
         _seed(self.db, self.user_id)
         self._patch = mock.patch.object(
             store, "graph_db_path", return_value=Path(self.db)
@@ -199,6 +206,15 @@ class AnchorRecallTest(unittest.TestCase):
         )
         self.assertEqual(self_anchor["matched_alias"], "我")
         self.assertEqual(self_anchor["facts"][0]["object"], "青禾")
+        self_detail = next(
+            item
+            for item in payload["anchors_relevance"]["anchors"]
+            if item.get("anchor") == "self"
+        )
+        relevance = json.dumps(self_detail, ensure_ascii=False)
+        self.assertNotIn("我准备", relevance)
+        self.assertNotIn("lives_in", relevance)
+        self.assertNotIn("雾凇", relevance)
 
     def test_recall_anchor_budget_trims_by_chars(self) -> None:
         payload = self._call(
@@ -293,10 +309,30 @@ class AnchorRecallTest(unittest.TestCase):
         self.assertTrue(payload["anchor"]["facts"])
 
 
+class _FakeReranker:
+    def __init__(self, scores_by_marker: dict[str, float]) -> None:
+        self.scores_by_marker = scores_by_marker
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score_pairs(self, query_text: str, texts: list[str]) -> list[float]:
+        self.calls.append((query_text, list(texts)))
+        scores: list[float] = []
+        for text in texts:
+            score = -1.0
+            for marker, value in self.scores_by_marker.items():
+                if marker in text:
+                    score = value
+            scores.append(score)
+        return scores
+
+
+class _BrokenReranker:
+    def score_pairs(self, query_text: str, texts: list[str]) -> list[float]:
+        raise RuntimeError("reranker offline")
+
+
 class RelevanceSelectionTest(unittest.TestCase):
     def setUp(self) -> None:
-        anchors._RELEVANCE_CACHE.clear()
-        anchors._RELEVANCE_COOLDOWN_UNTIL = 0.0
         self.facts = [
             {
                 "edge_id": index,
@@ -312,115 +348,250 @@ class RelevanceSelectionTest(unittest.TestCase):
             for index in range(1, 31)
         ]
 
-    def test_core_direct_and_candidates_capped(self) -> None:
+    def test_reranker_selects_positive_candidates_without_llm(self) -> None:
+        fake = _FakeReranker({"p2 ": 4.0, "p3 ": 2.0})
+        meta: dict[str, Any] = {}
         with (
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                llm_client,
-                "chat",
-                return_value=json.dumps({"relevant": ["3", "2"]}),
-            ) as chat,
+            mock.patch.object(fact_relevance.rerank, "get_reranker", return_value=fake),
+            mock.patch.object(llm_client, "chat", side_effect=AssertionError("no llm")),
         ):
             selected, degraded = anchors.select_relevant_facts(
-                self.facts, "我去西藏", limit=8
-            )
-        self.assertFalse(degraded)
-        self.assertEqual([item["edge_id"] for item in selected], [2, 3])
-        prompt = chat.call_args.args[0]
-        self.assertIn("o20", prompt)
-        self.assertNotIn("o21 |", prompt)
-        self.assertEqual(chat.call_args.kwargs["timeout"], anchors.RELEVANCE_TIMEOUT)
-
-    def test_timeout_degrades_to_profile_order(self) -> None:
-        with (
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(llm_client, "chat", side_effect=TimeoutError("slow")),
-        ):
-            selected, degraded = anchors.select_relevant_facts(
-                self.facts, "我去西藏", limit=4
-            )
-        self.assertTrue(degraded)
-        self.assertEqual([item["edge_id"] for item in selected], [1, 2, 3, 4])
-
-    def test_failure_cooldown_skips_followup_calls(self) -> None:
-        clock = {"now": 100.0}
-        with (
-            mock.patch.object(time, "monotonic", side_effect=lambda: clock["now"]),
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                llm_client, "chat", side_effect=TimeoutError("slow")
-            ) as chat,
-        ):
-            _selected, degraded = anchors.select_relevant_facts(
-                self.facts, "查询A", limit=2
-            )
-            self.assertTrue(degraded)
-            clock["now"] += 1.0
-            _selected2, degraded2 = anchors.select_relevant_facts(
-                self.facts, "查询B", limit=2
-            )
-        self.assertTrue(degraded2)
-        self.assertEqual(chat.call_count, 1)
-        clock["now"] += 31.0
-        with (
-            mock.patch.object(time, "monotonic", side_effect=lambda: clock["now"]),
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                llm_client,
-                "chat",
-                return_value=json.dumps({"relevant": ["1"]}),
-            ) as chat_after,
-        ):
-            selected_after, degraded_after = anchors.select_relevant_facts(
-                self.facts, "查询C", limit=2
-            )
-        self.assertFalse(degraded_after)
-        self.assertEqual(chat_after.call_count, 1)
-        self.assertEqual([item["edge_id"] for item in selected_after], [1])
-
-    def test_same_query_hits_lru_cache(self) -> None:
-        with (
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                llm_client,
-                "chat",
-                return_value=json.dumps({"relevant": ["2"]}),
-            ) as chat,
-        ):
-            first, _ = anchors.select_relevant_facts(self.facts, "查询", limit=5)
-            second, _ = anchors.select_relevant_facts(self.facts, "查询", limit=5)
-        self.assertEqual(chat.call_count, 1)
-        self.assertEqual(first, second)
-
-    def test_disabled_relevance_skips_model(self) -> None:
-        with (
-            mock.patch.object(
-                config, "memory_anchors_recall_relevance", return_value=False
-            ),
-            mock.patch.object(
-                llm_client, "chat", side_effect=AssertionError("no call")
-            ),
-        ):
-            selected, degraded = anchors.select_relevant_facts(
-                self.facts, "查询", limit=3
+                self.facts, "我去西藏", limit=8, meta=meta
             )
         self.assertFalse(degraded)
         self.assertEqual([item["edge_id"] for item in selected], [1, 2, 3])
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(len(fake.calls[0][1]), 20)
+        self.assertIn("p20 o20", fake.calls[0][1])
+        self.assertNotIn("p21 o21", fake.calls[0][1])
+        self.assertEqual(meta["relevance"]["engine"], "reranker")
+        self.assertEqual(
+            meta["relevance"]["reranker_model"], fact_relevance.rerank.MODEL_NAME
+        )
+        self.assertEqual(meta["relevance"]["rerank_positive"], 2)
+        self.assertEqual(meta["relevance"]["kept"], 3)
+        self.assertEqual(meta["relevance"]["core_direct"], 1)
+        self.assertEqual(meta["relevance"]["filtered"], 17)
+        self.assertEqual(meta["relevance_filtered"], 17)
+        self.assertEqual(meta["limit_remaining"], 0)
+        self.assertEqual(meta["facts_remaining"], 10)
+        self.assertEqual(meta["candidates_remaining"], 10)
+        self.assertEqual(len(meta["relevance"]["items"]), 20)
+        self.assertIn("rerank", meta["relevance"]["items"][0])
+        self.assertIn("latency_ms", meta["relevance"])
 
-    def test_prompt_load_failure_degrades_instead_of_dropping(self) -> None:
-        from agent_gateway.core.prompt_template import PromptLoadError
-
-        with (
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                prompt_loader, "prompt", side_effect=PromptLoadError("bad")
-            ),
+    def test_reranker_unavailable_degrades_to_local_lexical_order(self) -> None:
+        facts = [dict(self.facts[index - 1]) for index in (2, 3, 4)]
+        meta: dict[str, Any] = {}
+        with mock.patch.object(
+            fact_relevance.rerank, "get_reranker", return_value=None
         ):
             selected, degraded = anchors.select_relevant_facts(
-                self.facts, "我去西藏", limit=4
+                facts, "o3", limit=1, meta=meta
             )
         self.assertTrue(degraded)
-        self.assertEqual([item["edge_id"] for item in selected], [1, 2, 3, 4])
+        self.assertEqual([item["edge_id"] for item in selected], [3])
+        self.assertEqual(meta["relevance"]["engine"], "lexical_profile")
+        self.assertEqual(meta["relevance"]["degraded_reason"], "reranker_unavailable")
+        self.assertEqual(meta["relevance_filtered"], 0)
+        self.assertEqual(meta["limit_remaining"], 2)
+        self.assertEqual(meta["facts_remaining"], 2)
+        self.assertEqual(meta["relevance"]["lexical_hits"], 1)
+        stages = {item["edge_id"]: item["stage"] for item in meta["relevance"]["items"]}
+        self.assertEqual(stages[3], "kept")
+        self.assertEqual(stages[2], "limit")
+
+    def test_reranker_error_degrades_without_dropping_facts(self) -> None:
+        facts = [dict(self.facts[index - 1]) for index in (2, 3)]
+        with (
+            mock.patch.object(
+                fact_relevance.rerank, "get_reranker", return_value=_BrokenReranker()
+            ),
+            self.assertLogs("server", level="WARNING") as logs,
+        ):
+            selected, degraded = anchors.select_relevant_facts(facts, "o2", limit=4)
+        self.assertTrue(degraded)
+        self.assertEqual({item["edge_id"] for item in selected}, {2, 3})
+        self.assertTrue(any("reranker scoring failed" in line for line in logs.output))
+
+    def test_persisted_fact_vectors_are_embedded_once_and_reused(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = os.path.join(tmp.name, "graph.sqlite")
+        with store.connect(db):
+            pass
+        facts = [
+            {
+                "edge_id": index,
+                "predicate": f"p{index}",
+                "object": f"o{index}",
+                "category": "profile",
+                "slot": "",
+                "polarity": "positive",
+                "confidence": 0.8,
+                "evidence_count": 1,
+                "valid_from": "2026-12-16T10:00:00",
+            }
+            for index in (1, 2, 3)
+        ]
+        vectors = [
+            np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32),
+            np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+            np.array([1.0, 1.0, 0.0, 0.0], dtype=np.float32),
+        ]
+        meta: dict[str, Any] = {}
+        with (
+            mock.patch.object(server_embed, "EMBEDDER_DIMS", 4),
+            mock.patch.object(fact_relevance.rerank, "get_reranker", return_value=None),
+            mock.patch.object(
+                server_embed, "embed_texts", return_value=vectors
+            ) as embed_texts,
+            mock.patch.object(
+                server_embed,
+                "embed_query",
+                return_value=np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+            ),
+        ):
+            selected, degraded = fact_relevance.select_relevant(
+                facts, "语义查询", limit=2, db_path=db, meta=meta
+            )
+            self.assertTrue(degraded)
+            self.assertEqual([item["edge_id"] for item in selected], [2, 3])
+            self.assertEqual(embed_texts.call_count, 1)
+            self.assertEqual(meta["relevance"]["vector_embedded"], 3)
+            self.assertTrue(meta["relevance"]["vector_ready"])
+            self.assertEqual(meta["relevance"]["vector_ready_count"], 3)
+            with store.readonly_connect(db) as connection:
+                rows = connection.execute(
+                    "SELECT edge_id, dims, text_hash, vector FROM fact_embeddings "
+                    "ORDER BY edge_id"
+                ).fetchall()
+            self.assertEqual([int(row[0]) for row in rows], [1, 2, 3])
+            self.assertEqual({int(row[1]) for row in rows}, {4})
+            self.assertTrue(all(str(row[2]) for row in rows))
+            self.assertTrue(all(len(bytes(row[3])) == 16 for row in rows))
+            meta2: dict[str, Any] = {}
+            selected2, _ = fact_relevance.select_relevant(
+                facts, "语义查询", limit=2, db_path=db, meta=meta2
+            )
+        self.assertEqual([item["edge_id"] for item in selected2], [2, 3])
+        self.assertEqual(embed_texts.call_count, 1)
+        self.assertEqual(meta2["relevance"]["vector_embedded"], 0)
+        self.assertEqual(meta2["relevance"]["vector_missing"], 0)
+        self.assertEqual(meta2["relevance"]["vector_ready_count"], 3)
+
+    def test_changed_fact_text_invalidates_persisted_vector(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = os.path.join(tmp.name, "graph.sqlite")
+        with store.connect(db):
+            pass
+        identity = str(server_embed.EMBEDDER_SPEC.identity)
+        vector = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+        with (
+            mock.patch.object(server_embed, "EMBEDDER_DIMS", 4),
+            mock.patch.object(
+                server_embed, "embed_texts", return_value=[vector]
+            ) as embed,
+        ):
+            first = fact_relevance.ensure_vectors(
+                db, [(7, "p7 o7")], identity=identity, dims=4
+            )
+            self.assertEqual(first["stats"]["embedded"], 1)
+            second = fact_relevance.ensure_vectors(
+                db, [(7, "p7 o7")], identity=identity, dims=4
+            )
+            self.assertEqual(second["stats"]["embedded"], 0)
+            self.assertEqual(embed.call_count, 1)
+            changed = fact_relevance.ensure_vectors(
+                db, [(7, "p7 o7-new")], identity=identity, dims=4
+            )
+        self.assertEqual(changed["stats"]["embedded"], 1)
+        self.assertEqual(embed.call_count, 2)
+
+    def test_core_direct_truncation_counts_limit_remaining(self) -> None:
+        facts = [dict(self.facts[index - 1]) for index in range(1, 31)]
+        facts[1]["slot"] = "spouse"
+        fake = _FakeReranker({})
+        meta: dict[str, Any] = {}
+        with mock.patch.object(
+            fact_relevance.rerank, "get_reranker", return_value=fake
+        ):
+            selected, degraded = anchors.select_relevant_facts(
+                facts, "查询", limit=1, meta=meta
+            )
+        self.assertFalse(degraded)
+        self.assertEqual([item["edge_id"] for item in selected], [1])
+        self.assertEqual(meta["relevance"]["core_direct"], 1)
+        self.assertEqual(meta["relevance_filtered"], 18)
+        self.assertEqual(meta["limit_remaining"], 1)
+        self.assertEqual(meta["facts_remaining"], 11)
+        stages = {item["edge_id"]: item["stage"] for item in meta["relevance"]["items"]}
+        self.assertEqual(stages[1], "kept")
+        self.assertEqual(stages[2], "limit")
+
+    def test_invalid_edge_ids_skip_vector_cache(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = os.path.join(tmp.name, "graph.sqlite")
+        with store.connect(db):
+            pass
+        facts = [
+            {
+                "edge_id": 0,
+                "predicate": "p1",
+                "object": "o1",
+                "category": "profile",
+                "slot": "",
+                "confidence": 0.8,
+                "evidence_count": 1,
+                "valid_from": "2026-12-16T10:00:00",
+            },
+            {
+                "edge_id": 0,
+                "predicate": "p2",
+                "object": "o2",
+                "category": "profile",
+                "slot": "",
+                "confidence": 0.8,
+                "evidence_count": 1,
+                "valid_from": "2026-12-16T10:00:00",
+            },
+        ]
+        meta: dict[str, Any] = {}
+        with (
+            mock.patch.object(fact_relevance.rerank, "get_reranker", return_value=None),
+            mock.patch.object(
+                server_embed,
+                "embed_texts",
+                side_effect=AssertionError("no invalid edge vectors"),
+            ),
+        ):
+            selected, degraded = fact_relevance.select_relevant(
+                facts, "o2", limit=1, db_path=db, meta=meta
+            )
+        self.assertTrue(degraded)
+        self.assertEqual([item["predicate"] for item in selected], ["p2"])
+        self.assertEqual(meta["relevance"]["vector_ready_count"], 0)
+        self.assertEqual(meta["relevance"]["vector_missing"], 2)
+
+    def test_empty_query_and_zero_limit_keep_profile_order(self) -> None:
+        meta: dict[str, Any] = {}
+        selected, degraded = anchors.select_relevant_facts(
+            self.facts, "   ", limit=3, meta=meta
+        )
+        self.assertFalse(degraded)
+        self.assertEqual([item["edge_id"] for item in selected], [1, 2, 3])
+        self.assertEqual(meta["relevance"]["engine"], "profile")
+        self.assertEqual(meta["limit_remaining"], 17)
+        self.assertEqual(meta["candidates_remaining"], 10)
+        empty_meta: dict[str, Any] = {}
+        empty, empty_degraded = anchors.select_relevant_facts(
+            self.facts, "查询", limit=0, meta=empty_meta
+        )
+        self.assertEqual(empty, [])
+        self.assertFalse(empty_degraded)
+        self.assertEqual(empty_meta["limit_remaining"], 30)
 
 
 if __name__ == "__main__":

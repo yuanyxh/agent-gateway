@@ -16,12 +16,14 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
 from agent_gateway.core import config  # noqa: E402
+from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     anchors,
     entities,
     entity_merge,
+    fact_relevance,
     hot,
     store,
 )
@@ -348,8 +350,9 @@ class AnchorWorthyFlowTest(unittest.TestCase):
         self.assertEqual(rows["测试地点"]["fact_count"], 1)
         self.assertEqual(rows["测试地点"]["total_fact_count"], 3)
         self.assertEqual(rows["测试地点"]["unjudged_count"], 1)
-        with mock.patch.object(
-            config, "memory_anchors_recall_relevance", return_value=False
+        with (
+            mock.patch.object(server_embed, "embed_texts", return_value=[]),
+            mock.patch.object(fact_relevance.rerank, "get_reranker", return_value=None),
         ):
             meta: dict[str, Any] = {}
             profiles, _ = anchors.recall_anchors(
@@ -1155,11 +1158,6 @@ class RecallRemainingTest(unittest.TestCase):
                 config,
                 "memory_anchors_recall_max_related",
                 return_value=0,
-            ),
-            mock.patch.object(
-                config,
-                "memory_anchors_recall_relevance",
-                return_value=False,
             ),
             mock.patch.object(
                 server_memory, "memory_neuron_eval_freeze", return_value=True
