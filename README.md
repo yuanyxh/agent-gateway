@@ -500,7 +500,7 @@ src/agent_gateway/     package source
   prompts/             prompt templates per language
   locales/             UI strings per language
 contracts/             generated JSON contracts for host integration
-scripts/               maintenance and evaluation scripts
+scripts/               maintenance and evaluation scripts (shared JSON-RPC client in _common.py)
 tests/                 unittest suite
 ```
 

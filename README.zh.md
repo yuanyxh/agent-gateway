@@ -508,7 +508,7 @@ src/agent_gateway/     包源码
   prompts/             各语言提示词模板
   locales/             各语言界面文案
 contracts/             生成的宿主集成 JSON 契约
-scripts/               维护与评估脚本
+scripts/               维护与评估脚本（共享 JSON-RPC 客户端 _common.py）
 tests/                 unittest 测试集
 ```
 
