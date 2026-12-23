@@ -11,6 +11,7 @@ import unittest
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
 from agent_gateway.services.memory import anchors, entities, store  # noqa: E402
+from agent_gateway.services.memory import anchor_relations  # noqa: E402
 
 
 def _entity(connection: sqlite3.Connection, name: str) -> str:
@@ -107,7 +108,7 @@ class RelatedProfilesTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_three_hop_bfs_directions_cycles_and_skips(self) -> None:
-        result = anchors.related_anchor_profiles(
+        result = anchor_relations.related_anchor_profiles(
             self.a, max_anchors=3, max_hops=3, db_path=self.db
         )
         profiles = result["profiles"]
@@ -135,7 +136,7 @@ class RelatedProfilesTest(unittest.TestCase):
         self.assertIn("hidden", predicates)
 
     def test_max_hops_one_limits_depth(self) -> None:
-        result = anchors.related_anchor_profiles(
+        result = anchor_relations.related_anchor_profiles(
             self.a, max_anchors=3, max_hops=1, db_path=self.db
         )
         self.assertEqual(
@@ -144,13 +145,13 @@ class RelatedProfilesTest(unittest.TestCase):
         )
 
     def test_fanout_and_global_caps_report_truncation(self) -> None:
-        fanout = anchors.related_anchor_profiles(
+        fanout = anchor_relations.related_anchor_profiles(
             self.a, max_anchors=1, max_hops=1, db_path=self.db
         )
         self.assertEqual(len(fanout["profiles"]), 1)
         self.assertTrue(fanout["truncated"])
         self.assertGreaterEqual(fanout["remaining"], 1)
-        capped = anchors.related_anchor_profiles(
+        capped = anchor_relations.related_anchor_profiles(
             self.a, max_anchors=3, max_hops=3, max_nodes=2, db_path=self.db
         )
         self.assertEqual(len(capped["profiles"]), 2)
@@ -158,7 +159,7 @@ class RelatedProfilesTest(unittest.TestCase):
         self.assertGreaterEqual(capped["remaining"], 1)
 
     def test_deferred_neighbor_not_recounted_or_accepted_later(self) -> None:
-        result = anchors.related_anchor_profiles(
+        result = anchor_relations.related_anchor_profiles(
             self.a, max_anchors=1, max_hops=2, db_path=self.db
         )
         ids = [item["entity_id"] for item in result["profiles"]]
@@ -178,7 +179,7 @@ class RelatedProfilesTest(unittest.TestCase):
                     supports=1,
                 )
             connection.commit()
-        result = anchors.related_anchor_profiles(
+        result = anchor_relations.related_anchor_profiles(
             self.a,
             max_anchors=3,
             max_hops=1,

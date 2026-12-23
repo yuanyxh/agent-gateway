@@ -90,6 +90,7 @@ from agent_gateway.core.runtime_state import (
     get_qdrant as _runtime_get_qdrant,
     set_hot_memory,
 )
+from agent_gateway.services.memory import anchor_facts as memory_anchor_facts
 from agent_gateway.services.memory import anchors as memory_anchors
 from agent_gateway.services.memory import archive as memory_archive
 from agent_gateway.services.memory import entities as memory_entities
@@ -893,7 +894,7 @@ def _entity_resolution_maps(
             eid = entity_merge_module.find_exact_entity(connection, name)
             if eid is None:
                 eid = memory_anchors.canonical_entity_id(name)
-            if str(eid) == memory_anchors.SELF_ENTITY_ID:
+            if str(eid) == memory_anchor_facts.SELF_ENTITY_ID:
                 continue
             name_map[eid] = name
             kind_map[eid] = kind

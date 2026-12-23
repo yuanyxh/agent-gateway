@@ -23,12 +23,16 @@ from mcp.types import TextContent  # noqa: E402
 
 from agent_gateway.core import prompt_loader  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
-from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
-    anchor_summary,
+    anchor_embeddings,
+    anchor_summary_generate,
+    anchor_summary_refresh,
+    anchor_summary_store,
     anchors,
     entities,
     store,
+    anchor_facts,
 )
 
 REDACTED = "[REDACTED]"
@@ -253,11 +257,11 @@ class SummaryGenerationTests(SummaryFixture):
         first = self._fact("Alpha", "lives_in", "CityA")
         second = self._fact("Alpha", "works_at", "OrgA")
         self._patch_llm(lambda prompt: _summary_reply(prompt))
-        result = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        result = anchor_summary_generate.generate_summary(self.alpha, db_path=self.db)
         self.assertTrue(result["ok"])
         self.assertEqual(result["mode"], "full")
         self.assertEqual(result["llm_calls"], 1)
-        row = anchor_summary._load_row(
+        row = anchor_summary_store._load_row(
             self.alpha, prompt_loader.current_lang(), self.db
         )
         assert row is not None
@@ -265,7 +269,7 @@ class SummaryGenerationTests(SummaryFixture):
         self.assertEqual(row["fact_count"], 2)
         self.assertEqual(row["attempts"], 0)
         self.assertEqual(row["model"], "test-model")
-        view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+        view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         self.assertFalse(view["stale"])
         self.assertEqual(view["status"], "ok")
@@ -277,12 +281,12 @@ class SummaryGenerationTests(SummaryFixture):
             for edge in point["edge_ids"]
         }
         self.assertEqual(cited, {first, second})
-        preview, truncated = anchor_summary.preview_text(view)
+        preview, truncated = anchor_summary_store.preview_text(view)
         self.assertTrue(preview)
         self.assertFalse(truncated)
-        again = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        again = anchor_summary_generate.generate_summary(self.alpha, db_path=self.db)
         self.assertEqual(again["skipped"], "fresh")
-        view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+        view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         self.assertEqual(view["fact_count"], 2)
 
@@ -296,11 +300,15 @@ class SummaryGenerationTests(SummaryFixture):
             return _summary_reply(prompt)
 
         self._patch_llm(reply)
-        first_result = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        first_result = anchor_summary_generate.generate_summary(
+            self.alpha, db_path=self.db
+        )
         self.assertEqual(first_result["mode"], "full")
         third = self._fact("Alpha", "drinks", "TeaA")
         self._close_fact(first)
-        second_result = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        second_result = anchor_summary_generate.generate_summary(
+            self.alpha, db_path=self.db
+        )
         self.assertTrue(second_result["ok"])
         self.assertEqual(second_result["mode"], "incremental")
         self.assertEqual(second_result["delta_added"], 1)
@@ -309,7 +317,7 @@ class SummaryGenerationTests(SummaryFixture):
         self.assertIn(str(first), prompt)
         self.assertIn(f"{third} | Alpha | drinks | TeaA", prompt)
         self.assertNotIn(f"{third} | Alpha | lives_in", prompt)
-        view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+        view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         cited = {
             int(edge)
@@ -320,12 +328,12 @@ class SummaryGenerationTests(SummaryFixture):
         self.assertEqual(cited, {second, third})
         calls_before = len(prompts)
         self._close_fact(second)
-        removal = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        removal = anchor_summary_generate.generate_summary(self.alpha, db_path=self.db)
         self.assertTrue(removal["ok"])
         self.assertEqual(removal["mode"], "incremental")
         self.assertEqual(removal["llm_calls"], 0)
         self.assertEqual(len(prompts), calls_before)
-        view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+        view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         self.assertFalse(view["stale"])
         cited = {
@@ -340,7 +348,7 @@ class SummaryGenerationTests(SummaryFixture):
         first = self._fact("Alpha", "lives_in", "CityA")
         second = self._fact("Alpha", "works_at", "OrgA")
         self._patch_llm(lambda prompt: _summary_reply(prompt))
-        anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        anchor_summary_generate.generate_summary(self.alpha, db_path=self.db)
         self._fact("Alpha", "drinks", "TeaA")
         bad = json.dumps(
             {
@@ -353,15 +361,17 @@ class SummaryGenerationTests(SummaryFixture):
             }
         )
         with mock.patch.object(llm_client, "chat", return_value=bad):
-            result = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+            result = anchor_summary_generate.generate_summary(
+                self.alpha, db_path=self.db
+            )
         self.assertFalse(result["ok"])
         self.assertEqual(result["error_code"], "invalid_response")
-        view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+        view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         self.assertTrue(view["stale"])
         self.assertEqual(view["status"], "error")
         with mock.patch.object(llm_client, "chat", return_value="not json"):
-            result = anchor_summary.generate_summary(
+            result = anchor_summary_generate.generate_summary(
                 self.alpha, force=True, db_path=self.db
             )
         self.assertFalse(result["ok"])
@@ -375,10 +385,10 @@ class SummaryGenerationTests(SummaryFixture):
                 f"object-field-with-a-long-synthetic-description-{index:03d}",
             )
         self._patch_llm(lambda prompt: _summary_reply(prompt))
-        result = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        result = anchor_summary_generate.generate_summary(self.alpha, db_path=self.db)
         self.assertTrue(result["ok"])
         self.assertGreaterEqual(result["chunks"], 2)
-        view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+        view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         cited = {
             int(edge)
@@ -386,16 +396,16 @@ class SummaryGenerationTests(SummaryFixture):
             for point in section["points"]
             for edge in point["edge_ids"]
         }
-        facts = anchor_summary.summary_facts(self.alpha, db_path=self.db)
+        facts = anchor_facts.summary_facts(self.alpha, db_path=self.db)
         self.assertEqual(cited, {int(fact["edge_id"]) for fact in facts})
 
     def test_failure_backoff_unconfigured_and_model_change(self) -> None:
         self._fact("Alpha", "lives_in", "CityA")
         self._patch_llm(None)
-        failed = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+        failed = anchor_summary_generate.generate_summary(self.alpha, db_path=self.db)
         self.assertFalse(failed["ok"])
         self.assertEqual(failed["error_code"], "llm_call_failed")
-        row = anchor_summary._load_row(
+        row = anchor_summary_store._load_row(
             self.alpha, prompt_loader.current_lang(), self.db
         )
         assert row is not None
@@ -406,7 +416,9 @@ class SummaryGenerationTests(SummaryFixture):
         with mock.patch.object(
             llm_client, "chat", side_effect=AssertionError("must not call")
         ):
-            backed_off = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+            backed_off = anchor_summary_generate.generate_summary(
+                self.alpha, db_path=self.db
+            )
         self.assertEqual(backed_off.get("skipped"), "backoff")
         with store.connect(self.db) as connection:
             connection.execute(
@@ -418,9 +430,11 @@ class SummaryGenerationTests(SummaryFixture):
         with mock.patch.object(
             llm_client, "chat", side_effect=lambda prompt, **_: _summary_reply(prompt)
         ):
-            recovered = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+            recovered = anchor_summary_generate.generate_summary(
+                self.alpha, db_path=self.db
+            )
         self.assertTrue(recovered["ok"])
-        row = anchor_summary._load_row(
+        row = anchor_summary_store._load_row(
             self.alpha, prompt_loader.current_lang(), self.db
         )
         assert row is not None
@@ -429,7 +443,7 @@ class SummaryGenerationTests(SummaryFixture):
         with mock.patch.object(
             llm_client, "model_identity", return_value="other-model"
         ):
-            view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+            view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         self.assertTrue(view["stale"])
         self._fact("Beta", "lives_in", "CityB")
@@ -439,11 +453,15 @@ class SummaryGenerationTests(SummaryFixture):
                 llm_client, "chat", side_effect=AssertionError("must not call")
             ),
         ):
-            unconfigured = anchor_summary.generate_summary(self.beta, db_path=self.db)
+            unconfigured = anchor_summary_generate.generate_summary(
+                self.beta, db_path=self.db
+            )
         self.assertFalse(unconfigured["ok"])
         self.assertEqual(unconfigured["error_code"], "llm_unconfigured")
         self.assertIsNone(
-            anchor_summary._load_row(self.beta, prompt_loader.current_lang(), self.db)
+            anchor_summary_store._load_row(
+                self.beta, prompt_loader.current_lang(), self.db
+            )
         )
 
     def test_no_facts_summary_and_preview_truncation(self) -> None:
@@ -454,10 +472,12 @@ class SummaryGenerationTests(SummaryFixture):
                 llm_client, "chat", side_effect=AssertionError("must not call")
             ),
         ):
-            result = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+            result = anchor_summary_generate.generate_summary(
+                self.alpha, db_path=self.db
+            )
         self.assertTrue(result["ok"])
         self.assertEqual(result["llm_calls"], 0)
-        view = anchor_summary.summary_view(self.alpha, db_path=self.db)
+        view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
         assert view is not None
         self.assertEqual(view["sections"], [])
         self.assertFalse(view["stale"])
@@ -466,15 +486,15 @@ class SummaryGenerationTests(SummaryFixture):
                 {"title": "s", "points": [{"text": "x" * 200, "edge_ids": [1]}]}
             ]
         }
-        preview, truncated = anchor_summary.preview_text(long_views)
+        preview, truncated = anchor_summary_store.preview_text(long_views)
         self.assertTrue(truncated)
-        self.assertEqual(len(preview), anchor_summary.PREVIEW_MAX_CHARS)
+        self.assertEqual(len(preview), anchor_summary_store.PREVIEW_MAX_CHARS)
 
     def test_logs_do_not_contain_fact_text(self) -> None:
         self._fact("Alpha", "uses_synthetic_marker", "SecretObjectMarker")
         self._patch_llm(lambda prompt: _summary_reply(prompt))
         with self.assertLogs("server", level="INFO") as captured:
-            anchor_summary.generate_summary(self.alpha, db_path=self.db)
+            anchor_summary_generate.generate_summary(self.alpha, db_path=self.db)
         joined = "\n".join(captured.output)
         self.assertIn("[anchor_summary] refresh", joined)
         self.assertNotIn("SecretObjectMarker", joined)
@@ -482,17 +502,19 @@ class SummaryGenerationTests(SummaryFixture):
 
     def test_rejects_truncated_json_and_out_of_chunk_ids(self) -> None:
         truncated = '{"sections":[{"title":"s","points":[{"text":"t","edge_ids":[1]'
-        self.assertIsNone(anchor_summary.parse_summary_sections(truncated, {1}))
+        self.assertIsNone(anchor_summary_store.parse_summary_sections(truncated, {1}))
         unrelated = json.dumps(
             {"sections": [{"title": "s", "points": [{"text": "t", "edge_ids": [2]}]}]}
         )
         self.assertEqual(
-            anchor_summary.parse_summary_sections(unrelated, {1}, required_any_of={1}),
+            anchor_summary_store.parse_summary_sections(
+                unrelated, {1}, required_any_of={1}
+            ),
             [],
         )
 
     def test_incremental_changed_fact_drops_old_point_reference(self) -> None:
-        merged = anchor_summary.merge_incremental(
+        merged = anchor_summary_store.merge_incremental(
             [{"title": "s", "points": [{"text": "old", "edge_ids": [1, 2]}]}],
             [{"title": "s", "points": [{"text": "new", "edge_ids": [1]}]}],
             {1, 2},
@@ -508,8 +530,12 @@ class SummaryGenerationTests(SummaryFixture):
 class SummaryTriggerTests(SummaryFixture):
     def test_entities_hook_notifies_changed_anchors(self) -> None:
         with (
-            mock.patch.object(anchor_summary, "on_anchor_facts_changed") as notify,
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(
+                anchor_summary_refresh, "on_anchor_facts_changed"
+            ) as notify,
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=False
+            ),
         ):
             entities._refresh_changed_anchors({self.alpha}, self.db)
         notify.assert_called_once()
@@ -518,7 +544,9 @@ class SummaryTriggerTests(SummaryFixture):
         self.assertEqual(kwargs["db_path"], self.db)
 
     def test_promote_hook_notifies_summary(self) -> None:
-        with mock.patch.object(anchor_summary, "on_anchor_facts_changed") as notify:
+        with mock.patch.object(
+            anchor_summary_refresh, "on_anchor_facts_changed"
+        ) as notify:
             promoted = anchors.promote_entity(
                 self.alpha,
                 explicit=True,
@@ -531,8 +559,10 @@ class SummaryTriggerTests(SummaryFixture):
         self.assertEqual(list(args[0]), [self.alpha])
 
     def test_status_snapshot_and_db_stats_shape(self) -> None:
-        anchor_summary._STATS["enqueued"] = anchor_summary._STATS["enqueued"]
-        snapshot = anchor_summary.refresh_status_snapshot()
+        anchor_summary_refresh._STATS["enqueued"] = anchor_summary_refresh._STATS[
+            "enqueued"
+        ]
+        snapshot = anchor_summary_refresh.refresh_status_snapshot()
         self.assertIn("queue", snapshot)
         for key in (
             "size",
@@ -544,7 +574,7 @@ class SummaryTriggerTests(SummaryFixture):
             "deduped",
         ):
             self.assertIn(key, snapshot["queue"])
-        stats = anchor_summary.db_summary_stats(self.db)
+        stats = anchor_summary_store.db_summary_stats(self.db)
         for key in ("rows", "ok", "error", "stale", "missing"):
             self.assertIn(key, stats)
         self.assertIn("oldest_stale_updated_at", stats)
@@ -556,8 +586,8 @@ class RefreshWorkerTests(SummaryFixture):
         self._fact("Beta", "lives_in", "CityB")
 
     async def asyncTearDown(self) -> None:
-        task = anchor_summary._WORKER_TASK
-        anchor_summary.stop_refresh_worker()
+        task = anchor_summary_refresh._WORKER_TASK
+        anchor_summary_refresh.stop_refresh_worker()
         if task is not None:
             try:
                 await task
@@ -591,12 +621,14 @@ class RefreshWorkerTests(SummaryFixture):
                 raise RuntimeError("synthetic failure")
             return {"ok": True, "mode": "full"}
 
-        with mock.patch.object(anchor_summary, "generate_summary", side_effect=fake):
-            anchor_summary.start_refresh_worker()
-            first = anchor_summary.schedule_refresh(
+        with mock.patch.object(
+            anchor_summary_refresh, "generate_summary", side_effect=fake
+        ):
+            anchor_summary_refresh.start_refresh_worker()
+            first = anchor_summary_refresh.schedule_refresh(
                 [self.alpha, self.beta], trigger="write", db_path=self.db
             )
-            second = anchor_summary.schedule_refresh(
+            second = anchor_summary_refresh.schedule_refresh(
                 [self.alpha, self.beta], trigger="access", db_path=self.db
             )
             self.assertEqual(first, 2)
@@ -604,25 +636,28 @@ class RefreshWorkerTests(SummaryFixture):
             await self._wait_for(
                 lambda: (
                     set(calls) == {self.alpha, self.beta}
-                    and not anchor_summary.refresh_status_snapshot()["inflight"]
+                    and not anchor_summary_refresh.refresh_status_snapshot()["inflight"]
                 )
             )
-            stats = anchor_summary.refresh_status_snapshot()
+            stats = anchor_summary_refresh.refresh_status_snapshot()
             self.assertGreaterEqual(stats["queue"]["completed"], 1)
             self.assertGreaterEqual(stats["queue"]["failed"], 1)
             self.assertGreaterEqual(stats["queue"]["deduped"], 2)
 
         with mock.patch.object(
-            anchor_summary, "generate_summary", return_value={"ok": True}
+            anchor_summary_refresh, "generate_summary", return_value={"ok": True}
         ):
-            again = anchor_summary.schedule_refresh(
+            again = anchor_summary_refresh.schedule_refresh(
                 [self.alpha], trigger="write", db_path=self.db
             )
             self.assertEqual(again, 1)
             await self._wait_for(
                 lambda: (
-                    anchor_summary.refresh_status_snapshot()["queue"]["completed"] >= 2
-                    and not anchor_summary.refresh_status_snapshot()["inflight"]
+                    anchor_summary_refresh.refresh_status_snapshot()["queue"][
+                        "completed"
+                    ]
+                    >= 2
+                    and not anchor_summary_refresh.refresh_status_snapshot()["inflight"]
                 )
             )
 
@@ -640,40 +675,46 @@ class RefreshWorkerTests(SummaryFixture):
             calls.append(anchor_id)
             return {"ok": True}
 
-        with mock.patch.object(anchor_summary, "generate_summary", side_effect=fake):
-            anchor_summary.start_refresh_worker()
-            anchor_summary.on_anchor_facts_changed([self.alpha], db_path=self.db)
+        with mock.patch.object(
+            anchor_summary_refresh, "generate_summary", side_effect=fake
+        ):
+            anchor_summary_refresh.start_refresh_worker()
+            anchor_summary_refresh.on_anchor_facts_changed(
+                [self.alpha], db_path=self.db
+            )
             await self._wait_for(lambda: self.alpha in calls)
 
     async def test_queue_full_drops_without_blocking(self) -> None:
-        anchor_summary.stop_refresh_worker()
+        anchor_summary_refresh.stop_refresh_worker()
         loop = asyncio.get_running_loop()
-        anchor_summary._LOOP = loop
-        anchor_summary._QUEUE = asyncio.Queue(maxsize=1)
-        anchor_summary._QUEUE.put_nowait(
+        anchor_summary_refresh._LOOP = loop
+        anchor_summary_refresh._QUEUE = asyncio.Queue(maxsize=1)
+        anchor_summary_refresh._QUEUE.put_nowait(
             {"anchor_id": "x", "lang": "zh-Hans", "trigger": "access", "force": False}
         )
-        before = anchor_summary._STATS["dropped"]
+        before = anchor_summary_refresh._STATS["dropped"]
         with mock.patch.object(
-            anchor_summary, "_active_anchor_ids", return_value=[self.alpha]
+            anchor_summary_refresh, "_active_anchor_ids", return_value=[self.alpha]
         ):
-            anchor_summary.schedule_refresh(
+            anchor_summary_refresh.schedule_refresh(
                 [self.alpha], trigger="access", db_path=self.db
             )
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-        self.assertGreaterEqual(anchor_summary._STATS["dropped"], before + 1)
-        self.assertEqual(anchor_summary.refresh_status_snapshot()["queue"]["size"], 1)
+        self.assertGreaterEqual(anchor_summary_refresh._STATS["dropped"], before + 1)
+        self.assertEqual(
+            anchor_summary_refresh.refresh_status_snapshot()["queue"]["size"], 1
+        )
 
     async def test_no_loop_trigger_is_noop(self) -> None:
-        anchor_summary.stop_refresh_worker()
+        anchor_summary_refresh.stop_refresh_worker()
         self.assertEqual(
-            anchor_summary.schedule_refresh(
+            anchor_summary_refresh.schedule_refresh(
                 [self.alpha], trigger="write", db_path=self.db
             ),
             0,
         )
-        anchor_summary.on_anchor_facts_changed([self.alpha], db_path=self.db)
+        anchor_summary_refresh.on_anchor_facts_changed([self.alpha], db_path=self.db)
 
 
 class SummaryToolTests(SummaryFixture):
@@ -696,9 +737,11 @@ class SummaryToolTests(SummaryFixture):
 
     def test_anchor_get_summary_fields_and_async_refresh(self) -> None:
         with mock.patch.object(
-            anchor_summary, "schedule_refresh", return_value=0
+            anchor_summary_refresh, "schedule_refresh", return_value=0
         ) as schedule:
-            payload = self._call(server_memory._handle_anchor_get, {"anchor": "Alpha"})
+            payload = self._call(
+                server_anchor_tools._handle_anchor_get, {"anchor": "Alpha"}
+            )
         self.assertTrue(payload["ok"])
         self.assertIsNone(payload["anchor"]["summary"])
         self.assertEqual(payload["anchor"]["related_profiles"], [])
@@ -711,10 +754,10 @@ class SummaryToolTests(SummaryFixture):
             )
         )
         with mock.patch.object(
-            anchor_summary, "schedule_refresh", return_value=1
+            anchor_summary_refresh, "schedule_refresh", return_value=1
         ) as schedule:
             payload = self._call(
-                server_memory._handle_anchor_get,
+                server_anchor_tools._handle_anchor_get,
                 {"anchor": "Alpha", "refresh": True},
             )
         self.assertTrue(payload["summary_refresh_requested"])
@@ -736,15 +779,21 @@ class SummaryToolTests(SummaryFixture):
                 side_effect=lambda prompt, **_: _summary_reply(prompt),
             ),
         ):
-            result = anchor_summary.generate_summary(self.alpha, db_path=self.db)
+            result = anchor_summary_generate.generate_summary(
+                self.alpha, db_path=self.db
+            )
         self.assertTrue(result["ok"])
         with (
             mock.patch.object(llm_client, "model_identity", return_value="test-model"),
-            mock.patch.object(anchor_summary, "schedule_refresh", return_value=0),
+            mock.patch.object(
+                anchor_summary_refresh, "schedule_refresh", return_value=0
+            ),
         ):
-            payload = self._call(server_memory._handle_anchor_get, {"anchor": "Alpha"})
+            payload = self._call(
+                server_anchor_tools._handle_anchor_get, {"anchor": "Alpha"}
+            )
             listed = self._call(
-                server_memory._handle_anchor_list, {"include_implicit": True}
+                server_anchor_tools._handle_anchor_list, {"include_implicit": True}
             )
         summary = payload["anchor"]["summary"]
         assert summary is not None
@@ -787,7 +836,9 @@ class SummaryCliTests(SummaryFixture):
             list(Path(self._tmp.name).glob("graph.pre-anchor-summary-*.sqlite")), []
         )
         self.assertIsNone(
-            anchor_summary._load_row(self.alpha, prompt_loader.current_lang(), self.db)
+            anchor_summary_store._load_row(
+                self.alpha, prompt_loader.current_lang(), self.db
+            )
         )
         cursor = str(dry["next_cursor"])
         second_page = backfill_summaries.run(self.db, cursor=cursor, limit=1)

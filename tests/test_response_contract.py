@@ -14,6 +14,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.retrieval.types import RetrievedItem  # noqa: E402
 from mcp.types import TextContent  # noqa: E402
 
@@ -62,7 +63,7 @@ RECALL_META_KEYS = {"tags", "status", "confidence"}
 
 
 async def _call_recall(arguments: dict[str, Any]) -> list[TextContent]:
-    return await server_memory._handle_recall(arguments)
+    return await server_recall_tools._handle_recall(arguments)
 
 
 def _item() -> RetrievedItem:
@@ -131,7 +132,7 @@ class RecallResponseTest(unittest.TestCase):
         }
         with (
             mock.patch.object(
-                server_memory, "_build_recall_pipeline", return_value=pipeline
+                server_recall_tools, "_build_recall_pipeline", return_value=pipeline
             ),
             mock.patch.object(
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)
@@ -156,7 +157,7 @@ class RecallResponseTest(unittest.TestCase):
         }
         with (
             mock.patch.object(
-                server_memory, "_build_recall_pipeline", return_value=pipeline
+                server_recall_tools, "_build_recall_pipeline", return_value=pipeline
             ),
             mock.patch.object(
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)

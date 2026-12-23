@@ -13,6 +13,17 @@ ToolHandler: TypeAlias = Callable[[dict[str, Any]], Awaitable[list[TextContent]]
 _T = TypeVar("_T")
 
 
+HANDLERS: dict[str, ToolHandler] = {}
+
+
+def register(name: str) -> Callable[[ToolHandler], ToolHandler]:
+    def decorator(func: ToolHandler) -> ToolHandler:
+        HANDLERS[name] = func
+        return func
+
+    return decorator
+
+
 def dumps(obj: Any) -> str:
     """Unified outlet for tool output: keep CJK as UTF-8 instead of \\uXXXX escapes."""
     return json.dumps(obj, ensure_ascii=False)

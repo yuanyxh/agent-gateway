@@ -21,6 +21,7 @@ from agent_gateway.core import settings as core_settings
 from agent_gateway.core.types import JsonValue, require_object
 from agent_gateway.core.models import DEFAULT_MODEL_ID
 from agent_gateway.services.mcp import server as mcp_server
+from agent_gateway.services.mcp import server_app
 from agent_gateway.services.memory import entities
 from agent_gateway.services.memory import hot as memory_hot
 from agent_gateway.services.memory import store as memory_store
@@ -143,23 +144,23 @@ class McpRemoteTokenTests(unittest.TestCase):
 
 class AdvertiseUrlValidationTests(unittest.TestCase):
     def test_scheme_required_and_invalid_value_is_ignored_with_warning(self) -> None:
-        self.assertEqual(mcp_server._valid_advertise_url("192.168.1.10:9001"), "")
+        self.assertEqual(server_app._valid_advertise_url("192.168.1.10:9001"), "")
         self.assertEqual(
-            mcp_server._valid_advertise_url("http://192.168.1.10:9001"),
+            server_app._valid_advertise_url("http://192.168.1.10:9001"),
             "http://192.168.1.10:9001",
         )
         with self.assertLogs("server", level="WARNING") as logs:
-            warned = mcp_server._warn_advertise_url_if_needed(
+            warned = server_app._warn_advertise_url_if_needed(
                 "0.0.0.0", "192.168.1.10:9001"
             )
         self.assertTrue(warned)
         self.assertTrue(any("invalid" in line for line in logs.output))
-        hosts, _ = mcp_server._derive_remote_security(
+        hosts, _ = server_app._derive_remote_security(
             "192.168.1.10:9001", "0.0.0.0", 9001
         )
         self.assertNotIn("192.168.1.10:9001", hosts)
         self.assertIn("127.0.0.1:9001", hosts)
-        hosts_ok, origins_ok = mcp_server._derive_remote_security(
+        hosts_ok, origins_ok = server_app._derive_remote_security(
             "http://192.168.1.10:9001", "0.0.0.0", 9001
         )
         self.assertIn("192.168.1.10:9001", hosts_ok)
@@ -441,7 +442,7 @@ class StartupDeadLetterTests(unittest.TestCase):
             ),
             self.assertLogs("summarize", level="WARNING") as logs,
         ):
-            counts = mcp_server._warn_dead_letters_if_needed()
+            counts = server_app._warn_dead_letters_if_needed()
         self.assertEqual(counts, {"cold_sync": 1, "kw_fail": 0})
         self.assertTrue(any("dead letters" in line for line in logs.output))
 

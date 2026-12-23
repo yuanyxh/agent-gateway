@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mcp.types import TextContent  # noqa: E402
 
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import graph as memory_graph  # noqa: E402
 from agent_gateway.services.memory import store as memory_store  # noqa: E402
 from agent_gateway.services.retrieval.arms import recall as recall_arm  # noqa: E402
@@ -51,14 +52,14 @@ class RecallBudgetTest(unittest.TestCase):
         pipeline.run_query.return_value = out
         with (
             mock.patch.object(
-                server_memory, "_build_recall_pipeline", return_value=pipeline
+                server_recall_tools, "_build_recall_pipeline", return_value=pipeline
             ),
             mock.patch.object(
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)
             ),
         ):
             result = asyncio.run(
-                _resolve_contents(server_memory._handle_recall(arguments))
+                _resolve_contents(server_recall_tools._handle_recall(arguments))
             )
         data: dict[str, Any] = json.loads(result[0].text)
         return data
@@ -154,11 +155,11 @@ class RecallBudgetTest(unittest.TestCase):
         coactivated: list[list[dict[str, Any]]] = []
         with (
             mock.patch.object(
-                server_memory,
+                server_recall_tools,
                 "_touch_hot_access",
                 side_effect=lambda rows: touched.append(rows),
             ),
-            mock.patch.object(server_memory, "memory_strength") as strength,
+            mock.patch.object(server_recall_tools, "memory_strength") as strength,
         ):
             strength.reinforce_after_recall.side_effect = lambda rows: (
                 reinforced.append(rows)

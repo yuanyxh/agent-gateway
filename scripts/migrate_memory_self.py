@@ -9,9 +9,10 @@ import os
 from typing import Any
 
 from agent_gateway.services.memory import (
-    anchors,
+    anchor_embeddings,
     backup as memory_backup,
     self_migration,
+    anchor_facts,
 )
 
 
@@ -41,7 +42,9 @@ def run(
     )
     result["backup"] = backup
     if not dry_run and refresh_embedding:
-        anchors.refresh_anchor_embedding(anchors.SELF_ENTITY_ID, db_path=db_path)
+        anchor_embeddings.refresh_anchor_embedding(
+            anchor_facts.SELF_ENTITY_ID, db_path=db_path
+        )
     return result
 
 

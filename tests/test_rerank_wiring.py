@@ -18,7 +18,7 @@ _QDRANT = tempfile.mkdtemp(prefix="qdrant-rerank-")
 atexit.register(shutil.rmtree, _QDRANT, True)
 os.environ.setdefault("QDRANT_PATH", _QDRANT)
 
-from agent_gateway.services.mcp import server_memory
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.retrieval.rerank import CrossEncoderReranker
 from agent_gateway.services.retrieval.types import Query, RetrievedItem
 
@@ -31,15 +31,15 @@ class RecallRerankerWiringTest(unittest.TestCase):
         marker = object()
         with (
             mock.patch.dict(os.environ, {}, clear=False),
-            mock.patch.object(server_memory, "get_reranker", return_value=marker),
+            mock.patch.object(server_recall_tools, "get_reranker", return_value=marker),
         ):
             os.environ.pop("RECALL_RERANK", None)
-            pipeline = server_memory._build_recall_pipeline()
+            pipeline = server_recall_tools._build_recall_pipeline()
         self.assertIs(pipeline.reranker, marker)
 
     def test_pipeline_skips_reranker_when_disabled(self) -> None:
         with mock.patch.dict(os.environ, {"RECALL_RERANK": "0"}):
-            pipeline = server_memory._build_recall_pipeline()
+            pipeline = server_recall_tools._build_recall_pipeline()
         self.assertIsNone(pipeline.reranker)
 
 

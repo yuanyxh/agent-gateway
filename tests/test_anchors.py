@@ -11,6 +11,8 @@ from unittest import mock
 from agent_gateway.core import config
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.services.memory import anchors, entities, store
+from agent_gateway.services.memory import anchor_facts
+from agent_gateway.services.memory import anchor_recall  # noqa: E402
 
 
 def _connect(db: str) -> AbstractContextManager[sqlite3.Connection]:
@@ -115,7 +117,7 @@ class DefaultAnchorTests(unittest.TestCase):
     def test_default_anchor_is_single_and_idempotent(self) -> None:
         first = anchors.ensure_default_anchors("u1", db_path=self.db)
         second = anchors.ensure_default_anchors("u1", db_path=self.db)
-        canonical = anchors.SELF_ENTITY_ID
+        canonical = anchor_facts.SELF_ENTITY_ID
         self.assertEqual(first, canonical)
         self.assertEqual(second, canonical)
         with _connect(self.db) as connection:
@@ -130,7 +132,7 @@ class DefaultAnchorTests(unittest.TestCase):
                 "SELECT alias_key, entity_id, role FROM entity_aliases WHERE scope='u1'"
             ).fetchall()
         self.assertEqual(rows, [(canonical, "self", "person")])
-        self.assertEqual(tuple(anchor), (1, anchors.SELF_ROLE))
+        self.assertEqual(tuple(anchor), (1, anchor_facts.SELF_ROLE))
         self.assertEqual(
             [(row[0], row[1], row[2]) for row in alias_rows],
             [("self", canonical, anchors.ALIAS_ROLE_SELF_LABEL)],
@@ -410,7 +412,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
     def test_recall_trimming_uses_chars_not_counts(self) -> None:
         self._seed_profile()
         anchors.ensure_default_anchors("u1", db_path=self.db)
-        profiles, used = anchors.recall_anchors(
+        profiles, used = anchor_recall.recall_anchors(
             "青禾",
             user_id="u1",
             limit=3,
@@ -424,7 +426,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(profiles, ensure_ascii=False)), 400)
         self.assertEqual(used, len(json.dumps(profiles, ensure_ascii=False)))
         self.assertLess(len(profiles[0]["facts"]), 16)
-        full, _ = anchors.recall_anchors(
+        full, _ = anchor_recall.recall_anchors(
             "青禾",
             user_id="u1",
             max_chars=100000,
@@ -445,7 +447,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
         )
         assert profile is not None
         self.assertEqual(profile["related"], [])
-        profiles, _ = anchors.recall_anchors(
+        profiles, _ = anchor_recall.recall_anchors(
             "青禾",
             user_id="u1",
             max_related=0,
@@ -545,7 +547,7 @@ class ProfileAndBudgetTests(unittest.TestCase):
             "functional",
         ):
             self.assertIn(name, fields)
-        profiles, _ = anchors.recall_anchors(
+        profiles, _ = anchor_recall.recall_anchors(
             "青禾",
             user_id="u1",
             max_chars=100000,

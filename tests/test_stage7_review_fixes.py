@@ -24,7 +24,7 @@ from starlette.testclient import TestClient
 
 from agent_gateway.core import settings as core_settings
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag
-from agent_gateway.services.mcp import server as mcp_server
+from agent_gateway.services.mcp import server_app, server_rest_api
 from agent_gateway.services.memory import archive as memory_archive
 from agent_gateway.services.memory import entities
 from agent_gateway.services.memory import store as memory_store
@@ -135,8 +135,8 @@ class AliasRestartAndRebuildTests(unittest.TestCase):
 
         cold_restart = QdrantClient(path=str(cold_dir))
         try:
-            with mock.patch.object(mcp_server, "EMBEDDER_DIMS", 2):
-                self.assertTrue(mcp_server._prepare_cold_layer(cold_restart))
+            with mock.patch.object(server_rest_api, "EMBEDDER_DIMS", 2):
+                self.assertTrue(server_rest_api._prepare_cold_layer(cold_restart))
             points, _ = cold_restart.scroll("knowledge_base")
             assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
@@ -726,15 +726,15 @@ class RemoteHostAuthTests(unittest.TestCase):
 
     def test_advertise_url_warning_only_when_non_loopback_unset(self) -> None:
         with self.assertLogs("server", level="WARNING") as logs:
-            warned = mcp_server._warn_advertise_url_if_needed("0.0.0.0", "")
+            warned = server_app._warn_advertise_url_if_needed("0.0.0.0", "")
         self.assertTrue(warned)
         self.assertTrue(any("advertiseUrl" in line for line in logs.output))
         self.assertFalse(
-            mcp_server._warn_advertise_url_if_needed(
+            server_app._warn_advertise_url_if_needed(
                 "0.0.0.0", "http://192.168.1.10:9001"
             )
         )
-        self.assertFalse(mcp_server._warn_advertise_url_if_needed("127.0.0.1", ""))
+        self.assertFalse(server_app._warn_advertise_url_if_needed("127.0.0.1", ""))
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from agent_gateway.services.memory import (
     facts,
     store,
 )
+from agent_gateway.services.memory import anchor_recall  # noqa: E402
 from tests.test_schema_v6 import V5_EDGE_TABLE
 
 
@@ -259,7 +260,7 @@ class AnchorEvolutionTest(unittest.TestCase):
         with mock.patch.object(
             fact_relevance.rerank, "get_reranker", return_value=None
         ):
-            profiles, _ = anchors.recall_anchors(
+            profiles, _ = anchor_recall.recall_anchors(
                 "我准备去西藏摄影",
                 user_id="u1",
                 max_chars=100000,

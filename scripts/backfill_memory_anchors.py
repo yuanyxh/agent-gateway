@@ -12,11 +12,13 @@ from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.services.memory import (
+    anchor_embeddings,
     anchors,
     backup as memory_backup,
     entities,
     self_migration,
     store,
+    anchor_facts,
 )
 
 
@@ -99,7 +101,7 @@ def _plan_promotions(
         if item["status"] == "active" and not item["protected"] and not item["implicit"]
     }
     _, identity_keys = self_migration.normalize_identity_values(user_id)
-    blocked = {anchors.SELF_ENTITY_ID} | set(
+    blocked = {anchor_facts.SELF_ENTITY_ID} | set(
         self_migration.candidate_ids(connection, identity_keys)
     )
     eligible: list[str] = []
@@ -216,7 +218,7 @@ def _dry_run(
 ) -> dict[str, Any]:
     with store.readonly_connect(db_path) as connection:
         scanned = connection.execute("SELECT COUNT(*) FROM entities").fetchone()[0]
-        target_id = anchors.SELF_ENTITY_ID
+        target_id = anchor_facts.SELF_ENTITY_ID
         default_anchor = target_id
         if embeddings_only:
             aliases_added = 0
@@ -290,7 +292,7 @@ def run(
         )
     backup = memory_backup.backup_database(db_path, "pre-anchor-backfill")
     aliases_added = 0 if embeddings_only else _raw_missing_aliases(db_path)
-    default_anchor = anchors.SELF_ENTITY_ID
+    default_anchor = anchor_facts.SELF_ENTITY_ID
     merged = 0
     promoted = 0
     demoted = 0
@@ -307,7 +309,7 @@ def run(
         result = anchors.auto_promote(None, db_path=db_path, refresh_embedding=False)
         promoted = result["promoted"]
         demoted = result["demoted"]
-    embedding_result = anchors.backfill_anchor_embeddings(
+    embedding_result = anchor_embeddings.backfill_anchor_embeddings(
         force=force,
         limit=limit,
         db_path=db_path,

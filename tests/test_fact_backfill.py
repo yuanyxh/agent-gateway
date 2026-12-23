@@ -14,6 +14,7 @@ from typing import Any
 from unittest import mock
 
 from agent_gateway.services.memory import anchors, entities, entity_merge, store
+from agent_gateway.services.memory import anchor_embeddings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
@@ -482,7 +483,9 @@ class FactBackfillTest(unittest.TestCase):
             "skipped": 0,
         }
         with (
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=None),
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=None
+            ),
             mock.patch.object(
                 entity_merge,
                 "judge_merge_candidate",

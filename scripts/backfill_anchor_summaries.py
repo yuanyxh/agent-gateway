@@ -8,7 +8,14 @@ import json
 import os
 from typing import Any
 
-from agent_gateway.services.memory import anchor_summary, anchors, backup, store
+from agent_gateway.services.memory import (
+    anchor_facts,
+    anchor_summary_generate,
+    anchor_summary_store,
+    anchors,
+    backup,
+    store,
+)
 
 
 def _resolve_anchor_id(anchor: str, db_path: str) -> str | None:
@@ -37,13 +44,13 @@ def _candidates(
     pending: list[str] = []
     for (entity_id,) in rows:
         resolved = str(entity_id)
-        facts = anchor_summary.summary_facts(resolved, db_path=db_path)
+        facts = anchor_facts.summary_facts(resolved, db_path=db_path)
         if not facts:
             continue
         if force:
             pending.append(resolved)
             continue
-        view = anchor_summary.summary_view(resolved, facts=facts, db_path=db_path)
+        view = anchor_summary_store.summary_view(resolved, facts=facts, db_path=db_path)
         if view is None or view["stale"]:
             pending.append(resolved)
     return pending
@@ -61,7 +68,7 @@ def run(
 ) -> dict[str, Any]:
     path = db_path or os.environ.get("GATEWAY_DB") or str(store.graph_db_path())
     if status:
-        return {"apply": False, "status": anchor_summary.db_summary_stats(path)}
+        return {"apply": False, "status": anchor_summary_store.db_summary_stats(path)}
     bounded_limit = max(1, min(200, int(limit)))
     anchor_id = ""
     if anchor:
@@ -98,7 +105,7 @@ def run(
     succeeded = 0
     failed = 0
     for entity_id in selected:
-        result = anchor_summary.generate_summary(
+        result = anchor_summary_generate.generate_summary(
             entity_id, force=force, trigger="cli", db_path=path
         )
         if result.get("ok"):

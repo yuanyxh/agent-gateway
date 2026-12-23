@@ -21,6 +21,7 @@ from agent_gateway.core import (  # noqa: E402
     runtime_state as server_state,
 )
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
 from agent_gateway.services.memory import store as memory_store  # noqa: E402
 from agent_gateway.services.retrieval.arms import recall as recall_arms  # noqa: E402
@@ -301,13 +302,13 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(server_embed, "embed_query", return_value=None),
                 mock.patch.object(recall_arms, "NOTES_DIR", root),
                 mock.patch.object(
-                    server_memory, "expand_episodes", return_value=related or []
+                    server_recall_tools, "expand_episodes", return_value=related or []
                 ),
                 mock.patch.object(
-                    server_memory, "floors_for", return_value=dict(FLOORS)
+                    server_recall_tools, "floors_for", return_value=dict(FLOORS)
                 ),
             ):
-                payload = await server_memory._handle_recall(
+                payload = await server_recall_tools._handle_recall(
                     {"query": query, "limit": 5}
                 )
         return json.loads(payload[0].text), hot

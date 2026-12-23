@@ -25,6 +25,8 @@ from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core import runtime_state as server_state  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
+from agent_gateway.services.memory import anchor_recall as memory_anchor_recall  # noqa: E402
 from agent_gateway.services.memory import anchors as memory_anchors  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
 from agent_gateway.services.retrieval.arms import recall as recall_arms  # noqa: E402
@@ -110,7 +112,7 @@ class AnchorParallelTest(unittest.TestCase):
 
     def _call(self) -> dict[str, Any]:
         async def _run() -> dict[str, Any]:
-            result = await server_memory._handle_recall(
+            result = await server_recall_tools._handle_recall(
                 {"keywords": ["q"], "max_chars": 4000}
             )
             data: dict[str, Any] = json.loads(result[0].text)
@@ -138,13 +140,13 @@ class AnchorParallelTest(unittest.TestCase):
         pipeline.run_query.side_effect = run_query
         with (
             mock.patch.object(
-                server_memory, "_build_recall_pipeline", return_value=pipeline
+                server_recall_tools, "_build_recall_pipeline", return_value=pipeline
             ),
             mock.patch.object(
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)
             ),
             mock.patch.object(
-                server_memory, "memory_neuron_eval_freeze", return_value=True
+                server_recall_tools, "memory_neuron_eval_freeze", return_value=True
             ),
             mock.patch.object(config, "memory_anchors_enabled", return_value=True),
             mock.patch.object(
@@ -167,7 +169,9 @@ class AnchorParallelTest(unittest.TestCase):
             mock.patch.object(
                 memory_anchors, "ensure_default_anchors", side_effect=ensure
             ),
-            mock.patch.object(memory_anchors, "recall_anchors", return_value=([], 0)),
+            mock.patch.object(
+                memory_anchor_recall, "recall_anchors", return_value=([], 0)
+            ),
         ):
             data = self._call()
         self.assertTrue(pipeline_started.is_set())
@@ -179,13 +183,13 @@ class AnchorParallelTest(unittest.TestCase):
         pipeline.run_query.return_value = self._pipeline_output()
         with (
             mock.patch.object(
-                server_memory, "_build_recall_pipeline", return_value=pipeline
+                server_recall_tools, "_build_recall_pipeline", return_value=pipeline
             ),
             mock.patch.object(
                 server_memory, "ensure_hot_memory", mock.AsyncMock(return_value=True)
             ),
             mock.patch.object(
-                server_memory, "memory_neuron_eval_freeze", return_value=True
+                server_recall_tools, "memory_neuron_eval_freeze", return_value=True
             ),
             mock.patch.object(config, "memory_anchors_enabled", return_value=True),
             mock.patch.object(
@@ -197,7 +201,7 @@ class AnchorParallelTest(unittest.TestCase):
                 memory_anchors, "ensure_default_anchors", return_value="self"
             ),
             mock.patch.object(
-                memory_anchors,
+                memory_anchor_recall,
                 "recall_anchors",
                 side_effect=RuntimeError("boom"),
             ),

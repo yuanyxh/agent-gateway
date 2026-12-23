@@ -9,6 +9,7 @@ from unittest import mock
 import numpy as np
 
 from agent_gateway.services.memory import anchors, entities, store
+from agent_gateway.services.memory import anchor_embeddings  # noqa: E402
 from agent_gateway.core import embedder as server_embed
 
 
@@ -44,7 +45,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
             mock.patch.object(server_embed, "embed_texts", return_value=[array]),
         ):
             self.assertTrue(
-                anchors.refresh_anchor_embedding(entity_id, db_path=self.db)
+                anchor_embeddings.refresh_anchor_embedding(entity_id, db_path=self.db)
             )
 
     def test_fuzzy_match_hits_above_floor_and_skips_other_model(self) -> None:
@@ -123,9 +124,11 @@ class AnchorEmbeddingTests(unittest.TestCase):
             mock.patch.object(server_embed, "EMBEDDER_DIMS", 2),
             mock.patch.object(server_embed, "embed_texts", return_value=vectors),
         ):
-            first_run = anchors.backfill_anchor_embeddings(db_path=self.db)
-            second_run = anchors.backfill_anchor_embeddings(db_path=self.db)
-            forced = anchors.backfill_anchor_embeddings(force=True, db_path=self.db)
+            first_run = anchor_embeddings.backfill_anchor_embeddings(db_path=self.db)
+            second_run = anchor_embeddings.backfill_anchor_embeddings(db_path=self.db)
+            forced = anchor_embeddings.backfill_anchor_embeddings(
+                force=True, db_path=self.db
+            )
         self.assertEqual(first_run, {"updated": 2, "skipped": 0, "failed": 0})
         self.assertEqual(second_run, {"updated": 0, "skipped": 2, "failed": 0})
         self.assertEqual(forced["updated"], 2)
@@ -143,7 +146,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
         anchor_id = _add_anchor(self.db, "青禾")
         with mock.patch.object(server_embed, "embed_texts", return_value=[]):
             self.assertFalse(
-                anchors.refresh_anchor_embedding(anchor_id, db_path=self.db)
+                anchor_embeddings.refresh_anchor_embedding(anchor_id, db_path=self.db)
             )
         with store.connect(self.db) as connection:
             row = connection.execute(
