@@ -10,7 +10,7 @@
 - 跨仓共享的单一来源常量：
   - `core/conventions.py`：`CONTRACT_VERSION`、`CONFIG_FILE_NAME`、`CONFIG_FILE_ENV`、`GATEWAY_HOME_ENV`、`GATEWAY_CACHE_ENV`、错误码注册表与状态枚举。
   - `core/storage.py`：`DATA_FILES`、`MEMORY_SCHEMA_VERSION`、`MEMORY_SCHEMA_MIGRATIONS`、`MEMORY_SNAPSHOT_DIR`；配置文件名复用 `CONFIG_FILE_NAME`。
-  - `core/config_schema.py`：全部配置键、owner、env 映射与默认值；`core/config_loader.py` 直接使用 `CONFIG_FILE_NAME` / `CONFIG_FILE_ENV`。
+  - `core/config_schema.py`：全部配置键、owner、env 映射与默认值；默认值常量集中在 `core/config_defaults.py`，由 schema 与运行时共用；`core/config_loader.py` 直接使用 `CONFIG_FILE_NAME` / `CONFIG_FILE_ENV`。
   - `services/mcp/server_rest_spec.py`、`services/mesh/api.py`、`services/proxy/proxy_routes_spec.py`：HTTP 路由规格。
   - `services/memory/snapshot.py`：快照 schema、分片与 CLI 常量（以 `memory_contract.py` 导出到 `memory.json` / `data.json` / `api.json`）。
   - `core/prompt_catalog.py` 与 `src/agent_gateway/prompts/`：提示词清单、分组与文件指纹。
@@ -78,7 +78,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts
 
 | 变更类型 | 必须同步修改 | 导出/契约与门禁 |
 | --- | --- | --- |
-| 新增或修改配置键 | `core/config.py` 的 accessor 与 `_YAML_FALLBACKS`；`core/config_schema.py` 登记键、类型、owner、env 与默认值；如暴露给 utility 配置面，另同步宿主 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog`、表单、双语 i18n 与 README | 重导 `config.json`；`--check-config-schema`；`--check-contracts`；README 双语与 `CLAUDE.md`；utility 侧测试 |
+| 新增或修改配置键 | `core/config.py` 的 accessor 与 `_YAML_FALLBACKS`；`core/config_schema.py` 登记键、类型、owner、env 与默认值，默认值常量同步 `core/config_defaults.py`；如暴露给 utility 配置面，另同步宿主 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog`、表单、双语 i18n 与 README | 重导 `config.json`；`--check-config-schema`；`--check-contracts`；README 双语与 `CLAUDE.md`；utility 侧测试 |
 | 新增或修改 HTTP 路由 | 对应规格模块（`server_rest_spec.py` / `mesh/api.py` / `proxy_routes_spec.py`）与真实 handler；`cli/api_contract.py` 的路由元数据、错误码与状态码；新错误码先登记 `core/conventions.py` | 重导 `api.json`；错误码契约测试；路由规格/handler 一致性测试 |
 | 新增或修改 MCP 工具 | 服务端工具注册与 schema；`cli/tools_contract.py` 从真实注册内省；默认值同步 `core/tool_defaults.py`；错误码登记 conventions | 重导 `tools.json`；工具契约测试与默认值同源测试 |
 | 新增、重命名或删除错误码/状态枚举 | `core/conventions.py` 的 `ERROR_NAMESPACES`、`DOMAIN_STATUSES` 与导出常量；所有引用该码的契约构建器与端点 | 重导 `conventions.json` 以及受影响的 `api.json`/`memory.json`/`proxy.json`/`quality.json`/`summarize.json`/`mesh.json`；契约测试 |
