@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +16,18 @@ SELF_ROLE = "self"
 SELF_ENTITY_NAME = "self"
 LEGACY_SELF_ENTITY_NAME = "用户"
 SELF_ENTITY_ID = entity_store.entity_id(LEGACY_SELF_ENTITY_NAME)
+
+_FACT_SQL = (
+    "SELECT me.from_id, me.edge_id, me.to_id, me.predicate, me.supports, "
+    "me.contradicts, me.metadata, me.valid_from, e.name, me.category, "
+    "me.slot, me.polarity, me.confidence, me.anchor_worthy, "
+    "me.anchor_reason, me.functional FROM memory_edges me "
+    "LEFT JOIN entities e ON e.entity_id=me.to_id "
+    "WHERE me.from_id IN ({placeholders}) AND me.type='fact' "
+    "AND me.valid_to IS NULL"
+)
+_BATCH_CHUNK = 500
+_RESOLVE_CHUNK = 200
 
 
 def normalize_alias(text: str) -> str:
@@ -105,23 +118,10 @@ def evidence_ids(raw: Any) -> list[str]:
     return [str(item) for item in items if str(item)]
 
 
-def load_anchor_facts(
-    connection: sqlite3.Connection, entity_id: str, now_dt: datetime
-) -> tuple[list[dict[str, Any]], list[str], int, int]:
-    facts: list[dict[str, Any]] = []
-    evidence: list[str] = []
-    unjudged_count = 0
-    non_anchor_count = 0
-    fact_rows = connection.execute(
-        "SELECT me.edge_id, me.to_id, me.predicate, me.supports, "
-        "me.contradicts, me.metadata, me.valid_from, e.name, me.category, "
-        "me.slot, me.polarity, me.confidence, me.anchor_worthy, "
-        "me.anchor_reason, me.functional FROM memory_edges me "
-        "LEFT JOIN entities e ON e.entity_id=me.to_id "
-        "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL",
-        (entity_id,),
-    ).fetchall()
-    for (
+def _decode_fact_row(
+    row: tuple[Any, ...], now_dt: datetime
+) -> tuple[str, dict[str, Any] | None, list[str]]:
+    (
         edge_id,
         to_id,
         predicate,
@@ -137,42 +137,37 @@ def load_anchor_facts(
         anchor_worthy,
         anchor_reason,
         functional,
-    ) in fact_rows:
-        if not is_current(valid_from, None, now_dt):
-            continue
-        if anchor_worthy is None:
-            unjudged_count += 1
-            continue
-        if int(anchor_worthy) != 1:
-            non_anchor_count += 1
-            continue
-        ev = evidence_ids(metadata)
-        for item in ev:
-            if item not in evidence:
-                evidence.append(item)
-        facts.append(
-            {
-                "edge_id": int(edge_id),
-                "predicate": str(predicate or ""),
-                "object": (
-                    SELF_ENTITY_NAME
-                    if str(to_id) == SELF_ENTITY_ID
-                    else str(to_name or to_id)
-                ),
-                "object_id": str(to_id),
-                "supports": int(supports or 0),
-                "contradicts": int(contradicts or 0),
-                "confidence": confidence,
-                "category": str(category or ""),
-                "slot": str(slot or ""),
-                "polarity": str(polarity or ""),
-                "anchor_worthy": True,
-                "anchor_reason": str(anchor_reason or ""),
-                "functional": (bool(functional) if functional is not None else None),
-                "evidence_count": len(ev),
-                "valid_from": valid_from,
-            }
-        )
+    ) = row
+    if not is_current(valid_from, None, now_dt):
+        return "skip", None, []
+    if anchor_worthy is None:
+        return "unjudged", None, []
+    if int(anchor_worthy) != 1:
+        return "non_anchor", None, []
+    ev = evidence_ids(metadata)
+    fact = {
+        "edge_id": int(edge_id),
+        "predicate": str(predicate or ""),
+        "object": (
+            SELF_ENTITY_NAME if str(to_id) == SELF_ENTITY_ID else str(to_name or to_id)
+        ),
+        "object_id": str(to_id),
+        "supports": int(supports or 0),
+        "contradicts": int(contradicts or 0),
+        "confidence": confidence,
+        "category": str(category or ""),
+        "slot": str(slot or ""),
+        "polarity": str(polarity or ""),
+        "anchor_worthy": True,
+        "anchor_reason": str(anchor_reason or ""),
+        "functional": (bool(functional) if functional is not None else None),
+        "evidence_count": len(ev),
+        "valid_from": valid_from,
+    }
+    return "fact", fact, ev
+
+
+def _sort_facts(facts: list[dict[str, Any]]) -> None:
     facts.sort(
         key=lambda item: fact_rules.profile_sort_key(
             confidence=item["confidence"],
@@ -182,18 +177,174 @@ def load_anchor_facts(
             edge_id=item["edge_id"],
         )
     )
+
+
+def load_anchor_facts(
+    connection: sqlite3.Connection, entity_id: str, now_dt: datetime
+) -> tuple[list[dict[str, Any]], list[str], int, int]:
+    facts: list[dict[str, Any]] = []
+    evidence: list[str] = []
+    unjudged_count = 0
+    non_anchor_count = 0
+    rows: list[tuple[Any, ...]] = connection.execute(
+        _FACT_SQL.format(placeholders="?"), (entity_id,)
+    ).fetchall()
+    for row in rows:
+        kind, fact, ev = _decode_fact_row(row[1:], now_dt)
+        if kind == "unjudged":
+            unjudged_count += 1
+            continue
+        if kind == "non_anchor":
+            non_anchor_count += 1
+            continue
+        if fact is None:
+            continue
+        for item in ev:
+            if item not in evidence:
+                evidence.append(item)
+        facts.append(fact)
+    _sort_facts(facts)
     return facts, evidence, unjudged_count, non_anchor_count
+
+
+def load_anchor_facts_batch(
+    connection: sqlite3.Connection,
+    entity_ids: Iterable[str],
+    now_dt: datetime,
+) -> dict[str, tuple[list[dict[str, Any]], list[str], int, int]]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for raw in entity_ids:
+        value = str(raw)
+        if value and value not in seen:
+            seen.add(value)
+            ids.append(value)
+    facts_by_id: dict[str, list[dict[str, Any]]] = {item: [] for item in ids}
+    evidence_by_id: dict[str, list[str]] = {item: [] for item in ids}
+    unjudged_by_id: dict[str, int] = {item: 0 for item in ids}
+    non_anchor_by_id: dict[str, int] = {item: 0 for item in ids}
+    if not ids:
+        return {}
+    for start in range(0, len(ids), _BATCH_CHUNK):
+        chunk = ids[start : start + _BATCH_CHUNK]
+        placeholders = ",".join("?" for _ in chunk)
+        rows: list[tuple[Any, ...]] = connection.execute(
+            _FACT_SQL.format(placeholders=placeholders), chunk
+        ).fetchall()
+        for row in rows:
+            entity_id = str(row[0])
+            kind, fact, ev = _decode_fact_row(row[1:], now_dt)
+            if kind == "unjudged":
+                unjudged_by_id[entity_id] += 1
+                continue
+            if kind == "non_anchor":
+                non_anchor_by_id[entity_id] += 1
+                continue
+            if fact is None:
+                continue
+            evidence = evidence_by_id[entity_id]
+            for item in ev:
+                if item not in evidence:
+                    evidence.append(item)
+            facts_by_id[entity_id].append(fact)
+    result: dict[str, tuple[list[dict[str, Any]], list[str], int, int]] = {}
+    for entity_id in ids:
+        facts = facts_by_id[entity_id]
+        _sort_facts(facts)
+        result[entity_id] = (
+            facts,
+            evidence_by_id[entity_id],
+            unjudged_by_id[entity_id],
+            non_anchor_by_id[entity_id],
+        )
+    return result
+
+
+def _resolve_active_ids(
+    connection: sqlite3.Connection, tokens: list[str]
+) -> dict[str, str]:
+    texts: list[str] = []
+    seen: set[str] = set()
+    for raw in tokens:
+        text = str(raw or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            texts.append(text)
+    if not texts:
+        return {}
+    resolved_by_text: dict[str, str] = {}
+    for start in range(0, len(texts), _RESOLVE_CHUNK):
+        chunk = texts[start : start + _RESOLVE_CHUNK]
+        values = ", ".join("(?, ?, ?, ?)" for _ in chunk)
+        params: list[object] = []
+        for index, text in enumerate(chunk):
+            params.extend([index, text, normalize_alias(text), ""])
+        rows = connection.execute(
+            f"WITH tokens(tid, text, key, scope) AS (VALUES {values}) "
+            "SELECT t.tid, a.entity_id FROM tokens t "
+            "JOIN anchors a ON a.status='active' "
+            "JOIN entities e ON e.entity_id=a.entity_id "
+            "WHERE a.entity_id=t.text OR e.name=t.text COLLATE NOCASE OR EXISTS ("
+            "SELECT 1 FROM entity_aliases ea WHERE ea.entity_id=a.entity_id "
+            "AND ea.alias_key=t.key AND (ea.scope='' OR ea.scope=t.scope)) "
+            "ORDER BY t.tid ASC, CASE WHEN a.entity_id=t.text THEN 0 ELSE 1 END, "
+            "a.priority DESC, a.use_count DESC, a.entity_id ASC",
+            params,
+        ).fetchall()
+        for tid, entity_id in rows:
+            text = chunk[int(tid)]
+            if text not in resolved_by_text:
+                resolved_by_text[text] = str(entity_id)
+    resolved: dict[str, str] = {}
+    for raw in tokens:
+        text = str(raw or "").strip()
+        entity_id = resolved_by_text.get(text)
+        if entity_id is not None:
+            resolved[str(raw)] = entity_id
+    return resolved
+
+
+def summary_facts_with_connection(
+    connection: sqlite3.Connection,
+    anchor_ids: Iterable[str],
+    now_dt: datetime,
+) -> dict[str, list[dict[str, Any]]]:
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for raw in anchor_ids:
+        value = str(raw)
+        if value not in seen:
+            seen.add(value)
+            tokens.append(value)
+    if not tokens:
+        return {}
+    resolved = _resolve_active_ids(connection, tokens)
+    loaded = load_anchor_facts_batch(connection, resolved.values(), now_dt)
+    result: dict[str, list[dict[str, Any]]] = {}
+    for token in tokens:
+        entity_id = resolved.get(token)
+        if entity_id is None:
+            result[token] = []
+            continue
+        facts, _evidence, _unjudged, _non_anchor = loaded.get(entity_id, ([], [], 0, 0))
+        result[token] = [
+            fact for fact in facts if int(fact.get("evidence_count") or 0) > 0
+        ]
+    return result
+
+
+def summary_facts_batch(
+    anchor_ids: Iterable[str], *, db_path: str | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    tokens = list(anchor_ids)
+    if not tokens:
+        return {}
+    now_dt = datetime.now().astimezone()
+    with store.connect(db_path) as connection:
+        return summary_facts_with_connection(connection, tokens, now_dt)
 
 
 def summary_facts(
     anchor_id: str, *, db_path: str | None = None
 ) -> list[dict[str, Any]]:
-    with store.connect(db_path) as connection:
-        row = resolve_anchor_row(connection, anchor_id, "")
-        if row is None:
-            return []
-        now_dt = datetime.now().astimezone()
-        facts, _evidence, _unjudged, _non_anchor = load_anchor_facts(
-            connection, str(row[0]), now_dt
-        )
-    return [fact for fact in facts if int(fact.get("evidence_count") or 0) > 0]
+    return summary_facts_batch([anchor_id], db_path=db_path).get(anchor_id, [])

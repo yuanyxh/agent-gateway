@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -12,7 +13,11 @@ from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import store
-from agent_gateway.services.memory.anchor_facts import summary_facts
+from agent_gateway.services.memory.anchor_facts import (
+    load_anchor_facts_batch,
+    summary_facts,
+    summary_facts_with_connection,
+)
 
 logger = setup_logging("server")
 
@@ -172,18 +177,12 @@ def prune_sections(
     return result
 
 
-def parse_summary_sections(
-    raw: str,
-    allowed_ids: set[int],
+def _coerce_sections(
+    raw_sections: list[Any],
     *,
+    allowed_ids: set[int] | None = None,
     required_any_of: set[int] | None = None,
-) -> list[dict[str, Any]] | None:
-    parsed, recovered = llm_client.parse_json_partial(raw)
-    if recovered or not isinstance(parsed, dict):
-        return None
-    raw_sections = parsed.get("sections")
-    if not isinstance(raw_sections, list):
-        return None
+) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for raw_section in raw_sections:
         if not isinstance(raw_section, dict):
@@ -207,11 +206,14 @@ def parse_summary_sections(
                     continue
                 try:
                     edge_id = int(raw_id)
-                except ValueError:
+                except (TypeError, ValueError):
                     continue
-                if edge_id in allowed_ids and edge_id not in seen:
-                    seen.add(edge_id)
-                    ids.append(edge_id)
+                if edge_id in seen:
+                    continue
+                if allowed_ids is not None and edge_id not in allowed_ids:
+                    continue
+                seen.add(edge_id)
+                ids.append(edge_id)
             if not ids:
                 continue
             if required_any_of is not None and not (seen & required_any_of):
@@ -220,6 +222,23 @@ def parse_summary_sections(
         if points:
             result.append({"title": title, "points": points})
     return result
+
+
+def parse_summary_sections(
+    raw: str,
+    allowed_ids: set[int],
+    *,
+    required_any_of: set[int] | None = None,
+) -> list[dict[str, Any]] | None:
+    parsed, recovered = llm_client.parse_json_partial(raw)
+    if recovered or not isinstance(parsed, dict):
+        return None
+    raw_sections = parsed.get("sections")
+    if not isinstance(raw_sections, list):
+        return None
+    return _coerce_sections(
+        raw_sections, allowed_ids=allowed_ids, required_any_of=required_any_of
+    )
 
 
 def merge_incremental(
@@ -293,17 +312,14 @@ def _prompt_sha256() -> str:
     return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
 
 
-def _load_row(anchor_id: str, lang: str, db_path: str | None) -> dict[str, Any] | None:
-    with store.connect(db_path) as connection:
-        row = connection.execute(
-            "SELECT anchor_id, lang, content, facts_snapshot, facts_hash, model, "
-            "prompt_sha256, fact_count, status, last_error, attempts, "
-            "next_retry_at, updated_at FROM anchor_summaries "
-            "WHERE anchor_id=? AND lang=?",
-            (anchor_id, lang),
-        ).fetchone()
-    if row is None:
-        return None
+_SUMMARY_ROW_SQL = (
+    "SELECT anchor_id, lang, content, facts_snapshot, facts_hash, model, "
+    "prompt_sha256, fact_count, status, last_error, attempts, "
+    "next_retry_at, updated_at FROM anchor_summaries"
+)
+
+
+def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         "anchor_id": str(row[0]),
         "lang": str(row[1]),
@@ -321,7 +337,44 @@ def _load_row(anchor_id: str, lang: str, db_path: str | None) -> dict[str, Any] 
     }
 
 
-def _parse_stored_sections(content: Any) -> list[dict[str, Any]] | None:
+def _load_row(anchor_id: str, lang: str, db_path: str | None) -> dict[str, Any] | None:
+    with store.connect(db_path) as connection:
+        row = connection.execute(
+            f"{_SUMMARY_ROW_SQL} WHERE anchor_id=? AND lang=?",
+            (anchor_id, lang),
+        ).fetchone()
+    return _row_to_dict(row) if row is not None else None
+
+
+def _load_rows(
+    connection: sqlite3.Connection, anchor_ids: list[str], lang: str
+) -> dict[str, dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(anchor_ids), 500):
+        chunk = anchor_ids[start : start + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        for row in connection.execute(
+            f"{_SUMMARY_ROW_SQL} WHERE lang=? AND anchor_id IN ({placeholders})",
+            [lang, *chunk],
+        ).fetchall():
+            rows[str(row[0])] = _row_to_dict(row)
+    return rows
+
+
+def _unique_ids(anchor_ids: Iterable[str]) -> list[str]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for raw in anchor_ids:
+        value = str(raw)
+        if value not in seen:
+            seen.add(value)
+            ids.append(value)
+    return ids
+
+
+def _parse_stored_sections(
+    content: Any, *, allowed_ids: set[int] | None = None
+) -> list[dict[str, Any]] | None:
     if not content:
         return None
     try:
@@ -333,37 +386,7 @@ def _parse_stored_sections(content: Any) -> list[dict[str, Any]] | None:
     sections = parsed.get("sections")
     if not isinstance(sections, list):
         return None
-    result: list[dict[str, Any]] = []
-    for section in sections:
-        if not isinstance(section, dict):
-            continue
-        title = str(section.get("title") or "summary")
-        raw_points = section.get("points")
-        if not isinstance(raw_points, list):
-            continue
-        points: list[dict[str, Any]] = []
-        for point in raw_points:
-            if not isinstance(point, dict):
-                continue
-            text = str(point.get("text") or "").strip()
-            raw_ids = point.get("edge_ids")
-            if not text or not isinstance(raw_ids, list):
-                continue
-            ids: list[int] = []
-            for raw_id in raw_ids:
-                if isinstance(raw_id, bool) or not isinstance(raw_id, (int, str)):
-                    continue
-                try:
-                    edge_id = int(raw_id)
-                except (TypeError, ValueError):
-                    continue
-                if edge_id not in ids:
-                    ids.append(edge_id)
-            if ids:
-                points.append({"text": text, "edge_ids": ids})
-        if points:
-            result.append({"title": title, "points": points})
-    return result
+    return _coerce_sections(sections, allowed_ids=allowed_ids)
 
 
 def _parse_stored_snapshot(raw: Any) -> list[dict[str, Any]] | None:
@@ -514,36 +537,24 @@ def due_for_access(
     ]
 
 
-def summary_view(
-    anchor_id: str,
+def _build_view(
+    row: dict[str, Any],
+    facts: list[dict[str, Any]],
     *,
-    facts: list[dict[str, Any]] | None = None,
-    lang: str = "",
-    db_path: str | None = None,
-) -> dict[str, Any] | None:
-    resolved_lang = lang or prompt_loader.current_lang()
-    row = _load_row(anchor_id, resolved_lang, db_path)
-    if row is None:
-        return None
-    from agent_gateway.services.memory import anchor_summary_refresh
-
-    runtime = anchor_summary_refresh.current_refresh_runtime()
-    generating = (
-        runtime.is_inflight(anchor_id, resolved_lang, db_path=db_path)
-        if runtime is not None
-        else False
-    )
+    generating: bool,
+    model: str,
+    prompt_sha: str,
+) -> dict[str, Any]:
     sections = _parse_stored_sections(row["content"])
     content_ok = sections is not None
-    selected = facts if facts is not None else summary_facts(anchor_id, db_path=db_path)
-    eligible = [fact for fact in selected if int(fact.get("evidence_count") or 0) > 0]
+    eligible = [fact for fact in facts if int(fact.get("evidence_count") or 0) > 0]
     snapshot = facts_snapshot(eligible)
     stale = (
         row["status"] != "ok"
         or not content_ok
         or row["facts_hash"] != facts_hash(snapshot)
-        or row["model"] != llm_client.model_identity()
-        or row["prompt_sha256"] != _prompt_sha256()
+        or row["model"] != model
+        or row["prompt_sha256"] != prompt_sha
     )
     status = "pending" if generating and stale else row["status"]
     return {
@@ -556,6 +567,75 @@ def summary_view(
         "updated_at": row["updated_at"],
         "fact_count": int(row["fact_count"]),
     }
+
+
+def _current_generating(anchor_id: str, lang: str, db_path: str | None) -> bool:
+    from agent_gateway.services.memory import anchor_summary_refresh
+
+    runtime = anchor_summary_refresh.current_refresh_runtime()
+    if runtime is None:
+        return False
+    return runtime.is_inflight(anchor_id, lang, db_path=db_path)
+
+
+def summary_view(
+    anchor_id: str,
+    *,
+    facts: list[dict[str, Any]] | None = None,
+    lang: str = "",
+    db_path: str | None = None,
+) -> dict[str, Any] | None:
+    resolved_lang = lang or prompt_loader.current_lang()
+    row = _load_row(anchor_id, resolved_lang, db_path)
+    if row is None:
+        return None
+    selected = facts if facts is not None else summary_facts(anchor_id, db_path=db_path)
+    return _build_view(
+        row,
+        selected,
+        generating=_current_generating(anchor_id, resolved_lang, db_path),
+        model=llm_client.model_identity(),
+        prompt_sha=_prompt_sha256(),
+    )
+
+
+def summary_views(
+    anchor_ids: Iterable[str],
+    *,
+    lang: str = "",
+    facts_by_anchor: dict[str, list[dict[str, Any]]] | None = None,
+    db_path: str | None = None,
+) -> dict[str, dict[str, Any] | None]:
+    ids = _unique_ids(anchor_ids)
+    if not ids:
+        return {}
+    resolved_lang = lang or prompt_loader.current_lang()
+    model = llm_client.model_identity()
+    prompt_sha = _prompt_sha256()
+    now_dt = datetime.now().astimezone()
+    with store.connect(db_path) as connection:
+        rows = _load_rows(connection, ids, resolved_lang)
+        if facts_by_anchor is None:
+            facts_map = summary_facts_with_connection(connection, ids, now_dt)
+        else:
+            facts_map = {
+                anchor_id: list(facts_by_anchor.get(anchor_id) or [])
+                for anchor_id in ids
+            }
+    result: dict[str, dict[str, Any] | None] = {}
+    for anchor_id in ids:
+        row = rows.get(anchor_id)
+        if row is None:
+            result[anchor_id] = None
+            continue
+        result[anchor_id] = _build_view(
+            row,
+            facts_map.get(anchor_id, []),
+            generating=_current_generating(anchor_id, resolved_lang, db_path),
+            model=model,
+            prompt_sha=prompt_sha,
+        )
+    return result
 
 
 def preview_text(view: dict[str, Any]) -> tuple[str, bool]:
@@ -575,17 +655,21 @@ def db_summary_stats(db_path: str | None = None) -> dict[str, Any]:
     lang = prompt_loader.current_lang()
     model = llm_client.model_identity()
     prompt_sha = _prompt_sha256()
+    now_dt = datetime.now().astimezone()
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT anchor_id, lang, content, facts_hash, model, prompt_sha256, "
             "status, updated_at FROM anchor_summaries"
         ).fetchall()
-        active_ids = [
-            str(row[0])
-            for row in connection.execute(
-                "SELECT entity_id FROM anchors WHERE status='active'"
-            ).fetchall()
-        ]
+        active_ids = sorted(
+            {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT entity_id FROM anchors WHERE status='active'"
+                ).fetchall()
+            }
+        )
+        loaded = load_anchor_facts_batch(connection, active_ids, now_dt)
     by_key = {
         (str(row[0]), str(row[1])): {
             "content": row[2],
@@ -599,8 +683,9 @@ def db_summary_stats(db_path: str | None = None) -> dict[str, Any]:
     }
     ok = error = stale = missing = 0
     oldest: str | None = None
-    for anchor_id in sorted(set(active_ids)):
-        facts = summary_facts(anchor_id, db_path=db_path)
+    for anchor_id in active_ids:
+        raw_facts = loaded.get(anchor_id, ([], [], 0, 0))[0]
+        facts = [fact for fact in raw_facts if int(fact.get("evidence_count") or 0) > 0]
         if not facts:
             continue
         snapshot_hash = facts_hash(facts_snapshot(facts))

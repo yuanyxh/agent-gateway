@@ -7,6 +7,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
@@ -209,6 +210,42 @@ class RelatedProfilesTest(unittest.TestCase):
             {item["entity_id"] for item in expanded["related_profiles"]},
             {self.b, self.x, self.c, self.d},
         )
+
+    def test_shared_neighbor_edges_match_profile_and_neighbors(self) -> None:
+        now_dt = datetime.now().astimezone()
+        with store.connect(self.db) as connection:
+            edges = anchor_relations.iter_neighbor_edges(connection, self.a, now_dt)
+            neighbors = anchor_relations.anchor_neighbors(connection, self.a, now_dt)
+        self.assertEqual(
+            {
+                (edge["neighbor_id"], edge["direction"], edge["predicate"])
+                for edge in edges
+            },
+            {
+                (self.b, "out", "knows"),
+                (self.x, "in", "references"),
+            },
+        )
+        self.assertEqual({item[0] for item in neighbors}, {self.b, self.x})
+        profile = anchors.anchor_profile(self.a, max_related=10, db_path=self.db)
+        assert profile is not None
+        projected: list[dict[str, object]] = []
+        seen: set[tuple[str, str]] = set()
+        for edge in edges:
+            key = (str(edge["neighbor_id"]), str(edge["predicate"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            projected.append(
+                {
+                    "entity_id": str(edge["neighbor_id"]),
+                    "name": str(edge["name"] or edge["neighbor_id"]),
+                    "kind": str(edge["kind"] or ""),
+                    "predicate": str(edge["predicate"]),
+                    "supports": int(edge["supports"] or 0),
+                }
+            )
+        self.assertEqual(profile["related"], projected)
 
 
 if __name__ == "__main__":

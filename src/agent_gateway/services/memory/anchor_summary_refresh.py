@@ -133,14 +133,35 @@ class AnchorSummaryRefreshRuntime:
         with self._lock:
             loop = self._loop
             queue = self._queue
-            generation = self._generation
         if loop is None or queue is None or not loop.is_running():
             return 0
         resolved_lang = lang or self._lang_provider()
         active = _active_anchor_ids(anchor_ids, db_path)
+        return self._enqueue_active(
+            active,
+            lang=resolved_lang,
+            trigger=trigger,
+            force=force,
+            db_path=db_path,
+        )
+
+    def _enqueue_active(
+        self,
+        active: list[str],
+        *,
+        lang: str,
+        trigger: str,
+        force: bool,
+        db_path: str | None,
+    ) -> int:
+        with self._lock:
+            loop = self._loop
+            generation = self._generation
+        if loop is None or not loop.is_running():
+            return 0
         enqueued = 0
         for anchor_id in active:
-            key = _job_key(anchor_id, resolved_lang, db_path)
+            key = _job_key(anchor_id, lang, db_path)
             upgraded = False
             deduped = False
             with self._lock:
@@ -167,7 +188,7 @@ class AnchorSummaryRefreshRuntime:
             if deduped:
                 with self._lock:
                     self._stats["deduped"] += 1
-                _log_refresh(anchor_id, resolved_lang, trigger, "deduped")
+                _log_refresh(anchor_id, lang, trigger, "deduped")
                 continue
             if upgraded:
                 with self._lock:
@@ -176,7 +197,7 @@ class AnchorSummaryRefreshRuntime:
                 continue
             job = {
                 "anchor_id": anchor_id,
-                "lang": resolved_lang,
+                "lang": lang,
                 "trigger": trigger,
                 "force": force,
                 "db_path": db_path,
@@ -216,8 +237,12 @@ class AnchorSummaryRefreshRuntime:
                 self._stats["skipped"] += skipped
         if not due:
             return 0
-        return self.schedule(
-            due, lang=resolved_lang, trigger=trigger, force=False, db_path=db_path
+        return self._enqueue_active(
+            due,
+            lang=resolved_lang,
+            trigger=trigger,
+            force=False,
+            db_path=db_path,
         )
 
     def notify_changed(

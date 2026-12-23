@@ -14,33 +14,27 @@ RELATED_MAX_FACTS = 60
 RELATED_FACTS_PER_ANCHOR = 10
 
 
-def anchor_neighbors(
+def iter_neighbor_edges(
     connection: sqlite3.Connection, entity_id: str, now_dt: datetime
-) -> list[tuple[str, dict[str, Any]]]:
-    rows: list[tuple[Any, ...]] = []
-    rows.extend(
-        connection.execute(
-            "SELECT me.edge_id, me.to_id, e.name, a.kind, a.role, a.implicit, "
-            "me.predicate, me.supports, me.valid_from, 'out' FROM memory_edges me "
-            "JOIN anchors a ON a.entity_id=me.to_id AND a.status='active' "
-            "JOIN entities e ON e.entity_id=me.to_id "
-            "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL "
-            "AND me.anchor_worthy=1",
-            (entity_id,),
-        ).fetchall()
-    )
-    rows.extend(
-        connection.execute(
-            "SELECT me.edge_id, me.from_id, e.name, a.kind, a.role, a.implicit, "
-            "me.predicate, me.supports, me.valid_from, 'in' FROM memory_edges me "
-            "JOIN anchors a ON a.entity_id=me.from_id AND a.status='active' "
-            "JOIN entities e ON e.entity_id=me.from_id "
-            "WHERE me.to_id=? AND me.type='fact' AND me.valid_to IS NULL "
-            "AND me.anchor_worthy=1",
-            (entity_id,),
-        ).fetchall()
-    )
-    candidates: list[tuple[int, int, str, str, str, str, str]] = []
+) -> list[dict[str, Any]]:
+    rows: list[tuple[Any, ...]] = connection.execute(
+        "SELECT me.edge_id, me.to_id, e.name, a.kind, a.role, a.implicit, "
+        "me.predicate, me.supports, me.valid_from, 'out' FROM memory_edges me "
+        "JOIN anchors a ON a.entity_id=me.to_id AND a.status='active' "
+        "JOIN entities e ON e.entity_id=me.to_id "
+        "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL "
+        "AND me.anchor_worthy=1 "
+        "UNION ALL "
+        "SELECT me.edge_id, me.from_id, e.name, a.kind, a.role, a.implicit, "
+        "me.predicate, me.supports, me.valid_from, 'in' FROM memory_edges me "
+        "JOIN anchors a ON a.entity_id=me.from_id AND a.status='active' "
+        "JOIN entities e ON e.entity_id=me.from_id "
+        "WHERE me.to_id=? AND me.type='fact' AND me.valid_to IS NULL "
+        "AND me.anchor_worthy=1 "
+        "ORDER BY supports DESC, valid_from DESC",
+        (entity_id, entity_id),
+    ).fetchall()
+    result: list[dict[str, Any]] = []
     for (
         edge_id,
         neighbor_id,
@@ -58,18 +52,44 @@ def anchor_neighbors(
             valid_from, None, now_dt
         ):
             continue
+        result.append(
+            {
+                "edge_id": int(edge_id),
+                "neighbor_id": neighbor,
+                "name": str(name or ""),
+                "kind": str(kind or ""),
+                "role": str(role or ""),
+                "implicit": bool(implicit),
+                "predicate": str(predicate or ""),
+                "supports": int(supports or 0),
+                "valid_from": valid_from,
+                "direction": str(direction),
+            }
+        )
+    return result
+
+
+def anchor_neighbors(
+    connection: sqlite3.Connection, entity_id: str, now_dt: datetime
+) -> list[tuple[str, dict[str, Any]]]:
+    candidates: list[tuple[int, int, str, str, str, str, str]] = []
+    for edge in iter_neighbor_edges(connection, entity_id, now_dt):
+        neighbor = str(edge["neighbor_id"])
         display = anchor_facts.display_name(
-            neighbor, str(name or ""), role=str(role or ""), implicit=bool(implicit)
+            neighbor,
+            str(edge["name"]),
+            role=str(edge["role"]),
+            implicit=bool(edge["implicit"]),
         )
         candidates.append(
             (
-                int(supports or 0),
-                int(edge_id),
+                int(edge["supports"]),
+                int(edge["edge_id"]),
                 neighbor,
                 display,
-                str(kind or ""),
-                str(predicate or ""),
-                str(direction),
+                str(edge["kind"]),
+                str(edge["predicate"]),
+                str(edge["direction"]),
             )
         )
     candidates.sort(key=lambda item: (-item[0], item[1], item[2]))

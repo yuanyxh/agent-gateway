@@ -25,7 +25,6 @@ from agent_gateway.services.memory.anchor_facts import (
     SELF_ENTITY_NAME,
     SELF_ROLE,
     display_name,
-    is_current,
     is_reserved_self_name,
     is_self_entity,
     is_self_role,
@@ -37,6 +36,7 @@ from agent_gateway.services.memory.anchor_facts import (
 from agent_gateway.services.memory.anchor_relations import (
     RELATED_FACTS_PER_ANCHOR,
     RELATED_MAX_HOPS,
+    iter_neighbor_edges,
     related_anchor_profiles,
 )
 
@@ -850,51 +850,27 @@ def anchor_profile(
         facts, evidence, unjudged_count, non_anchor_count = load_anchor_facts(
             connection, entity_id, now_dt
         )
-        related_rows = connection.execute(
-            "SELECT me.to_id, e.name, a.kind, me.predicate, me.supports, "
-            "me.valid_from FROM memory_edges me "
-            "JOIN anchors a ON a.entity_id=me.to_id AND a.status='active' "
-            "JOIN entities e ON e.entity_id=me.to_id "
-            "WHERE me.from_id=? AND me.type='fact' AND me.valid_to IS NULL "
-            "AND me.anchor_worthy=1 "
-            "UNION ALL "
-            "SELECT me.from_id, e.name, a.kind, me.predicate, me.supports, "
-            "me.valid_from FROM memory_edges me "
-            "JOIN anchors a ON a.entity_id=me.from_id AND a.status='active' "
-            "JOIN entities e ON e.entity_id=me.from_id "
-            "WHERE me.to_id=? AND me.type='fact' AND me.valid_to IS NULL "
-            "AND me.anchor_worthy=1 "
-            "ORDER BY supports DESC, valid_from DESC",
-            (entity_id, entity_id),
-        ).fetchall()
         seen_related: set[tuple[str, str]] = set()
         limit_related = max(0, int(max_related))
         valid_related: list[dict[str, Any]] = []
-        for (
-            rel_id,
-            rel_name,
-            rel_kind,
-            predicate,
-            supports,
-            valid_from,
-        ) in related_rows:
-            if str(rel_id) == entity_id or not is_current(valid_from, None, now_dt):
-                continue
-            key = (str(rel_id), str(predicate or ""))
+        for edge in iter_neighbor_edges(connection, entity_id, now_dt):
+            rel_id = str(edge["neighbor_id"])
+            predicate = str(edge["predicate"])
+            key = (rel_id, predicate)
             if key in seen_related:
                 continue
             seen_related.add(key)
             valid_related.append(
                 {
-                    "entity_id": str(rel_id),
+                    "entity_id": rel_id,
                     "name": (
                         SELF_ENTITY_NAME
-                        if str(rel_id) == SELF_ENTITY_ID
-                        else str(rel_name or rel_id)
+                        if rel_id == SELF_ENTITY_ID
+                        else str(edge["name"] or rel_id)
                     ),
-                    "kind": str(rel_kind or ""),
-                    "predicate": str(predicate or ""),
-                    "supports": int(supports or 0),
+                    "kind": str(edge["kind"] or ""),
+                    "predicate": predicate,
+                    "supports": int(edge["supports"] or 0),
                 }
             )
         related_total = len(valid_related)
@@ -1000,17 +976,32 @@ def list_anchors(
     with store.connect(db_path) as connection:
         rows = connection.execute(sql, params).fetchall()
     from agent_gateway.services.memory import (
+        anchor_facts,
         anchor_summary_refresh,
         anchor_summary_store,
     )
 
+    anchor_ids = [str(row[0]) for row in rows]
+    facts_by_anchor: dict[str, list[dict[str, Any]]] = {}
+    views: dict[str, dict[str, Any] | None] = {}
+    if anchor_ids:
+        try:
+            facts_by_anchor = anchor_facts.summary_facts_batch(
+                anchor_ids, db_path=db_path
+            )
+            views = anchor_summary_store.summary_views(
+                anchor_ids, facts_by_anchor=facts_by_anchor, db_path=db_path
+            )
+        except Exception:
+            views = {anchor_id: None for anchor_id in anchor_ids}
     result: list[dict[str, Any]] = []
     stale_ids: list[str] = []
     for row in rows:
+        entity_id = str(row[0])
         item: dict[str, Any] = {
-            "entity_id": str(row[0]),
+            "entity_id": entity_id,
             "name": display_name(
-                str(row[0]),
+                entity_id,
                 str(row[1]),
                 role=str(row[11] or ""),
                 implicit=bool(row[4]),
@@ -1025,10 +1016,8 @@ def list_anchors(
             "mention_count": int(row[9] or 0),
             "unjudged_count": int(row[10] or 0),
         }
-        try:
-            view = anchor_summary_store.summary_view(item["entity_id"], db_path=db_path)
-        except Exception:
-            view = None
+        view = views.get(entity_id)
+        has_subject_facts = bool(facts_by_anchor.get(entity_id))
         if view is None:
             item["summary_preview"] = None
             item["summary_truncated"] = False
@@ -1036,8 +1025,8 @@ def list_anchors(
             item["summary_generating"] = False
             item["summary_status"] = None
             item["summary_updated_at"] = None
-            if item["fact_count"] > 0:
-                stale_ids.append(item["entity_id"])
+            if has_subject_facts:
+                stale_ids.append(entity_id)
         else:
             preview, truncated = anchor_summary_store.preview_text(view)
             item["summary_preview"] = preview or None
@@ -1046,8 +1035,8 @@ def list_anchors(
             item["summary_generating"] = bool(view["generating"])
             item["summary_status"] = view["status"]
             item["summary_updated_at"] = view["updated_at"]
-            if view["stale"] and not view["generating"]:
-                stale_ids.append(item["entity_id"])
+            if view["stale"] and not view["generating"] and has_subject_facts:
+                stale_ids.append(entity_id)
         result.append(item)
     if stale_ids:
         runtime = anchor_summary_refresh.current_refresh_runtime()
