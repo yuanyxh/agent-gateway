@@ -466,6 +466,62 @@ DOMAIN_STATUSES: dict[str, list[str]] = {
 }
 
 
+QUALITY_SCORE_LOG_FIELDS = [
+    "msg",
+    "trace_id",
+    "profile",
+    "status",
+    "ok",
+    "score",
+    "category",
+    "types",
+    "engine",
+    "cached",
+    "truncated",
+    "error_code",
+    "elapsed_ms",
+]
+QUALITY_BATCH_LOG_FIELDS = [
+    "msg",
+    "trace_id",
+    "profile",
+    "caller",
+    "total",
+    "ok",
+    "failed",
+    "elapsed_ms",
+]
+GRAPH_INDEXER_LOG_FIELDS = [
+    "ts",
+    "trace_id",
+    "op",
+    "project",
+    "file",
+    "elapsed_ms",
+    "edge_count",
+    "unresolved_count",
+]
+SCHEDULE_RUN_LOG_FIELDS = [
+    "msg",
+    "trace_id",
+    "task",
+    "status",
+    "started_at",
+    "ended_at",
+    "elapsed_ms",
+    "error",
+]
+HEALTH_QUALITY_FIELDS = [
+    "enabled",
+    "profiles",
+    "llm_configured",
+    "cache_enabled",
+    "store_ok",
+    "store_error",
+    "circuit_open",
+]
+
+
 def conventions_contract() -> dict[str, object]:
     return {
         "package": PACKAGE_NAME,
@@ -663,41 +719,9 @@ def conventions_contract() -> dict[str, object]:
             "jsonl": "one JSON object per line with ensure_ascii=false",
             "fields": {
                 "tool_call": ["name", "ok", "elapsed_ms", "trace_id"],
-                "quality_score": [
-                    "msg",
-                    "trace_id",
-                    "profile",
-                    "status",
-                    "ok",
-                    "score",
-                    "category",
-                    "types",
-                    "engine",
-                    "cached",
-                    "truncated",
-                    "error_code",
-                    "elapsed_ms",
-                ],
-                "quality_batch": [
-                    "msg",
-                    "trace_id",
-                    "profile",
-                    "caller",
-                    "total",
-                    "ok",
-                    "failed",
-                    "elapsed_ms",
-                ],
-                "graph_indexer": [
-                    "ts",
-                    "trace_id",
-                    "op",
-                    "project",
-                    "file",
-                    "elapsed_ms",
-                    "edge_count",
-                    "unresolved_count",
-                ],
+                "quality_score": list(QUALITY_SCORE_LOG_FIELDS),
+                "quality_batch": list(QUALITY_BATCH_LOG_FIELDS),
+                "graph_indexer": list(GRAPH_INDEXER_LOG_FIELDS),
                 "graph_partial_parse": ["ts", "op", "file", "error"],
                 "gateway_log": [
                     "timestamp",
@@ -733,16 +757,7 @@ def conventions_contract() -> dict[str, object]:
                     "elapsed_ms",
                     "error_code",
                 ],
-                "schedule_run": [
-                    "msg",
-                    "trace_id",
-                    "task",
-                    "status",
-                    "started_at",
-                    "ended_at",
-                    "elapsed_ms",
-                    "error",
-                ],
+                "schedule_run": list(SCHEDULE_RUN_LOG_FIELDS),
             },
         },
         "health": {
@@ -776,15 +791,7 @@ def conventions_contract() -> dict[str, object]:
                     "fields": ["ok", HEALTH_GATEWAY_FIELD],
                 },
             },
-            "quality_fields": [
-                "enabled",
-                "profiles",
-                "llm_configured",
-                "cache_enabled",
-                "store_ok",
-                "store_error",
-                "circuit_open",
-            ],
+            "quality_fields": list(HEALTH_QUALITY_FIELDS),
         },
         "security": {
             "loopback_hosts": ["127.0.0.1", "::1"],

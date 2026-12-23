@@ -14,10 +14,10 @@ import argparse
 import json
 import sqlite3
 from collections.abc import Iterable
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.services.memory.project_infer import infer_project
 
 SAMPLE_SIZE = 10
@@ -86,12 +86,9 @@ def main() -> int:
 
     backup = ""
     if args.apply:
-        backup = f"{db_path}.bak-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-        backup_connection = connect(db_path, readonly=False)
-        try:
-            backup_connection.execute("VACUUM INTO ?", (backup,))
-        finally:
-            backup_connection.close()
+        backup = memory_backup.backup_database(
+            db_path, "bak", timeout=10.0, full_name=True
+        )
 
     connection = connect(db_path, readonly=not args.apply)
     try:

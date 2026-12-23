@@ -6,11 +6,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sqlite3
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.services.memory import entity_merge
 
 
@@ -19,24 +18,6 @@ def _default_db() -> str:
     if not home:
         raise SystemExit("GATEWAY_HOME is not set; pass --db explicitly")
     return str(Path(home).expanduser() / "memory_graph.sqlite")
-
-
-def _backup(db_path: str, backup_dir: str = "") -> str:
-    source = Path(db_path)
-    target_dir = Path(backup_dir).expanduser() if backup_dir else source.parent
-    target_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = target_dir / f"{source.stem}.pre-merge-review-{stamp}.sqlite"
-    suffix = 1
-    while target.exists():
-        target = target_dir / f"{source.stem}.pre-merge-review-{stamp}-{suffix}.sqlite"
-        suffix += 1
-    connection = sqlite3.connect(str(source), timeout=5.0)
-    try:
-        connection.execute("VACUUM INTO ?", (str(target),))
-    finally:
-        connection.close()
-    return str(target)
 
 
 def _print(payload: dict[str, Any]) -> None:
@@ -102,7 +83,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "approve":
-        backup = _backup(db_path, args.backup_dir)
+        backup = memory_backup.backup_database(
+            db_path, "pre-merge-review", backup_dir=args.backup_dir
+        )
         payload = entity_merge.approve_merge_candidate(
             args.merge_id,
             reason=args.reason,
@@ -114,7 +97,9 @@ def main(argv: list[str] | None = None) -> int:
         _print(payload)
         return 0 if payload.get("ok") else 1
     if args.command == "reject":
-        backup = _backup(db_path, args.backup_dir)
+        backup = memory_backup.backup_database(
+            db_path, "pre-merge-review", backup_dir=args.backup_dir
+        )
         payload = entity_merge.reject_merge_candidate(
             args.merge_id, note=args.note, db_path=db_path
         )
@@ -132,7 +117,9 @@ def main(argv: list[str] | None = None) -> int:
             payload = preview
             payload["backup"] = None
         else:
-            backup = _backup(db_path, args.backup_dir)
+            backup = memory_backup.backup_database(
+                db_path, "pre-merge-review", backup_dir=args.backup_dir
+            )
             payload = entity_merge.reject_blocked_candidates(
                 db_path=db_path, dry_run=False
             )

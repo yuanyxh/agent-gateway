@@ -19,11 +19,11 @@ isolate_cache(__file__)
 import argparse
 import shutil
 import tempfile
-from datetime import datetime
 from typing import Any
 
 from qdrant_client import QdrantClient
 
+from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.services.memory import store
 
 PAGE_SIZE = 5000
@@ -151,8 +151,9 @@ def run(
         return summary
 
     path = Path(db_path)
-    backup = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d%H%M%S}")
-    shutil.copy2(path, backup)
+    backup = memory_backup.backup_database(
+        str(path), "bak", timeout=10.0, full_name=True
+    )
     written = 0
     for start in range(0, len(updates), 500):
         written += store.batch_update_metadata(

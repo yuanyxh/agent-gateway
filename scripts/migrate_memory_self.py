@@ -6,30 +6,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sqlite3
-from datetime import datetime
-from pathlib import Path
 from typing import Any
 
-from agent_gateway.services.memory import anchors, self_migration
-
-
-def _backup(db_path: str) -> str:
-    source = Path(db_path)
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-self-migration-{stamp}.sqlite")
-    suffix = 1
-    while target.exists():
-        target = source.with_name(
-            f"{source.stem}.pre-self-migration-{stamp}-{suffix}.sqlite"
-        )
-        suffix += 1
-    connection = sqlite3.connect(str(source), timeout=5.0)
-    try:
-        connection.execute("VACUUM INTO ?", (str(target),))
-    finally:
-        connection.close()
-    return str(target)
+from agent_gateway.services.memory import (
+    anchors,
+    backup as memory_backup,
+    self_migration,
+)
 
 
 def run(
@@ -43,7 +26,11 @@ def run(
     refresh_embedding: bool = False,
 ) -> dict[str, Any]:
     uid = user_id or os.environ.get("GATEWAY_USER_ID") or ""
-    backup = None if dry_run else _backup(db_path)
+    backup = (
+        None
+        if dry_run
+        else memory_backup.backup_database(db_path, "pre-self-migration")
+    )
     result = self_migration.migrate_self_identity(
         db_path,
         user_id=uid,

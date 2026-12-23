@@ -111,6 +111,7 @@ from agent_gateway.core.conventions import (
     ERROR_INVALID_REQUEST,
     HEALTH_STATUS_OK,
     MCP_SERVICE_NAME,
+    SCHEDULE_RUN_LOG_FIELDS,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
     error_envelope,
@@ -1494,16 +1495,7 @@ async def serve() -> None:
                     "status_field": "status",
                     "status_values": list(schedule_status.STATUS_VALUES),
                     "log_event": "schedule_run",
-                    "log_fields": [
-                        "msg",
-                        "trace_id",
-                        "task",
-                        "status",
-                        "started_at",
-                        "ended_at",
-                        "elapsed_ms",
-                        "error",
-                    ],
+                    "log_fields": list(SCHEDULE_RUN_LOG_FIELDS),
                 },
             )
         )

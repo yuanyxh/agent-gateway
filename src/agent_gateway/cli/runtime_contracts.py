@@ -12,12 +12,13 @@ from agent_gateway.core.conventions import (
     DEFAULT_GATEWAY_HOME,
     GATEWAY_CACHE_ENV,
     GATEWAY_HOME_ENV,
-    ERROR_NAMESPACES,
+    GRAPH_INDEXER_LOG_FIELDS,
     HEALTH_STATUSES,
     HEALTH_STATUS_OK,
     INDEXER_TRACE_PATTERN,
     MCP_SERVICE_NAME,
     MESH_GATEWAY_NAME,
+    ERROR_NAMESPACES,
     TRACE_ID_HEADER,
 )
 from agent_gateway.core.daemon import (
@@ -59,16 +60,7 @@ def graph_protocol_contract() -> dict[str, Any]:
             "log": {
                 "file": GRAPH_LOG_FILE,
                 "format": "jsonl",
-                "fields": [
-                    "ts",
-                    "trace_id",
-                    "op",
-                    "project",
-                    "file",
-                    "elapsed_ms",
-                    "edge_count",
-                    "unresolved_count",
-                ],
+                "fields": list(GRAPH_INDEXER_LOG_FIELDS),
             },
         },
         "engine": {

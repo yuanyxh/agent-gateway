@@ -13,15 +13,16 @@ import json
 import statistics
 import sys
 import time
-import urllib.request
 from collections import defaultdict
-from itertools import count
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import _common  # noqa: E402
+
 DEFAULT_ENDPOINT = "http://127.0.0.1:9011/mcp"
 DEFAULT_SAMPLES = Path(__file__).with_name("e2e_recall_shapes_samples.json")
-COUNTER = count(910000)
 
 
 def load_samples(path: Path) -> list[dict[str, Any]]:
@@ -56,59 +57,15 @@ def load_samples(path: Path) -> list[dict[str, Any]]:
     return samples
 
 
-def _jsonrpc_payload(raw: str) -> dict[str, Any]:
-    """The JSON-RPC response, from a plain body or from an SSE event stream."""
-    if not raw.lstrip().startswith("event:") and "\ndata:" not in raw:
-        payload: dict[str, Any] = json.loads(raw)
-        return payload
-    candidates = []
-    for event in raw.split("\n\n"):
-        lines = [line[5:] for line in event.splitlines() if line.startswith("data:")]
-        if not lines:
-            continue
-        try:
-            candidates.append(json.loads("\n".join(lines)))
-        except ValueError:
-            continue
-    for candidate in reversed(candidates):
-        if isinstance(candidate, dict) and (
-            "result" in candidate or "error" in candidate
-        ):
-            return candidate
-    raise ValueError(f"No JSON-RPC response in: {raw[:200]!r}")
-
-
 def call(endpoint: str, arguments: dict[str, Any], retries: int = 1) -> dict[str, Any]:
-    body = {
-        "jsonrpc": "2.0",
-        "id": next(COUNTER),
-        "method": "tools/call",
-        "params": {"name": "recall", "arguments": arguments},
-    }
-    request = urllib.request.Request(
+    return _common.call_tool(
         endpoint,
-        data=json.dumps(body).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        },
+        "recall",
+        arguments,
+        timeout=60,
+        retries=retries,
+        retry_delay=2.0,
     )
-    for attempt in range(retries + 1):
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                raw = response.read().decode()
-            payload = _jsonrpc_payload(raw)
-            result = payload.get("result") or {}
-            text = (result.get("content") or [{}])[0].get("text", "")
-            if result.get("isError"):
-                raise RuntimeError(text[:200])
-            data: dict[str, Any] = json.loads(text)
-            return data
-        except Exception:
-            if attempt >= retries:
-                raise
-            time.sleep(2)
-    return {}
 
 
 def shapes(sample: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:

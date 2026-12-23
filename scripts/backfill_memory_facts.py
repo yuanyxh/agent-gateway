@@ -16,6 +16,7 @@ from typing import Any
 from agent_gateway.llm import client as llm_client  # noqa: F401
 from agent_gateway.services.memory import (
     anchor_rejudge,
+    backup as memory_backup,
     entities,
     entity_merge,
     store,
@@ -70,24 +71,6 @@ def _summary(dry_run: bool) -> dict[str, Any]:
         },
         "facts": {"inserted": 0, "updated": 0, "duplicate": 0},
     }
-
-
-def _backup(db_path: str) -> str:
-    source = Path(db_path)
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-fact-backfill-{stamp}.sqlite")
-    suffix = 1
-    while target.exists():
-        target = source.with_name(
-            f"{source.stem}.pre-fact-backfill-{stamp}-{suffix}.sqlite"
-        )
-        suffix += 1
-    connection = sqlite3.connect(str(source), timeout=5.0)
-    try:
-        connection.execute("VACUUM INTO ?", (str(target),))
-    finally:
-        connection.close()
-    return str(target)
 
 
 def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
@@ -776,7 +759,7 @@ def run(
         or rollback_invalid_merges
     )
     if not dry_run and any_mode:
-        summary["backup"] = _backup(db_path)
+        summary["backup"] = memory_backup.backup_database(db_path, "pre-fact-backfill")
     if rollback_invalid_merges:
         _run_rollback(summary, db_path, dry_run=dry_run)
     if reclassify:

@@ -8,11 +8,16 @@ import json
 import os
 import sqlite3
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import config
-from agent_gateway.services.memory import anchors, entities, self_migration, store
+from agent_gateway.services.memory import (
+    anchors,
+    backup as memory_backup,
+    entities,
+    self_migration,
+    store,
+)
 
 
 def _now() -> str:
@@ -251,24 +256,6 @@ def _dry_run(
         }
 
 
-def _backup(db_path: str) -> str:
-    source = Path(db_path)
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-anchor-backfill-{stamp}.sqlite")
-    suffix = 1
-    while target.exists():
-        target = source.with_name(
-            f"{source.stem}.pre-anchor-backfill-{stamp}-{suffix}.sqlite"
-        )
-        suffix += 1
-    connection = sqlite3.connect(str(source), timeout=5.0)
-    try:
-        connection.execute("VACUUM INTO ?", (str(target),))
-    finally:
-        connection.close()
-    return str(target)
-
-
 def _raw_missing_aliases(db_path: str) -> int:
     connection = sqlite3.connect(str(db_path), timeout=5.0)
     try:
@@ -301,7 +288,7 @@ def run(
             embeddings_only=embeddings_only,
             force=force,
         )
-    backup = _backup(db_path)
+    backup = memory_backup.backup_database(db_path, "pre-anchor-backfill")
     aliases_added = 0 if embeddings_only else _raw_missing_aliases(db_path)
     default_anchor = anchors.SELF_ENTITY_ID
     merged = 0

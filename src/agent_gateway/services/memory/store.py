@@ -20,6 +20,7 @@ from typing import Any
 from agent_gateway.core.db import conn as sqlite_conn
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core import storage
+from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.core.paths import gateway_home
 
 logger = setup_logging("server")
@@ -444,100 +445,6 @@ def _edges_have_predicate_unique(connection: sqlite3.Connection) -> bool:
     return False
 
 
-def _backup_before_upgrade(
-    connection: sqlite3.Connection, path: str, version: int
-) -> None:
-    """Keep a restorable copy before an automatic v3 → v4 rebuild."""
-    if version != 3:
-        return
-    source = Path(path)
-    if list(source.parent.glob(f"{source.stem}.pre-v4-*.sqlite")):
-        return
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-v4-{stamp}.sqlite")
-    connection.execute("VACUUM INTO ?", (str(target),))
-
-
-def _backup_before_upgrade_v5(
-    connection: sqlite3.Connection, path: str, version: int
-) -> None:
-    """Back up existing data once before the v5 anchor tables are added."""
-    if version <= 0 or version >= 5:
-        return
-    source = Path(path)
-    if not source.is_file():
-        return
-    if list(source.parent.glob(f"{source.stem}.pre-v5-*.sqlite")):
-        return
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-v5-{stamp}.sqlite")
-    connection.execute("VACUUM INTO ?", (str(target),))
-
-
-def _backup_before_upgrade_v6(
-    connection: sqlite3.Connection, path: str, version: int
-) -> None:
-    """Back up existing data once before the v6 fact columns are added."""
-    if version <= 0 or version >= 6:
-        return
-    source = Path(path)
-    if not source.is_file():
-        return
-    if list(source.parent.glob(f"{source.stem}.pre-v6-*.sqlite")):
-        return
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-v6-{stamp}.sqlite")
-    connection.execute("VACUUM INTO ?", (str(target),))
-
-
-def _backup_before_upgrade_v7(
-    connection: sqlite3.Connection, path: str, version: int
-) -> None:
-    """Back up existing data once before the v7 fact columns are added."""
-    if version <= 0 or version >= 7:
-        return
-    source = Path(path)
-    if not source.is_file():
-        return
-    if list(source.parent.glob(f"{source.stem}.pre-v7-*.sqlite")):
-        return
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-v7-{stamp}.sqlite")
-    connection.execute("VACUUM INTO ?", (str(target),))
-
-
-def _backup_before_upgrade_v8(
-    connection: sqlite3.Connection, path: str, version: int
-) -> None:
-    """Back up existing data once before the v8 self-anchor role columns are added."""
-    if version <= 0 or version >= 8:
-        return
-    source = Path(path)
-    if not source.is_file():
-        return
-    if list(source.parent.glob(f"{source.stem}.pre-v8-*.sqlite")):
-        return
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-v8-{stamp}.sqlite")
-    connection.execute("VACUUM INTO ?", (str(target),))
-
-
-def _backup_before_upgrade_v9(
-    connection: sqlite3.Connection, path: str, version: int
-) -> None:
-    """Back up existing data once before the v9 fact embedding table is added."""
-    if version <= 0 or version >= 9:
-        return
-    source = Path(path)
-    if not source.is_file():
-        return
-    if list(source.parent.glob(f"{source.stem}.pre-v9-*.sqlite")):
-        return
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = source.with_name(f"{source.stem}.pre-v9-{stamp}.sqlite")
-    connection.execute("VACUUM INTO ?", (str(target),))
-
-
 def backfill_aliases_v5(connection: sqlite3.Connection, now: str | None = None) -> int:
     """Seed entity_aliases from entities.name and entities.aliases JSON."""
     from agent_gateway.services.memory.entities import normalize
@@ -679,12 +586,7 @@ def connect(
         connection.execute("PRAGMA busy_timeout=5000")
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         if version < SCHEMA_VERSION:
-            _backup_before_upgrade(connection, path, version)
-            _backup_before_upgrade_v5(connection, path, version)
-            _backup_before_upgrade_v6(connection, path, version)
-            _backup_before_upgrade_v7(connection, path, version)
-            _backup_before_upgrade_v8(connection, path, version)
-            _backup_before_upgrade_v9(connection, path, version)
+            memory_backup.backup_before_upgrade(connection, path, version)
             connection.executescript(SCHEMA)
             ensure_columns(connection)
             upgrade_edges_v4(connection)

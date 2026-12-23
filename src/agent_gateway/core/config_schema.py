@@ -11,6 +11,18 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from agent_gateway.core.config import _YAML_FALLBACKS
+from agent_gateway.core.config_defaults import (
+    CacheConfig,
+    LlmConfig,
+    ObserveConfig,
+    QUALITY_ENABLED,
+    QUALITY_PIPELINE,
+    RETRIEVAL_DEFAULTS,
+    RuleConfig,
+    SEARCH_ENGINE_DEFAULTS,
+    SEARCH_ORDER_DEFAULTS,
+    SEARCH_RUNTIME_DEFAULTS,
+)
 from agent_gateway.core.conventions import (
     CONFIG_FILE_ENV,
     CONFIG_FILE_NAME,
@@ -408,10 +420,14 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     float_key("memory.rankSignal.access", 0.0, owner=OWNER_SHARED)
     float_key("memory.rankSignal.quality", 0.0, owner=OWNER_SHARED)
 
-    bool_key("quality.enabled", True)
+    quality_llm = LlmConfig()
+    quality_rules = RuleConfig()
+    quality_cache = CacheConfig()
+    quality_observe = ObserveConfig()
+    bool_key("quality.enabled", QUALITY_ENABLED)
     list_key(
         "quality.pipeline",
-        ["rules", "llm"],
+        list(QUALITY_PIPELINE),
         env="QUALITY_PIPELINE",
         env_serialization="csv",
         constraints={"items": {"enum": ["rules", "llm"]}},
@@ -422,87 +438,97 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         "",
         description="empty derives from GATEWAY_CACHE/quality.sqlite",
     )
-    float_key("quality.llm.timeout", 60.0, low=5.0, high=180.0)
-    int_key("quality.llm.maxTokens", 1024, low=128, high=2048)
-    int_key("quality.llm.concurrency", 4, low=1, high=16)
-    int_key("quality.llm.maxAttempts", 2, low=1, high=5)
-    int_key("quality.llm.circuitThreshold", 5, low=1, high=100)
+    float_key("quality.llm.timeout", quality_llm.timeout, low=5.0, high=180.0)
+    int_key("quality.llm.maxTokens", quality_llm.max_tokens, low=128, high=2048)
+    int_key("quality.llm.concurrency", quality_llm.concurrency, low=1, high=16)
+    int_key("quality.llm.maxAttempts", quality_llm.max_attempts, low=1, high=5)
+    int_key(
+        "quality.llm.circuitThreshold",
+        quality_llm.circuit_threshold,
+        low=1,
+        high=100,
+    )
     float_key(
         "quality.llm.circuitCooldown",
-        30.0,
+        quality_llm.circuit_cooldown,
         low=1.0,
         high=600.0,
     )
-    int_key("quality.rules.minChars", 200, low=0, high=10000)
+    int_key("quality.rules.minChars", quality_rules.min_chars, low=0, high=10000)
     int_key(
         "quality.rules.minProseChars",
-        400,
+        quality_rules.min_prose_chars,
         low=0,
         high=100000,
         owner=OWNER_GATEWAY,
     )
     float_key(
         "quality.rules.minProseRatio",
-        0.30,
+        quality_rules.min_prose_ratio,
         low=0.0,
         high=1.0,
         owner=OWNER_GATEWAY,
     )
     float_key(
         "quality.rules.referenceRatio",
-        0.45,
+        quality_rules.reference_ratio,
         low=0.0,
         high=1.0,
         owner=OWNER_GATEWAY,
     )
     float_key(
         "quality.rules.referenceProseCeiling",
-        0.30,
+        quality_rules.reference_prose_ceiling,
         low=0.0,
         high=1.0,
         owner=OWNER_GATEWAY,
     )
     float_key(
         "quality.rules.nonArticleCap",
-        45.0,
+        quality_rules.non_article_cap,
         low=0.0,
         high=100.0,
         owner=OWNER_GATEWAY,
     )
     float_key(
         "quality.rules.gateDeficientCap",
-        55.0,
+        quality_rules.gate_deficient_cap,
         low=0.0,
         high=100.0,
         owner=OWNER_GATEWAY,
     )
     float_key(
         "quality.rules.linkHeavyRatio",
-        0.5,
+        quality_rules.link_heavy_ratio,
         low=0.0,
         high=1.0,
         owner=OWNER_GATEWAY,
     )
     int_key(
         "quality.rules.lowVarietyMinLines",
-        5,
+        quality_rules.low_variety_min_lines,
         low=1,
         high=1000,
         owner=OWNER_GATEWAY,
     )
     float_key(
         "quality.rules.lowVarietyRatio",
-        0.5,
+        quality_rules.low_variety_ratio,
         low=0.0,
         high=1.0,
         owner=OWNER_GATEWAY,
     )
-    bool_key("quality.cache.enabled", True)
-    int_key("quality.cache.ttlDays", 30, low=1, high=365)
-    int_key("quality.cache.maxEntries", 20000, low=100, high=1000000)
+    bool_key("quality.cache.enabled", quality_cache.enabled)
+    int_key("quality.cache.ttlDays", quality_cache.ttl_days, low=1, high=365)
+    int_key(
+        "quality.cache.maxEntries",
+        quality_cache.max_entries,
+        low=100,
+        high=1000000,
+    )
     int_key(
         "quality.observe.statsRetentionDays",
-        30,
+        quality_observe.stats_retention_days,
         low=1,
         high=365,
     )
@@ -1121,91 +1147,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
 
 
 def _add_retrieval_keys(keys: dict[str, ConfigKeySpec]) -> None:
-    defaults: dict[str, Any] = {
-        "pipeline.perArmLimit": 10,
-        "pipeline.termVariants": 3,
-        "pipeline.boost.enabled": True,
-        "pipeline.boost.step": 0.10,
-        "pipeline.boost.maxFields": 3,
-        "pipeline.rerankRescue.enabled": True,
-        "pipeline.rerankRescue.maxTokens": 3,
-        "pipeline.rerankRescue.stopwords": [
-            "the",
-            "a",
-            "an",
-            "of",
-            "to",
-            "in",
-            "on",
-            "at",
-            "by",
-            "for",
-            "is",
-            "and",
-            "or",
-            "with",
-        ],
-        "lexical.enabled": True,
-        "lexical.maxScore": 0.60,
-        "lexical.baseScore": 0.40,
-        "lexical.scoreSpan": 0.20,
-        "lexical.minDistinctiveDf": 30,
-        "lexical.maxDistinctiveDfRatio": 0.05,
-        "recall.floorFallbackRatio": 0.9,
-        "recall.floorFallback.enabled": True,
-        "recall.hotLiteralCoverage": 0.5,
-        "recall.notesSemanticCandidates": 6,
-        "recall.heatBase": 0.8,
-        "recall.heatWeight": 0.2,
-        "associative.hopDecay": 0.75,
-        "associative.neighborHeatFactor": 0.75,
-        "associative.maxVisitedNeurons": 50,
-        "associative.edgesPerNeuron": 8,
-        "associative.membersPerVisit": 5,
-        "associative.softSeedFloor": 0.40,
-        "associative.edgeExpandPerSeed": 5,
-        "associative.tierPenalty": {
-            "active": 1.0,
-            "warm": 0.85,
-            "archive": 0.60,
-            "trash": 0.0,
-        },
-        "attractor.steps": 10,
-        "attractor.topK": 32,
-        "attractor.alpha": 0.35,
-        "attractor.beta": 0.55,
-        "attractor.gamma": 0.10,
-        "attractor.relative": 0.02,
-        "attractor.restart": 0.6,
-        "attractor.floor": 0.005,
-        "attractor.hubDegree": 8,
-        "attractor.edgesPerNeuron": 8,
-        "attractor.maxActive": 200,
-        "attractor.convergenceDelta": 0.01,
-        "network.pairFloor": 0.56,
-        "network.minSynapseWeight": 0.62,
-        "network.perAnchor": 5,
-        "network.pairLimit": 2000,
-        "network.memberMin": 2,
-        "network.memberMax": 8,
-        "search.candidateTarget": 15,
-        "search.minScore": 0.25,
-        "search.cjkMinScore": 0.15,
-        "search.snippetMinChars": 20,
-        "search.snippetPenalty": 0.15,
-        "search.exactInDocBoost": 1.0,
-        "search.exactInTitleBoost": 0.5,
-        "search.titleTokenBoost": 0.1,
-        "search.wikiMinChars": 600,
-        "search.wikiGap": 1.2,
-        "search.snippetMaxChars": 200,
-        "search.timeout": 12,
-        "search.failureThreshold": 2,
-        "search.engineCooldown": 600.0,
-        "search.wikiTitleOverlapChars": 4,
-        "search.scoreGateMinTokens": 3,
-        "search.scoreGateMinMatched": 2,
-    }
+    defaults = RETRIEVAL_DEFAULTS
     keys["retrieval"] = _key(
         "retrieval",
         {},
@@ -1230,92 +1172,13 @@ def _add_retrieval_keys(keys: dict[str, ConfigKeySpec]) -> None:
 
 
 def _add_search_keys(keys: dict[str, ConfigKeySpec]) -> None:
-    engines: dict[str, dict[str, Any]] = {
-        "bing": {
-            "endpoint": "https://www.bing.com/search?q={q}&count=10",
-            "home": "https://www.bing.com/",
-            "parser": "bing",
-            "min_interval": 1.2,
-            "warmup": False,
-        },
-        "duckduckgo": {
-            "endpoint": "https://html.duckduckgo.com/html/?q={q}",
-            "home": "https://html.duckduckgo.com/html/",
-            "parser": "duckduckgo",
-            "min_interval": 2.5,
-            "warmup": False,
-        },
-        "brave": {
-            "endpoint": "https://search.brave.com/search?q={q}",
-            "home": "https://search.brave.com/",
-            "parser": "brave",
-            "min_interval": 2.5,
-            "warmup": False,
-        },
-        "sogou": {
-            "endpoint": "https://www.sogou.com/web?query={q}",
-            "home": "https://www.sogou.com/",
-            "parser": "sogou",
-            "min_interval": 2.0,
-            "warmup": False,
-        },
-        "so360": {
-            "endpoint": "https://www.so.com/s?q={q}",
-            "home": "https://www.so.com/",
-            "parser": "so360",
-            "min_interval": 1.5,
-            "warmup": False,
-        },
-        "baidu": {
-            "endpoint": "https://www.baidu.com/s?wd={q}&rn=10",
-            "home": "https://www.baidu.com/",
-            "parser": "baidu",
-            "min_interval": 2.0,
-            "warmup": True,
-        },
-        "marginalia": {
-            "endpoint": "https://old-search.marginalia.nu/search?query={q}",
-            "home": "https://old-search.marginalia.nu/",
-            "parser": "marginalia",
-            "min_interval": 1.5,
-            "warmup": False,
-        },
-    }
-    order = {
-        "cjk": [
-            "sogou",
-            "google",
-            "so360",
-            "baidu",
-            "bing",
-            "marginalia",
-            "brave",
-            "duckduckgo",
-        ],
-        "latin": [
-            "bing",
-            "google",
-            "marginalia",
-            "brave",
-            "duckduckgo",
-            "sogou",
-            "so360",
-            "baidu",
-        ],
-    }
-    runtime = {
-        "timeoutSeconds": 25.0,
-        "parallel": False,
-        "concurrency": 4,
-    }
+    engines = SEARCH_ENGINE_DEFAULTS
+    order = SEARCH_ORDER_DEFAULTS
+    runtime = SEARCH_RUNTIME_DEFAULTS
     engine_defaults = {
         name: {
             "enabled": True,
-            "endpoint": spec["endpoint"],
-            "home": spec["home"],
-            "parser": spec["parser"],
-            "min_interval": spec["min_interval"],
-            "warmup": spec["warmup"],
+            **spec,
         }
         for name, spec in engines.items()
     }

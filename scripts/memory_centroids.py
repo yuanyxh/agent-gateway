@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.services.memory import network, network_build, store
 from agent_gateway.core import embedder as server_embed
 
@@ -61,9 +62,16 @@ def recompute(
     }
     if dry_run:
         return summary
-    backup = f"{db_path}.pre-centroids-{datetime.now():%Y%m%d%H%M%S%f}"
     with store.connect(db_path) as connection:
-        connection.execute("VACUUM INTO ?", (backup,))
+        backup = memory_backup.backup_via_connection(
+            connection,
+            db_path,
+            "pre-centroids",
+            full_name=True,
+            stamp_format="%Y%m%d%H%M%S%f",
+        )
+    if backup is None:
+        raise SystemExit(f"backup skipped: {db_path}")
     check = sqlite3.connect(f"file:{backup}?mode=ro", uri=True)
     try:
         tables = check.execute(

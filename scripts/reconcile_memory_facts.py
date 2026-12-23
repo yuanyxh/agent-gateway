@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.services.memory import facts as fact_rules
 from agent_gateway.services.memory import store
 
@@ -21,24 +22,6 @@ def _default_db() -> str:
     if not home:
         raise SystemExit("GATEWAY_HOME is not set; pass --db explicitly")
     return str(Path(home).expanduser() / "memory_graph.sqlite")
-
-
-def _backup(db_path: str, backup_dir: str = "") -> str:
-    source = Path(db_path)
-    target_dir = Path(backup_dir).expanduser() if backup_dir else source.parent
-    target_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    target = target_dir / f"{source.stem}.pre-reconcile-{stamp}.sqlite"
-    suffix = 1
-    while target.exists():
-        target = target_dir / f"{source.stem}.pre-reconcile-{stamp}-{suffix}.sqlite"
-        suffix += 1
-    connection = sqlite3.connect(str(source), timeout=5.0)
-    try:
-        connection.execute("VACUUM INTO ?", (str(target),))
-    finally:
-        connection.close()
-    return str(target)
 
 
 def _meta(raw: object) -> dict[str, Any]:
@@ -217,7 +200,9 @@ def run(
         "limit": int(limit or 0),
     }
     if not dry_run:
-        report["backup"] = _backup(db_path, backup_dir)
+        report["backup"] = memory_backup.backup_database(
+            db_path, "pre-reconcile", backup_dir=backup_dir
+        )
     opener = store.readonly_connect if dry_run else store.connect
     with opener(db_path) as connection:
         cursor_id = 0
