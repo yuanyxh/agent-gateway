@@ -375,7 +375,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     int_key("memory.anchors.recall.maxAnchors", 3, low=1, high=20)
     int_key("memory.anchors.recall.maxRelated", 3, low=0, high=20)
     int_key("memory.anchors.recall.maxChars", 2000, low=0)
-    bool_key("memory.anchors.recall.relevance", True)
     int_key("memory.anchors.recall.maxFacts", 8, low=1, high=20)
     int_key(
         "memory.anchors.aliasScanLimit",
@@ -402,36 +401,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     float_key(
         "memory.anchors.score.importanceWeight",
         0.1,
-        owner=OWNER_GATEWAY,
-    )
-    float_key(
-        "memory.anchors.relevance.timeoutSeconds",
-        2.5,
-        low=0.1,
-        owner=OWNER_GATEWAY,
-    )
-    float_key(
-        "memory.anchors.relevance.failureCooldownSeconds",
-        30.0,
-        low=0.0,
-        owner=OWNER_GATEWAY,
-    )
-    int_key(
-        "memory.anchors.relevance.maxCandidates",
-        20,
-        low=1,
-        owner=OWNER_GATEWAY,
-    )
-    int_key(
-        "memory.anchors.relevance.cacheSize",
-        128,
-        low=1,
-        owner=OWNER_GATEWAY,
-    )
-    int_key(
-        "memory.anchors.relevance.cacheTtlSeconds",
-        600,
-        low=1,
         owner=OWNER_GATEWAY,
     )
 

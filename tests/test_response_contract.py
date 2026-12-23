@@ -35,6 +35,7 @@ RECALL_TOP_KEYS = {
     "trace_id",
     "anchors",
     "anchors_truncated",
+    "anchors_relevance",
     "truncated",
     "truncated_by",
     "dropped",

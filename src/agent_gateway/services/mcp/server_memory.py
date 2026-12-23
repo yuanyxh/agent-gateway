@@ -512,6 +512,10 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
         # adoption analysis join a result back to its arms.
         "trace_id": out.get("trace_id") or "",
     }
+    anchor_relevance = anchor_meta.get("relevance")
+    payload["anchors_relevance"] = (
+        anchor_relevance if isinstance(anchor_relevance, dict) else None
+    )
     if anchors_budget_skipped:
         payload["anchors_budget_skipped"] = True
     if payload["truncated"]:
@@ -522,8 +526,8 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
             hints.append("Increase anchor fact/related limits or narrow the query")
         if "relevance" in truncation_reasons:
             hints.append(
-                "Relevance selection filtered anchor facts; rephrase the query "
-                "or widen the anchor profile"
+                "Local relevance selection filtered anchor facts; rephrase the query "
+                "or inspect anchors_relevance"
             )
         if "budget" in truncation_reasons:
             hints.append("Increase max_chars so anchors receive a budget")

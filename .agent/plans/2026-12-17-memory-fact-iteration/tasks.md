@@ -1,5 +1,7 @@
 # 记忆事实迭代与锚点画像治理任务清单
 
+> **2026-12-23 记录更正**：本计划中的 `anchor_relevance` LLM 相关性判定、LRU/TTL 缓存、30s 失败冷却以及 `memory.anchors.recall.relevance` / `memory.anchors.relevance.*` 5 个配置键均为当时 Agent 自行实现，**并非用户要求或决策**；用户已于 2026-12-23 明确否认并要求移除。相关代码、提示词、配置与契约均已删除，改为本地混合方案（fact 级持久化嵌入 + 字面/画像分粗筛 + 本地 CrossEncoder `bge-reranker-base-int8` 重排），schema 升 v9（`fact_embeddings`），可观测字段为 `anchors_relevance` 与 `[anchors] relevance` 日志。下文保留为历史记录，不再代表当前实现。
+
 - [x] T1 抽取与矛盾输入改用原始正文（依赖：无，规模：M）
 - [x] T2 schema v6 迁移与 fact 四列（依赖：无，规模：M）
 - [x] T3a `entity_merge` 提示词与副本同步（依赖：无，规模：S）

@@ -78,10 +78,10 @@ class CrossEncoderReranker:
             providers=["CPUExecutionProvider"],
         )
 
-    def __call__(self, query: Query, items: list[RetrievedItem]) -> list[RetrievedItem]:
-        if not items:
-            return items
-        encodings = [self._tok.encode(query.text, row.content) for row in items]
+    def score_pairs(self, query_text: str, texts: list[str]) -> list[float]:
+        if not texts:
+            return []
+        encodings = [self._tok.encode(query_text, text) for text in texts]
         width = max(len(enc.ids) for enc in encodings)
         input_ids = self._np.zeros((len(encodings), width), dtype=self._np.int64)
         attention = self._np.zeros((len(encodings), width), dtype=self._np.int64)
@@ -91,8 +91,14 @@ class CrossEncoderReranker:
         logits = self._session.run(
             ["logits"], {"input_ids": input_ids, "attention_mask": attention}
         )[0]
-        scores = logits.reshape(len(items), -1)[:, 0]
-        return order_by_score([float(s) for s in scores], items)
+        scores = logits.reshape(len(texts), -1)[:, 0]
+        return [float(s) for s in scores]
+
+    def __call__(self, query: Query, items: list[RetrievedItem]) -> list[RetrievedItem]:
+        if not items:
+            return items
+        scores = self.score_pairs(query.text, [row.content for row in items])
+        return order_by_score(scores, items)
 
 
 def get_reranker() -> CrossEncoderReranker | None:

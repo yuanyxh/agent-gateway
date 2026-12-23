@@ -201,7 +201,14 @@ def data_contract() -> dict[str, Any]:
         "migration_runtime": {
             "memory_schema_version": memory_store.SCHEMA_VERSION,
             "backup_method": "VACUUM INTO",
-            "backup_versions": ["pre-v4", "pre-v5", "pre-v6", "pre-v7", "pre-v8"],
+            "backup_versions": [
+                "pre-v4",
+                *[
+                    str(item["backup"])
+                    for item in MEMORY_SCHEMA_MIGRATIONS
+                    if item.get("backup") and str(item["backup"]) != "pre-v4"
+                ],
+            ],
             "sqlite_user_version": MEMORY_SCHEMA_VERSION,
         },
         "qdrant": {

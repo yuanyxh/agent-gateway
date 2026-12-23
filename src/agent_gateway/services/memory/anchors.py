@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-import time
-from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -14,10 +12,10 @@ from typing import Any
 
 import numpy as np
 
-from agent_gateway.core import config, prompt_loader
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import entities as entity_store
+from agent_gateway.services.memory import fact_relevance
 from agent_gateway.services.memory import facts as fact_rules
 from agent_gateway.services.memory import store
 
@@ -43,15 +41,6 @@ def normalize_alias(text: str) -> str:
     return entity_store.normalize(text)
 
 
-RELEVANCE_MAX_CANDIDATES = 20
-RELEVANCE_TIMEOUT = 2.5
-RELEVANCE_CACHE_SIZE = 128
-RELEVANCE_CACHE_TTL = 600
-RELEVANCE_FAILURE_COOLDOWN = 30.0
-_RELEVANCE_CACHE: "OrderedDict[tuple[Any, ...], tuple[float, list[int]]]" = (
-    OrderedDict()
-)
-_RELEVANCE_COOLDOWN_UNTIL = 0.0
 _UNJUDGED_WARNED: set[str] = set()
 SQLITE_CHUNK = 500
 
@@ -1148,173 +1137,23 @@ def list_anchors(
     ]
 
 
-def _fact_line(fact: dict[str, Any]) -> str:
-    return " | ".join(
-        (
-            str(fact.get("edge_id")),
-            str(fact.get("predicate") or ""),
-            str(fact.get("object") or ""),
-            str(fact.get("category") or ""),
-            "" if fact.get("confidence") is None else str(fact.get("confidence")),
-            str(fact.get("valid_from") or ""),
-        )
-    )
-
-
-def _relevance_cache_key(
-    query_text: str, facts: list[dict[str, Any]]
-) -> tuple[Any, ...]:
-    signature = tuple(
-        (fact.get("edge_id"), fact.get("predicate"), fact.get("object"))
-        for fact in facts
-    )
-    return (str(query_text or "").strip(), signature)
-
-
-def _mark_relevance_failure() -> None:
-    global _RELEVANCE_COOLDOWN_UNTIL
-    cooldown = float(
-        config.yaml_value(
-            "memory.anchors.relevance.failureCooldownSeconds",
-            RELEVANCE_FAILURE_COOLDOWN,
-        )
-    )
-    _RELEVANCE_COOLDOWN_UNTIL = time.monotonic() + max(0.0, cooldown)
-
-
-def _judge_relevant_facts(
-    query_text: str, candidates: list[dict[str, Any]]
-) -> list[int] | None:
-    global _RELEVANCE_COOLDOWN_UNTIL
-    key = _relevance_cache_key(query_text, candidates)
-    now = time.monotonic()
-    cached = _RELEVANCE_CACHE.get(key)
-    ttl = config.yaml_value(
-        "memory.anchors.relevance.cacheTtlSeconds", RELEVANCE_CACHE_TTL
-    )
-    if cached is not None:
-        stamped, ids = cached
-        if now - stamped <= ttl:
-            _RELEVANCE_CACHE.move_to_end(key)
-            return list(ids)
-        _RELEVANCE_CACHE.pop(key, None)
-    if not llm_client.is_configured():
-        return None
-    if now < _RELEVANCE_COOLDOWN_UNTIL:
-        return None
-    facts_text = "\n".join(_fact_line(fact) for fact in candidates)
-    try:
-        prompt = prompt_loader.prompt(
-            "anchor_relevance", query_text=query_text, facts_text=facts_text
-        )
-        timeout = config.yaml_value(
-            "memory.anchors.relevance.timeoutSeconds", RELEVANCE_TIMEOUT
-        )
-        raw = llm_client.chat(
-            prompt,
-            temperature=0.0,
-            timeout=timeout,
-            disable_thinking=True,
-            label="Anchor relevance failed",
-        )
-    except Exception as e:  # noqa: BLE001 - relevance is an enhancement
-        logger.warning(f"[anchors] relevance judge failed: {e}")
-        _mark_relevance_failure()
-        return None
-    if raw is None:
-        _mark_relevance_failure()
-        return None
-    parsed = llm_client.parse_json(raw)
-    relevant = parsed.get("relevant") if isinstance(parsed, dict) else None
-    if not isinstance(relevant, list):
-        logger.warning("[anchors] relevance judge returned invalid JSON")
-        _mark_relevance_failure()
-        return None
-    _RELEVANCE_COOLDOWN_UNTIL = 0.0
-    allowed = {int(fact["edge_id"]) for fact in candidates}
-    matched: list[int] = []
-    for value in relevant:
-        try:
-            edge_id = int(str(value).strip())
-        except (TypeError, ValueError):
-            continue
-        if edge_id in allowed and edge_id not in matched:
-            matched.append(edge_id)
-    _RELEVANCE_CACHE[key] = (now, matched)
-    cache_size = max(
-        1,
-        int(
-            config.yaml_value(
-                "memory.anchors.relevance.cacheSize", RELEVANCE_CACHE_SIZE
-            )
-        ),
-    )
-    while len(_RELEVANCE_CACHE) > cache_size:
-        _RELEVANCE_CACHE.popitem(last=False)
-    return list(matched)
-
-
 def select_relevant_facts(
     facts: list[dict[str, Any]],
     query_text: str,
     *,
     limit: int,
     meta: dict[str, Any] | None = None,
+    db_path: str | None = None,
+    persist_vectors: bool = True,
 ) -> tuple[list[dict[str, Any]], bool]:
-    if meta is not None:
-        meta["relevance_filtered"] = 0
-        meta["limit_remaining"] = 0
-    if not facts or int(limit) <= 0:
-        total = len(facts)
-        if meta is not None:
-            meta["facts_remaining"] = total
-            meta["limit_remaining"] = total
-        return [], False
-    limit = int(limit)
-    max_candidates = max(
-        1,
-        int(
-            config.yaml_value(
-                "memory.anchors.relevance.maxCandidates", RELEVANCE_MAX_CANDIDATES
-            )
-        ),
+    return fact_relevance.select_relevant(
+        facts,
+        query_text,
+        limit=limit,
+        db_path=db_path,
+        meta=meta,
+        persist_vectors=persist_vectors,
     )
-    candidates = facts[:max_candidates]
-    candidates_truncated = len(facts) > len(candidates)
-    candidates_remaining = max(0, len(facts) - len(candidates))
-    if meta is not None:
-        meta["candidates_truncated"] = candidates_truncated
-        meta["candidates_remaining"] = candidates_remaining
-    fallback = candidates[:limit]
-
-    def fallback_result(
-        degraded: bool,
-    ) -> tuple[list[dict[str, Any]], bool]:
-        limit_remaining = max(0, len(candidates) - len(fallback))
-        if meta is not None:
-            meta["facts_remaining"] = candidates_remaining + limit_remaining
-            meta["limit_remaining"] = limit_remaining
-        return fallback, degraded
-
-    if (
-        not str(query_text or "").strip()
-        or not config.memory_anchors_recall_relevance()
-        or not candidates
-    ):
-        return fallback_result(False)
-    ids = _judge_relevant_facts(query_text, candidates)
-    if ids is None:
-        return fallback_result(True)
-    selected_ids = set(ids)
-    relevant = [fact for fact in candidates if fact.get("edge_id") in selected_ids]
-    result = relevant[:limit]
-    relevance_filtered = len(candidates) - len(relevant)
-    limit_remaining = max(0, len(relevant) - len(result))
-    if meta is not None:
-        meta["facts_remaining"] = candidates_remaining + limit_remaining
-        meta["limit_remaining"] = limit_remaining
-        meta["relevance_filtered"] = relevance_filtered
-    return result, False
 
 
 def recall_anchors(
@@ -1331,6 +1170,7 @@ def recall_anchors(
     db_path: str | None = None,
     meta: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
+    resolved_db_path = str(db_path or store.graph_db_path())
     resolved = resolve_anchors(
         text,
         user_id=user_id,
@@ -1338,9 +1178,9 @@ def recall_anchors(
         fuzzy=fuzzy,
         fuzzy_floor=fuzzy_floor,
         recall=True,
-        db_path=db_path,
+        db_path=resolved_db_path,
     )
-    judgment = store.anchor_judgment_stats(db_path)
+    judgment = store.anchor_judgment_stats(resolved_db_path)
     if judgment.get("unjudged"):
         warn_key = str(db_path or store.graph_db_path())
         if warn_key not in _UNJUDGED_WARNED:
@@ -1363,13 +1203,16 @@ def recall_anchors(
     relevance_filtered = 0
     limit_remaining = 0
     unjudged_count = 0
+    relevance_details: list[dict[str, Any]] = []
+    relevance_engines: set[str] = set()
+    relevance_degraded = False
     for item in resolved:
         profile = anchor_profile(
             item["entity_id"],
             user_id=user_id,
             max_related=max_related,
             touch=touch,
-            db_path=db_path,
+            db_path=resolved_db_path,
         )
         if profile is None:
             continue
@@ -1385,7 +1228,16 @@ def recall_anchors(
             query_text,
             limit=max_facts,
             meta=selection_meta,
+            db_path=resolved_db_path,
+            persist_vectors=bool(touch),
         )
+        selection_detail = selection_meta.get("relevance")
+        if isinstance(selection_detail, dict):
+            detail = dict(selection_detail)
+            detail["anchor"] = profile.get("name")
+            relevance_details.append(detail)
+            relevance_engines.add(str(detail.get("engine") or ""))
+            relevance_degraded = relevance_degraded or bool(detail.get("degraded"))
         facts_remaining += int(selection_meta.get("facts_remaining") or 0)
         candidates_truncated = candidates_truncated or bool(
             selection_meta.get("candidates_truncated")
@@ -1446,6 +1298,19 @@ def recall_anchors(
         meta["unjudged_fact_count"] = int(judgment.get("unjudged") or 0)
         meta["unjudged_fact_ratio"] = float(judgment.get("ratio") or 0.0)
         meta["anchor_backfill_required"] = bool(judgment.get("needs_backfill"))
+        if len(relevance_engines) == 1:
+            relevance_engine = next(iter(relevance_engines))
+        elif relevance_engines:
+            relevance_engine = "mixed"
+        else:
+            relevance_engine = "none"
+        meta["relevance_engine"] = relevance_engine
+        meta["relevance_degraded"] = relevance_degraded
+        meta["relevance"] = {
+            "engine": relevance_engine,
+            "degraded": relevance_degraded,
+            "anchors": relevance_details,
+        }
     return trimmed, used
 
 

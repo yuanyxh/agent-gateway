@@ -28,11 +28,18 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from agent_gateway.core import config, settings as core_settings
-from agent_gateway.llm import client as llm_client
+from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag
 from agent_gateway.services.mcp import server as mcp_server
 from agent_gateway.services.mcp import server_memory
-from agent_gateway.services.memory import anchors, entities, entity_merge, hot, store
+from agent_gateway.services.memory import (
+    anchors,
+    entities,
+    entity_merge,
+    fact_relevance,
+    hot,
+    store,
+)
 from agent_gateway.services.mesh.api import build_mesh_routes, remote_token_middleware
 from agent_gateway.services.mesh.registry import FileRegistry
 from agent_gateway.services.mesh.router import Router
@@ -1068,12 +1075,24 @@ class RecentMemoriesTests(unittest.TestCase):
         self.assertTrue(any("invalid created_at" in line for line in logs.output))
 
 
-class AnchorTruncationStage4Tests(unittest.TestCase):
-    def setUp(self) -> None:
-        anchors._RELEVANCE_CACHE.clear()
+class _Stage4FakeReranker:
+    def __init__(self, scores: dict[str, float]) -> None:
+        self.scores = scores
 
-    def test_relevance_filtered_is_separate_from_remaining_and_reasons(self) -> None:
-        facts = [
+    def score_pairs(self, query_text: str, texts: list[str]) -> list[float]:
+        result: list[float] = []
+        for text in texts:
+            score = -1.0
+            for marker, value in self.scores.items():
+                if marker in text:
+                    score = value
+            result.append(score)
+        return result
+
+
+class AnchorTruncationStage4Tests(unittest.TestCase):
+    def _facts(self) -> list[dict[str, Any]]:
+        return [
             {
                 "edge_id": i,
                 "predicate": f"p{i}",
@@ -1084,14 +1103,13 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
             }
             for i in range(1, 6)
         ]
+
+    def test_relevance_filtered_is_separate_from_remaining_and_reasons(self) -> None:
+        facts = self._facts()
         meta: dict[str, Any] = {}
-        with (
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                llm_client,
-                "chat",
-                return_value=json.dumps({"relevant": ["1", "2"]}),
-            ),
+        reranker = _Stage4FakeReranker({"p1 ": 3.0, "p2 ": 2.0})
+        with mock.patch.object(
+            fact_relevance.rerank, "get_reranker", return_value=reranker
         ):
             selected, degraded = anchors.select_relevant_facts(
                 facts, "查询", limit=1, meta=meta
@@ -1101,22 +1119,14 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         self.assertEqual(meta["relevance_filtered"], 3)
         self.assertEqual(meta["limit_remaining"], 1)
         self.assertEqual(meta["facts_remaining"], 1)
+        self.assertEqual(meta["relevance"]["rerank_positive"], 2)
+        self.assertEqual(meta["relevance"]["filtered"], 3)
 
     def test_recall_meta_aggregates_related_and_multi_reasons(self) -> None:
         profile = {
             "entity_id": "e1",
             "name": "用户",
-            "facts": [
-                {
-                    "edge_id": i,
-                    "predicate": f"p{i}",
-                    "object": f"o{i}",
-                    "evidence_count": 1,
-                    "confidence": 0.8,
-                    "valid_from": "2026-12-01T00:00:00",
-                }
-                for i in range(1, 6)
-            ],
+            "facts": self._facts(),
             "memories": [],
             "related": [{"entity_id": "e2"}],
             "related_truncated": True,
@@ -1129,6 +1139,7 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         with store.connect(db):
             pass
         meta: dict[str, Any] = {}
+        reranker = _Stage4FakeReranker({"p1 ": 3.0, "p2 ": 2.0})
         with (
             mock.patch.object(
                 anchors,
@@ -1147,14 +1158,9 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
             mock.patch.object(
                 config, "memory_anchors_recall_max_facts", return_value=1
             ),
+            mock.patch.object(server_embed, "embed_texts", return_value=[]),
             mock.patch.object(
-                config, "memory_anchors_recall_relevance", return_value=True
-            ),
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(
-                llm_client,
-                "chat",
-                return_value=json.dumps({"relevant": ["1", "2"]}),
+                fact_relevance.rerank, "get_reranker", return_value=reranker
             ),
         ):
             anchors.recall_anchors(
@@ -1167,6 +1173,9 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         self.assertEqual(meta["related_remaining"], 2)
         self.assertEqual(meta["remaining"], 3)
         self.assertEqual(set(meta["truncated_by"].split(",")), {"limit", "relevance"})
+        self.assertEqual(meta["relevance_engine"], "reranker")
+        self.assertFalse(meta["relevance_degraded"])
+        self.assertEqual(meta["relevance"]["anchors"][0]["anchor"], "用户")
 
     def test_server_recall_payload_exposes_multiple_truncation_reasons(self) -> None:
         class FakePipeline:
@@ -1193,6 +1202,11 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
                     "limit_remaining": 0,
                     "remaining": 1,
                     "truncated": True,
+                    "relevance": {
+                        "engine": "reranker",
+                        "degraded": False,
+                        "anchors": [],
+                    },
                 }
             )
             return [], 0
@@ -1223,7 +1237,8 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         payload = json.loads(blocks[0].text)
         self.assertEqual(payload["truncated_by"], "limit,relevance")
         self.assertEqual(payload["remaining"], 1)
-        self.assertIn("Relevance selection", payload["truncation_hint"])
+        self.assertEqual(payload["anchors_relevance"]["engine"], "reranker")
+        self.assertIn("Local relevance selection", payload["truncation_hint"])
         self.assertIn("Increase anchor fact/related limits", payload["truncation_hint"])
 
 
