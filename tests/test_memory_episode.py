@@ -19,6 +19,7 @@ from agent_gateway.core.settings import (  # noqa: E402
     EPISODE_MAX_GROUP_SIZE,
 )
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
 from agent_gateway.services.retrieval.arms import recall as recall_arms  # noqa: E402
 from agent_gateway.services.retrieval.types import RetrievedItem  # noqa: E402
@@ -581,7 +582,7 @@ class ColdEpisodeExpansionTest(unittest.TestCase):
 
 class RecallDimensionTest(unittest.TestCase):
     def test_splits_filters_from_boosts(self) -> None:
-        filters, boost = server_memory._recall_dimensions(
+        filters, boost = server_recall_tools._recall_dimensions(
             {
                 "project": " p ",
                 "ticket": "",

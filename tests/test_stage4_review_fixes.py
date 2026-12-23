@@ -30,8 +30,9 @@ from starlette.testclient import TestClient
 from agent_gateway.core import config, settings as core_settings
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag
-from agent_gateway.services.mcp import server as mcp_server
 from agent_gateway.services.mcp import server_memory
+from agent_gateway.services.mcp import server_app, server_rest_api
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import (
     anchors,
     entities,
@@ -40,6 +41,7 @@ from agent_gateway.services.memory import (
     hot,
     store,
 )
+from agent_gateway.services.memory import anchor_recall  # noqa: E402
 from agent_gateway.services.mesh.api import build_mesh_routes, remote_token_middleware
 from agent_gateway.services.mesh.registry import FileRegistry
 from agent_gateway.services.mesh.router import Router
@@ -892,13 +894,13 @@ class EntitiesStage4Tests(unittest.TestCase):
 
 class LoopbackSecurityTests(unittest.TestCase):
     def test_derive_remote_security_covers_loopback_hosts_and_ipv6(self) -> None:
-        hosts, origins = mcp_server._derive_remote_security(
+        hosts, origins = server_app._derive_remote_security(
             "http://127.0.0.1:9001", "127.0.0.1", 9001
         )
         for host in ("127.0.0.1:9001", "localhost:9001", "[::1]:9001"):
             self.assertIn(host, hosts)
             self.assertIn(f"http://{host}", origins)
-        hosts6, origins6 = mcp_server._derive_remote_security(
+        hosts6, origins6 = server_app._derive_remote_security(
             "http://[::1]:9001", "::1", 9001
         )
         self.assertIn("[::1]:9001", hosts6)
@@ -1036,7 +1038,7 @@ class RecentMemoriesTests(unittest.TestCase):
             _create_filter=lambda filters: None,
         )
         hot = SimpleNamespace(vector_store=store_obj, get_all=lambda **kwargs: [])
-        payload = mcp_server._recent_memories_payload(
+        payload = server_rest_api._recent_memories_payload(
             hot, since_str="", limit=100, offset=0
         )
         self.assertEqual(payload["total"], 5001)
@@ -1046,7 +1048,7 @@ class RecentMemoriesTests(unittest.TestCase):
         self.assertEqual(payload["remaining"], 4901)
         self.assertEqual(payload["invalid_created_at"], 1)
         self.assertEqual(payload["paging"]["mode"], "scroll")
-        tail = mcp_server._recent_memories_payload(
+        tail = server_rest_api._recent_memories_payload(
             hot, since_str="", limit=100, offset=5000
         )
         self.assertEqual(tail["count"], 1)
@@ -1069,7 +1071,7 @@ class RecentMemoriesTests(unittest.TestCase):
             )
         )
         with self.assertLogs("server", level="WARNING") as logs:
-            payload = mcp_server._recent_memories_payload(hot)
+            payload = server_rest_api._recent_memories_payload(hot)
         self.assertEqual(payload["total"], 1)
         self.assertEqual(payload["invalid_created_at"], 1)
         self.assertTrue(any("invalid created_at" in line for line in logs.output))
@@ -1111,7 +1113,7 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         with mock.patch.object(
             fact_relevance.rerank, "get_reranker", return_value=reranker
         ):
-            selected, degraded = anchors.select_relevant_facts(
+            selected, degraded = anchor_recall.select_relevant_facts(
                 facts, "查询", limit=1, meta=meta
             )
         self.assertFalse(degraded)
@@ -1163,7 +1165,7 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
                 fact_relevance.rerank, "get_reranker", return_value=reranker
             ),
         ):
-            anchors.recall_anchors(
+            anchor_recall.recall_anchors(
                 "我", fuzzy=False, query_text="查询", db_path=db, meta=meta
             )
         self.assertEqual(meta["relevance_filtered"], 3)
@@ -1218,18 +1220,20 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
                 new=mock.AsyncMock(return_value=True),
             ),
             mock.patch.object(
-                server_memory, "_build_recall_pipeline", return_value=FakePipeline()
+                server_recall_tools,
+                "_build_recall_pipeline",
+                return_value=FakePipeline(),
             ),
             mock.patch.object(config, "memory_anchors_enabled", return_value=True),
             mock.patch.object(config, "memory_anchors_fuzzy_match", return_value=False),
             mock.patch.object(
-                server_memory, "memory_neuron_eval_freeze", return_value=True
+                server_recall_tools, "memory_neuron_eval_freeze", return_value=True
             ),
-            mock.patch.object(anchors, "recall_anchors", side_effect=fake_recall),
+            mock.patch.object(anchor_recall, "recall_anchors", side_effect=fake_recall),
         ):
 
             async def call_recall() -> list[TextContent]:
-                return await server_memory._handle_recall(
+                return await server_recall_tools._handle_recall(
                     {"keywords": ["x"], "max_chars": 24000}
                 )
 
@@ -1291,7 +1295,7 @@ class AnchorBackfillStage4Tests(unittest.TestCase):
         self.assertEqual(profile["unjudged_count"], 2)
         meta: dict[str, Any] = {}
         with self.assertLogs("server", level="WARNING") as logs:
-            anchors.recall_anchors(
+            anchor_recall.recall_anchors(
                 "我",
                 user_id="u",
                 fuzzy=False,
@@ -1313,7 +1317,7 @@ class AnchorBackfillStage4Tests(unittest.TestCase):
 class AnchorWarningCopyTests(unittest.TestCase):
     def test_startup_warning_points_to_auto_rejudge(self) -> None:
         with self.assertLogs("server", level="WARNING") as logs:
-            mcp_server._warn_unjudged_facts(
+            server_app._warn_unjudged_facts(
                 {"unjudged": 57, "total": 39552, "ratio": 0.0014}
             )
         joined = "\n".join(logs.output)

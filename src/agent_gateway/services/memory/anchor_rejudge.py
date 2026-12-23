@@ -509,9 +509,9 @@ def _apply_auto_outcomes(
         connection.commit()
     if anchor_ids:
         try:
-            from agent_gateway.services.memory import anchor_summary
+            from agent_gateway.services.memory import anchor_summary_refresh
 
-            anchor_summary.on_anchor_facts_changed(anchor_ids, db_path=db_path)
+            anchor_summary_refresh.on_anchor_facts_changed(anchor_ids, db_path=db_path)
         except Exception as e:  # noqa: BLE001 - summary trigger is best-effort
             logger.warning(f"[anchor_summary] rejudge trigger failed: {e}")
     for key, value in stats.items():

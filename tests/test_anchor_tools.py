@@ -24,7 +24,7 @@ import asyncio  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
-from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     anchors,
     entities,
@@ -117,28 +117,30 @@ class AnchorToolTests(unittest.TestCase):
         return json.loads(blocks[0].text)
 
     def test_anchor_get_by_alias_returns_full_profile(self) -> None:
-        payload = self._call(server_memory._handle_anchor_get, {"anchor": "我"})
+        payload = self._call(server_anchor_tools._handle_anchor_get, {"anchor": "我"})
         self.assertTrue(payload["ok"])
         anchor = payload["anchor"]
         self.assertEqual(anchor["name"], "self")
         self.assertEqual(anchor["facts"][0]["predicate"], "lives_in")
         self.assertEqual(anchor["facts"][0]["object"], "青禾")
         self.assertEqual(anchor["memories"][0]["id"], "m1")
-        by_name = self._call(server_memory._handle_anchor_get, {"anchor": "青禾"})
+        by_name = self._call(server_anchor_tools._handle_anchor_get, {"anchor": "青禾"})
         self.assertTrue(by_name["ok"])
         self.assertEqual(by_name["anchor"]["name"], "青禾")
-        missing = self._call(server_memory._handle_anchor_get, {"anchor": "不存在"})
+        missing = self._call(
+            server_anchor_tools._handle_anchor_get, {"anchor": "不存在"}
+        )
         self.assertEqual(missing["error_code"], "anchor_not_found")
 
     def test_anchor_list_hides_implicit_by_default(self) -> None:
-        default = self._call(server_memory._handle_anchor_list, {})
+        default = self._call(server_anchor_tools._handle_anchor_list, {})
         self.assertEqual([row["name"] for row in default["anchors"]], ["青禾"])
         with_implicit = self._call(
-            server_memory._handle_anchor_list, {"include_implicit": True}
+            server_anchor_tools._handle_anchor_list, {"include_implicit": True}
         )
         implicit = [row for row in with_implicit["anchors"] if row["implicit"]]
         self.assertEqual([row["name"] for row in implicit], ["self"])
-        filtered = self._call(server_memory._handle_anchor_list, {"query": "青"})
+        filtered = self._call(server_anchor_tools._handle_anchor_list, {"query": "青"})
         self.assertEqual([row["name"] for row in filtered["anchors"]], ["青禾"])
 
     def test_anchor_get_has_no_fact_or_memory_count_cap(self) -> None:
@@ -178,7 +180,7 @@ class AnchorToolTests(unittest.TestCase):
                         json.dumps({"fact": f"evidence {index}"}),
                     ),
                 )
-        payload = self._call(server_memory._handle_anchor_get, {"anchor": "青禾"})
+        payload = self._call(server_anchor_tools._handle_anchor_get, {"anchor": "青禾"})
         self.assertEqual(len(payload["anchor"]["facts"]), 12)
         self.assertEqual(len(payload["anchor"]["memories"]), 9)
 

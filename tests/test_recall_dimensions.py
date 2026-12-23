@@ -14,7 +14,7 @@ _QDRANT = tempfile.mkdtemp(prefix="qdrant-dimensions-")
 atexit.register(shutil.rmtree, _QDRANT, True)
 os.environ.setdefault("QDRANT_PATH", _QDRANT)
 
-from agent_gateway.services.mcp.server_memory import _recall_dimensions
+from agent_gateway.services.mcp.server_recall_tools import _recall_dimensions
 
 
 class RecallDimensionsTest(unittest.TestCase):

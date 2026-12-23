@@ -18,7 +18,9 @@ from agent_gateway.services.memory import (
     entities,
     facts,
     store,
+    anchor_facts,
 )
+from agent_gateway.services.memory import anchor_embeddings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PROMPTS = ROOT / "src" / "agent_gateway" / "prompts"
@@ -258,7 +260,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
         if memory_texts is None:
             memory_texts = {"m1": "来源记忆直接记录合成主体自身的状态：这是直接陈述。"}
         with (
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=False
+            ),
             mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
                 llm_client,
@@ -397,7 +401,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
             "anchor_reason": "初次判定为真",
         }
         with (
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=False
+            ),
             mock.patch.object(llm_client, "is_configured", return_value=False),
         ):
             entities.store_facts(
@@ -608,7 +614,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
             ensure_ascii=False,
         )
         with (
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=False
+            ),
             mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
                 llm_client,
@@ -778,7 +786,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
             ensure_ascii=False,
         )
         with (
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=False
+            ),
             mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
                 llm_client,
@@ -1145,7 +1155,9 @@ class AnchorValidationUnitTest(unittest.TestCase):
             ensure_ascii=False,
         )
         with (
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=False
+            ),
             mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
                 llm_client,
@@ -1222,7 +1234,7 @@ class AnchorRejudgeValidationTest(unittest.TestCase):
         anchors.ensure_default_anchors("u", db_path=db, refresh_embedding=False)
         now = "2026-12-17T10:00:00"
         with store.connect(db) as connection:
-            self_id = anchors.SELF_ENTITY_ID
+            self_id = anchor_facts.SELF_ENTITY_ID
             obj_score = entities._ensure_entity(connection, "合成等级", now)
             obj_plan = entities._ensure_entity(connection, "方案甲", now)
             obj_other = entities._ensure_entity(connection, "其他事项", now)

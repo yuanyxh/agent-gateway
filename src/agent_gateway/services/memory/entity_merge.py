@@ -913,15 +913,15 @@ def merge_entities(
     _ = merge_id
     if refresh_embedding:
         try:
-            from agent_gateway.services.memory import anchors
+            from agent_gateway.services.memory import anchor_embeddings
 
-            anchors.refresh_anchor_embedding(target, db_path=db_path, now=now)
+            anchor_embeddings.refresh_anchor_embedding(target, db_path=db_path, now=now)
         except Exception as e:  # noqa: BLE001 - embedding is best effort
             logger.warning(f"[entity_merge] anchor refresh failed for {target}: {e}")
     try:
-        from agent_gateway.services.memory import anchor_summary
+        from agent_gateway.services.memory import anchor_summary_refresh
 
-        anchor_summary.on_anchor_facts_changed(
+        anchor_summary_refresh.on_anchor_facts_changed(
             affected_from_ids | {source, target}, db_path=db_path
         )
     except Exception as e:  # noqa: BLE001 - summary trigger is best effort

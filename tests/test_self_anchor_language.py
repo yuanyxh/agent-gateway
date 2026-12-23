@@ -11,6 +11,7 @@ from unittest import mock
 
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.services.memory import anchors, entities, self_migration, store
+from agent_gateway.services.memory import anchor_facts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
@@ -48,10 +49,10 @@ class MultilingualSelfTest(unittest.TestCase):
 
     def test_self_entity_id_matches_legacy_name_uuid5(self) -> None:
         self.assertEqual(
-            anchors.SELF_ENTITY_ID,
-            entities.entity_id(anchors.LEGACY_SELF_ENTITY_NAME),
+            anchor_facts.SELF_ENTITY_ID,
+            entities.entity_id(anchor_facts.LEGACY_SELF_ENTITY_NAME),
         )
-        self.assertEqual(anchors.SELF_ENTITY_ID, entities.entity_id("用户"))
+        self.assertEqual(anchor_facts.SELF_ENTITY_ID, entities.entity_id("用户"))
 
     def test_self_role_preserves_surface_aliases_and_recall(self) -> None:
         canonical = anchors.ensure_default_anchors("u1", db_path=self.db)
@@ -94,7 +95,7 @@ class MultilingualSelfTest(unittest.TestCase):
                 "SELECT from_id FROM memory_edges WHERE predicate='lives_in'"
             ).fetchone()
         for surface in MULTILINGUAL_SELF:
-            key = anchors.normalize_alias(surface)
+            key = anchor_facts.normalize_alias(surface)
             self.assertEqual(
                 aliases[key],
                 (anchors.ALIAS_ROLE_SELF_REF, anchors.ALIAS_SOURCE_EXTRACT),
@@ -146,13 +147,13 @@ class MultilingualSelfTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT INTO entities VALUES (?, '用户', 'person', '[]', '{}', ?, ?)",
-                (anchors.SELF_ENTITY_ID, now, now),
+                (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             connection.execute(
                 "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
                 "protected, implicit, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, 'person', 'u1', 10, 'active', 1, 1, 0, ?, ?, '{}')",
-                (anchors.SELF_ENTITY_ID, now, now),
+                (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             for alias in ("我", "用户", "自己", "me", "i", "user"):
                 connection.execute(
@@ -160,8 +161,8 @@ class MultilingualSelfTest(unittest.TestCase):
                     "(alias_key, scope, entity_id, alias, created_at) "
                     "VALUES (?, 'u1', ?, ?, ?)",
                     (
-                        anchors.normalize_alias(alias),
-                        anchors.SELF_ENTITY_ID,
+                        anchor_facts.normalize_alias(alias),
+                        anchor_facts.SELF_ENTITY_ID,
                         alias,
                         now,
                     ),
@@ -173,12 +174,12 @@ class MultilingualSelfTest(unittest.TestCase):
                 for row in connection.execute(
                     "SELECT alias_key, role, source FROM entity_aliases "
                     "WHERE entity_id=? AND scope='u1'",
-                    (anchors.SELF_ENTITY_ID,),
+                    (anchor_facts.SELF_ENTITY_ID,),
                 ).fetchall()
             }
             canonical_name = connection.execute(
                 "SELECT name FROM entities WHERE entity_id=?",
-                (anchors.SELF_ENTITY_ID,),
+                (anchor_facts.SELF_ENTITY_ID,),
             ).fetchone()[0]
         self.assertEqual(canonical_name, "用户")
         for alias in ("我", "用户", "user"):
@@ -200,12 +201,12 @@ class MultilingualSelfTest(unittest.TestCase):
                 for row in connection.execute(
                     "SELECT alias_key, role, source FROM entity_aliases "
                     "WHERE entity_id=? AND scope='u1'",
-                    (anchors.SELF_ENTITY_ID,),
+                    (anchor_facts.SELF_ENTITY_ID,),
                 ).fetchall()
             }
             canonical_name = connection.execute(
                 "SELECT name FROM entities WHERE entity_id=?",
-                (anchors.SELF_ENTITY_ID,),
+                (anchor_facts.SELF_ENTITY_ID,),
             ).fetchone()[0]
         self.assertEqual(canonical_name, "self")
         self.assertEqual(
@@ -253,13 +254,13 @@ class SelfMigrationScriptTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT INTO entities VALUES (?, '用户', 'person', '[]', '{}', ?, ?)",
-                (anchors.SELF_ENTITY_ID, now, now),
+                (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             connection.execute(
                 "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
                 "protected, implicit, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, 'person', 'alice', 10, 'active', 1, 1, 0, ?, ?, '{}')",
-                (anchors.SELF_ENTITY_ID, now, now),
+                (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             for alias in ("我", "用户", "自己", "me", "i", "user"):
                 connection.execute(
@@ -267,8 +268,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
                     "(alias_key, scope, entity_id, alias, created_at) "
                     "VALUES (?, 'alice', ?, ?, ?)",
                     (
-                        anchors.normalize_alias(alias),
-                        anchors.SELF_ENTITY_ID,
+                        anchor_facts.normalize_alias(alias),
+                        anchor_facts.SELF_ENTITY_ID,
                         alias,
                         now,
                     ),
@@ -323,7 +324,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
                         "INSERT INTO entity_aliases "
                         "(alias_key, scope, entity_id, alias, created_at) "
                         "VALUES (?, '', ?, ?, ?)",
-                        (anchors.normalize_alias(alias), eid, alias, now),
+                        (anchor_facts.normalize_alias(alias), eid, alias, now),
                     )
         _, identity_keys = self_migration.normalize_identity_values(
             "alice", ["自定义身份"]
@@ -357,7 +358,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
         merged = {
             str(row[0])
             for row in rows
-            if json.loads(row[1]).get("merged_into") == anchors.SELF_ENTITY_ID
+            if json.loads(row[1]).get("merged_into") == anchor_facts.SELF_ENTITY_ID
         }
         self.assertEqual(merged, expected)
         self.assertEqual(str(false_alias[0]), false_id)
@@ -375,7 +376,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             name = connection.execute(
                 "SELECT name FROM entities WHERE entity_id=?",
-                (anchors.SELF_ENTITY_ID,),
+                (anchor_facts.SELF_ENTITY_ID,),
             ).fetchone()[0]
         self.assertEqual(name, "用户")
 
@@ -401,12 +402,12 @@ class SelfMigrationScriptTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             canonical = connection.execute(
                 "SELECT name FROM entities WHERE entity_id=?",
-                (anchors.SELF_ENTITY_ID,),
+                (anchor_facts.SELF_ENTITY_ID,),
             ).fetchone()[0]
             anchor = connection.execute(
                 "SELECT role, implicit, protected, status FROM anchors "
                 "WHERE entity_id=?",
-                (anchors.SELF_ENTITY_ID,),
+                (anchor_facts.SELF_ENTITY_ID,),
             ).fetchone()
             edge = connection.execute(
                 "SELECT from_id FROM memory_edges WHERE predicate='likes'"
@@ -419,7 +420,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
                 for row in connection.execute(
                     "SELECT alias_key, scope, role, source FROM entity_aliases "
                     "WHERE entity_id=?",
-                    (anchors.SELF_ENTITY_ID,),
+                    (anchor_facts.SELF_ENTITY_ID,),
                 ).fetchall()
             }
             sources = connection.execute(
@@ -428,8 +429,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
             ).fetchall()
         self.assertEqual(canonical, "self")
         self.assertEqual(tuple(anchor), ("self", 1, 1, "active"))
-        self.assertEqual(edge[0], anchors.SELF_ENTITY_ID)
-        self.assertEqual(mention[0], anchors.SELF_ENTITY_ID)
+        self.assertEqual(edge[0], anchor_facts.SELF_ENTITY_ID)
+        self.assertEqual(mention[0], anchor_facts.SELF_ENTITY_ID)
         self.assertEqual(
             aliases[("我", "alice")],
             (anchors.ALIAS_ROLE_SELF_REF, anchors.ALIAS_SOURCE_LEGACY),
@@ -456,7 +457,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
         )
         for entity_id, metadata in sources:
             self.assertEqual(
-                json.loads(metadata)["merged_into"], anchors.SELF_ENTITY_ID
+                json.loads(metadata)["merged_into"], anchor_facts.SELF_ENTITY_ID
             )
         self.assertEqual(
             anchors.resolve_anchors(

@@ -13,6 +13,7 @@ import asyncio  # noqa: E402
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
 from agent_gateway.services.memory import anchors  # noqa: E402
+from agent_gateway.services.memory import anchor_facts
 from agent_gateway.services.memory import hot as server_memory  # noqa: E402
 from agent_gateway.services.memory import entities  # noqa: E402
 
@@ -55,7 +56,7 @@ class AnchorWriteTest(unittest.TestCase):
             ids,
             sorted(
                 {
-                    anchors.SELF_ENTITY_ID,
+                    anchor_facts.SELF_ENTITY_ID,
                     entities.entity_id("青禾"),
                 }
             ),

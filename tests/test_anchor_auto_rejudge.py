@@ -16,12 +16,12 @@ from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import (
     anchor_rejudge,
     anchor_validation,
-    anchors,
     consolidate,
     entities,
     schedule_status,
     store,
 )
+from agent_gateway.services.memory import anchor_embeddings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
@@ -732,7 +732,9 @@ class WriteSideAnchorNullTest(unittest.TestCase):
 
     def _store(self, fact: dict[str, Any], **kwargs: Any) -> dict[str, int]:
         with (
-            mock.patch.object(anchors, "refresh_anchor_embedding", return_value=False),
+            mock.patch.object(
+                anchor_embeddings, "refresh_anchor_embedding", return_value=False
+            ),
         ):
             return entities.store_facts(
                 {"m1": {"entities": [], "facts": [fact]}},
@@ -864,7 +866,9 @@ class WriteSideAnchorNullTest(unittest.TestCase):
                 )
                 with (
                     mock.patch.object(
-                        anchors, "refresh_anchor_embedding", return_value=False
+                        anchor_embeddings,
+                        "refresh_anchor_embedding",
+                        return_value=False,
                     ),
                     mock.patch.object(
                         llm_client,

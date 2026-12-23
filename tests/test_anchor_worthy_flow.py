@@ -19,7 +19,9 @@ from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
+    anchor_recall,
     anchors,
     entities,
     entity_merge,
@@ -355,7 +357,7 @@ class AnchorWorthyFlowTest(unittest.TestCase):
             mock.patch.object(fact_relevance.rerank, "get_reranker", return_value=None),
         ):
             meta: dict[str, Any] = {}
-            profiles, _ = anchors.recall_anchors(
+            profiles, _ = anchor_recall.recall_anchors(
                 "我和测试地点准备出行",
                 user_id=self.user_id,
                 fuzzy=False,
@@ -1140,7 +1142,9 @@ class RecallRemainingTest(unittest.TestCase):
                 new=mock.AsyncMock(return_value=True),
             ),
             mock.patch.object(
-                server_memory, "_build_recall_pipeline", return_value=FakePipeline()
+                server_recall_tools,
+                "_build_recall_pipeline",
+                return_value=FakePipeline(),
             ),
             mock.patch.object(config, "memory_anchors_enabled", return_value=True),
             mock.patch.object(config, "memory_anchors_fuzzy_match", return_value=False),
@@ -1160,14 +1164,14 @@ class RecallRemainingTest(unittest.TestCase):
                 return_value=0,
             ),
             mock.patch.object(
-                server_memory, "memory_neuron_eval_freeze", return_value=True
+                server_recall_tools, "memory_neuron_eval_freeze", return_value=True
             ),
             mock.patch.object(anchors, "ensure_default_anchors", return_value=""),
-            mock.patch.object(anchors, "recall_anchors", side_effect=fake_recall),
+            mock.patch.object(anchor_recall, "recall_anchors", side_effect=fake_recall),
         ):
             blocks = asyncio.run(
                 _resolve(
-                    server_memory._handle_recall(
+                    server_recall_tools._handle_recall(
                         {"keywords": ["测试"], "query": "测试", "max_chars": 1600}
                     )
                 )

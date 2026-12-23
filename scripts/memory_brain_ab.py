@@ -107,7 +107,7 @@ def _context_chars(row: dict[str, Any]) -> int:
 
 async def _sample(args: argparse.Namespace) -> dict[str, Any]:
     _set_env(args.home, args.qdrant, args.arm, args.user_id)
-    from agent_gateway.services.mcp import server_memory
+    from agent_gateway.services.mcp import server_memory, server_recall_tools
 
     available = await server_memory.ensure_hot_memory()
     queries = (
@@ -119,7 +119,7 @@ async def _sample(args: argparse.Namespace) -> dict[str, Any]:
     for query in queries:
         started = time.perf_counter()
         try:
-            out = await server_memory._handle_recall(
+            out = await server_recall_tools._handle_recall(
                 {"keywords": [query["query"]], "limit": args.result_limit}
             )
             data = json.loads(out[0].text)

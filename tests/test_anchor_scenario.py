@@ -17,6 +17,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 import numpy as np  # noqa: E402
 
 from agent_gateway.services.memory import anchors, entities, store  # noqa: E402
+from agent_gateway.services.memory import anchor_recall  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -241,7 +242,7 @@ class AnchorScenarioTest(unittest.TestCase):
 
     def test_recall_profile_and_fuzzy_match_after_backfill(self) -> None:
         backfill.run(self.db, user_id="u-test")
-        profiles, _ = anchors.recall_anchors(
+        profiles, _ = anchor_recall.recall_anchors(
             "我准备从青禾去看云岭雾凇",
             user_id="u-test",
             fuzzy=False,

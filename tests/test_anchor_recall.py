@@ -20,7 +20,10 @@ from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
+from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
+    anchor_recall,
     anchors,
     entities,
     fact_relevance,
@@ -172,17 +175,19 @@ class AnchorRecallTest(unittest.TestCase):
                 new=mock.AsyncMock(return_value=True),
             ),
             mock.patch.object(
-                server_memory,
+                server_recall_tools,
                 "_build_recall_pipeline",
                 return_value=pipeline or _FakePipeline(),
             ),
             mock.patch.object(config, "memory_anchors_enabled", return_value=True),
             mock.patch.object(config, "memory_anchors_fuzzy_match", return_value=False),
             mock.patch.object(
-                server_memory, "memory_neuron_eval_freeze", return_value=True
+                server_recall_tools, "memory_neuron_eval_freeze", return_value=True
             ),
         ):
-            blocks = asyncio.run(_resolve(server_memory._handle_recall(arguments)))
+            blocks = asyncio.run(
+                _resolve(server_recall_tools._handle_recall(arguments))
+            )
         return json.loads(blocks[0].text)
 
     def test_recall_injects_self_and_place_anchors(self) -> None:
@@ -231,7 +236,7 @@ class AnchorRecallTest(unittest.TestCase):
 
     def test_anchor_injection_failure_does_not_break_recall(self) -> None:
         with mock.patch.object(
-            anchors,
+            anchor_recall,
             "recall_anchors",
             side_effect=RuntimeError("boom"),
         ):
@@ -301,7 +306,7 @@ class AnchorRecallTest(unittest.TestCase):
             mock.patch.object(store, "graph_db_path", return_value=Path(self.db)),
         ):
             blocks = asyncio.run(
-                _resolve(server_memory._handle_anchor_get({"anchor": "self"}))
+                _resolve(server_anchor_tools._handle_anchor_get({"anchor": "self"}))
             )
         payload = json.loads(blocks[0].text)
         self.assertTrue(payload["ok"])
@@ -355,7 +360,7 @@ class RelevanceSelectionTest(unittest.TestCase):
             mock.patch.object(fact_relevance.rerank, "get_reranker", return_value=fake),
             mock.patch.object(llm_client, "chat", side_effect=AssertionError("no llm")),
         ):
-            selected, degraded = anchors.select_relevant_facts(
+            selected, degraded = anchor_recall.select_relevant_facts(
                 self.facts, "我去西藏", limit=8, meta=meta
             )
         self.assertFalse(degraded)
@@ -386,7 +391,7 @@ class RelevanceSelectionTest(unittest.TestCase):
         with mock.patch.object(
             fact_relevance.rerank, "get_reranker", return_value=None
         ):
-            selected, degraded = anchors.select_relevant_facts(
+            selected, degraded = anchor_recall.select_relevant_facts(
                 facts, "o3", limit=1, meta=meta
             )
         self.assertTrue(degraded)
@@ -409,7 +414,9 @@ class RelevanceSelectionTest(unittest.TestCase):
             ),
             self.assertLogs("server", level="WARNING") as logs,
         ):
-            selected, degraded = anchors.select_relevant_facts(facts, "o2", limit=4)
+            selected, degraded = anchor_recall.select_relevant_facts(
+                facts, "o2", limit=4
+            )
         self.assertTrue(degraded)
         self.assertEqual({item["edge_id"] for item in selected}, {2, 3})
         self.assertTrue(any("reranker scoring failed" in line for line in logs.output))
@@ -517,7 +524,7 @@ class RelevanceSelectionTest(unittest.TestCase):
         with mock.patch.object(
             fact_relevance.rerank, "get_reranker", return_value=fake
         ):
-            selected, degraded = anchors.select_relevant_facts(
+            selected, degraded = anchor_recall.select_relevant_facts(
                 facts, "查询", limit=1, meta=meta
             )
         self.assertFalse(degraded)
@@ -577,7 +584,7 @@ class RelevanceSelectionTest(unittest.TestCase):
 
     def test_empty_query_and_zero_limit_keep_profile_order(self) -> None:
         meta: dict[str, Any] = {}
-        selected, degraded = anchors.select_relevant_facts(
+        selected, degraded = anchor_recall.select_relevant_facts(
             self.facts, "   ", limit=3, meta=meta
         )
         self.assertFalse(degraded)
@@ -586,7 +593,7 @@ class RelevanceSelectionTest(unittest.TestCase):
         self.assertEqual(meta["limit_remaining"], 17)
         self.assertEqual(meta["candidates_remaining"], 10)
         empty_meta: dict[str, Any] = {}
-        empty, empty_degraded = anchors.select_relevant_facts(
+        empty, empty_degraded = anchor_recall.select_relevant_facts(
             self.facts, "查询", limit=0, meta=empty_meta
         )
         self.assertEqual(empty, [])

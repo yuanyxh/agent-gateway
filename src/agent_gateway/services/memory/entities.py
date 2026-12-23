@@ -33,6 +33,12 @@ def _anchors_module() -> Any:
     return anchors
 
 
+def _anchor_facts_module() -> Any:
+    from agent_gateway.services.memory import anchor_facts
+
+    return anchor_facts
+
+
 def _canonical_entity_id(name: str) -> str:
     canonical: str = _anchors_module().canonical_entity_id(name)
     return canonical
@@ -41,16 +47,17 @@ def _canonical_entity_id(name: str) -> str:
 def _refresh_changed_anchors(entity_ids: set[str], db_path: str | None) -> None:
     if not entity_ids:
         return
-    anchors = _anchors_module()
     for entity_id in sorted(entity_ids):
         try:
-            anchors.refresh_anchor_embedding(entity_id, db_path=db_path)
+            from agent_gateway.services.memory import anchor_embeddings
+
+            anchor_embeddings.refresh_anchor_embedding(entity_id, db_path=db_path)
         except Exception as e:  # noqa: BLE001 - alias refresh is best-effort
             logger.warning(f"[anchors] alias refresh failed for {entity_id}: {e}")
     try:
-        from agent_gateway.services.memory import anchor_summary
+        from agent_gateway.services.memory import anchor_summary_refresh
 
-        anchor_summary.on_anchor_facts_changed(entity_ids, db_path=db_path)
+        anchor_summary_refresh.on_anchor_facts_changed(entity_ids, db_path=db_path)
     except Exception as e:  # noqa: BLE001 - summary trigger is best-effort
         logger.warning(f"[anchor_summary] write trigger failed: {e}")
 
@@ -131,8 +138,9 @@ def upsert_entities(
         from agent_gateway.services.memory import entity_merge
 
         anchors = _anchors_module()
-        self_entry = anchors.is_self_role(entry.get("role")) or (
-            anchors.is_reserved_self_name(name)
+        anchor_facts = _anchor_facts_module()
+        self_entry = anchor_facts.is_self_role(entry.get("role")) or (
+            anchor_facts.is_reserved_self_name(name)
         )
         raw_aliases = entry.get("aliases")
         aliases = (
@@ -141,12 +149,12 @@ def upsert_entities(
             else []
         )
         if self_entry:
-            key = anchors.SELF_ENTITY_ID
-            canonical_name = anchors.SELF_ENTITY_NAME
+            key = anchor_facts.SELF_ENTITY_ID
+            canonical_name = anchor_facts.SELF_ENTITY_NAME
             surfaces = [
                 alias
                 for alias in ([name] + aliases)
-                if alias and not anchors.is_reserved_self_name(alias)
+                if alias and not anchor_facts.is_reserved_self_name(alias)
             ]
             connection.execute(
                 "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
@@ -447,6 +455,7 @@ def _ensure_entity(
     from agent_gateway.services.memory import entity_merge
 
     anchors = _anchors_module()
+    anchor_facts = _anchor_facts_module()
     existing = entity_merge.find_exact_entity(connection, name)
     if existing is not None:
         written = anchors.record_aliases(connection, existing, [name], now=now)
@@ -459,8 +468,12 @@ def _ensure_entity(
         key,
         [name],
         now=now,
-        role=(anchors.ALIAS_ROLE_SELF_LABEL if key == anchors.SELF_ENTITY_ID else ""),
-        source=(anchors.ALIAS_SOURCE_RESERVED if key == anchors.SELF_ENTITY_ID else ""),
+        role=(
+            anchors.ALIAS_ROLE_SELF_LABEL if key == anchor_facts.SELF_ENTITY_ID else ""
+        ),
+        source=(
+            anchors.ALIAS_SOURCE_RESERVED if key == anchor_facts.SELF_ENTITY_ID else ""
+        ),
     )
     if changed is not None and written_aliases:
         changed.add(key)
@@ -469,7 +482,9 @@ def _ensure_entity(
     ).fetchone()
     if row is not None:
         return str(row[0])
-    canonical_name = anchors.SELF_ENTITY_NAME if key == anchors.SELF_ENTITY_ID else name
+    canonical_name = (
+        anchor_facts.SELF_ENTITY_NAME if key == anchor_facts.SELF_ENTITY_ID else name
+    )
     name = str(canonical_name).strip()
     connection.execute(
         "INSERT OR IGNORE INTO entities (entity_id, name, type, aliases, metadata, "

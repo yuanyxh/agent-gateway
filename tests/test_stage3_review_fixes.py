@@ -37,6 +37,7 @@ from agent_gateway.core.models import (  # noqa: E402
 )
 from agent_gateway.services.mcp import server as mcp_server  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
+from agent_gateway.services.mcp import server_app, server_rest_api  # noqa: E402
 from agent_gateway.services.memory import archive as memory_archive  # noqa: E402
 from agent_gateway.services.memory import entities as memory_entities  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
@@ -723,7 +724,7 @@ class RemoteSecurityTests(unittest.TestCase):
         )
 
     def test_derived_security_has_no_wildcards(self) -> None:
-        hosts, origins = mcp_server._derive_remote_security(
+        hosts, origins = server_app._derive_remote_security(
             "http://gw.example:9001", "0.0.0.0", 9001
         )
         self.assertIn("gw.example:9001", hosts)
@@ -733,7 +734,7 @@ class RemoteSecurityTests(unittest.TestCase):
         self.assertNotIn("*", hosts)
         self.assertNotIn("*", origins)
         self.assertEqual(hosts, sorted(set(hosts)))
-        bind_hosts, _ = mcp_server._derive_remote_security("", "192.168.1.5", 9100)
+        bind_hosts, _ = server_app._derive_remote_security("", "192.168.1.5", 9100)
         self.assertIn("192.168.1.5:9100", bind_hosts)
 
     def test_remote_mcp_rejects_untrusted_host_and_origin(self) -> None:
@@ -1427,7 +1428,7 @@ class LockCleanupTests(unittest.TestCase):
             root = Path(tmp)
             lock = root / ".lock"
             lock.write_text("pid: 999", encoding="utf-8")
-            cleaned = mcp_server._cleanup_qdrant_locks([str(root)])
+            cleaned = server_rest_api._cleanup_qdrant_locks([str(root)])
             self.assertEqual(len(cleaned), 1)
             self.assertEqual(cleaned[0]["previous"], "pid: 999")
             self.assertFalse(lock.exists())
@@ -1443,7 +1444,7 @@ class LockCleanupTests(unittest.TestCase):
                 side_effect=portalocker.exceptions.LockException("busy"),
             ):
                 with self.assertRaises(RuntimeError):
-                    mcp_server._cleanup_qdrant_locks([str(root)])
+                    server_rest_api._cleanup_qdrant_locks([str(root)])
             self.assertEqual(lock.read_text(encoding="utf-8"), "live")
 
 

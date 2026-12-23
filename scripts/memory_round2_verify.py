@@ -97,7 +97,9 @@ async def _contradiction_check(
 
 
 async def _archived_check(server_memory: Any) -> dict[str, Any]:
-    hot = server_memory.get_hot_memory()
+    from agent_gateway.core.runtime_state import get_hot_memory
+
+    hot = get_hot_memory()
     if hot is None:
         return {"ok": False, "skipped": True, "reason": "hot memory unavailable"}
     client = hot.vector_store.client
@@ -119,7 +121,11 @@ async def _archived_check(server_memory: Any) -> dict[str, Any]:
         collection_name=collection, payload={"archived": True}, points=[node_id]
     )
     try:
-        out = await server_memory._handle_recall({"keywords": [fact[:30]], "limit": 10})
+        from agent_gateway.services.mcp import server_recall_tools
+
+        out = await server_recall_tools._handle_recall(
+            {"keywords": [fact[:30]], "limit": 10}
+        )
         data = json.loads(out[0].text)
         ids = {item.get("id") for item in data.get("results") or []}
         ids |= {item.get("id") for item in data.get("related") or []}

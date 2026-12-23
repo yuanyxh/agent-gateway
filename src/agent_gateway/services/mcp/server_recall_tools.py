@@ -1,0 +1,553 @@
+"""MCP recall and catch_up tool handlers."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from datetime import datetime, timedelta
+from typing import Any
+
+from mcp.types import TextContent
+
+from agent_gateway.core import config
+from agent_gateway.core.config import memory_neuron_eval_freeze, rank_signal_weights
+from agent_gateway.core.embedder import EMBEDDER_SPEC
+from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.memory_lifecycle import visible_to
+from agent_gateway.core.runtime_state import get_hot_memory
+from agent_gateway.core.settings import (
+    DEFAULT_USER_ID,
+    STATUS_DELETED,
+    STATUS_SUPERSEDED,
+)
+from agent_gateway.services.mcp import server_memory
+from agent_gateway.services.mcp.server_tool_schema import (
+    DEFAULT_CATCH_UP_LIMIT,
+    DEFAULT_CATCH_UP_MAX_CHARS,
+    DEFAULT_RECALL_LIMIT,
+    DEFAULT_RECALL_MAX_CHARS,
+)
+from agent_gateway.services.mcp.server_utils import dumps, int_arg, register
+from agent_gateway.services.memory import anchor_recall as memory_anchor_recall
+from agent_gateway.services.memory import anchors as memory_anchors
+from agent_gateway.services.memory import strength as memory_strength
+from agent_gateway.services.memory.dimensions import (
+    GROUPING_DIMENSIONS,
+    LANGUAGE_TYPES,
+    MEMORY_ROLES,
+    MEMORY_TASK_TYPES,
+    dimension_text,
+    enum_value,
+)
+from agent_gateway.services.memory.hot import _memory_status, _touch_hot_access
+from agent_gateway.services.retrieval.arms.lexical import LexicalMemoryArm
+from agent_gateway.services.retrieval.arms.recall import (
+    ColdMemoryArm,
+    HotMemoryArm,
+    NotesArm,
+    expand_episodes,
+)
+from agent_gateway.services.retrieval.arms.recall import (
+    project_hot_result as _project_hot_result,
+)
+from agent_gateway.services.retrieval.arms.semantic import SemanticArm
+from agent_gateway.services.retrieval.fusion.score import SignalWeightedFusion
+from agent_gateway.services.retrieval.gate.relevance import LayerPresenceGate
+from agent_gateway.services.retrieval.gate.thresholds import floors_for
+from agent_gateway.services.retrieval.pipeline import Pipeline, Stage
+from agent_gateway.services.retrieval.rerank import get_reranker
+from agent_gateway.services.retrieval.text.analyzer import detect_language
+from agent_gateway.services.retrieval.types import Query
+
+logger = setup_logging("server")
+
+
+def _recall_keywords(arguments: dict[str, Any]) -> list[str]:
+    """Keyword terms from the request; a bare string is accepted as one term."""
+    raw = arguments.get("keywords")
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        # Older callers sent the whole query as `query`; keep them working.
+        legacy = str(arguments.get("query") or "").strip()
+        return [legacy] if legacy else []
+    return [str(term).strip() for term in raw if str(term).strip()]
+
+
+def _recall_dimensions(
+    arguments: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Explicit dimension values, normalized the same way a write normalizes them."""
+    filters = {
+        "project": dimension_text(arguments.get("project")),
+        "ticket": dimension_text(arguments.get("ticket")),
+        "language": enum_value(arguments.get("language"), LANGUAGE_TYPES),
+    }
+    boost = {
+        "subsystem": dimension_text(arguments.get("subsystem")),
+        "task": dimension_text(arguments.get("task")),
+        "task_type": enum_value(arguments.get("task_type"), MEMORY_TASK_TYPES),
+        "narrative_role": enum_value(arguments.get("role"), MEMORY_ROLES),
+        "session_id": dimension_text(arguments.get("session_id")),
+    }
+    return (
+        {key: value for key, value in filters.items() if value},
+        {key: value for key, value in boost.items() if value},
+    )
+
+
+@register("recall")
+async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
+    keywords = _recall_keywords(arguments)
+    semantic = str(arguments.get("query") or "").strip()
+    text = " ".join(keywords) or semantic
+    if not text:
+        return [
+            TextContent(
+                type="text",
+                text=dumps({"error": "keywords must contain at least one term"}),
+            )
+        ]
+    limit = int_arg(arguments, "limit", DEFAULT_RECALL_LIMIT)
+    max_chars = int_arg(arguments, "max_chars", DEFAULT_RECALL_MAX_CHARS)
+    if max_chars < 0:
+        max_chars = DEFAULT_RECALL_MAX_CHARS
+    include_archived = arguments.get("include_archived", False)
+    include_superseded = bool(arguments.get("include_superseded", False))
+    layers = arguments.get("layers")
+    if isinstance(layers, str):
+        layers = [layers]
+    layers = set(layers) if layers else {"hot", "cold"}
+    hot_enabled = "hot" in layers
+    cold_enabled = "cold" in layers
+    # Lazy hot-layer init: skipping this step makes the first recall after a restart
+    # silently drop the entire hot layer (`if get_hot_memory()` is false so it is skipped and
+    # hot_count is 0). Init failure does not terminate — the cold layer and notes do not
+    # depend on the hot layer, so recall should degrade rather than fail.
+    await server_memory.ensure_hot_memory()
+    dimension_filters, dimension_boost = _recall_dimensions(arguments)
+    request = Query(
+        text=text,
+        language=detect_language(text),
+        root_text=text,
+        semantic_text=semantic,
+        terms=tuple(keywords),
+        filters=dimension_filters,
+        boost=dimension_boost,
+        expose=GROUPING_DIMENSIONS,
+    )
+
+    def _run() -> dict[str, Any]:
+        # Build and run on one worker: the first get_reranker() loads ONNX.
+        pipeline = _build_recall_pipeline(
+            hot_enabled=hot_enabled,
+            cold_enabled=cold_enabled,
+            include_archived=include_archived,
+            include_superseded=include_superseded,
+        )
+        return pipeline.run_query(
+            request,
+            limit,
+            {
+                "reader_agent_id": str(arguments.get("agent_id") or "unknown"),
+                "include_archived": include_archived,
+            },
+            "recall",
+        )
+
+    anchors_payload: list[dict[str, Any]] = []
+    anchors_truncated = False
+    anchor_meta: dict[str, Any] = {}
+    anchors_budget_skipped = False
+
+    def _run_anchors() -> tuple[list[dict[str, Any]], bool, dict[str, Any], bool]:
+        payload: list[dict[str, Any]] = []
+        truncated = False
+        meta: dict[str, Any] = {}
+        skipped = False
+        try:
+            memory_anchors.ensure_default_anchors(DEFAULT_USER_ID)
+            anchor_limit = config.memory_anchors_recall_max_chars()
+            anchor_budget = (
+                min(anchor_limit, max_chars // 4) if max_chars > 0 else anchor_limit
+            )
+            if anchor_budget >= 64:
+                anchor_text = " ".join(part for part in (text, semantic) if part)
+                payload, _ = memory_anchor_recall.recall_anchors(
+                    anchor_text,
+                    user_id=DEFAULT_USER_ID,
+                    limit=config.memory_anchors_recall_max_anchors(),
+                    max_related=config.memory_anchors_recall_max_related(),
+                    max_chars=anchor_budget,
+                    fuzzy=config.memory_anchors_fuzzy_match(),
+                    fuzzy_floor=config.memory_anchors_fuzzy_floor(),
+                    touch=not memory_neuron_eval_freeze(),
+                    query_text=anchor_text,
+                    meta=meta,
+                )
+                truncated = (
+                    bool(meta.get("all_dropped"))
+                    or bool(meta.get("truncated"))
+                    or any(bool(item.get("truncated")) for item in payload)
+                )
+            else:
+                skipped = True
+                truncated = True
+                meta = {
+                    "budget_skipped": True,
+                    "remaining": None,
+                    "reason": "budget_below_minimum",
+                }
+        except Exception as e:  # noqa: BLE001 - anchors must not break recall
+            logger.warning(f"[anchors] recall anchors failed: {e}")
+            return [], False, {}, skipped
+        return payload, truncated, meta, skipped
+
+    if config.memory_anchors_enabled():
+        pipeline_future = asyncio.to_thread(_run)
+        anchors_future = asyncio.to_thread(_run_anchors)
+        out, anchor_state = await asyncio.gather(pipeline_future, anchors_future)
+        anchors_payload, anchors_truncated, anchor_meta, anchors_budget_skipped = (
+            anchor_state
+        )
+    else:
+        out = await asyncio.to_thread(_run)
+    anchor_chars = len(dumps(anchors_payload)) if anchors_payload else 0
+    result_budget = max(1, max_chars - anchor_chars) if max_chars > 0 else max_chars
+    top = out["results"]
+    related = out["related"]
+    candidates = out.get("candidates") or []
+    top_before = len(top)
+    related_before = len(related)
+    candidates_before = len(candidates)
+    # The budget is spent on the primary results first, then candidates and
+    # related context, so entry points never crowd out confirmed hits.
+    top, top_truncated, used = _bound_catch_up_results(top, result_budget)
+    results_content_truncated = any(bool(item.get("content_truncated")) for item in top)
+    if top_truncated:
+        related = []
+        candidates = []
+    elif result_budget > 0:
+        remaining = result_budget - used
+        candidates, _, candidate_used = (
+            _bound_catch_up_results(candidates, remaining)
+            if remaining > 0
+            else ([], False, 0)
+        )
+        remaining -= candidate_used
+        related, _, _ = (
+            _bound_catch_up_results(related, remaining)
+            if remaining > 0
+            else ([], False, 0)
+        )
+    # After truncation: only the rows that survived are ones the caller saw.
+    # Promoted below-floor rows are weak hits; counting them as access or
+    # co-activation would let a near miss reinforce itself into a confident one.
+    confirmed = [row for row in top if not row.get("promoted_candidate")]
+    if not memory_neuron_eval_freeze():
+        await asyncio.to_thread(_touch_hot_access, confirmed)
+        try:
+            await asyncio.to_thread(memory_strength.reinforce_after_recall, confirmed)
+            await asyncio.to_thread(memory_strength.coactivate_recalled, confirmed)
+        except Exception as e:  # noqa: BLE001 - reinforcement must not drop recalled rows
+            logger.warning(f"[memory] reinforce after recall failed: {e}")
+    status = out["status"]
+    filtered = int(out.get("filtered") or 0)
+    fallback_count = int(out.get("fallback_count") or 0)
+    floor_fallback_count = int(out.get("floor_fallback_count") or 0)
+    rerank_fallback_count = int(out.get("rerank_fallback_count") or 0)
+    anchor_dropped = anchor_meta.get("dropped") or {}
+    drop_counts = {
+        "results": max(0, top_before - len(top)),
+        "candidates": max(0, candidates_before - len(candidates)),
+        "related": max(0, related_before - len(related)),
+        "anchors": int(
+            sum(int(value or 0) for value in anchor_dropped.values())
+            if isinstance(anchor_dropped, dict)
+            else anchor_dropped or 0
+        ),
+    }
+    remaining_count = sum(drop_counts.values()) + int(anchor_meta.get("remaining") or 0)
+    truncation_reasons: list[str] = []
+    anchors_dropped = anchor_meta.get("dropped")
+    anchor_drop_any = bool(anchor_meta.get("all_dropped")) or (
+        isinstance(anchors_dropped, dict)
+        and any(int(value or 0) > 0 for value in anchors_dropped.values())
+    )
+    if max_chars > 0 and (
+        top_truncated
+        or results_content_truncated
+        or any(drop_counts.values())
+        or anchor_drop_any
+    ):
+        truncation_reasons.append("chars")
+    if (
+        int(anchor_meta.get("facts_remaining") or 0) > 0
+        or int(anchor_meta.get("related_remaining") or 0) > 0
+        or bool(anchor_meta.get("candidates_truncated"))
+        or bool(anchor_meta.get("related_truncated"))
+    ):
+        truncation_reasons.append("limit")
+    relevance_filtered = int(anchor_meta.get("relevance_filtered") or 0)
+    if relevance_filtered > 0:
+        truncation_reasons.append("relevance")
+    if anchors_budget_skipped:
+        truncation_reasons.append("budget")
+    truncated = bool(
+        top_truncated
+        or results_content_truncated
+        or anchors_truncated
+        or relevance_filtered > 0
+        or any(drop_counts.values())
+    )
+    if truncated and not truncation_reasons:
+        truncation_reasons.append("anchors")
+    payload = {
+        "status": status,
+        "results": top,
+        "candidates": candidates,
+        "related": related,
+        "anchors": anchors_payload,
+        "anchors_truncated": anchors_truncated,
+        "truncated": truncated,
+        "truncated_by": (",".join(truncation_reasons) if truncation_reasons else None),
+        "dropped": drop_counts,
+        "remaining": remaining_count,
+        "count": len(top),
+        # Rows a dimension filter removed, so an empty result is explainable.
+        "filtered": filtered,
+        "fallback_count": fallback_count,
+        "floor_fallback_count": floor_fallback_count,
+        "rerank_fallback_count": rerank_fallback_count,
+        "promoted_count": int(out.get("promoted_count") or 0),
+        "promoted_lead": bool(out.get("promoted_lead")),
+        "rerank_rescued_count": int(out.get("rerank_rescued_count") or 0),
+        "rerank_rejected_count": int(out.get("rerank_rejected_count") or 0),
+        "errors": out.get("errors") or [],
+        # The pipeline already writes this trace; returning it lets callers and
+        # adoption analysis join a result back to its arms.
+        "trace_id": out.get("trace_id") or "",
+    }
+    anchor_relevance = anchor_meta.get("relevance")
+    payload["anchors_relevance"] = (
+        anchor_relevance if isinstance(anchor_relevance, dict) else None
+    )
+    if anchors_budget_skipped:
+        payload["anchors_budget_skipped"] = True
+    if payload["truncated"]:
+        hints = []
+        if "chars" in truncation_reasons:
+            hints.append("Increase max_chars or narrow the query")
+        if "limit" in truncation_reasons:
+            hints.append("Increase anchor fact/related limits or narrow the query")
+        if "relevance" in truncation_reasons:
+            hints.append(
+                "Local relevance selection filtered anchor facts; rephrase the query "
+                "or inspect anchors_relevance"
+            )
+        if "budget" in truncation_reasons:
+            hints.append("Increase max_chars so anchors receive a budget")
+        if "anchors" in truncation_reasons:
+            hints.append("Inspect anchors_truncated and narrow the query")
+        if not hints:
+            hints.append("Inspect dropped counts and narrow the query")
+        payload["truncation_hint"] = "; ".join(hints) + "."
+    if status == "candidates_only":
+        reasons = {str(row.get("reason") or "") for row in candidates}
+        if reasons == {"filter_miss"}:
+            payload["hint"] = (
+                "Every match failed the dimension filter; candidates are excluded "
+                "rows, not answers."
+            )
+        else:
+            payload["hint"] = (
+                "No result cleared both the floor and the reranker; candidates are "
+                "unconfirmed entry points, not answers."
+            )
+    elif status == "weak_match":
+        payload["hint"] = "Results are lexical or related context, not semantic hits."
+    elif status == "empty":
+        payload["hint"] = (
+            "No memory cleared the relevance floor; try a more specific topic."
+        )
+    return [TextContent(type="text", text=dumps(payload))]
+
+
+def _recall_rerank_enabled() -> bool:
+    """On by default after the 2026-11-09 known-item comparison.
+
+    100 samples, limit 10: hit@1 0.90 -> 0.97, mrr 0.932 -> 0.975,
+    chars/query 1621.5 -> 1238.7, p95 458 -> 2552 ms (budget 3000).
+    `RECALL_RERANK=0` disables it without a code change.
+    """
+    value = os.environ.get("RECALL_RERANK", "1").strip().lower()
+    return value not in ("", "0", "false", "off")
+
+
+def _build_recall_pipeline(
+    *,
+    hot_enabled: bool = True,
+    cold_enabled: bool = True,
+    include_archived: bool = False,
+    include_superseded: bool = False,
+) -> Pipeline:
+    # Floors are measured for the active embedder; a constant calibrated on one
+    # model silently discards another model's hits.
+    floors = floors_for(EMBEDDER_SPEC.tag)
+    arms: list[Any] = []
+    # Hot and cold are one tier: both score against the same embedding, so their
+    # hits are comparable and must compete on score. Splitting them let a short
+    # hot result starve a better cold hit (measured: cold held the 0.764 match
+    # while hot's 0.56 filled the limit).
+    memory_arms: list[Any] = []
+    if hot_enabled:
+        memory_arms.append(
+            HotMemoryArm(
+                min_score=floors["hot"],
+                include_archived=include_archived,
+                include_superseded=include_superseded,
+            )
+        )
+    if cold_enabled:
+        memory_arms.append(
+            ColdMemoryArm(
+                min_score=floors["cold"],
+                include_archived=include_archived,
+            )
+        )
+    layers = tuple(
+        name
+        for name, enabled in (("hot", hot_enabled), ("cold", cold_enabled))
+        if enabled
+    )
+    if layers:
+        memory_arms.append(
+            LexicalMemoryArm(
+                include_archived=include_archived,
+                include_superseded=include_superseded,
+                layers=layers,
+            )
+        )
+    arms.extend(memory_arms)
+    stages: list[Stage] = []
+    if memory_arms:
+        stages.append(Stage(name="memory", arms=memory_arms))
+    if config.memory_brain_semantic():
+        semantic_arm = SemanticArm()
+        arms.append(semantic_arm)
+        stages.append(Stage(name="semantic", arms=[semantic_arm]))
+    notes_arm = NotesArm(
+        min_coverage=floors["notes_coverage"],
+        min_semantic=floors["notes_semantic"],
+    )
+    arms.append(notes_arm)
+    # Notes stay a last resort: entered only when the memory tier found nothing.
+    stages.append(Stage(name="notes", arms=[notes_arm], only_if_empty=True))
+    return Pipeline(
+        name="recall",
+        arms=arms,
+        fusion=SignalWeightedFusion(**rank_signal_weights()),
+        gate=LayerPresenceGate(),
+        reranker=get_reranker() if _recall_rerank_enabled() else None,
+        expander=expand_episodes,
+        stages=stages,
+        layered=True,
+    )
+
+
+def _bound_catch_up_results(
+    results: list[dict[str, Any]], max_chars: int
+) -> tuple[list[dict[str, Any]], bool, int]:
+    """Keep the newest results within a character budget.
+
+    The first item is always returned; if it alone exceeds the budget, only its
+    content is truncated so pagination can still advance. Returns the kept rows,
+    whether anything was dropped, and the characters actually used.
+    """
+    if max_chars <= 0:
+        return results, False, 0
+    kept: list[dict[str, Any]] = []
+    used = 0
+    for item in results:
+        encoded = dumps(item)
+        if used + len(encoded) <= max_chars:
+            kept.append(item)
+            used += len(encoded)
+            continue
+        if not kept:
+            trimmed = dict(item)
+            content = trimmed.get("content")
+            if isinstance(content, str):
+                keep = len(content)
+                while keep > 0:
+                    trimmed["content"] = content[:keep]
+                    trimmed["content_truncated"] = True
+                    if len(dumps(trimmed)) <= max_chars:
+                        break
+                    keep //= 2
+                if len(dumps(trimmed)) > max_chars:
+                    trimmed["content"] = ""
+            kept.append(trimmed)
+            used = len(dumps(trimmed))
+        return kept, True, used
+    return kept, False, used
+
+
+@register("catch_up")
+async def _handle_catch_up(arguments: dict[str, Any]) -> list[TextContent]:
+    if not await server_memory.ensure_hot_memory():
+        return server_memory._hot_not_ready_response()
+    since_days = arguments.get("since_days", 3)
+    include_superseded = bool(arguments.get("include_superseded", False))
+    agent_id = str(arguments.get("agent_id") or "unknown")
+    limit = max(1, min(int_arg(arguments, "limit", DEFAULT_CATCH_UP_LIMIT), 500))
+    offset = max(0, int_arg(arguments, "offset", 0))
+    max_chars = int_arg(arguments, "max_chars", DEFAULT_CATCH_UP_MAX_CHARS)
+    if max_chars < 0:
+        max_chars = DEFAULT_CATCH_UP_MAX_CHARS
+    try:
+        data = get_hot_memory().get_all(
+            filters={"user_id": DEFAULT_USER_ID}, top_k=5000
+        )
+        if isinstance(data, dict):
+            data = data.get("results", [])
+    except Exception as e:
+        logger.warning(f"Hot layer catch_up failed: {e}")
+        data = []
+    since_ts = (datetime.now() - timedelta(days=since_days)).timestamp()
+    data = [
+        m
+        for m in data
+        if datetime.fromisoformat(m.get("created_at", "")).timestamp() >= since_ts
+        and visible_to(m.get("metadata"), agent_id)
+        and _memory_status(m.get("metadata")) != STATUS_DELETED
+        and (
+            include_superseded or _memory_status(m.get("metadata")) != STATUS_SUPERSEDED
+        )
+    ]
+    data = sorted(
+        data,
+        key=lambda x: datetime.fromisoformat(x.get("created_at", "")).timestamp(),
+        reverse=True,
+    )
+    total = len(data)
+    window = data[offset : offset + limit]
+    results, char_truncated, _ = _bound_catch_up_results(
+        [_project_hot_result(m) for m in window], max_chars
+    )
+    payload = {
+        "results": results,
+        "count": total,
+        "returned": len(results),
+        "offset": offset,
+        "limit": limit,
+        "truncated": char_truncated or offset + len(results) < total,
+    }
+    if char_truncated:
+        payload["truncated_by"] = "chars"
+    elif offset + len(results) < total:
+        payload["truncated_by"] = "limit"
+    if offset + len(results) < total:
+        payload["has_more"] = True
+        payload["next_offset"] = offset + len(results)
+    return [TextContent(type="text", text=dumps(payload))]
