@@ -815,6 +815,151 @@ class SummaryToolTests(SummaryFixture):
         self.assertFalse(row["summary_generating"])
 
 
+class BatchReadTests(SummaryFixture):
+    def _insert_summary(
+        self,
+        anchor_id: str,
+        *,
+        content: str,
+        facts_hash: str,
+        status: str = "ok",
+        updated_at: str = "2026-01-01T00:00:00+00:00",
+    ) -> None:
+        lang = prompt_loader.current_lang()
+        with store.connect(self.db) as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO anchor_summaries "
+                "(anchor_id, lang, content, facts_snapshot, facts_hash, model, "
+                "prompt_sha256, fact_count, status, last_error, attempts, "
+                "next_retry_at, updated_at) VALUES "
+                "(?, ?, ?, '[]', ?, 'test-model', ?, 1, ?, '', 0, NULL, ?)",
+                (
+                    anchor_id,
+                    lang,
+                    content,
+                    facts_hash,
+                    anchor_summary_store._prompt_sha256(),
+                    status,
+                    updated_at,
+                ),
+            )
+            connection.commit()
+
+    def test_summary_facts_batch_matches_single(self) -> None:
+        self._fact("Alpha", "lives_in", "CityA", supports=3)
+        self._fact("Alpha", "works_at", "OrgA")
+        self._fact("Beta", "lives_in", "CityB")
+        tokens = [self.alpha, self.beta, "missing", "Alpha", "", " alpha "]
+        single = {
+            key: anchor_facts.summary_facts(key, db_path=self.db) for key in tokens
+        }
+        batch = anchor_facts.summary_facts_batch(tokens, db_path=self.db)
+        self.assertEqual(batch, single)
+        self.assertEqual(set(batch), set(tokens))
+        self.assertEqual(batch[""], [])
+        self.assertEqual(batch[" alpha "], batch[self.alpha])
+        self.assertEqual(anchor_facts.summary_facts_batch([]), {})
+
+    def test_summary_views_batch_matches_single(self) -> None:
+        self._fact("Alpha", "lives_in", "CityA")
+        self._fact("Beta", "lives_in", "CityB")
+        lang = prompt_loader.current_lang()
+        alpha_facts = anchor_facts.summary_facts(self.alpha, db_path=self.db)
+        alpha_hash = anchor_summary_store.facts_hash(
+            anchor_summary_store.facts_snapshot(alpha_facts)
+        )
+        self._insert_summary(
+            self.alpha,
+            content=json.dumps(
+                {
+                    "sections": [
+                        {"title": "s", "points": [{"text": "p", "edge_ids": [1]}]}
+                    ]
+                }
+            ),
+            facts_hash=alpha_hash,
+        )
+        self._insert_summary(
+            self.beta,
+            content="{broken",
+            facts_hash="wrong",
+            status="error",
+        )
+        ids = [self.alpha, self.beta, "missing"]
+        runtime = mock.MagicMock(
+            spec=anchor_summary_refresh.AnchorSummaryRefreshRuntime
+        )
+        runtime.is_inflight.return_value = False
+        with (
+            mock.patch.object(llm_client, "model_identity", return_value="test-model"),
+            mock.patch.object(
+                anchor_summary_refresh, "current_refresh_runtime", return_value=runtime
+            ),
+        ):
+            single = {
+                anchor_id: anchor_summary_store.summary_view(
+                    anchor_id, lang=lang, db_path=self.db
+                )
+                for anchor_id in ids
+            }
+            batch = anchor_summary_store.summary_views(ids, lang=lang, db_path=self.db)
+        self.assertEqual(batch, single)
+        beta_view = single[self.beta]
+        assert beta_view is not None
+        self.assertEqual(beta_view["sections"], [])
+        self.assertTrue(beta_view["stale"])
+        self.assertEqual(anchor_summary_store.summary_views([]), {})
+        with (
+            mock.patch.object(llm_client, "model_identity", return_value="test-model"),
+            mock.patch.object(
+                anchor_summary_refresh, "current_refresh_runtime", return_value=runtime
+            ),
+        ):
+            injected = anchor_summary_store.summary_views(
+                ids,
+                lang=lang,
+                facts_by_anchor={
+                    self.alpha: alpha_facts,
+                    self.beta: anchor_facts.summary_facts(self.beta, db_path=self.db),
+                },
+                db_path=self.db,
+            )
+        self.assertEqual(injected, single)
+
+    def test_stored_and_generated_section_parsing_match(self) -> None:
+        raw = json.dumps(
+            {
+                "sections": [
+                    {
+                        "title": " spaced ",
+                        "points": [
+                            {
+                                "text": " point ",
+                                "edge_ids": [True, "2", 3, "bad", 2, 99],
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+        generated = anchor_summary_store.parse_summary_sections(raw, {2, 3})
+        stored = anchor_summary_store._parse_stored_sections(raw, allowed_ids={2, 3})
+        self.assertEqual(generated, stored)
+        assert stored is not None
+        self.assertEqual(stored[0]["title"], "spaced")
+        self.assertEqual(stored[0]["points"][0]["edge_ids"], [2, 3])
+        unbounded = anchor_summary_store._parse_stored_sections(raw)
+        assert unbounded is not None
+        self.assertEqual(unbounded[0]["points"][0]["edge_ids"], [2, 3, 99])
+        self.assertIsNone(anchor_summary_store._parse_stored_sections("{bad"))
+        self.assertIsNone(
+            anchor_summary_store.parse_summary_sections(
+                '{"sections": [{"title": "s", "points": [{"text": "t", "edge_ids": [1]',
+                {1},
+            )
+        )
+
+
 class SummaryCliTests(SummaryFixture):
     def test_dry_run_apply_idempotent_cursor_and_status(self) -> None:
         self._fact("Alpha", "lives_in", "CityA")
