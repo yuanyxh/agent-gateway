@@ -511,7 +511,9 @@ def _apply_auto_outcomes(
         try:
             from agent_gateway.services.memory import anchor_summary_refresh
 
-            anchor_summary_refresh.on_anchor_facts_changed(anchor_ids, db_path=db_path)
+            runtime = anchor_summary_refresh.current_refresh_runtime()
+            if runtime is not None:
+                runtime.notify_changed(anchor_ids, db_path=db_path)
         except Exception as e:  # noqa: BLE001 - summary trigger is best-effort
             logger.warning(f"[anchor_summary] rejudge trigger failed: {e}")
     for key, value in stats.items():

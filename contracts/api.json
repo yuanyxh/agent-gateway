@@ -891,7 +891,8 @@
             "enqueued": "integer",
             "completed": "integer",
             "failed": "integer",
-            "deduped": "integer"
+            "deduped": "integer",
+            "skipped": "integer"
           },
           "inflight": "array",
           "db": {

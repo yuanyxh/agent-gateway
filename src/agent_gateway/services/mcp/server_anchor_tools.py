@@ -45,12 +45,13 @@ async def _handle_anchor_get(arguments: dict[str, Any]) -> list[TextContent]:
         ]
 
     entity_id = str(profile["entity_id"])
+    runtime = anchor_summary_refresh.current_refresh_runtime()
     refresh_requested = False
-    if bool(arguments.get("refresh", False)):
+    if bool(arguments.get("refresh", False)) and runtime is not None:
         try:
             refresh_requested = (
                 await asyncio.to_thread(
-                    anchor_summary_refresh.schedule_refresh,
+                    runtime.schedule,
                     [entity_id],
                     trigger="refresh_param",
                     force=True,
@@ -71,12 +72,13 @@ async def _handle_anchor_get(arguments: dict[str, Any]) -> list[TextContent]:
     profile["summary"] = view
     if (
         not refresh_requested
+        and runtime is not None
         and not (view and view.get("generating"))
         and (view is None or view.get("stale"))
     ):
         try:
             await asyncio.to_thread(
-                anchor_summary_refresh.schedule_refresh, [entity_id], trigger="access"
+                runtime.schedule_access, [entity_id], trigger="access"
             )
         except Exception as exc:  # noqa: BLE001 - summary refresh is best-effort
             logger.warning(f"[anchor_summary] access trigger failed: {exc}")

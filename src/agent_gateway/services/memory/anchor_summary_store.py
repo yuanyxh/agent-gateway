@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -474,6 +475,45 @@ def _record_failure(
     return attempts
 
 
+def due_for_access(
+    anchor_ids: Iterable[str],
+    lang: str = "",
+    db_path: str | None = None,
+) -> list[str]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for raw in anchor_ids:
+        value = str(raw)
+        if value and value not in seen:
+            seen.add(value)
+            ids.append(value)
+    if not ids:
+        return []
+    if not llm_client.is_configured():
+        return []
+    resolved_lang = lang or prompt_loader.current_lang()
+    now = _utc_now()
+    rows: dict[str, dict[str, Any]] = {}
+    with store.connect(db_path) as connection:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            for row in connection.execute(
+                "SELECT anchor_id, status, next_retry_at FROM anchor_summaries "
+                f"WHERE lang=? AND anchor_id IN ({placeholders})",
+                [resolved_lang, *chunk],
+            ).fetchall():
+                rows[str(row[0])] = {
+                    "status": str(row[1] or ""),
+                    "next_retry_at": row[2],
+                }
+    return [
+        anchor_id
+        for anchor_id in ids
+        if not (anchor_id in rows and _in_backoff(rows[anchor_id], now))
+    ]
+
+
 def summary_view(
     anchor_id: str,
     *,
@@ -487,7 +527,12 @@ def summary_view(
         return None
     from agent_gateway.services.memory import anchor_summary_refresh
 
-    generating = anchor_summary_refresh._is_inflight(anchor_id, resolved_lang)
+    runtime = anchor_summary_refresh.current_refresh_runtime()
+    generating = (
+        runtime.is_inflight(anchor_id, resolved_lang, db_path=db_path)
+        if runtime is not None
+        else False
+    )
     sections = _parse_stored_sections(row["content"])
     content_ok = sections is not None
     selected = facts if facts is not None else summary_facts(anchor_id, db_path=db_path)

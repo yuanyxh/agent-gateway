@@ -784,7 +784,11 @@ async def api_memory_schedules(request: Request) -> JSONResponse:
 
 async def api_memory_anchor_summaries(request: Request) -> JSONResponse:
     """Read-only anchor summary refresh queue and cache status."""
-    status = anchor_summary_refresh.refresh_status_snapshot()
+    runtime = anchor_summary_refresh.current_refresh_runtime()
+    if runtime is None:
+        status = anchor_summary_refresh.AnchorSummaryRefreshRuntime().status()
+    else:
+        status = runtime.status()
     db_stats = await asyncio.to_thread(anchor_summary_store.db_summary_stats)
     return JSONResponse(
         success_envelope(

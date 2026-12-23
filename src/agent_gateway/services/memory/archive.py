@@ -804,10 +804,7 @@ async def run_archive_sync(
     # (24h), archiving spins idly and only reports hot_archived=0. It must be invoked on the
     # event loop (impl runs in the executor), hence it is placed here.
     await ensure_hot_memory()
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        None, run_archive_sync_impl, hot_memory, qdrant, now
-    )
+    return await asyncio.to_thread(run_archive_sync_impl, hot_memory, qdrant, now)
 
 
 async def archive_scheduler(
