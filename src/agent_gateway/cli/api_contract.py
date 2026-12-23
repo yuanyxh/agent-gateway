@@ -542,6 +542,7 @@ def _routes() -> list[dict[str, Any]]:
                         "completed": "integer",
                         "failed": "integer",
                         "deduped": "integer",
+                        "skipped": "integer",
                     },
                     "inflight": "array",
                     "db": {

@@ -921,9 +921,11 @@ def merge_entities(
     try:
         from agent_gateway.services.memory import anchor_summary_refresh
 
-        anchor_summary_refresh.on_anchor_facts_changed(
-            affected_from_ids | {source, target}, db_path=db_path
-        )
+        runtime = anchor_summary_refresh.current_refresh_runtime()
+        if runtime is not None:
+            runtime.notify_changed(
+                affected_from_ids | {source, target}, db_path=db_path
+            )
     except Exception as e:  # noqa: BLE001 - summary trigger is best effort
         logger.warning(f"[entity_merge] summary trigger failed: {e}")
     return {

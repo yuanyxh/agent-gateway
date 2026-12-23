@@ -529,13 +529,13 @@ class SummaryGenerationTests(SummaryFixture):
 
 class SummaryTriggerTests(SummaryFixture):
     def test_entities_hook_notifies_changed_anchors(self) -> None:
+        runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime()
         with (
-            mock.patch.object(
-                anchor_summary_refresh, "on_anchor_facts_changed"
-            ) as notify,
+            mock.patch.object(runtime, "notify_changed") as notify,
             mock.patch.object(
                 anchor_embeddings, "refresh_anchor_embedding", return_value=False
             ),
+            anchor_summary_refresh.bind_refresh_runtime(runtime),
         ):
             entities._refresh_changed_anchors({self.alpha}, self.db)
         notify.assert_called_once()
@@ -544,9 +544,11 @@ class SummaryTriggerTests(SummaryFixture):
         self.assertEqual(kwargs["db_path"], self.db)
 
     def test_promote_hook_notifies_summary(self) -> None:
-        with mock.patch.object(
-            anchor_summary_refresh, "on_anchor_facts_changed"
-        ) as notify:
+        runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime()
+        with (
+            mock.patch.object(runtime, "notify_changed") as notify,
+            anchor_summary_refresh.bind_refresh_runtime(runtime),
+        ):
             promoted = anchors.promote_entity(
                 self.alpha,
                 explicit=True,
@@ -558,11 +560,16 @@ class SummaryTriggerTests(SummaryFixture):
         args, _kwargs = notify.call_args
         self.assertEqual(list(args[0]), [self.alpha])
 
+    def test_write_hook_without_runtime_is_noop(self) -> None:
+        self.assertIsNone(anchor_summary_refresh.current_refresh_runtime())
+        with mock.patch.object(
+            anchor_embeddings, "refresh_anchor_embedding", return_value=False
+        ):
+            entities._refresh_changed_anchors({self.alpha}, self.db)
+
     def test_status_snapshot_and_db_stats_shape(self) -> None:
-        anchor_summary_refresh._STATS["enqueued"] = anchor_summary_refresh._STATS[
-            "enqueued"
-        ]
-        snapshot = anchor_summary_refresh.refresh_status_snapshot()
+        runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime()
+        snapshot = runtime.status()
         self.assertIn("queue", snapshot)
         for key in (
             "size",
@@ -572,6 +579,7 @@ class SummaryTriggerTests(SummaryFixture):
             "completed",
             "failed",
             "deduped",
+            "skipped",
         ):
             self.assertIn(key, snapshot["queue"])
         stats = anchor_summary_store.db_summary_stats(self.db)
@@ -585,15 +593,13 @@ class RefreshWorkerTests(SummaryFixture):
         self._fact("Alpha", "lives_in", "CityA")
         self._fact("Beta", "lives_in", "CityB")
 
-    async def asyncTearDown(self) -> None:
-        task = anchor_summary_refresh._WORKER_TASK
-        anchor_summary_refresh.stop_refresh_worker()
-        if task is not None:
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
-        await asyncio.sleep(0.05)
+    async def _started_runtime(
+        self,
+    ) -> anchor_summary_refresh.AnchorSummaryRefreshRuntime:
+        runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime()
+        await runtime.start()
+        self.addAsyncCleanup(runtime.stop)
+        return runtime
 
     async def _wait_for(
         self, predicate: Callable[[], bool], timeout: float = 3.0
@@ -606,6 +612,7 @@ class RefreshWorkerTests(SummaryFixture):
         self.fail("condition not reached before timeout")
 
     async def test_worker_deduplicates_runs_jobs_and_survives_errors(self) -> None:
+        runtime = await self._started_runtime()
         calls: list[str] = []
 
         def fake(
@@ -624,11 +631,10 @@ class RefreshWorkerTests(SummaryFixture):
         with mock.patch.object(
             anchor_summary_refresh, "generate_summary", side_effect=fake
         ):
-            anchor_summary_refresh.start_refresh_worker()
-            first = anchor_summary_refresh.schedule_refresh(
+            first = runtime.schedule(
                 [self.alpha, self.beta], trigger="write", db_path=self.db
             )
-            second = anchor_summary_refresh.schedule_refresh(
+            second = runtime.schedule(
                 [self.alpha, self.beta], trigger="access", db_path=self.db
             )
             self.assertEqual(first, 2)
@@ -636,10 +642,10 @@ class RefreshWorkerTests(SummaryFixture):
             await self._wait_for(
                 lambda: (
                     set(calls) == {self.alpha, self.beta}
-                    and not anchor_summary_refresh.refresh_status_snapshot()["inflight"]
+                    and not runtime.status()["inflight"]
                 )
             )
-            stats = anchor_summary_refresh.refresh_status_snapshot()
+            stats = runtime.status()
             self.assertGreaterEqual(stats["queue"]["completed"], 1)
             self.assertGreaterEqual(stats["queue"]["failed"], 1)
             self.assertGreaterEqual(stats["queue"]["deduped"], 2)
@@ -647,21 +653,17 @@ class RefreshWorkerTests(SummaryFixture):
         with mock.patch.object(
             anchor_summary_refresh, "generate_summary", return_value={"ok": True}
         ):
-            again = anchor_summary_refresh.schedule_refresh(
-                [self.alpha], trigger="write", db_path=self.db
-            )
+            again = runtime.schedule([self.alpha], trigger="write", db_path=self.db)
             self.assertEqual(again, 1)
             await self._wait_for(
                 lambda: (
-                    anchor_summary_refresh.refresh_status_snapshot()["queue"][
-                        "completed"
-                    ]
-                    >= 2
-                    and not anchor_summary_refresh.refresh_status_snapshot()["inflight"]
+                    runtime.status()["queue"]["completed"] >= 2
+                    and not runtime.status()["inflight"]
                 )
             )
 
-    async def test_on_anchor_facts_changed_enqueues(self) -> None:
+    async def test_notify_changed_enqueues(self) -> None:
+        runtime = await self._started_runtime()
         calls: list[str] = []
 
         def fake(
@@ -678,43 +680,39 @@ class RefreshWorkerTests(SummaryFixture):
         with mock.patch.object(
             anchor_summary_refresh, "generate_summary", side_effect=fake
         ):
-            anchor_summary_refresh.start_refresh_worker()
-            anchor_summary_refresh.on_anchor_facts_changed(
-                [self.alpha], db_path=self.db
-            )
+            runtime.notify_changed([self.alpha], db_path=self.db)
             await self._wait_for(lambda: self.alpha in calls)
 
     async def test_queue_full_drops_without_blocking(self) -> None:
-        anchor_summary_refresh.stop_refresh_worker()
-        loop = asyncio.get_running_loop()
-        anchor_summary_refresh._LOOP = loop
-        anchor_summary_refresh._QUEUE = asyncio.Queue(maxsize=1)
-        anchor_summary_refresh._QUEUE.put_nowait(
-            {"anchor_id": "x", "lang": "zh-Hans", "trigger": "access", "force": False}
-        )
-        before = anchor_summary_refresh._STATS["dropped"]
-        with mock.patch.object(
-            anchor_summary_refresh, "_active_anchor_ids", return_value=[self.alpha]
-        ):
-            anchor_summary_refresh.schedule_refresh(
-                [self.alpha], trigger="access", db_path=self.db
-            )
+        runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime(max_queue=1)
+        started = asyncio.Event()
+
+        async def hang(generation: int) -> None:
+            _ = generation
+            started.set()
+            await asyncio.Event().wait()
+
+        with mock.patch.object(runtime, "_consume_queue", new=hang):
+            await runtime.start()
+            self.addAsyncCleanup(runtime.stop)
+            await asyncio.wait_for(started.wait(), timeout=1.0)
+            runtime.schedule([self.alpha], trigger="access", db_path=self.db)
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-        self.assertGreaterEqual(anchor_summary_refresh._STATS["dropped"], before + 1)
-        self.assertEqual(
-            anchor_summary_refresh.refresh_status_snapshot()["queue"]["size"], 1
-        )
+            runtime.schedule([self.beta], trigger="access", db_path=self.db)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            snapshot = runtime.status()
+            self.assertGreaterEqual(snapshot["queue"]["dropped"], 1)
+            self.assertEqual(snapshot["queue"]["size"], 1)
 
     async def test_no_loop_trigger_is_noop(self) -> None:
-        anchor_summary_refresh.stop_refresh_worker()
+        runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime()
         self.assertEqual(
-            anchor_summary_refresh.schedule_refresh(
-                [self.alpha], trigger="write", db_path=self.db
-            ),
-            0,
+            runtime.schedule([self.alpha], trigger="write", db_path=self.db), 0
         )
-        anchor_summary_refresh.on_anchor_facts_changed([self.alpha], db_path=self.db)
+        runtime.notify_changed([self.alpha], db_path=self.db)
+        self.assertEqual(runtime.status()["queue"]["size"], 0)
 
 
 class SummaryToolTests(SummaryFixture):
@@ -735,10 +733,20 @@ class SummaryToolTests(SummaryFixture):
         blocks: list[TextContent] = asyncio.run(_resolve(handler(arguments)))
         return json.loads(blocks[0].text)
 
+    def _runtime_mock(self) -> mock.MagicMock:
+        runtime = mock.MagicMock(
+            spec=anchor_summary_refresh.AnchorSummaryRefreshRuntime
+        )
+        runtime.is_inflight.return_value = False
+        runtime.schedule.return_value = 0
+        runtime.schedule_access.return_value = 0
+        return runtime
+
     def test_anchor_get_summary_fields_and_async_refresh(self) -> None:
+        runtime = self._runtime_mock()
         with mock.patch.object(
-            anchor_summary_refresh, "schedule_refresh", return_value=0
-        ) as schedule:
+            anchor_summary_refresh, "current_refresh_runtime", return_value=runtime
+        ):
             payload = self._call(
                 server_anchor_tools._handle_anchor_get, {"anchor": "Alpha"}
             )
@@ -747,27 +755,24 @@ class SummaryToolTests(SummaryFixture):
         self.assertEqual(payload["anchor"]["related_profiles"], [])
         self.assertFalse(payload["anchor"]["related_profiles_truncated"])
         self.assertFalse(payload["summary_refresh_requested"])
-        self.assertTrue(
-            any(
-                call.kwargs.get("trigger") == "access"
-                for call in schedule.call_args_list
-            )
+        self.assertEqual(
+            runtime.schedule_access.call_args.kwargs.get("trigger"), "access"
         )
+        runtime2 = self._runtime_mock()
+        runtime2.schedule.return_value = 1
         with mock.patch.object(
-            anchor_summary_refresh, "schedule_refresh", return_value=1
-        ) as schedule:
+            anchor_summary_refresh, "current_refresh_runtime", return_value=runtime2
+        ):
             payload = self._call(
                 server_anchor_tools._handle_anchor_get,
                 {"anchor": "Alpha", "refresh": True},
             )
         self.assertTrue(payload["summary_refresh_requested"])
-        self.assertTrue(
-            any(
-                call.kwargs.get("trigger") == "refresh_param"
-                and call.kwargs.get("force") is True
-                for call in schedule.call_args_list
-            )
+        self.assertEqual(
+            runtime2.schedule.call_args.kwargs.get("trigger"), "refresh_param"
         )
+        self.assertIs(runtime2.schedule.call_args.kwargs.get("force"), True)
+        runtime2.schedule_access.assert_not_called()
 
     def test_anchor_get_and_list_expose_cached_summary(self) -> None:
         with (
@@ -783,10 +788,11 @@ class SummaryToolTests(SummaryFixture):
                 self.alpha, db_path=self.db
             )
         self.assertTrue(result["ok"])
+        runtime = self._runtime_mock()
         with (
             mock.patch.object(llm_client, "model_identity", return_value="test-model"),
             mock.patch.object(
-                anchor_summary_refresh, "schedule_refresh", return_value=0
+                anchor_summary_refresh, "current_refresh_runtime", return_value=runtime
             ),
         ):
             payload = self._call(

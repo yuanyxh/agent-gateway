@@ -57,7 +57,6 @@ from agent_gateway.services.graph.tools import (
     tool_project_impact,
     tool_project_lookup,
 )
-from agent_gateway.services.memory import anchor_summary_refresh
 from agent_gateway.services.mcp import server_anchor_tools  # noqa: F401
 from agent_gateway.services.mcp.server_app import MCP_PORT, run_server
 from agent_gateway.services.mcp import server_recall_tools  # noqa: F401
@@ -538,11 +537,7 @@ def main() -> None:
 
 
 async def serve() -> None:
-    anchor_summary_refresh.start_refresh_worker()
-    try:
-        await run_server()
-    finally:
-        anchor_summary_refresh.stop_refresh_worker()
+    await run_server()
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 import uvicorn
 
 from agent_gateway.core import config as gateway_config
@@ -21,6 +22,10 @@ from agent_gateway.services.mcp.server_rest import REST_ROUTES
 from agent_gateway.services.mcp.server_rest_api import build_rest_endpoints
 from agent_gateway.services.mcp.server_rest_spec import SERVER_REST_ROUTE_SPECS
 from agent_gateway.services.memory.archive import archive_scheduler
+from agent_gateway.services.memory.anchor_summary_refresh import (
+    AnchorSummaryRefreshRuntime,
+    bind_refresh_runtime,
+)
 from agent_gateway.services.memory.consolidate import consolidation_scheduler
 from agent_gateway.services.memory import schedule_status
 from agent_gateway.services.memory import store as memory_store
@@ -201,7 +206,27 @@ async def pending_reconcile_scheduler() -> None:
         await asyncio.sleep(interval)
 
 
+def _bind_refresh_runtime(
+    app: ASGIApp, runtime: AnchorSummaryRefreshRuntime
+) -> ASGIApp:
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        with bind_refresh_runtime(runtime):
+            await app(scope, receive, send)
+
+    return wrapped
+
+
 async def run_server() -> None:
+    runtime = AnchorSummaryRefreshRuntime()
+    await runtime.start()
+    with bind_refresh_runtime(runtime):
+        try:
+            await _run_application(runtime)
+        finally:
+            await runtime.stop()
+
+
+async def _run_application(runtime: AnchorSummaryRefreshRuntime) -> None:
     from agent_gateway.services.mcp import server as server_module
     from agent_gateway.services.mcp.server_memory import ensure_hot_memory
 
@@ -306,8 +331,11 @@ async def run_server() -> None:
         raise RuntimeError(
             "server.mesh.token is required when server.mcp.bind is not loopback"
         )
-    asgi_app = remote_token_middleware(
-        app, token, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins
+    asgi_app = _bind_refresh_runtime(
+        remote_token_middleware(
+            app, token, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins
+        ),
+        runtime,
     )
     # Bounded shutdown: idle MCP clients keep a stream open and would block SIGTERM.
     config = uvicorn.Config(

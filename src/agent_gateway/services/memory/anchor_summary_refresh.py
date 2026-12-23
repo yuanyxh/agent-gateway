@@ -1,43 +1,41 @@
-"""Anchor summary refresh queue, worker lifecycle and status snapshot."""
+"""Anchor summary refresh runtime, queue worker, context binding and status."""
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import os
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.memory import anchors, store
 from agent_gateway.services.memory.anchor_summary_generate import generate_summary
-from agent_gateway.services.memory.anchor_summary_store import _log_refresh
+from agent_gateway.services.memory.anchor_summary_store import (
+    _log_refresh,
+    due_for_access,
+)
 
 logger = setup_logging("server")
 
 REFRESH_QUEUE_MAX = 64
 REFRESH_CONCURRENCY = 2
 
-_STATE_LOCK = threading.Lock()
-_QUEUED: set[tuple[str, str]] = set()
-_INFLIGHT: set[tuple[str, str]] = set()
-_FORCE_PENDING: set[tuple[str, str]] = set()
-_QUEUE_JOBS: dict[tuple[str, str], dict[str, Any]] = {}
-_STATS: dict[str, int] = {
-    "enqueued": 0,
-    "deduped": 0,
-    "dropped": 0,
-    "completed": 0,
-    "failed": 0,
-}
-_LOOP: asyncio.AbstractEventLoop | None = None
-_QUEUE: asyncio.Queue[dict[str, Any]] | None = None
-_WORKER_TASK: asyncio.Task[None] | None = None
+_Key = tuple[str, str, str]
+_CURRENT_RUNTIME: contextvars.ContextVar[AnchorSummaryRefreshRuntime | None] = (
+    contextvars.ContextVar("anchor_summary_refresh_runtime", default=None)
+)
 
 
-def _is_inflight(anchor_id: str, lang: str) -> bool:
-    with _STATE_LOCK:
-        return (anchor_id, lang) in _INFLIGHT or (anchor_id, lang) in _QUEUED
+def _db_key(db_path: str | None) -> str:
+    return os.path.abspath(str(db_path) if db_path else str(store.graph_db_path()))
+
+
+def _job_key(anchor_id: str, lang: str, db_path: str | None) -> _Key:
+    return (_db_key(db_path), str(anchor_id), str(lang))
 
 
 def _active_anchor_ids(
@@ -59,251 +57,387 @@ def _active_anchor_ids(
     return sorted(set(active))
 
 
-def schedule_refresh(
-    anchor_ids: Iterable[str],
-    *,
-    lang: str = "",
-    trigger: str = "access",
-    force: bool = False,
-    db_path: str | None = None,
-) -> int:
-    loop = _LOOP
-    queue = _QUEUE
-    if loop is None or queue is None or not loop.is_running():
-        return 0
-    resolved_lang = lang or prompt_loader.current_lang()
-    active = _active_anchor_ids(anchor_ids, db_path)
-    enqueued = 0
-    for anchor_id in active:
-        key = (anchor_id, resolved_lang)
-        upgraded = False
-        with _STATE_LOCK:
-            if key in _QUEUED:
-                if force:
-                    queued_job = _QUEUE_JOBS.get(key)
-                    if queued_job is not None:
-                        queued_job["force"] = True
-                    else:
-                        _FORCE_PENDING.add(key)
-                    upgraded = True
-                else:
-                    _STATS["deduped"] += 1
-                    _log_refresh(anchor_id, resolved_lang, trigger, "deduped")
-                    continue
-            elif key in _INFLIGHT:
-                if force:
-                    _FORCE_PENDING.add(key)
-                    upgraded = True
-                else:
-                    _STATS["deduped"] += 1
-                    _log_refresh(anchor_id, resolved_lang, trigger, "deduped")
-                    continue
-            else:
-                _QUEUED.add(key)
-        if upgraded:
-            enqueued += 1
-            with _STATE_LOCK:
-                _STATS["enqueued"] += 1
-            continue
-        job = {
-            "anchor_id": anchor_id,
-            "lang": resolved_lang,
-            "trigger": trigger,
-            "force": force,
-            "db_path": db_path,
-        }
-        try:
-            loop.call_soon_threadsafe(_enqueue_job, job, key)
-        except RuntimeError:
-            with _STATE_LOCK:
-                _QUEUED.discard(key)
-            continue
-        enqueued += 1
-        with _STATE_LOCK:
-            _STATS["enqueued"] += 1
-    return enqueued
-
-
-def _enqueue_job(job: dict[str, Any], key: tuple[str, str]) -> None:
-    queue = _QUEUE
-    if queue is None:
-        with _STATE_LOCK:
-            _QUEUED.discard(key)
-            _QUEUE_JOBS.pop(key, None)
-        return
-    if queue.full():
-        with _STATE_LOCK:
-            _QUEUED.discard(key)
-            _QUEUE_JOBS.pop(key, None)
-            _STATS["dropped"] += 1
-        _log_refresh(job["anchor_id"], job["lang"], job["trigger"], "queue_full")
-        return
-    with _STATE_LOCK:
-        _QUEUE_JOBS[key] = job
-    queue.put_nowait(job)
-
-
-async def _consume_queue() -> None:
-    queue = _QUEUE
-    if queue is None:
-        return
-    semaphore = asyncio.Semaphore(REFRESH_CONCURRENCY)
-    tasks: set[asyncio.Task[None]] = set()
-
-    async def run_job(
-        job: dict[str, Any], key: tuple[str, str], sem: asyncio.Semaphore
+class AnchorSummaryRefreshRuntime:
+    def __init__(
+        self,
+        *,
+        max_queue: int = REFRESH_QUEUE_MAX,
+        concurrency: int = REFRESH_CONCURRENCY,
+        lang_provider: Callable[[], str] = prompt_loader.current_lang,
     ) -> None:
-        requeue_job: dict[str, Any] | None = None
-        try:
-            result = await asyncio.to_thread(
-                generate_summary,
-                job["anchor_id"],
-                force=bool(job.get("force")),
-                trigger=str(job.get("trigger") or "access"),
-                db_path=job.get("db_path"),
-            )
-            with _STATE_LOCK:
-                if result.get("ok"):
-                    _STATS["completed"] += 1
-                else:
-                    _STATS["failed"] += 1
-        except Exception as exc:  # noqa: BLE001 - worker must survive one bad job
-            with _STATE_LOCK:
-                _STATS["failed"] += 1
-            logger.warning(f"[anchor_summary] worker job failed: {exc}")
-        finally:
-            requeue = False
-            with _STATE_LOCK:
-                _INFLIGHT.discard(key)
-                if key in _FORCE_PENDING:
-                    _FORCE_PENDING.discard(key)
-                    if _LOOP is not None and key not in _QUEUED:
-                        _QUEUED.add(key)
-                        requeue = True
-            sem.release()
-            if requeue:
-                requeue_job = {**job, "force": True}
-                _enqueue_job(requeue_job, key)
+        self._max_queue = max(1, int(max_queue))
+        self._concurrency = max(1, int(concurrency))
+        self._lang_provider = lang_provider
+        self._lock = threading.Lock()
+        self._queued: set[_Key] = set()
+        self._inflight: set[_Key] = set()
+        self._force_pending: set[_Key] = set()
+        self._jobs: dict[_Key, dict[str, Any]] = {}
+        self._stats: dict[str, int] = {
+            "enqueued": 0,
+            "deduped": 0,
+            "dropped": 0,
+            "completed": 0,
+            "failed": 0,
+            "skipped": 0,
+        }
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._queue: asyncio.Queue[dict[str, Any]] | None = None
+        self._worker_task: asyncio.Task[None] | None = None
+        self._generation = 0
 
-    try:
-        while True:
-            job = await queue.get()
-            key = (str(job["anchor_id"]), str(job["lang"]))
-            with _STATE_LOCK:
-                _QUEUED.discard(key)
-                _QUEUE_JOBS.pop(key, None)
-            await semaphore.acquire()
-            try:
-                with _STATE_LOCK:
-                    if key in _INFLIGHT:
-                        semaphore.release()
-                        _STATS["deduped"] += 1
-                        _log_refresh(
-                            key[0], key[1], str(job.get("trigger") or ""), "deduped"
-                        )
-                        continue
-                    _INFLIGHT.add(key)
-                task = asyncio.create_task(run_job(job, key, semaphore))
-            except BaseException:
-                with _STATE_LOCK:
-                    _INFLIGHT.discard(key)
-                semaphore.release()
-                raise
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
-    finally:
-        for task in list(tasks):
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-
-async def _worker_main() -> None:
-    global _LOOP, _QUEUE, _WORKER_TASK
-    restarts = 0
-    try:
-        while True:
-            try:
-                await _consume_queue()
-                return
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - restart once then give up
-                restarts += 1
-                logger.warning(f"[anchor_summary] worker crashed ({restarts}): {exc}")
-                if restarts > 1:
-                    return
-                await asyncio.sleep(1.0)
-    finally:
-        with _STATE_LOCK:
-            if _WORKER_TASK is asyncio.current_task():
-                _LOOP = None
-                _QUEUE = None
-                _WORKER_TASK = None
-                _QUEUED.clear()
-                _QUEUE_JOBS.clear()
-
-
-def start_refresh_worker() -> None:
-    global _LOOP, _QUEUE, _WORKER_TASK
-    try:
+    async def start(self) -> None:
         loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    _LOOP = loop
-    if _WORKER_TASK is not None and not _WORKER_TASK.done():
-        if _QUEUE is None:
-            _QUEUE = asyncio.Queue(maxsize=REFRESH_QUEUE_MAX)
-        return
-    _QUEUE = asyncio.Queue(maxsize=REFRESH_QUEUE_MAX)
-    _WORKER_TASK = loop.create_task(_worker_main())
+        with self._lock:
+            if self._worker_task is not None and not self._worker_task.done():
+                return
+            self._generation += 1
+            generation = self._generation
+            self._loop = loop
+            self._queue = asyncio.Queue(maxsize=self._max_queue)
+            self._queued.clear()
+            self._jobs.clear()
+            self._force_pending.clear()
+            self._inflight.clear()
+            self._worker_task = loop.create_task(self._worker_main(generation))
+
+    async def stop(self) -> None:
+        with self._lock:
+            task = self._worker_task
+            self._worker_task = None
+            self._loop = None
+            self._queue = None
+            self._generation += 1
+            self._queued.clear()
+            self._jobs.clear()
+            self._force_pending.clear()
+            self._inflight.clear()
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(task, return_exceptions=True), timeout=1.0
+                )
+            except (asyncio.CancelledError, asyncio.TimeoutError, RuntimeError):
+                pass
+
+    def schedule(
+        self,
+        anchor_ids: Iterable[str],
+        *,
+        lang: str = "",
+        trigger: str = "access",
+        force: bool = False,
+        db_path: str | None = None,
+    ) -> int:
+        with self._lock:
+            loop = self._loop
+            queue = self._queue
+            generation = self._generation
+        if loop is None or queue is None or not loop.is_running():
+            return 0
+        resolved_lang = lang or self._lang_provider()
+        active = _active_anchor_ids(anchor_ids, db_path)
+        enqueued = 0
+        for anchor_id in active:
+            key = _job_key(anchor_id, resolved_lang, db_path)
+            upgraded = False
+            deduped = False
+            with self._lock:
+                if generation != self._generation or self._queue is None:
+                    break
+                if key in self._queued:
+                    if force:
+                        queued_job = self._jobs.get(key)
+                        if queued_job is not None:
+                            queued_job["force"] = True
+                        else:
+                            self._force_pending.add(key)
+                        upgraded = True
+                    else:
+                        deduped = True
+                elif key in self._inflight:
+                    if force:
+                        self._force_pending.add(key)
+                        upgraded = True
+                    else:
+                        deduped = True
+                else:
+                    self._queued.add(key)
+            if deduped:
+                with self._lock:
+                    self._stats["deduped"] += 1
+                _log_refresh(anchor_id, resolved_lang, trigger, "deduped")
+                continue
+            if upgraded:
+                with self._lock:
+                    self._stats["enqueued"] += 1
+                enqueued += 1
+                continue
+            job = {
+                "anchor_id": anchor_id,
+                "lang": resolved_lang,
+                "trigger": trigger,
+                "force": force,
+                "db_path": db_path,
+            }
+            try:
+                loop.call_soon_threadsafe(self._enqueue_job, job, key, generation)
+            except RuntimeError:
+                with self._lock:
+                    self._queued.discard(key)
+                continue
+            with self._lock:
+                self._stats["enqueued"] += 1
+            enqueued += 1
+        return enqueued
+
+    def schedule_access(
+        self,
+        anchor_ids: Iterable[str],
+        *,
+        lang: str = "",
+        trigger: str = "access",
+        db_path: str | None = None,
+    ) -> int:
+        with self._lock:
+            loop = self._loop
+            queue = self._queue
+        if loop is None or queue is None or not loop.is_running():
+            return 0
+        resolved_lang = lang or self._lang_provider()
+        active = _active_anchor_ids(anchor_ids, db_path)
+        if not active:
+            return 0
+        due = due_for_access(active, resolved_lang, db_path)
+        skipped = len(active) - len(due)
+        if skipped:
+            with self._lock:
+                self._stats["skipped"] += skipped
+        if not due:
+            return 0
+        return self.schedule(
+            due, lang=resolved_lang, trigger=trigger, force=False, db_path=db_path
+        )
+
+    def notify_changed(
+        self, entity_ids: Iterable[str], *, db_path: str | None = None
+    ) -> None:
+        ids = [str(item) for item in entity_ids if str(item)]
+        if not ids:
+            return
+        try:
+            self.schedule(ids, trigger="write", db_path=db_path)
+        except Exception as exc:  # noqa: BLE001 - write hooks must never fail the caller
+            logger.warning(f"[anchor_summary] write trigger failed: {exc}")
+
+    def is_inflight(
+        self, anchor_id: str, lang: str = "", db_path: str | None = None
+    ) -> bool:
+        resolved_lang = lang or self._lang_provider()
+        key = _job_key(anchor_id, resolved_lang, db_path)
+        with self._lock:
+            return key in self._inflight or key in self._queued
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            stats = dict(self._stats)
+            inflight = sorted({key[1] for key in self._inflight})
+            queued = len(self._queued)
+            queue = self._queue
+        return {
+            "queue": {
+                "size": queue.qsize() if queue is not None else queued,
+                "max": self._max_queue,
+                "dropped": stats["dropped"],
+                "enqueued": stats["enqueued"],
+                "completed": stats["completed"],
+                "failed": stats["failed"],
+                "deduped": stats["deduped"],
+                "skipped": stats["skipped"],
+            },
+            "inflight": inflight,
+        }
+
+    def _enqueue_job(self, job: dict[str, Any], key: _Key, generation: int) -> None:
+        with self._lock:
+            queue = self._queue
+            if generation != self._generation or queue is None:
+                self._queued.discard(key)
+                self._jobs.pop(key, None)
+                return
+        if queue.full():
+            with self._lock:
+                self._queued.discard(key)
+                self._jobs.pop(key, None)
+                self._stats["dropped"] += 1
+            _log_refresh(
+                str(job["anchor_id"]),
+                str(job["lang"]),
+                str(job.get("trigger") or ""),
+                "queue_full",
+            )
+            return
+        with self._lock:
+            if generation != self._generation or self._queue is not queue:
+                self._queued.discard(key)
+                self._jobs.pop(key, None)
+                return
+            self._jobs[key] = job
+        queue.put_nowait(job)
+
+    async def _consume_queue(self, generation: int) -> None:
+        semaphore = asyncio.Semaphore(self._concurrency)
+        while True:
+            queue = self._queue
+            if queue is None:
+                return
+            job = await queue.get()
+            anchor_id = str(job["anchor_id"])
+            lang = str(job["lang"])
+            key = _job_key(anchor_id, lang, job.get("db_path"))
+            await semaphore.acquire()
+            with self._lock:
+                if generation != self._generation:
+                    semaphore.release()
+                    return
+                current_job = self._jobs.pop(key, None)
+                if current_job is not None:
+                    job = current_job
+                self._queued.discard(key)
+                if key in self._inflight:
+                    self._stats["deduped"] += 1
+                    deduped = True
+                else:
+                    deduped = False
+                    self._inflight.add(key)
+                loop = self._loop
+            if deduped:
+                semaphore.release()
+                _log_refresh(anchor_id, lang, str(job.get("trigger") or ""), "deduped")
+                continue
+            if loop is None:
+                with self._lock:
+                    self._inflight.discard(key)
+                semaphore.release()
+                continue
+            self._dispatch_job(loop, generation, job, key, semaphore)
+
+    def _dispatch_job(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        generation: int,
+        job: dict[str, Any],
+        key: _Key,
+        semaphore: asyncio.Semaphore,
+    ) -> None:
+        context = contextvars.copy_context()
+        anchor_id = str(job["anchor_id"])
+        force = bool(job.get("force"))
+        trigger = str(job.get("trigger") or "access")
+        db_path = job.get("db_path")
+
+        def runner() -> None:
+            result: dict[str, Any] | None = None
+            failure: BaseException | None = None
+            try:
+                result = context.run(
+                    generate_summary,
+                    anchor_id,
+                    force=force,
+                    trigger=trigger,
+                    db_path=db_path,
+                )
+            except BaseException as exc:
+                failure = exc
+
+            def finish() -> None:
+                self._job_finished(generation, key, job, result, failure, semaphore)
+
+            try:
+                loop.call_soon_threadsafe(finish)
+            except RuntimeError:
+                pass
+
+        thread = threading.Thread(
+            target=runner, name="anchor-summary-refresh", daemon=True
+        )
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            self._job_finished(generation, key, job, None, exc, semaphore)
+
+    def _job_finished(
+        self,
+        generation: int,
+        key: _Key,
+        job: dict[str, Any],
+        result: dict[str, Any] | None,
+        failure: BaseException | None,
+        semaphore: asyncio.Semaphore,
+    ) -> None:
+        requeue = False
+        warning = ""
+        with self._lock:
+            if generation != self._generation:
+                semaphore.release()
+                return
+            if failure is not None:
+                self._stats["failed"] += 1
+                warning = f"[anchor_summary] worker job failed: {failure}"
+            elif bool(result and result.get("ok")):
+                self._stats["completed"] += 1
+            else:
+                self._stats["failed"] += 1
+            self._inflight.discard(key)
+            if key in self._force_pending:
+                self._force_pending.discard(key)
+                if self._loop is not None and key not in self._queued:
+                    self._queued.add(key)
+                    requeue = True
+        semaphore.release()
+        if warning:
+            logger.warning(warning)
+        if requeue:
+            self._enqueue_job({**job, "force": True}, key, generation)
+
+    async def _worker_main(self, generation: int) -> None:
+        restarts = 0
+        try:
+            while True:
+                try:
+                    await self._consume_queue(generation)
+                    return
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - restart once then give up
+                    restarts += 1
+                    logger.warning(
+                        f"[anchor_summary] worker crashed ({restarts}): {exc}"
+                    )
+                    if restarts > 1:
+                        return
+                    await asyncio.sleep(1.0)
+        finally:
+            with self._lock:
+                if self._worker_task is asyncio.current_task():
+                    self._loop = None
+                    self._queue = None
+                    self._worker_task = None
+                    self._queued.clear()
+                    self._jobs.clear()
 
 
-def stop_refresh_worker() -> None:
-    global _LOOP, _QUEUE, _WORKER_TASK
-    task = _WORKER_TASK
-    _WORKER_TASK = None
-    _LOOP = None
-    _QUEUE = None
-    if task is not None and not task.done():
-        task.cancel()
-    with _STATE_LOCK:
-        _QUEUED.clear()
-        _INFLIGHT.clear()
-        _FORCE_PENDING.clear()
-        _QUEUE_JOBS.clear()
-
-
-def on_anchor_facts_changed(
-    entity_ids: Iterable[str], *, db_path: str | None = None
-) -> None:
-    loop = _LOOP
-    if loop is None or not loop.is_running():
-        return
-    ids = [str(item) for item in entity_ids if str(item)]
-    if not ids:
-        return
+@contextmanager
+def bind_refresh_runtime(
+    runtime: AnchorSummaryRefreshRuntime | None,
+) -> Iterator[None]:
+    token = _CURRENT_RUNTIME.set(runtime)
     try:
-        schedule_refresh(ids, trigger="write", db_path=db_path)
-    except Exception as exc:  # noqa: BLE001 - write hooks must never fail the caller
-        logger.warning(f"[anchor_summary] write trigger failed: {exc}")
+        yield
+    finally:
+        _CURRENT_RUNTIME.reset(token)
 
 
-def refresh_status_snapshot() -> dict[str, Any]:
-    with _STATE_LOCK:
-        stats = dict(_STATS)
-        inflight = sorted({key[0] for key in _INFLIGHT})
-        queued = len(_QUEUED)
-    queue = _QUEUE
-    return {
-        "queue": {
-            "size": queue.qsize() if queue is not None else queued,
-            "max": REFRESH_QUEUE_MAX,
-            "dropped": stats["dropped"],
-            "enqueued": stats["enqueued"],
-            "completed": stats["completed"],
-            "failed": stats["failed"],
-            "deduped": stats["deduped"],
-        },
-        "inflight": inflight,
-    }
+def current_refresh_runtime() -> AnchorSummaryRefreshRuntime | None:
+    return _CURRENT_RUNTIME.get()

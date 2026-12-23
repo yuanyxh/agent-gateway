@@ -385,7 +385,9 @@ def promote_entity(
     try:
         from agent_gateway.services.memory import anchor_summary_refresh
 
-        anchor_summary_refresh.on_anchor_facts_changed([entity_id], db_path=db_path)
+        runtime = anchor_summary_refresh.current_refresh_runtime()
+        if runtime is not None:
+            runtime.notify_changed([entity_id], db_path=db_path)
     except Exception as e:  # noqa: BLE001 - summary trigger is best-effort
         logger.warning(f"[anchor_summary] promote trigger failed: {e}")
     return True
@@ -486,9 +488,9 @@ def auto_promote(
         try:
             from agent_gateway.services.memory import anchor_summary_refresh
 
-            anchor_summary_refresh.on_anchor_facts_changed(
-                promoted_ids, db_path=db_path
-            )
+            runtime = anchor_summary_refresh.current_refresh_runtime()
+            if runtime is not None:
+                runtime.notify_changed(promoted_ids, db_path=db_path)
         except Exception as e:  # noqa: BLE001 - summary trigger is best-effort
             logger.warning(f"[anchor_summary] auto promote trigger failed: {e}")
     return {
@@ -1048,7 +1050,7 @@ def list_anchors(
                 stale_ids.append(item["entity_id"])
         result.append(item)
     if stale_ids:
-        anchor_summary_refresh.schedule_refresh(
-            stale_ids, trigger="access", db_path=db_path
-        )
+        runtime = anchor_summary_refresh.current_refresh_runtime()
+        if runtime is not None:
+            runtime.schedule_access(stale_ids, trigger="access", db_path=db_path)
     return result
