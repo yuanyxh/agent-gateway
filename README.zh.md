@@ -443,6 +443,14 @@ python scripts/reconcile_memory_facts.py --db <memory_graph.sqlite> [--dry-run] 
 
 修复脚本在写入前用 `VACUUM INTO` 备份，重复执行幂等，并输出 `truncated`/`remaining`/`next_cursor`。
 
+冷层图节点缺失 `metadata.fact` 时可用以下脚本从冷层 Qdrant `payload.content` 回填：
+
+```bash
+python scripts/backfill_cold_fact.py --qdrant <qdrant-root> --collection knowledge_base_jinazh768 --db <memory_graph.sqlite> [--apply]
+```
+
+默认只读 dry-run；`--apply` 前会复制备份为 `<db>.bak-<stamp>`，按节点 `metadata.point_id`/`legacy_ids` 匹配，跳过已有 `fact`，重复执行幂等。
+
 `contracts/env.json` 由实现生成，列出包读取的全部环境变量；`contracts/entries.json` 列出宿主可启动的模块入口（含 `memorySnapshot`）；`contracts/data.json` 声明网关拥有的持久化数据文件及宿主是否归档，并补充记忆 schema 版本、迁移注册表、Qdrant 目录与 collection 身份、embedder 身份与已知模型目录及快照布局；`contracts/prompts.json` 列出 `prompts/<lang>/` 下全部提示词的分组（front-matter `group`：`translation`/`rss`/`memory_summary`/`memory_brain`/`quality`）、占位符、JSON 输出键、语言集合与按语言真实计算的 SHA-256，并导出提示词加载器的覆盖优先级（当 `GATEWAY_HOME` 指向宿主配置根目录时 `<GATEWAY_HOME>/prompts/` 为语言无关覆盖）、reload 行为、LLM 请求折叠格式（`---system_prompts`/`---content`）与语言包清单；`contracts/graph.json` 记录图引擎版本、schema 版本与语言扩展；`contracts/conventions.json` 导出 `core/conventions.py` 的全局协议：命名与序列化、契约版本协商、UTC RFC3339 毫秒时间、ID/trace 规则、按命名空间登记的错误码与 HTTP 状态映射、响应信封、分页/截断字段、配置优先级与空值语义、锁与原子写、健康字段、日志字段及监听/鉴权边界。`contracts/config.json` 覆盖网关读取的全部配置键（`_YAML_FALLBACKS`、`config.get`/`raw`/`yaml_value`、env_builder 与调参读取），含键路径、类型、默认值、env 映射与序列化、owner（`shared`/`host`/`gateway`）、可写范围、枚举/约束及完整 `search.*`；`core/config_schema.py` 同时提供未登记键发现（`agent-gateway --check-config-schema`）。`contracts/api.json` 导出 MCP 服务 REST、mesh 与 proxy 的全部 HTTP 路由（请求/响应元数据、信封、已登记错误码、健康端点与流式/SSE 例外），并包含记忆调度状态与快照端点。`contracts/tools.json` 从真实 MCP 注册内省得到全部 24 个静态工具名、描述、input schema 以及与 `core.tool_defaults.arg_default` 同源的默认值；用户技能工具单列为动态工具。`contracts/graph-protocol.json` 定义图索引器 JSONL 操作、响应字段、已登记 reason 码、项目 `config.json` schema 与 stateDir 规则；`contracts/runtime.json` 定义 `runtime/<service>.json` 字段、健康/就绪探测、健康响应期望值（`demo-mcp`/`ok`）、就绪日志信号、固定标识、服务端口/名称与轮询字段。`contracts/memory.json` 导出生命周期状态、processed 位、浓缩折叠层级上限、冷/热/归档 collection 命名、检索阈值、embedder 身份与已知模型目录、调度状态字段以及快照 manifest/CLI/错误语义；`contracts/proxy.json` 覆盖代理路由、JSON/SSE 请求响应格式、`X-Trace-Id` 等 header、provider schema 与用量表；`contracts/quality.json` 覆盖内容分类/形态/门槛、引擎、请求/响应、日志/状态与错误码；`contracts/summarize.json` 覆盖流水线产物、退出/锁/幂等规则、账本与死信、CLI 入口、输出状态与文件路径；`contracts/mesh.json` 覆盖服务卡与消息字段、宿主使用的 kind/transport/capability/status、注册表与 inbox 布局、传输/鉴权规则、路由与错误码。每个契约文件顶层均含 `contract_version: 1`；`contracts/manifest.json` 按固定顺序（`env`、`entries`、`graph`、`data`、`prompts`、`conventions`、`config`、`api`、`tools`、`graph-protocol`、`runtime`、`memory`、`proxy`、`quality`、`summarize`、`mesh`）列出全部 16 个契约。消费方可以直接校验这些文件，无需跨仓扫描源码。契约所有权、16 个契约与 manifest 顺序、变更同步清单、单一来源常量与导出/校验门禁见 [docs/contracts.md](docs/contracts.md)。`--check-contracts` 将 `contracts/` 与临时导出的结果逐字节比对：
 
 ```bash
