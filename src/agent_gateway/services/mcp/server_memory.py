@@ -567,6 +567,7 @@ async def _handle_anchor_get(arguments: dict[str, Any]) -> list[TextContent]:
         anchor,
         user_id=DEFAULT_USER_ID,
         max_related=config.memory_anchors_recall_max_related(),
+        include_related_profiles=True,
     )
     if profile is None:
         return [
@@ -575,7 +576,56 @@ async def _handle_anchor_get(arguments: dict[str, Any]) -> list[TextContent]:
                 text=dumps({"ok": False, "error_code": ERROR_ANCHOR_NOT_FOUND}),
             )
         ]
-    return [TextContent(type="text", text=dumps({"ok": True, "anchor": profile}))]
+    from agent_gateway.services.memory import anchor_summary
+
+    entity_id = str(profile["entity_id"])
+    refresh_requested = False
+    if bool(arguments.get("refresh", False)):
+        try:
+            refresh_requested = (
+                await asyncio.to_thread(
+                    anchor_summary.schedule_refresh,
+                    [entity_id],
+                    trigger="refresh_param",
+                    force=True,
+                )
+                > 0
+            )
+        except Exception as exc:  # noqa: BLE001 - summary refresh is best-effort
+            logger.warning(f"[anchor_summary] refresh request failed: {exc}")
+    try:
+        view = await asyncio.to_thread(
+            anchor_summary.summary_view,
+            entity_id,
+            facts=profile.get("facts") or [],
+        )
+    except Exception as exc:  # noqa: BLE001 - summary must not break anchor_get
+        logger.warning(f"[anchor_summary] summary read failed: {exc}")
+        view = None
+    profile["summary"] = view
+    if (
+        not refresh_requested
+        and not (view and view.get("generating"))
+        and (view is None or view.get("stale"))
+    ):
+        try:
+            await asyncio.to_thread(
+                anchor_summary.schedule_refresh, [entity_id], trigger="access"
+            )
+        except Exception as exc:  # noqa: BLE001 - summary refresh is best-effort
+            logger.warning(f"[anchor_summary] access trigger failed: {exc}")
+    return [
+        TextContent(
+            type="text",
+            text=dumps(
+                {
+                    "ok": True,
+                    "anchor": profile,
+                    "summary_refresh_requested": refresh_requested,
+                }
+            ),
+        )
+    ]
 
 
 @_register("anchor_list")

@@ -47,6 +47,12 @@ def _refresh_changed_anchors(entity_ids: set[str], db_path: str | None) -> None:
             anchors.refresh_anchor_embedding(entity_id, db_path=db_path)
         except Exception as e:  # noqa: BLE001 - alias refresh is best-effort
             logger.warning(f"[anchors] alias refresh failed for {entity_id}: {e}")
+    try:
+        from agent_gateway.services.memory import anchor_summary
+
+        anchor_summary.on_anchor_facts_changed(entity_ids, db_path=db_path)
+    except Exception as e:  # noqa: BLE001 - summary trigger is best-effort
+        logger.warning(f"[anchor_summary] write trigger failed: {e}")
 
 
 def parse_batch(raw: str) -> dict[str, dict[str, Any]]:

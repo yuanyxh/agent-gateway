@@ -8,6 +8,7 @@
     "rss",
     "memory_summary",
     "memory_brain",
+    "memory_anchor",
     "quality"
   ],
   "prompts": [
@@ -454,6 +455,27 @@
       }
     },
     {
+      "key": "anchor_summary",
+      "group": "memory_anchor",
+      "placeholders": [
+        "anchor_name",
+        "existing_summary",
+        "facts_text",
+        "removed_edge_ids"
+      ],
+      "json_keys": [
+        "sections"
+      ],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ],
+      "file_sha256": {
+        "zh-Hans": "c87a51950dedeb4920738070d529226f97e5efaf38154d87bf1aeb105d8ffd3d",
+        "en": "093f7897edcfccdce4cb22e8d28762fb3be3bf06a56b3f21fa9d536a987812da"
+      }
+    },
+    {
       "key": "quality_score",
       "group": "quality",
       "placeholders": [
@@ -719,6 +741,16 @@
       "sha256": "940fba0f9a393b520bb9ee2c409d59d65a7ec38640c4cd7817e02c7cd82ef8d6"
     },
     {
+      "key": "anchor_summary",
+      "language": "en",
+      "sha256": "093f7897edcfccdce4cb22e8d28762fb3be3bf06a56b3f21fa9d536a987812da"
+    },
+    {
+      "key": "anchor_summary",
+      "language": "zh-Hans",
+      "sha256": "c87a51950dedeb4920738070d529226f97e5efaf38154d87bf1aeb105d8ffd3d"
+    },
+    {
       "key": "quality_score",
       "language": "en",
       "sha256": "04f1bca51c60c8f8c8f58d608dcac0917d5b23e094ae96380ee73061db02091d"
@@ -764,6 +796,7 @@
         "rss",
         "memory_summary",
         "memory_brain",
+        "memory_anchor",
         "quality"
       ],
       "name_must_equal_feature": true,

@@ -3,7 +3,7 @@
   "contract_version": 1,
   "conventions_file": "conventions.json",
   "schema_version": 1,
-  "memory_schema_version": 9,
+  "memory_schema_version": 10,
   "lifecycle": {
     "statuses": [
       "active",
@@ -815,7 +815,7 @@
         "note": "host Setup can validate/restore before starting the MCP service"
       }
     },
-    "schema_version_of_sqlite": 9
+    "schema_version_of_sqlite": 10
   },
   "schedules": {
     "endpoint": "/api/memory/schedules",

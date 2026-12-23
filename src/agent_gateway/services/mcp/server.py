@@ -72,6 +72,7 @@ from agent_gateway.services.graph.tools import (
     tool_project_impact,
     tool_project_lookup,
 )
+from agent_gateway.services.memory import anchor_summary
 from agent_gateway.services.memory import archive as memory_archive
 from agent_gateway.services.memory import schedule_status
 from agent_gateway.services.memory import snapshot as memory_snapshot
@@ -1081,6 +1082,7 @@ async def pending_reconcile_scheduler() -> None:
 
 
 async def serve() -> None:
+    anchor_summary.start_refresh_worker()
     asyncio.create_task(
         archive_scheduler(lambda: (get_hot_memory(), get_qdrant()), ensure_hot_memory)
     )
@@ -1500,6 +1502,18 @@ async def serve() -> None:
             )
         )
 
+    async def api_memory_anchor_summaries(request: Request) -> JSONResponse:
+        """Read-only anchor summary refresh queue and cache status."""
+        status = anchor_summary.refresh_status_snapshot()
+        db_stats = await asyncio.to_thread(anchor_summary.db_summary_stats)
+        return JSONResponse(
+            success_envelope(
+                queue=status["queue"],
+                inflight=status["inflight"],
+                db=db_stats,
+            )
+        )
+
     async def api_memory_snapshot_export(request: Request) -> JSONResponse:
         try:
             body = await request.json()
@@ -1647,6 +1661,7 @@ async def serve() -> None:
         "/api/memories/status": api_memories_status,
         "/api/memories/archive": api_memories_archive,
         "/api/memory/schedules": api_memory_schedules,
+        "/api/memory/anchor-summaries": api_memory_anchor_summaries,
         "/api/memory/snapshot/export": api_memory_snapshot_export,
         "/api/memory/snapshot/restore": api_memory_snapshot_restore,
         "/api/consolidation/run": api_consolidation_run,
@@ -1736,7 +1751,10 @@ async def serve() -> None:
         log_level="info",
         timeout_graceful_shutdown=2,
     )
-    await uvicorn.Server(config).serve()
+    try:
+        await uvicorn.Server(config).serve()
+    finally:
+        anchor_summary.stop_refresh_worker()
 
 
 if __name__ == "__main__":

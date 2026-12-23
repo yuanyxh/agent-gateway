@@ -251,6 +251,23 @@ CREATE TABLE IF NOT EXISTS fact_embeddings (
   vector BLOB NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS anchor_summaries (
+  anchor_id TEXT NOT NULL,
+  lang TEXT NOT NULL,
+  content TEXT,
+  facts_snapshot TEXT NOT NULL DEFAULT '[]',
+  facts_hash TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  prompt_sha256 TEXT NOT NULL DEFAULT '',
+  fact_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ok',
+  last_error TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (anchor_id, lang)
+);
 """
 
 #: Created after `_ensure_columns`, so old tables get their new columns first.

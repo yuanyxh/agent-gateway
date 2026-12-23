@@ -127,7 +127,7 @@ def _response_for(name: str) -> dict[str, Any]:
         return {
             "content": "text",
             "format": "json",
-            "fields": ["ok", "anchor", "error_code"],
+            "fields": ["ok", "anchor", "error_code", "summary_refresh_requested"],
         }
     if name in MESH_TOOL_NAMES:
         return {
