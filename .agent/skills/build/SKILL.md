@@ -18,7 +18,7 @@ description: 当用户要求实现需求、修改功能、继续开发，或说�
 
 ## 规则读取
 
-执行前读取 `.agent/rules/engineering.md`、`design.md`、`vcs.md`、`testing.md`、`generalization.md`、`protocolization.md`；文件不存在时跳过并说明。
+执行前读取 `.agent/rules/engineering.md`、`design.md`、`vcs.md`、`testing.md`、`generalization.md`、`protocolization.md`、`observability.md`、`debuggability.md`、`traceability.md`、`security-audit.md`；文件不存在时跳过并说明。
 
 ## 步骤
 
@@ -31,7 +31,7 @@ description: 当用户要求实现需求、修改功能、继续开发，或说�
 7. **工程化检查与计划对账**：运行画像声明的格式化、lint 与类型检查命令；任何一项未通过先修复再继续。把当前计划步骤的状态与证据写入计划；范围、顺序或验收有变化时按 CTX-05 记录。
 8. **提交前检查**：确认 diff 只包含本次意图的变更，无生成物、凭据、本地配置与验证残留；按提交规范生成提交信息。
 9. **提交**：提交、推送、改写历史均属需授权操作。用户未明确授权时，只给出提交建议与命令，不执行。
-10. **更新状态**：把计划步骤标记完成并附证据，未完成事项移入 `.agent/backlog.md`，再在 `.agent/status.md` 记录进度摘要、下一步与阻塞；有决策则写入 `.agent/decisions.md`；决策确立新规则或约定时，按 ENG-09 绑定程序化约束或登记纯文本例外。步骤细节不复制进状态。
+10. **更新状态**：把计划步骤标记完成并附证据，未完成事项移入 `.agent/backlog.md`，再在 `.agent/status.md` 记录进度摘要、下一步与阻塞；有决策则写入 `.agent/decisions.md`；决策确立新规则或约定时，按 ENG-09 登记到 `.agent/rule-constraints.md`，绑定程序化约束或登记纯文本例外。步骤细节不复制进状态。
 11. **交付**：给出变更摘要（含复用或新建结论）、验证命令与结果、提交状态、当前任务分支与合并/清理建议；合并与删除分支需授权。
 
 ## 完成条件
@@ -46,7 +46,7 @@ description: 当用户要求实现需求、修改功能、继续开发，或说�
 - 新建共享单元前已检索既有实现，交付摘要能说明复用或新建理由。
 
 - 交互类增量有本轮回路证据，可复用的驱动脚本已入库或被引用。
-- 本轮确立的规则或约定按 ENG-09 有程序化约束或已登记的纯文本例外。
+- 本轮确立的规则或约定按 ENG-09 登记在 `.agent/rule-constraints.md`，有程序化约束或纯文本例外。
 
 ## 禁止
 
