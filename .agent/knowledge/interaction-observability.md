@@ -4,10 +4,10 @@ kind: knowledge
 summary: 开发期视觉、终端与协议交互的观测手段与判定标准
 applies_when: { project.type: any }
 triggers: [开发交互, 交互缺陷, 需要端到端证据]
-sources: [浏览器自动化官方文档, 平台可访问性文档, 终端复用器文档, 协议抓取工具文档, 实战复盘 2026-11-21]
-version: 1
-updated: 2026-11-23
-review_by: 2027-05-23
+sources: [浏览器自动化官方文档, 平台可访问性文档, 终端复用器文档, 协议抓取工具文档, 实战复盘 2026-11-21, 规则种子 OBS-05 与 DBG-01 至 DBG-05]
+version: 2
+updated: 2026-12-24
+review_by: 2027-03-24
 status: active
 load: on-demand
 ---
@@ -60,4 +60,4 @@ load: on-demand
 
 ## 边界
 
-缺陷类型与平台工具见 `debugging-playbook.md`；证据分级见 `TST-07`；无法单测系统的验证见 `TST-08`。
+缺陷类型与平台工具见 `debugging-playbook.md`；证据分级见 `TST-07`；无法单测系统的验证见 `TST-08`；可复现入口与可回放证据见 `DBG-01` 与 `DBG-04`；结构化信号字段见 `OBS-05`。

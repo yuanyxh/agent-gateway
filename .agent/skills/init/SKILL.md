@@ -24,7 +24,7 @@ description: 当用户提出任何从零开始的项目、产品、游戏、网�
 - `.agent/profile.yaml` 所有必填字段有值；领域、环境、记忆文件存在且非空。
 - 规则与技能在 `.agent/` 有唯一权威副本；`agent.platforms` 中每个配置平台（旧 `agent.platform` 按单元素列表读取）都有指向权威文件的薄入口，文件非空。
 - 启动契约存在，含常驻约束、加载策略、技能索引与工作循环。
-- `.agent/research.md` 存在且非空；外部事实有来源、版本与查询日期。
+- `.agent/research.md` 存在且非空；外部事实有来源、版本与查询日期；查询日期在 `agent.research_review_days` 内；`.agent/upstream-sources.md` 存在且非空。
 - Agent 资产盘点有结论，采纳、改造与忽略均有理由。
 - 项目骨架与工程化配置可执行。
 - 用户已确认基座。
@@ -97,7 +97,7 @@ description: 当用户提出任何从零开始的项目、产品、游戏、网�
 先把第 3 步的研究结论写入 `.agent/research.md`，再执行以下步骤。
 
 1. 在目标路径创建目录；目标路径不得是种子仓库。
-2. `.agent/profile.yaml`、`status.md`、`backlog.md`、`upgrades.md`、`decisions.md`、`lessons.md`、`memory/README.md`；`.agent/plans/_template.md` 为计划模板，任务计划按需从模板创建。探测 `stack.lockfile`，推导 `verify.outdated` 与 `verify.audit`；把首次扫描写入 `upgrades.md`，不可用时填 `none` 并记录原因。
+2. `.agent/profile.yaml`、`status.md`、`backlog.md`、`upgrades.md`、`rule-constraints.md`、`upstream-sources.md`、`decisions.md`、`lessons.md`、`memory/README.md`；`.agent/plans/_template.md` 为计划模板，任务计划按需从模板创建。探测 `stack.lockfile`，推导 `verify.outdated` 与 `verify.audit`；把首次扫描写入 `upgrades.md`，不可用时填 `none` 并记录原因。
 3. 执行 `protocols/zh/environment.md` 的环境探测，写入 `.agent/environment.md`。必须写明可脚本化驱动方式与 `## 反馈回路` 段（启动与热更新命令、驱动入口、观测与证据手段、日志路径、脚本路径），并实际运行一次回路，记录结果或降级原因。
 4. 项目骨架：优先使用 `packs/zh/` 中匹配的技术包；没有匹配包时按 `seeds/scaffolds/README.md` 的结构要求现场生成，并在报告中标注“未使用技术包”。
 5. 版本控制：探测默认分支并记录为 `delivery.trunk_branch`；按画像初始化仓库，生成忽略规则，覆盖构建产物、依赖、本地配置与验证数据；首次提交需用户授权。
@@ -115,6 +115,7 @@ description: 当用户提出任何从零开始的项目、产品、游戏、网�
 
 - 画像、领域、环境、记忆、研究、规则、技能、契约全部存在且非空。
 - 研究结论有来源、版本与查询日期，采纳项能映射到生成物。
+- 研究查询日期在 `agent.research_review_days` 内，且上游来源各行未过期。
 - Agent 资产盘点结论存在，未复制来源不明内容。
 - 工程化命令可执行。
 - 规则无种子元数据，技能只含平台字段；`.agent/skills` 权威技能存在，每个平台入口都指向存在的权威规则或技能。

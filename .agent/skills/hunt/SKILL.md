@@ -11,7 +11,7 @@ description: 当用户说“排查”“报错”“不工作”“崩溃”“�
 
 ## 规则读取
 
-执行前读取 `.agent/rules/testing.md`，以及涉及模块的路径规则；文件不存在时跳过并说明。
+执行前读取 `.agent/rules/testing.md`、`debuggability.md`，以及涉及模块的路径规则；文件不存在时跳过并说明。
 
 ## 步骤
 

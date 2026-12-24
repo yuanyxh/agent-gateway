@@ -18,7 +18,7 @@ description: 用户说“agent 体检”“环境检查”“agent 腐化”“�
 
 ## 执行前
 
-阅读契约与 `.agent/agent-health.md`；任一缺失时说明缺口，只创建报告基线。阅读 `.agent/profile.yaml` 的节奏、过期阈值与维护模式。
+阅读契约与 `.agent/agent-health.md`；任一缺失时说明缺口，只创建报告基线。阅读 `.agent/profile.yaml` 的节奏、过期阈值与维护模式。检查研究时效时读取 `.agent/research.md` 与 `.agent/upstream-sources.md`。
 
 ## 步骤
 
@@ -45,7 +45,8 @@ description: 用户说“agent 体检”“环境检查”“agent 腐化”“�
 | MCP 健康 | 服务已声明、凭据只引用不写值、未使用服务 |
 | 技能触发风险 | 描述长度、触发重叠、名称未出现在索引 |
 | 环境陈旧 | 环境记录早于最近一次工具链变更 |
-| 规则执行约束 | 已确立规则有可执行约束或已登记的纯文本例外；例外未过期 |
+| 规则执行约束 | `.agent/rule-constraints.md` 中已确立规则映射到接入质量门的可执行约束或已登记的纯文本例外；例外未过期且引用未关闭待办 |
+| 研究时效 | `.agent/research.md` 查询日期在 `agent.research_review_days` 内；`.agent/upstream-sources.md` 各行未过期 |
 
 ## 严重度
 

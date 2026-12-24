@@ -11,7 +11,7 @@ description: 当用户说“线上怎么样”“看看监控”“有告警”�
 
 ## 规则读取
 
-执行前读取 `.agent/rules/observability.md`、`deploy.md`；文件不存在时跳过并说明。
+执行前读取 `.agent/rules/observability.md`、`debuggability.md`、`traceability.md`、`security-audit.md`、`deploy.md`；文件不存在时跳过并说明。
 
 ## 步骤
 
