@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core.l10n import t
+from agent_gateway.services.proxy.proxy_normalize import content_text, set_content_text
 
 API_OPENAI = "openai"
 
@@ -32,34 +33,6 @@ def note_for(ref: str, lang: str) -> str:
     return t("proxy.dedup.note", lang=lang, tool_id=ref or UNKNOWN_REF)
 
 
-def _tool_result_text(block: dict[str, Any]) -> str | None:
-    """Anthropic tool_result block → text; returns None for non-tool_result."""
-    if block.get("type") != "tool_result":
-        return None
-    content = block.get("content")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [
-            b.get("text", "")
-            for b in content
-            if isinstance(b, dict) and b.get("type") == "text"
-        ]
-        return "\n".join(parts) if parts else None
-    return None
-
-
-def _set_tool_result_text(block: dict[str, Any], text: str) -> None:
-    """Replace the text in place, **preserving the block's other fields and the
-    message shell** — the pairing info (tool_use_id) must not be touched, or the
-    upstream directly returns 400 for "tool_use missing its paired tool_result"."""
-    content = block.get("content")
-    if isinstance(content, str):
-        block["content"] = text
-    else:
-        block["content"] = [{"type": "text", "text": text}]
-
-
 def _dedup_anthropic(messages: list[dict[str, Any]], lang: str) -> int:
     first_id: dict[str, str] = {}
     replaced = 0
@@ -68,13 +41,13 @@ def _dedup_anthropic(messages: list[dict[str, Any]], lang: str) -> int:
         if not isinstance(content, list):
             continue
         for block in content:
-            if not isinstance(block, dict):
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
                 continue
-            text = _tool_result_text(block)
+            text = content_text(block.get("content"), separator="\n")
             if text is None or not text.strip():
                 continue
             if text in first_id:
-                _set_tool_result_text(block, note_for(first_id[text], lang))
+                set_content_text(block, note_for(first_id[text], lang))
                 replaced += 1
             else:
                 first_id[text] = block.get("tool_use_id", "")

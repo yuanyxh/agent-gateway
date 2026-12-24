@@ -15,6 +15,7 @@ from agent_gateway.core.conventions import (
 )
 from agent_gateway.services.mesh import models, registry, settings
 from agent_gateway.services.mesh.api import LOCAL_HOSTS, MESH_ROUTE_SPECS
+from agent_gateway.core.config_schema import config_ref
 
 __all__ = ["mesh_contract"]
 
@@ -56,20 +57,6 @@ def _model_fields(model: Any) -> dict[str, dict[str, Any]]:
             spec["items"] = prop["items"].get("type", "object")
         fields[name] = spec
     return fields
-
-
-def _config_ref(path: str) -> dict[str, Any]:
-    from agent_gateway.core.config_schema import CONFIG_KEYS
-
-    entry = CONFIG_KEYS.get(path)
-    if entry is None:
-        return {"path": path}
-    return {
-        "path": path,
-        "type": entry["type"],
-        "default": entry["default"],
-        "owner": entry["owner"],
-    }
 
 
 def mesh_contract() -> dict[str, Any]:
@@ -155,7 +142,7 @@ def mesh_contract() -> dict[str, Any]:
             "id_pattern": SERVICE_ID_PATTERN,
             "max_services": registry.MAX_SERVICES,
             "ttl_seconds_default": models.DEFAULT_TTL_SECONDS,
-            "heartbeat_ttl_config": _config_ref("server.mesh.heartbeatTtlSeconds"),
+            "heartbeat_ttl_config": config_ref("server.mesh.heartbeatTtlSeconds"),
             "gateway_id": {
                 "config_key": "server.mesh.gatewayId",
                 "default": f"{GATEWAY_ID_PREFIX}<hostname first label>",
@@ -215,7 +202,7 @@ def mesh_contract() -> dict[str, Any]:
                 "list_peer": "GET {peer.base_url}/mesh/services?remote=0",
                 "find": "GET {peer.base_url}/mesh/services/{service_id}",
                 "peer_fields": ["name", "base_url", "token"],
-                "peer_config": _config_ref("server.mesh.peers"),
+                "peer_config": config_ref("server.mesh.peers"),
                 "peer_yaml_fields": ["name", "baseUrl", "token"],
             },
             "origin_validation": {
@@ -266,7 +253,7 @@ def mesh_contract() -> dict[str, Any]:
         },
         "settings": {
             "config_keys": {
-                path: _config_ref(path)
+                path: config_ref(path)
                 for path in (
                     "server.mesh.enabled",
                     "server.mesh.gatewayId",

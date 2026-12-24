@@ -616,6 +616,45 @@
       "shards",
       "cursor"
     ],
+    "embedder_identity_fields": [
+      "model",
+      "tag",
+      "dims",
+      "identity"
+    ],
+    "store_ids": [
+      "cold",
+      "hot"
+    ],
+    "collection_required_fields": [
+      "store",
+      "name",
+      "point_count",
+      "payload_count",
+      "expected_point_count",
+      "vector_config",
+      "shards",
+      "status"
+    ],
+    "shard_required_fields": [
+      "file",
+      "point_count",
+      "payload_count",
+      "sha256"
+    ],
+    "top_shard_required_fields": [
+      "store",
+      "collection",
+      "file",
+      "point_count",
+      "payload_count",
+      "sha256"
+    ],
+    "vector_config_kinds": [
+      "dense",
+      "named",
+      "none"
+    ],
     "manifest_fields": {
       "schema": "agent-gateway/memory-snapshot/v1",
       "schema_version": 1,

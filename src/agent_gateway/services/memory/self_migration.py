@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
+from agent_gateway.core.types import parse_json_object
 from agent_gateway.services.memory import anchors, entity_merge, store
 from agent_gateway.services.memory import anchor_facts
 from agent_gateway.services.memory.anchor_facts import LEGACY_SELF_ENTITY_NAME
@@ -92,9 +93,7 @@ def _candidate_ids(
         ids,
     ).fetchall()
     merged = {
-        str(row[0])
-        for row in rows
-        if entity_merge._json_dict(row[1]).get("merged_into")
+        str(row[0]) for row in rows if parse_json_object(row[1]).get("merged_into")
     }
     return sorted(item for item in ids if item not in merged)
 
@@ -210,7 +209,7 @@ def _free_self_name(connection: sqlite3.Connection, now: str) -> bool:
     ).fetchone()
     if conflict is None:
         return True
-    meta = entity_merge._json_dict(conflict[1])
+    meta = parse_json_object(conflict[1])
     if str(meta.get("merged_into") or "") != anchor_facts.SELF_ENTITY_ID:
         return False
     connection.execute(
@@ -411,7 +410,7 @@ def migrate_self_identity(
             ).fetchone()
         if (
             row is not None
-            and str(entity_merge._json_dict(row[0]).get("merged_into") or "")
+            and str(parse_json_object(row[0]).get("merged_into") or "")
             == anchor_facts.SELF_ENTITY_ID
         ):
             summary["merged"] += 1

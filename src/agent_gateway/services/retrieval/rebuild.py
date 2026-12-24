@@ -353,6 +353,102 @@ def _hot_source_path(
     raise ValueError(f"hot rebuild source index missing for target: {target_dir}")
 
 
+def _rebuild_collection(
+    *,
+    source_client: QdrantClient,
+    target_client: QdrantClient,
+    source_collection: str,
+    target_collection: str,
+    encoder: TextEmbedding,
+    progress: Callable[[int, int], None],
+    spec: Any,
+    text_key: str,
+    with_vectors: bool,
+    copy_sparse: bool,
+    error_prefix: str,
+    result_source: str,
+    result_target_path: str = "",
+    include_target_path: bool = False,
+) -> dict[str, Any]:
+    if not _collection_exists(source_client, source_collection):
+        raise ValueError(f"{error_prefix}: {source_collection}")
+    info = source_client.get_collection(source_collection)
+    sparse_config = (info.config.params.sparse_vectors or {}) if copy_sparse else {}
+    distance = getattr(info.config.params.vectors, "distance", Distance.COSINE)
+    temporary = f"{target_collection}__rebuild_{uuid.uuid4().hex[:8]}"
+    created = False
+    try:
+        create_kwargs: dict[str, Any] = {
+            "collection_name": temporary,
+            "vectors_config": VectorParams(size=_dims(encoder), distance=distance),
+        }
+        if copy_sparse:
+            create_kwargs["sparse_vectors_config"] = sparse_config or None
+        target_client.create_collection(**create_kwargs)
+        created = True
+        total = int(info.points_count or 0)
+        written = 0
+        offset = None
+        while True:
+            points, offset = source_client.scroll(
+                collection_name=source_collection,
+                limit=BATCH,
+                offset=offset,
+                with_payload=True,
+                with_vectors=with_vectors,
+            )
+            if not points:
+                break
+            texts = [
+                spec.encode_doc(
+                    str((point.payload or {}).get(text_key) or "")[:MAX_CHARS]
+                )
+                for point in points
+            ]
+            vectors = list(encoder.embed(texts))
+            batch: list[PointStruct] = []
+            for point, vector in zip(points, vectors):
+                dense = vector.tolist() if hasattr(vector, "tolist") else list(vector)
+                if with_vectors:
+                    raw = (
+                        point.vector
+                        if isinstance(point.vector, dict)
+                        else {"": point.vector}
+                    )
+                    payload_vector: dict[str, Any] = {"": dense}
+                    if "bm25" in raw:
+                        payload_vector["bm25"] = raw["bm25"]
+                    payload: Any = payload_vector
+                else:
+                    payload = dense
+                batch.append(
+                    PointStruct(id=point.id, vector=payload, payload=point.payload)
+                )
+            target_client.upsert(collection_name=temporary, points=batch)
+            written += len(points)
+            progress(written, total)
+            if offset is None:
+                break
+        _replace_collection(target_client, target_collection, temporary)
+        created = False
+        result = {
+            "source": result_source,
+            "target": target_collection,
+            "written": written,
+            "total": total,
+        }
+        if include_target_path:
+            result["target_path"] = result_target_path
+        return result
+    except BaseException:
+        if created and _collection_exists(target_client, temporary):
+            try:
+                target_client.delete_collection(temporary)
+            except Exception as exc:
+                logger.warning(f"[rebuild] temporary cleanup failed: {exc}")
+        raise
+
+
 def _rebuild_cold(
     client: QdrantClient,
     source: str,
@@ -365,72 +461,20 @@ def _rebuild_cold(
     spec = spec or EMBEDDER_SPEC
     if not source or not target:
         raise ValueError("cold rebuild source and target are required")
-    if not _collection_exists(client, source):
-        raise ValueError(f"cold rebuild source missing: {source}")
-    info = client.get_collection(source)
-    distance = getattr(info.config.params.vectors, "distance", Distance.COSINE)
-    total = int(info.points_count or 0)
-    temporary = f"{target}__rebuild_{uuid.uuid4().hex[:8]}"
-    created = False
-    try:
-        client.create_collection(
-            collection_name=temporary,
-            vectors_config=VectorParams(size=_dims(encoder), distance=distance),
-        )
-        created = True
-        written = 0
-        offset = None
-        while True:
-            points, offset = client.scroll(
-                collection_name=source,
-                limit=BATCH,
-                offset=offset,
-                with_payload=True,
-                with_vectors=False,
-            )
-            if not points:
-                break
-            texts = [
-                spec.encode_doc(
-                    str((point.payload or {}).get("content") or "")[:MAX_CHARS]
-                )
-                for point in points
-            ]
-            vectors = list(encoder.embed(texts))
-            client.upsert(
-                collection_name=temporary,
-                points=[
-                    PointStruct(
-                        id=point.id,
-                        vector=(
-                            vector.tolist()
-                            if hasattr(vector, "tolist")
-                            else list(vector)
-                        ),
-                        payload=point.payload,
-                    )
-                    for point, vector in zip(points, vectors)
-                ],
-            )
-            written += len(points)
-            progress(written, total)
-            if offset is None:
-                break
-        _replace_collection(client, target, temporary)
-        created = False
-        return {
-            "source": source,
-            "target": target,
-            "written": written,
-            "total": total,
-        }
-    except BaseException:
-        if created and _collection_exists(client, temporary):
-            try:
-                client.delete_collection(temporary)
-            except Exception as exc:
-                logger.warning(f"[rebuild] temporary cleanup failed: {exc}")
-        raise
+    return _rebuild_collection(
+        source_client=client,
+        target_client=client,
+        source_collection=source,
+        target_collection=target,
+        encoder=encoder,
+        progress=progress,
+        spec=spec,
+        text_key="content",
+        with_vectors=False,
+        copy_sparse=False,
+        error_prefix="cold rebuild source missing",
+        result_source=source,
+    )
 
 
 def _rebuild_hot(
@@ -453,81 +497,23 @@ def _rebuild_hot(
     if same_index and source_client is None:
         raise ValueError("hot rebuild in-place requires source_client")
     source = source_client or QdrantClient(path=source_path)
-    temporary = f"{source_collection}__rebuild_{uuid.uuid4().hex[:8]}"
-    created = False
     try:
-        if not _collection_exists(source, source_collection):
-            raise ValueError(
-                f"hot rebuild source collection missing: {source_collection}"
-            )
-        info = source.get_collection(source_collection)
-        sparse_config = info.config.params.sparse_vectors or {}
-        source_vectors = info.config.params.vectors
-        distance = getattr(source_vectors, "distance", Distance.COSINE)
-        target.create_collection(
-            collection_name=temporary,
-            vectors_config=VectorParams(size=_dims(encoder), distance=distance),
-            sparse_vectors_config=sparse_config or None,
+        return _rebuild_collection(
+            source_client=source,
+            target_client=target,
+            source_collection=source_collection,
+            target_collection=source_collection,
+            encoder=encoder,
+            progress=progress,
+            spec=spec,
+            text_key="data",
+            with_vectors=True,
+            copy_sparse=True,
+            error_prefix="hot rebuild source collection missing",
+            result_source=source_path,
+            result_target_path=target_path,
+            include_target_path=True,
         )
-        created = True
-        total = int(info.points_count or 0)
-        written = 0
-        offset = None
-        while True:
-            points, offset = source.scroll(
-                collection_name=source_collection,
-                limit=BATCH,
-                offset=offset,
-                with_payload=True,
-                with_vectors=True,
-            )
-            if not points:
-                break
-            texts = [
-                spec.encode_doc(
-                    str((point.payload or {}).get("data") or "")[:MAX_CHARS]
-                )
-                for point in points
-            ]
-            vectors = list(encoder.embed(texts))
-            batch = []
-            for point, vector in zip(points, vectors):
-                raw = (
-                    point.vector
-                    if isinstance(point.vector, dict)
-                    else {"": point.vector}
-                )
-                payload_vector: dict[str, Any] = {
-                    "": vector.tolist() if hasattr(vector, "tolist") else list(vector)
-                }
-                if "bm25" in raw:
-                    payload_vector["bm25"] = raw["bm25"]
-                batch.append(
-                    PointStruct(
-                        id=point.id, vector=payload_vector, payload=point.payload
-                    )
-                )
-            target.upsert(collection_name=temporary, points=batch)
-            written += len(points)
-            progress(written, total)
-            if offset is None:
-                break
-        _replace_collection(target, source_collection, temporary)
-        created = False
-        return {
-            "source": source_path,
-            "target": source_collection,
-            "target_path": target_path,
-            "written": written,
-            "total": total,
-        }
-    except BaseException:
-        if created and _collection_exists(target, temporary):
-            try:
-                target.delete_collection(temporary)
-            except Exception as exc:
-                logger.warning(f"[rebuild] temporary cleanup failed: {exc}")
-        raise
     finally:
         if source_client is None:
             source.close()

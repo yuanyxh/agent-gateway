@@ -4,8 +4,10 @@ import os
 import re
 from pathlib import Path
 
-from agent_gateway.core import config, storage
+from agent_gateway.core import storage
 from agent_gateway.core.config import (
+    cfg_float,
+    cfg_int,
     data_dir,
     notes_dir,
     note_exclude_dirs,
@@ -18,27 +20,6 @@ from agent_gateway.services.summarize.summary_llm import (
 )
 
 logger = _log_setup("summarize")
-
-
-def _cfg_int(path: str, default: int) -> int:
-    raw = config.raw(path, default)
-    if not isinstance(raw, (int, float, str)):
-        return default
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return default
-
-
-def _cfg_float(path: str, default: float) -> float:
-    raw = config.raw(path, default)
-    if not isinstance(raw, (int, float, str)):
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
 
 NOTES_DIR = Path(notes_dir())
 
@@ -53,21 +34,21 @@ SUMMARY_EXCLUDE_DIRS = note_exclude_dirs()
 #: Extensions listed in the notes-tree prompt. Empty config = markdown only.
 SUMMARY_NOTE_EXTENSIONS = note_extensions((".md",))
 
-SUMMARY_MEMORY_DAYS = _cfg_int("summary.memoryDays", 3)
+SUMMARY_MEMORY_DAYS = cfg_int("summary.memoryDays", 3)
 
-SUMMARY_MEMORY_LIMIT = _cfg_int("summary.memoryLimit", 200)
+SUMMARY_MEMORY_LIMIT = cfg_int("summary.memoryLimit", 200)
 
 EXTRACTS_DIR = NOTES_DIR / "Extracts"
 
-SUMMARY_MIN_CONTENT_LEN = _cfg_int("summary.minContentLen", 150)
+SUMMARY_MIN_CONTENT_LEN = cfg_int("summary.minContentLen", 150)
 
-SUMMARY_GIT_TIMEOUT = _cfg_int("summary.gitTimeout", 30)
+SUMMARY_GIT_TIMEOUT = cfg_int("summary.gitTimeout", 30)
 
-AGGREGATE_BATCH_THRESHOLD = _cfg_int("summary.aggregateBatchThreshold", 60)
+AGGREGATE_BATCH_THRESHOLD = cfg_int("summary.aggregateBatchThreshold", 60)
 
-AGGREGATE_BATCH_SIZE = _cfg_int("summary.aggregateBatchSize", 60)
+AGGREGATE_BATCH_SIZE = cfg_int("summary.aggregateBatchSize", 60)
 
-AGGREGATE_LLM_TEMPERATURE = _cfg_float("summary.aggregateLlmTemperature", 0.2)
+AGGREGATE_LLM_TEMPERATURE = cfg_float("summary.aggregateLlmTemperature", 0.2)
 
 #: LLM timeout for batch aggregation. Same source (config `ai.llmTimeout`) -- the
 #: aggregate output is longer (max_tokens relaxed to 16384), but it hits the same
@@ -75,31 +56,31 @@ AGGREGATE_LLM_TEMPERATURE = _cfg_float("summary.aggregateLlmTemperature", 0.2)
 #: writing its own.
 AGGREGATE_LLM_TIMEOUT = SUMMARY_LLM_TIMEOUT
 
-AGGREGATE_MAX_ROUNDS = _cfg_int("summary.aggregateMaxRounds", 3)
+AGGREGATE_MAX_ROUNDS = cfg_int("summary.aggregateMaxRounds", 3)
 
-SUMMARY_KEYWORD_MAX_TOKENS = _cfg_int("summary.keywordMaxTokens", 8192)
+SUMMARY_KEYWORD_MAX_TOKENS = cfg_int("summary.keywordMaxTokens", 8192)
 
-SUMMARY_JUDGE_MAX_TOKENS = _cfg_int("summary.judgeMaxTokens", 8192)
+SUMMARY_JUDGE_MAX_TOKENS = cfg_int("summary.judgeMaxTokens", 8192)
 
-SUMMARY_GEN_MAX_TOKENS = _cfg_int("summary.genMaxTokens", 16384)
+SUMMARY_GEN_MAX_TOKENS = cfg_int("summary.genMaxTokens", 16384)
 
-SUMMARY_SEARCH_LIMIT = _cfg_int("summary.searchLimit", 5)
+SUMMARY_SEARCH_LIMIT = cfg_int("summary.searchLimit", 5)
 
-SEARCH_MIN_TOKEN_LEN = _cfg_int("summary.searchMinTokenLen", 2)
+SEARCH_MIN_TOKEN_LEN = cfg_int("summary.searchMinTokenLen", 2)
 
-SUMMARY_KEYWORD_COUNT = _cfg_int("summary.keywordCount", 8)
+SUMMARY_KEYWORD_COUNT = cfg_int("summary.keywordCount", 8)
 
-SUMMARY_MERGE_LOOKBACK_CHARS = _cfg_int("summary.mergeLookbackChars", 8000)
+SUMMARY_MERGE_LOOKBACK_CHARS = cfg_int("summary.mergeLookbackChars", 8000)
 
-SUMMARY_FACTS_MAX_CHARS = _cfg_int("summary.factsMaxChars", 20000)
+SUMMARY_FACTS_MAX_CHARS = cfg_int("summary.factsMaxChars", 20000)
 
-SUMMARY_RULE_SUMMARY_MAX_CHARS = _cfg_int("summary.ruleSummaryMaxChars", 2000)
+SUMMARY_RULE_SUMMARY_MAX_CHARS = cfg_int("summary.ruleSummaryMaxChars", 2000)
 
-SUMMARY_DUP_SIM_THRESHOLD = _cfg_float("summary.dupSimThreshold", 0.7)
+SUMMARY_DUP_SIM_THRESHOLD = cfg_float("summary.dupSimThreshold", 0.7)
 
-SUMMARY_TOPIC_JACCARD = _cfg_float("summary.topicJaccard", 0.05)
+SUMMARY_TOPIC_JACCARD = cfg_float("summary.topicJaccard", 0.05)
 
-SUMMARY_FRAGMENT_LINE_MIN = _cfg_int("summary.fragmentLineMin", 10)
+SUMMARY_FRAGMENT_LINE_MIN = cfg_int("summary.fragmentLineMin", 10)
 
 
 def _marker_set(key: str) -> tuple[str, ...]:
@@ -116,17 +97,17 @@ def _marker_set(key: str) -> tuple[str, ...]:
 
 SUMMARY_PLACEHOLDER_PATTERNS = _marker_set("mcp.summary.placeholder_markers")
 
-MEMORY_QUALITY_MIN_LEN = _cfg_int("summary.memoryQuality.minLen", 15)
+MEMORY_QUALITY_MIN_LEN = cfg_int("summary.memoryQuality.minLen", 15)
 
-MEMORY_QUALITY_RESIDUAL_MIN = _cfg_int("summary.memoryQuality.residualMin", 12)
+MEMORY_QUALITY_RESIDUAL_MIN = cfg_int("summary.memoryQuality.residualMin", 12)
 
-MEMORY_QUALITY_HALF_MAX = _cfg_int("summary.memoryQuality.halfMax", 60)
+MEMORY_QUALITY_HALF_MAX = cfg_int("summary.memoryQuality.halfMax", 60)
 
-MEMORY_QUALITY_CN_SHORT_MAX = _cfg_int("summary.memoryQuality.cnShortMax", 50)
+MEMORY_QUALITY_CN_SHORT_MAX = cfg_int("summary.memoryQuality.cnShortMax", 50)
 
-MEMORY_QUALITY_REVIEW_VOTES = _cfg_int("summary.memoryQuality.reviewVotes", 3)
+MEMORY_QUALITY_REVIEW_VOTES = cfg_int("summary.memoryQuality.reviewVotes", 3)
 
-MEMORY_QUALITY_LLM_THREADS = _cfg_int("summary.memoryQuality.llmThreads", 4)
+MEMORY_QUALITY_LLM_THREADS = cfg_int("summary.memoryQuality.llmThreads", 4)
 
 QUALITY_TRUNC_PLACEHOLDERS = _marker_set("mcp.summary.truncation_markers")
 

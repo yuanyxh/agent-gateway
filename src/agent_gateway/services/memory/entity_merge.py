@@ -13,6 +13,7 @@ from typing import Any
 
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.types import parse_json_object
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import facts as fact_rules
 from agent_gateway.services.memory import store
@@ -109,19 +110,11 @@ def normalize_entity_name(name: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
-def _json_dict(raw: Any) -> dict[str, Any]:
-    try:
-        loaded = json.loads(raw) if raw else {}
-    except (TypeError, ValueError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
 def _merge_evidence_metadata(first: Any, second: Any) -> str:
     merged: dict[str, Any] = {}
     evidence: list[str] = []
     for raw in (first, second):
-        loaded = _json_dict(raw)
+        loaded = parse_json_object(raw)
         merged.update(loaded)
         items = loaded.get("evidence")
         if isinstance(items, list):
@@ -145,7 +138,7 @@ def _merge_edge_metadata(
     merged: dict[str, Any] = {}
     evidence: list[str] = []
     for raw in (first, second):
-        loaded = _json_dict(raw)
+        loaded = parse_json_object(raw)
         merged.update(loaded)
         items = loaded.get("evidence")
         if isinstance(items, list):
@@ -182,7 +175,7 @@ def _follow_merged(connection: sqlite3.Connection, entity_id: str) -> str:
         ).fetchone()
         if row is None:
             return current
-        target = str(_json_dict(row[0]).get("merged_into") or "")
+        target = str(parse_json_object(row[0]).get("merged_into") or "")
         if not target:
             return current
         current = target
@@ -272,7 +265,7 @@ def semantic_candidates(
     ).fetchall()
     scored: list[dict[str, Any]] = []
     for entity_id, cand_name, kind, raw_meta in rows:
-        if _json_dict(raw_meta).get("merged_into"):
+        if parse_json_object(raw_meta).get("merged_into"):
             continue
         cand_key = normalize_entity_name(str(cand_name or ""))
         if not cand_key or cand_key == key:
@@ -368,6 +361,90 @@ def _insert_merge_record(
     return int(cursor.lastrowid or 0)
 
 
+def _record_merge_decision(
+    source_id: str,
+    target_id: str,
+    *,
+    decision: str,
+    reason: str = "",
+    score: float | None = None,
+    db_path: str | None = None,
+    metadata: dict[str, Any] | None = None,
+    overwrite: bool = False,
+) -> bool:
+    source = str(source_id or "")
+    target = str(target_id or "")
+    if not source or not target or source == target:
+        return False
+    reason_text = str(reason or "")
+    now = _now()
+    with store.connect(db_path) as connection:
+        rows = connection.execute(
+            "SELECT merge_id, decision, metadata FROM entity_merges WHERE "
+            "source_id=? AND target_id=? AND decision IN ('candidate','rejected') "
+            "ORDER BY merge_id",
+            (source, target),
+        ).fetchall()
+        candidates = [row for row in rows if str(row[1]) == "candidate"]
+        if decision == "candidate":
+            if any(str(row[1]) == "rejected" for row in rows):
+                for row in candidates:
+                    connection.execute(
+                        "UPDATE entity_merges SET decision='rejected' WHERE merge_id=?",
+                        (row[0],),
+                    )
+                if candidates:
+                    connection.commit()
+                return False
+            if rows:
+                if not overwrite:
+                    return False
+                connection.execute(
+                    "UPDATE entity_merges SET reason=?, score=?, merged_at=? "
+                    "WHERE merge_id=?",
+                    (reason_text, score, now, rows[0][0]),
+                )
+                connection.commit()
+                return True
+        else:
+            if candidates:
+                for merge_id, _, raw_meta in candidates:
+                    meta = parse_json_object(raw_meta)
+                    if metadata:
+                        meta.update(metadata)
+                    connection.execute(
+                        "UPDATE entity_merges SET decision='rejected', reason=?, "
+                        "score=?, merged_at=?, metadata=? WHERE merge_id=?",
+                        (
+                            reason_text,
+                            score,
+                            now,
+                            json.dumps(meta, ensure_ascii=False),
+                            merge_id,
+                        ),
+                    )
+                connection.commit()
+                return True
+            if any(str(row[1]) == "rejected" for row in rows):
+                return False
+        try:
+            _insert_merge_record(
+                connection,
+                source,
+                target,
+                decision=decision,
+                reason=reason,
+                score=score,
+                now=now,
+                metadata=metadata,
+            )
+            connection.commit()
+        except sqlite3.IntegrityError:
+            connection.rollback()
+            return False
+    return True
+
+
 def record_merge_candidate(
     source_id: str,
     target_id: str,
@@ -390,49 +467,15 @@ def record_merge_candidate(
             score=score,
             db_path=db_path,
         )
-    now = _now()
-    with store.connect(db_path) as connection:
-        rows = connection.execute(
-            "SELECT merge_id, decision FROM entity_merges WHERE source_id=? "
-            "AND target_id=? AND decision IN ('candidate','rejected') "
-            "ORDER BY merge_id",
-            (source, target),
-        ).fetchall()
-        if any(str(row[1]) == "rejected" for row in rows):
-            candidates = [row for row in rows if str(row[1]) == "candidate"]
-            for row in candidates:
-                connection.execute(
-                    "UPDATE entity_merges SET decision='rejected' WHERE merge_id=?",
-                    (row[0],),
-                )
-            if candidates:
-                connection.commit()
-            return False
-        if rows:
-            if not overwrite:
-                return False
-            connection.execute(
-                "UPDATE entity_merges SET reason=?, score=?, merged_at=? "
-                "WHERE merge_id=?",
-                (reason_text, score, now, rows[0][0]),
-            )
-            connection.commit()
-            return True
-        try:
-            _insert_merge_record(
-                connection,
-                source,
-                target,
-                decision="candidate",
-                reason=reason,
-                score=score,
-                now=now,
-            )
-            connection.commit()
-        except sqlite3.IntegrityError:
-            connection.rollback()
-            return False
-    return True
+    return _record_merge_decision(
+        source,
+        target,
+        decision="candidate",
+        reason=reason_text,
+        score=score,
+        db_path=db_path,
+        overwrite=overwrite,
+    )
 
 
 def record_merge_rejection(
@@ -444,148 +487,15 @@ def record_merge_rejection(
     db_path: str | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> bool:
-    source = str(source_id or "")
-    target = str(target_id or "")
-    if not source or not target or source == target:
-        return False
-    now = _now()
-    with store.connect(db_path) as connection:
-        rows = connection.execute(
-            "SELECT merge_id, decision, metadata FROM entity_merges WHERE "
-            "source_id=? AND target_id=? AND decision IN ('candidate','rejected') "
-            "ORDER BY merge_id",
-            (source, target),
-        ).fetchall()
-        candidates = [row for row in rows if str(row[1]) == "candidate"]
-        if candidates:
-            for merge_id, _, raw_meta in candidates:
-                meta = _json_dict(raw_meta)
-                if metadata:
-                    meta.update(metadata)
-                connection.execute(
-                    "UPDATE entity_merges SET decision='rejected', reason=?, "
-                    "score=?, merged_at=?, metadata=? WHERE merge_id=?",
-                    (
-                        str(reason or ""),
-                        score,
-                        now,
-                        json.dumps(meta, ensure_ascii=False),
-                        merge_id,
-                    ),
-                )
-            connection.commit()
-            return True
-        if any(str(row[1]) == "rejected" for row in rows):
-            return False
-        try:
-            _insert_merge_record(
-                connection,
-                source,
-                target,
-                decision="rejected",
-                reason=reason,
-                score=score,
-                now=now,
-                metadata=metadata,
-            )
-            connection.commit()
-        except sqlite3.IntegrityError:
-            connection.rollback()
-            return False
-    return True
-
-
-def _merge_v6_columns(
-    keep: tuple[Any, ...], incoming: tuple[Any, ...]
-) -> tuple[Any, ...]:
-    (
-        keep_category,
-        keep_slot,
-        keep_polarity,
-        keep_confidence,
-        keep_worthy,
-        keep_reason,
-        keep_functional,
-    ) = keep
-    (
-        src_category,
-        src_slot,
-        src_polarity,
-        src_confidence,
-        src_worthy,
-        src_reason,
-        src_functional,
-    ) = incoming
-    category = (
-        keep_category
-        if keep_category not in ("", "other")
-        else (src_category or keep_category)
+    return _record_merge_decision(
+        source_id,
+        target_id,
+        decision="rejected",
+        reason=reason,
+        score=score,
+        db_path=db_path,
+        metadata=metadata,
     )
-    slot = keep_slot or src_slot
-    polarity = keep_polarity or src_polarity
-    confidences = [c for c in (keep_confidence, src_confidence) if c is not None]
-    confidence = max(confidences) if confidences else None
-    worthy = keep_worthy if keep_worthy is not None else src_worthy
-    reason = keep_reason or src_reason
-    functional = keep_functional if keep_functional is not None else src_functional
-    return (category, slot, polarity, confidence, worthy, reason, functional)
-
-
-def _enforce_single_value_slots(
-    connection: sqlite3.Connection, from_ids: set[str], now: str
-) -> None:
-    from agent_gateway.services.memory import entities as entity_store
-
-    for from_id in sorted(from_ids):
-        rows = connection.execute(
-            "SELECT edge_id, to_id, predicate, slot, functional, confidence, "
-            "supports, valid_from FROM memory_edges "
-            "WHERE from_id=? AND type='fact' AND valid_to IS NULL",
-            (from_id,),
-        ).fetchall()
-        groups: dict[tuple[str, str], list[Any]] = {}
-        for row in rows:
-            (
-                edge_id,
-                to_id,
-                predicate,
-                slot,
-                functional,
-                confidence,
-                supports,
-                valid_from,
-            ) = row
-            slot_key = fact_rules.normalize_slot(slot)
-            if slot_key and fact_rules.is_functional(slot, functional):
-                groups.setdefault(("slot", slot_key), []).append(row)
-            if fact_rules.is_functional(slot, functional) and predicate:
-                groups.setdefault(("predicate", str(predicate)), []).append(row)
-        closed: set[int] = set()
-        for group in groups.values():
-            if len({str(row[1]) for row in group}) < 2:
-                continue
-            group.sort(
-                key=lambda row: (
-                    row[5] is not None,
-                    row[5] or 0.0,
-                    int(row[6] or 0),
-                    str(row[7] or ""),
-                    int(row[0]),
-                ),
-                reverse=True,
-            )
-            for row in group[1:]:
-                edge_id = int(row[0])
-                if edge_id in closed:
-                    continue
-                closed.add(edge_id)
-                entity_store._close_fact_edge(
-                    connection,
-                    edge_id,
-                    now,
-                    "contradicted",
-                    increment_contradicts=True,
-                )
 
 
 def merge_entities(
@@ -624,8 +534,8 @@ def merge_entities(
         if (
             source_row is None
             or target_row is None
-            or _json_dict(source_row[0]).get("merged_into")
-            or _json_dict(target_row[0]).get("merged_into")
+            or parse_json_object(source_row[0]).get("merged_into")
+            or parse_json_object(target_row[0]).get("merged_into")
             or not allow_blocked_target
             and _entity_blocked(connection, target)
         ):
@@ -779,7 +689,7 @@ def merge_entities(
                 active = keep_to in (None, "") or valid_to in (None, "")
                 ends = [x for x in (keep_to, valid_to) if x]
                 merged_to = None if active else (max(ends) if ends else None)
-                merged_v6 = _merge_v6_columns(
+                merged_v6 = fact_rules.merge_fact_columns(
                     (
                         keep_category,
                         keep_slot,
@@ -798,6 +708,7 @@ def merge_entities(
                         anchor_reason,
                         functional,
                     ),
+                    prefer="base",
                 )
                 merged_meta, merged_supports = _merge_edge_metadata(
                     connection,
@@ -837,13 +748,21 @@ def merge_entities(
                 )
             edges += 1
         affected_from_ids.discard("")
-        _enforce_single_value_slots(connection, affected_from_ids, now)
+        from agent_gateway.services.memory import entities as entity_store
+
+        entity_store.resolve_slot_conflicts(
+            connection,
+            affected_from_ids,
+            now,
+            close_reason="contradicted",
+            increment_contradicts=True,
+        )
         source_anchor = connection.execute(
             "SELECT kind, scope, priority, metadata FROM anchors WHERE entity_id=?",
             (source,),
         ).fetchone()
         if source_anchor is not None:
-            meta = _json_dict(source_anchor[3])
+            meta = parse_json_object(source_anchor[3])
             meta["merged_into"] = target
             connection.execute(
                 "UPDATE anchors SET status='merged', metadata=?, updated_at=? "
@@ -877,7 +796,7 @@ def merge_entities(
         source_meta = connection.execute(
             "SELECT metadata FROM entities WHERE entity_id=?", (source,)
         ).fetchone()
-        meta = _json_dict(source_meta[0]) if source_meta is not None else {}
+        meta = parse_json_object(source_meta[0]) if source_meta is not None else {}
         meta["merged_into"] = target
         meta["merged_at"] = now
         connection.execute(
@@ -903,7 +822,7 @@ def merge_entities(
                 "SELECT metadata FROM entity_merges WHERE merge_id=?",
                 (int(mark_merge_id),),
             ).fetchone()
-            meta = _json_dict(mark_row[0] if mark_row else None)
+            meta = parse_json_object(mark_row[0] if mark_row else None)
             meta["approved_at"] = now
             connection.execute(
                 "UPDATE entity_merges SET decision='approved', metadata=? WHERE merge_id=?",
@@ -986,7 +905,9 @@ def _load_merge_candidates(
             target_row = connection.execute(
                 "SELECT metadata FROM entities WHERE entity_id=?", (target,)
             ).fetchone()
-            if target_row is not None and _json_dict(target_row[0]).get("merged_into"):
+            if target_row is not None and parse_json_object(target_row[0]).get(
+                "merged_into"
+            ):
                 continue
             if target in retry_ids:
                 candidate = {**candidate, "existing_merge_id": retry_ids[target]}
@@ -1247,17 +1168,21 @@ def list_merge_candidates(
                 "source_id": str(source_id),
                 "source_name": str(source_name or ""),
                 "source_type": str(source_type or ""),
-                "source_merged": bool(_json_dict(source_meta).get("merged_into")),
+                "source_merged": bool(
+                    parse_json_object(source_meta).get("merged_into")
+                ),
                 "target_id": str(target_id),
                 "target_name": str(target_name or ""),
                 "target_type": str(target_type or ""),
-                "target_merged": bool(_json_dict(target_meta).get("merged_into")),
+                "target_merged": bool(
+                    parse_json_object(target_meta).get("merged_into")
+                ),
                 "decision": decision_text,
                 "reason": reason_text,
                 "score": score,
                 "merged_at": str(merged_at or ""),
                 "kind": _candidate_kind(decision_text, reason_text),
-                "metadata": _json_dict(raw_meta),
+                "metadata": parse_json_object(raw_meta),
             }
         )
     return {
@@ -1306,8 +1231,12 @@ def approve_merge_candidate(
         ).fetchone()
         if source_row is None or target_row is None:
             return {"ok": False, "merge_id": int(merge_id), "error": "entity_missing"}
-        source_merged_into = str(_json_dict(source_row[0]).get("merged_into") or "")
-        target_merged_into = str(_json_dict(target_row[0]).get("merged_into") or "")
+        source_merged_into = str(
+            parse_json_object(source_row[0]).get("merged_into") or ""
+        )
+        target_merged_into = str(
+            parse_json_object(target_row[0]).get("merged_into") or ""
+        )
         if target_merged_into or (source_merged_into and source_merged_into != target):
             return {"ok": False, "merge_id": int(merge_id), "error": "entity_merged"}
         if source_merged_into == target:
@@ -1322,7 +1251,7 @@ def approve_merge_candidate(
                     "merge_id": int(merge_id),
                     "error": "candidate_not_found",
                 }
-            meta = _json_dict(meta_row[0])
+            meta = parse_json_object(meta_row[0])
             meta["approved_at"] = _now()
             connection.execute(
                 "UPDATE entity_merges SET decision='approved', metadata=? "
@@ -1365,7 +1294,7 @@ def approve_merge_candidate(
         ).fetchone()
         merged = (
             source_row is not None
-            and str(_json_dict(source_row[0]).get("merged_into") or "") == target
+            and str(parse_json_object(source_row[0]).get("merged_into") or "") == target
         )
         row = connection.execute(
             "SELECT decision FROM entity_merges WHERE merge_id=?",
@@ -1407,7 +1336,7 @@ def reject_merge_candidate(
                 "merge_id": int(merge_id),
                 "error": "candidate_not_found",
             }
-        meta = _json_dict(row[0])
+        meta = parse_json_object(row[0])
         meta["rejected_at"] = _now()
         if note:
             meta["note"] = str(note)
@@ -1463,7 +1392,7 @@ def reject_blocked_candidates(
         ).fetchall()
         now = _now()
         for merge_id, raw_meta in rows:
-            meta = _json_dict(raw_meta)
+            meta = parse_json_object(raw_meta)
             meta["rejected_at"] = now
             meta["note"] = "blocked_reason"
             connection.execute(

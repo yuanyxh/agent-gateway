@@ -17,12 +17,6 @@ import sys
 from dataclasses import dataclass, field
 
 ALLOW_RE = re.compile(r"overfit-allow:\s*\S+")
-PERSONAL_PATH_RE = re.compile(
-    r"(?:/Users/(?!user\b|example\b|shared\b|runner\b|demo\b|yourname\b)[A-Za-z0-9._-]+/"
-    r"|[A-Za-z]:\\\\Users\\\\[^\\\s]+"
-    r"|(?:~|\$HOME)/Documents/(?!demo-workspace(?:/|\b))"
-    r"|(?:~|\$HOME)/\.config/utility)"
-)
 MODEL_RE = re.compile(
     r"\b(?:gpt-[0-9][A-Za-z0-9._-]*|claude-(?:sonnet|opus|haiku|fable|3|4|5)"
     r"[A-Za-z0-9._-]*|deepseek-[a-z0-9._-]+|gemini-[0-9][A-Za-z0-9._-]*"
@@ -67,12 +61,6 @@ CONTINUATION_RE = re.compile(
     r"batch|chunk|resume|budget_exhausted|剩余|续",
     re.I,
 )
-HISTORICAL_PATHS = (
-    ".agent/plans/",
-    ".agent/decisions.md",
-    ".agent/lessons.md",
-    ".agent/memory/",
-)
 MODEL_WHITELIST_CONTRACT = "scripts/overfitting-whitelist.json"
 CONFIG_EXT = {".json", ".yaml", ".yml", ".toml"}
 
@@ -92,10 +80,90 @@ TEXT_EXT = {
     ".ts",
 }
 SKIP_DIRS = {".git", ".build", "node_modules", "__pycache__", ".venv", "dist"}
-TEST_MARKERS = ("/tests/", "/test/", "/examples/")
-SOURCE_MARKERS = ("/src/", "/scripts/")
 SCRIPT_MARKERS = ("/scripts/",)
-SELF_NAME = "check_overfitting.py"
+SELF_NAMES = ("check-overfitting.py", "check_overfitting.py")
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    personal_path: re.Pattern[str]
+    env_prefix: str
+    denylist_default: str
+    test_markers: tuple[str, ...]
+    source_markers: tuple[str, ...]
+    skip_paths: tuple[str, ...]
+    history_doc_prefixes: tuple[str, ...]
+    whitelist_contract: str | None
+    contract_artifacts: frozenset[str]
+    contract_artifact_prefixes: tuple[str, ...]
+    model_exempt_message: str
+
+
+UTILITY_PROFILE = Profile(
+    name="utility",
+    personal_path=re.compile(
+        r"(?:/Users/(?!user\b|example\b|shared\b|runner\b|demo\b|yourname\b|lume\b)[A-Za-z0-9._-]+/"
+        r"|[A-Za-z]:\\\\Users\\\\[^\\\s]+"
+        r"|(?:~|\$HOME)/Documents/(?!<|demo-workspace(?:/|\b)))"
+    ),
+    env_prefix="UTILITY_OVERFITTING",
+    denylist_default="~/.config/utility/overfitting-denylist.txt",
+    test_markers=("/tests/", "/test/", "/Tests/", "/examples/"),
+    source_markers=("/src/", "/Sources/", "/scripts/"),
+    skip_paths=(),
+    history_doc_prefixes=(".agent/plans/", ".agent/research.md", ".agent/sandbox.md"),
+    whitelist_contract=None,
+    contract_artifacts=frozenset(
+        {
+            "Sources/Core/GatewayMemoryContract.swift",
+            "Sources/Core/GatewayConfigSchema.swift",
+        }
+    ),
+    contract_artifact_prefixes=("Sources/Gateway/",),
+    model_exempt_message="model/vendor name hardcoded outside contract export",
+)
+
+GATEWAY_PROFILE = Profile(
+    name="gateway",
+    personal_path=re.compile(
+        r"(?:/Users/(?!user\b|example\b|shared\b|runner\b|demo\b|yourname\b)[A-Za-z0-9._-]+/"
+        r"|[A-Za-z]:\\\\Users\\\\[^\\\s]+"
+        r"|(?:~|\$HOME)/Documents/(?!demo-workspace(?:/|\b))"
+        r"|(?:~|\$HOME)/\.config/utility)"
+    ),
+    env_prefix="GATEWAY_OVERFITTING",
+    denylist_default="",
+    test_markers=("/tests/", "/test/", "/examples/"),
+    source_markers=("/src/", "/scripts/"),
+    skip_paths=(
+        ".agent/plans/",
+        ".agent/decisions.md",
+        ".agent/lessons.md",
+        ".agent/memory/",
+    ),
+    history_doc_prefixes=(),
+    whitelist_contract=MODEL_WHITELIST_CONTRACT,
+    contract_artifacts=frozenset(),
+    contract_artifact_prefixes=(),
+    model_exempt_message="model/vendor name hardcoded outside whitelist contract",
+)
+
+
+def _detect_profile(repo: str) -> Profile | None:
+    if os.path.isfile(os.path.join(repo, "Package.swift")):
+        return UTILITY_PROFILE
+    if os.path.isfile(os.path.join(repo, "pyproject.toml")):
+        return GATEWAY_PROFILE
+    return None
+
+
+_SCRIPT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_DEFAULT_PROFILE = _detect_profile(_SCRIPT_ROOT) or GATEWAY_PROFILE
+
+
+def resolve_profile(repo: str) -> Profile:
+    return _detect_profile(repo) or _DEFAULT_PROFILE
 
 
 @dataclass
@@ -116,10 +184,14 @@ class ScanReport:
         self.findings.append(Finding(severity, kind, path, line, message))
 
 
-def load_private_terms() -> list[str]:
-    path = os.environ.get("GATEWAY_OVERFITTING_DENYLIST", "")
+def load_private_terms(profile: Profile | None = None) -> list[str]:
+    profile = profile or _DEFAULT_PROFILE
+    default = (
+        os.path.expanduser(profile.denylist_default) if profile.denylist_default else ""
+    )
+    path = os.environ.get(f"{profile.env_prefix}_DENYLIST", default)
     terms: list[str] = []
-    env_terms = os.environ.get("GATEWAY_OVERFITTING_TERMS", "")
+    env_terms = os.environ.get(f"{profile.env_prefix}_TERMS", "")
     if env_terms:
         terms.extend(t.strip() for t in env_terms.split(",") if t.strip())
     if path and os.path.isfile(path):
@@ -164,9 +236,9 @@ def is_prompt(path: str) -> bool:
     return "/prompts/" in norm or "/prompt/" in norm
 
 
-def is_test_or_example(path: str) -> bool:
+def is_test_or_example(path: str, profile: Profile) -> bool:
     norm = path.replace(os.sep, "/")
-    return any(m in norm for m in TEST_MARKERS)
+    return any(m in norm for m in profile.test_markers)
 
 
 def is_script(path: str) -> bool:
@@ -174,17 +246,20 @@ def is_script(path: str) -> bool:
     return any(m in norm for m in SCRIPT_MARKERS)
 
 
-def is_source(path: str) -> bool:
+def is_source(path: str, profile: Profile) -> bool:
     norm = path.replace(os.sep, "/")
-    return any(m in norm for m in SOURCE_MARKERS)
+    return any(m in norm for m in profile.source_markers)
 
 
 def allow_prev_or_same(lines: list[str], idx: int) -> bool:
     return 0 <= idx < len(lines) and bool(ALLOW_RE.search(lines[idx]))
 
 
-def load_model_whitelist(repo: str) -> dict[str, str]:
-    path = os.path.join(repo, MODEL_WHITELIST_CONTRACT)
+def load_model_whitelist(repo: str, profile: Profile | None = None) -> dict[str, str]:
+    profile = profile or resolve_profile(repo)
+    if profile.whitelist_contract is None:
+        return {}
+    path = os.path.join(repo, profile.whitelist_contract)
     try:
         with open(path, encoding="utf-8") as handle:
             loaded = json.load(handle)
@@ -202,6 +277,17 @@ def load_model_whitelist(repo: str) -> dict[str, str]:
     return result
 
 
+def model_exempt(rel: str, profile: Profile, whitelist: dict[str, str]) -> bool:
+    if profile.whitelist_contract is not None:
+        return rel in whitelist
+    if rel in profile.contract_artifacts:
+        return True
+    return any(
+        rel.startswith(prefix) and rel.endswith(".json")
+        for prefix in profile.contract_artifact_prefixes
+    )
+
+
 def _strip_comment(line: str) -> str:
     stripped = line.lstrip()
     if stripped.startswith("#"):
@@ -211,12 +297,19 @@ def _strip_comment(line: str) -> str:
     return line
 
 
-def scan_file(repo: str, path: str, terms: list[str], report: ScanReport) -> None:
+def scan_file(
+    repo: str,
+    path: str,
+    terms: list[str],
+    report: ScanReport,
+    profile: Profile | None = None,
+) -> None:
+    profile = profile or resolve_profile(repo)
     rel = os.path.relpath(path, repo)
-    if os.path.basename(path) == SELF_NAME:
+    if os.path.basename(path) in SELF_NAMES:
         return
     norm = rel.replace(os.sep, "/")
-    if any(norm.startswith(prefix) for prefix in HISTORICAL_PATHS):
+    if any(norm.startswith(prefix) for prefix in profile.skip_paths):
         return
     try:
         with open(path, encoding="utf-8") as handle:
@@ -226,18 +319,18 @@ def scan_file(repo: str, path: str, terms: list[str], report: ScanReport) -> Non
     report.files += 1
     lines = text.splitlines()
     prompt = is_prompt(path)
-    testish = is_test_or_example(path)
+    testish = is_test_or_example(path, profile)
     script = is_script(path)
-    source = is_source(path) and not script and not testish
+    source = is_source(path, profile) and not script and not testish
     configish = (
         not prompt
         and not testish
         and not script
         and os.path.splitext(path)[1].lower() in CONFIG_EXT
     )
-    whitelist = load_model_whitelist(repo)
+    whitelist = load_model_whitelist(repo, profile)
     for idx, line in enumerate(lines, start=1):
-        if PERSONAL_PATH_RE.search(line):
+        if profile.personal_path.search(line):
             report.add(
                 "P0",
                 "personal-path",
@@ -284,14 +377,14 @@ def scan_file(repo: str, path: str, terms: list[str], report: ScanReport) -> Non
                     "model/vendor name hardcoded in script default",
                 )
             elif source or configish:
-                if norm not in whitelist:
+                if not model_exempt(norm, profile, whitelist):
                     kind = "model-in-source" if source else "model-in-config"
                     report.add(
                         "P2",
                         kind,
                         rel,
                         idx,
-                        "model/vendor name hardcoded outside whitelist contract",
+                        profile.model_exempt_message,
                     )
     if prompt:
         for match in PROMPT_ENUM_RE.finditer(text):
@@ -328,7 +421,10 @@ def scan_file(repo: str, path: str, terms: list[str], report: ScanReport) -> Non
                     line_no,
                     "numeric threshold baked into prompt",
                 )
-    if rel.endswith((".md",)) and not prompt:
+    history_doc = bool(profile.history_doc_prefixes) and rel.startswith(
+        profile.history_doc_prefixes
+    )
+    if rel.endswith((".md",)) and not prompt and not history_doc:
         for idx, line in enumerate(lines, start=1):
             if FITTED_NUMBER_RE.search(line) and not allow_prev_or_same(lines, idx - 1):
                 if "标定" in line or "calibrat" in line.lower():
@@ -403,15 +499,21 @@ def main() -> int:
     parser.add_argument("--max-print", type=int, default=200)
     args = parser.parse_args()
     repos = args.repo or [os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
-    terms = load_private_terms()
-    if not terms:
-        print("[overfitting] note: no private denylist configured", file=sys.stderr)
+    terms_cache: dict[str, list[str]] = {}
+    noted: set[str] = set()
     failed = False
     for repo in repos:
         repo = os.path.abspath(repo)
+        profile = resolve_profile(repo)
+        if profile.name not in terms_cache:
+            terms_cache[profile.name] = load_private_terms(profile)
+        terms = terms_cache[profile.name]
+        if not terms and profile.name not in noted:
+            print("[overfitting] note: no private denylist configured", file=sys.stderr)
+            noted.add(profile.name)
         report = ScanReport()
         for path in tracked_files(repo):
-            scan_file(repo, path, terms, report)
+            scan_file(repo, path, terms, report, profile)
         counts: dict[str, int] = {}
         for finding in report.findings:
             counts[finding.severity] = counts.get(finding.severity, 0) + 1

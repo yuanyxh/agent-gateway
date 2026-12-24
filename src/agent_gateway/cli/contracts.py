@@ -54,7 +54,15 @@ CONTRACT_FILES: tuple[tuple[str, str], ...] = (
     ("observability", "observability.json"),
 )
 
-_ENV_CALLS = {"get", "setdefault", "_json_env", "flag", "_env_nonempty"}
+_ENV_CALLS = {
+    "get",
+    "setdefault",
+    "_json_env",
+    "flag",
+    "_env_nonempty",
+    "_env_or_json_text",
+    "_env_int_or_none",
+}
 
 #: Modules the host launches by name. Keys are the host-facing stable names
 #: (`GatewayEntry` in the macOS host); renaming one is a contract change.
@@ -344,6 +352,7 @@ def prompts_contract() -> dict[str, Any]:
     from agent_gateway.core.conventions import (
         TRACE_ID_HEADER,
     )
+    from agent_gateway.core import llm_contract
     from agent_gateway.core.l10n import (
         AVAILABLE_LANGUAGES,
         BASELINE_LANG as LOCALE_BASELINE,
@@ -437,12 +446,9 @@ def prompts_contract() -> dict[str, Any]:
                 },
             },
             "system_prompt_folding": {
-                "system_prompts_delimiter": llm_client.SYSTEM_PROMPTS_DELIMITER,
-                "content_delimiter": llm_client.CONTENT_DELIMITER,
-                "format": (
-                    "---system_prompts\n{system}\n---system_prompts\n\n"
-                    "---content\n{content}\n---content"
-                ),
+                "system_prompts_delimiter": llm_contract.SYSTEM_PROMPTS_DELIMITER,
+                "content_delimiter": llm_contract.CONTENT_DELIMITER,
+                "format": llm_contract.SYSTEM_PROMPT_FOLD_FORMAT,
                 "system_empty": "content only",
                 "messages": [{"role": "user", "content": "composed prompt"}],
             },
@@ -471,12 +477,22 @@ def prompts_contract() -> dict[str, Any]:
                 "connect_seconds": llm_client.DEFAULT_CONNECT_TIMEOUT,
             },
             "retry": {
-                "max_attempts": llm_client.MAX_RETRY_ATTEMPTS,
-                "base_delay_seconds": llm_client.DEFAULT_RETRY_DELAY,
+                "max_attempts": llm_contract.MAX_RETRY_ATTEMPTS,
+                "base_delay_seconds": llm_contract.DEFAULT_RETRY_DELAY,
                 "scope": "background callers only",
-                "retryable_kinds": sorted(llm_client.RETRYABLE_FAILURE_KINDS),
+                "retryable_kinds": sorted(llm_contract.RETRYABLE_KINDS),
             },
-            "failure_kinds": [kind.value for kind in llm_client.FailureKind],
+            "failure_kinds": list(llm_contract.LLM_FAILURE_KINDS),
+            "status_classification": {
+                "auth": list(llm_contract.HTTP_STATUS_AUTH),
+                "quota": list(llm_contract.HTTP_STATUS_QUOTA),
+                "rate_limit": list(llm_contract.HTTP_STATUS_RATE_LIMIT),
+                "server": {
+                    "min": llm_contract.HTTP_STATUS_SERVER_MIN,
+                    "max": llm_contract.HTTP_STATUS_SERVER_MAX,
+                },
+                "default": llm_contract.HTTP_STATUS_DEFAULT_KIND,
+            },
             "logs": {
                 "events": [
                     "llm_call_ok",

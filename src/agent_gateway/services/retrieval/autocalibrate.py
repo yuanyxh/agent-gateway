@@ -68,6 +68,49 @@ def sample_probes(
     return chosen
 
 
+def _scan_samples(
+    client: Any,
+    collection: str,
+    *,
+    text_key: str,
+    label: str,
+    query_filter: Any = None,
+    required_user_id: str | None = None,
+) -> list[tuple[str, str]]:
+    samples: list[tuple[str, str]] = []
+    offset = None
+    scroll_kwargs: dict[str, Any] = {}
+    if query_filter is not None:
+        scroll_kwargs["scroll_filter"] = query_filter
+    while True:
+        points, offset = client.scroll(
+            collection_name=collection,
+            limit=SCAN_PAGE,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+            **scroll_kwargs,
+        )
+        for point in points:
+            payload = point.payload or {}
+            if (
+                required_user_id is not None
+                and payload.get("user_id") != required_user_id
+            ):
+                continue
+            text = str(payload.get(text_key) or "")
+            if len(text.strip()) >= MIN_RECORD_CHARS:
+                samples.append((str(point.id), text))
+        if offset is None:
+            break
+    logger.info(f"[calibrate] {label} layer scanned: {len(samples)} probes")
+    return samples
+
+
+def _scored_pairs(items: list[Any]) -> list[tuple[str, float]]:
+    return [(str(item.id), float(item.score)) for item in items]
+
+
 def _hot_samples() -> list[tuple[str, str]]:
     """Every active hot record for the default user, read page by page."""
     from agent_gateway.core import runtime_state as server_state
@@ -84,29 +127,14 @@ def _hot_samples() -> list[tuple[str, str]]:
     except Exception as e:  # noqa: BLE001 - fall back to filtering in Python
         logger.warning(f"[calibrate] hot filter unavailable ({e}); scanning all users")
         query_filter = None
-
-    samples: list[tuple[str, str]] = []
-    offset = None
-    while True:
-        points, offset = store.client.scroll(
-            collection_name=store.collection_name,
-            scroll_filter=query_filter,
-            limit=SCAN_PAGE,
-            offset=offset,
-            with_payload=True,
-            with_vectors=False,
-        )
-        for point in points:
-            payload = point.payload or {}
-            if query_filter is None and payload.get("user_id") != DEFAULT_USER_ID:
-                continue
-            text = str(payload.get("data") or "")
-            if len(text.strip()) >= MIN_RECORD_CHARS:
-                samples.append((str(point.id), text))
-        if offset is None:
-            break
-    logger.info(f"[calibrate] hot layer scanned: {len(samples)} probes")
-    return samples
+    return _scan_samples(
+        store.client,
+        store.collection_name,
+        text_key="data",
+        label="hot",
+        query_filter=query_filter,
+        required_user_id=DEFAULT_USER_ID if query_filter is None else None,
+    )
 
 
 def _hot_search(probe: str) -> list[tuple[str, float]]:
@@ -138,7 +166,7 @@ def _hot_search(probe: str) -> list[tuple[str, float]]:
     except Exception as e:  # noqa: BLE001 - one failed probe must not stop calibration
         logger.warning(f"[calibrate] hot probe failed: {e}")
         return []
-    return [(str(hit.id), float(hit.score)) for hit in hits]
+    return _scored_pairs(hits)
 
 
 def _cold_samples() -> list[tuple[str, str]]:
@@ -150,25 +178,7 @@ def _cold_samples() -> list[tuple[str, str]]:
     client = get_client()
     if client is None:
         return []
-    samples: list[tuple[str, str]] = []
-    offset = None
-    while True:
-        points, offset = client.scroll(
-            collection_name=COLD_COLLECTION,
-            limit=SCAN_PAGE,
-            offset=offset,
-            with_payload=True,
-            with_vectors=False,
-        )
-        for point in points:
-            payload = point.payload or {}
-            text = str(payload.get("content") or "")
-            if len(text.strip()) >= MIN_RECORD_CHARS:
-                samples.append((str(point.id), text))
-        if offset is None:
-            break
-    logger.info(f"[calibrate] cold layer scanned: {len(samples)} probes")
-    return samples
+    return _scan_samples(client, COLD_COLLECTION, text_key="content", label="cold")
 
 
 def _cold_search(probe: str) -> list[tuple[str, float]]:
@@ -189,7 +199,7 @@ def _cold_search(probe: str) -> list[tuple[str, float]]:
         limit=SEARCH_LIMIT,
         with_payload=False,
     )
-    return [(str(point.id), float(point.score)) for point in resp.points]
+    return _scored_pairs(resp.points)
 
 
 def _token_budget(samples: list[tuple[str, str]]) -> dict[str, Any]:

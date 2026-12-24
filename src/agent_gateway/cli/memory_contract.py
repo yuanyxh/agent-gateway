@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core.config_schema import CONFIG_KEYS as _CONFIG_KEYS
+from agent_gateway.core.config_schema import config_ref
 from agent_gateway.core.observability import Event, event_fields
 
 from agent_gateway.core import storage
@@ -59,20 +60,7 @@ from agent_gateway.services.retrieval import tuning
 
 __all__ = ["memory_contract"]
 
-
-def _config_key(path: str) -> dict[str, Any]:
-    from agent_gateway.core.config_schema import CONFIG_KEYS
-
-    entry = CONFIG_KEYS.get(path)
-    if entry is None:
-        return {"path": path}
-    return {
-        "path": path,
-        "type": entry["type"],
-        "default": entry["default"],
-        "owner": entry["owner"],
-        "env": entry["env"],
-    }
+_CONFIG_REF_FIELDS = ("path", "type", "default", "owner", "env")
 
 
 def _collection_identity(tag: str) -> dict[str, Any]:
@@ -101,6 +89,12 @@ def _snapshot_section() -> dict[str, Any]:
         "restore_status_values": list(DOMAIN_STATUSES["snapshot_restore_status"]),
         "stores": list(snapshot.STORE_IDS),
         "manifest_required_fields": list(snapshot.MANIFEST_REQUIRED_FIELDS),
+        "embedder_identity_fields": list(snapshot.EMBEDDER_IDENTITY_FIELDS),
+        "store_ids": list(snapshot.STORE_IDS),
+        "collection_required_fields": list(snapshot.COLLECTION_REQUIRED_FIELDS),
+        "shard_required_fields": list(snapshot.SHARD_REQUIRED_FIELDS),
+        "top_shard_required_fields": list(snapshot.TOP_SHARD_REQUIRED_FIELDS),
+        "vector_config_kinds": list(snapshot.VECTOR_CONFIG_KINDS),
         "manifest_fields": {
             "schema": snapshot.SNAPSHOT_SCHEMA,
             "schema_version": snapshot.SNAPSHOT_SCHEMA_VERSION,
@@ -402,10 +396,22 @@ def _embedder_section() -> dict[str, Any]:
         "cache_dir_default": "<GATEWAY_CACHE>/fastembed",
         "resolution": {
             "priority": ["env", "yaml", "default"],
-            "model": _config_key("memory.embedder.model"),
-            "cache_dir": _config_key("memory.embedder.cacheDir"),
-            "idle_unload_seconds": _config_key("memory.embedder.idleUnloadSeconds"),
-            "qdrant_path": _config_key("memory.qdrantPath"),
+            "model": config_ref(
+                "memory.embedder.model",
+                fields=_CONFIG_REF_FIELDS,
+            ),
+            "cache_dir": config_ref(
+                "memory.embedder.cacheDir",
+                fields=_CONFIG_REF_FIELDS,
+            ),
+            "idle_unload_seconds": config_ref(
+                "memory.embedder.idleUnloadSeconds",
+                fields=_CONFIG_REF_FIELDS,
+            ),
+            "qdrant_path": config_ref(
+                "memory.qdrantPath",
+                fields=_CONFIG_REF_FIELDS,
+            ),
             "env": {
                 "model": "EMBEDDER_MODEL",
                 "cache_dir": "FASTEMBED_CACHE_PATH",
@@ -476,8 +482,9 @@ def memory_contract() -> dict[str, Any]:
             },
             "consolidate": {
                 "summary_level_max": int(consolidate.SUMMARY_LEVEL_MAX),
-                "summary_level_max_config": _config_key(
-                    "memory.consolidate.summaryLevelMax"
+                "summary_level_max_config": config_ref(
+                    "memory.consolidate.summaryLevelMax",
+                    fields=_CONFIG_REF_FIELDS,
                 ),
                 "state_file": storage.CONSOLIDATION_STATE_FILE,
                 "jobs": ["daily", "weekly"],
@@ -558,8 +565,12 @@ def memory_contract() -> dict[str, Any]:
                 "rollback": "copy archived point back to hot collection -> verify -> delete archive point",
                 "batch_size": archive.RELOCATE_BATCH_SIZE,
                 "same_qdrant_client": True,
-                "archive_days_config": _config_key("memory.archive.days"),
-                "interval_hours_config": _config_key("memory.archive.intervalHours"),
+                "archive_days_config": config_ref(
+                    "memory.archive.days", fields=_CONFIG_REF_FIELDS
+                ),
+                "interval_hours_config": config_ref(
+                    "memory.archive.intervalHours", fields=_CONFIG_REF_FIELDS
+                ),
             },
         },
         "embedder": _embedder_section(),

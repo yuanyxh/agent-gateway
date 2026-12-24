@@ -3,7 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
+
+FACT_COLUMN_KEYS = (
+    "category",
+    "slot",
+    "polarity",
+    "confidence",
+    "anchor_worthy",
+    "anchor_reason",
+    "functional",
+)
 
 _SCHEMA_TEXT = {
     "zh": """实体 role：凡原文用任意语言的第一人称自指说话者本人时，该实体必须设置 role="self"，name 使用保留名 "self"，并把原文出现的自指表面形式原样保留在 aliases（不翻译、不枚举、不替换为其他语言）；事实的 subject 或 object 指向本人时必须写 "self"。无自我指代时省略 role。
@@ -92,6 +102,58 @@ def fact_columns(fact: dict[str, Any]) -> dict[str, Any]:
     if columns["anchor_worthy"] == 1 and not columns["anchor_reason"]:
         columns["anchor_worthy"] = None
     return columns
+
+
+def merge_fact_columns(
+    base: tuple[Any, ...],
+    incoming: tuple[Any, ...],
+    *,
+    prefer: Literal["incoming", "base"],
+) -> tuple[Any, ...]:
+    """Merge the seven fact columns under the caller's precedence policy."""
+    (
+        base_category,
+        base_slot,
+        base_polarity,
+        base_confidence,
+        base_worthy,
+        base_reason,
+        base_functional,
+    ) = base
+    (
+        src_category,
+        src_slot,
+        src_polarity,
+        src_confidence,
+        src_worthy,
+        src_reason,
+        src_functional,
+    ) = incoming
+    if prefer == "incoming":
+        return (
+            src_category or (base_category or ""),
+            src_slot or (base_slot or ""),
+            src_polarity or (base_polarity or ""),
+            src_confidence if src_confidence is not None else base_confidence,
+            src_worthy if src_worthy is not None else base_worthy,
+            src_reason or (base_reason or ""),
+            src_functional if src_functional is not None else base_functional,
+        )
+    category = (
+        base_category
+        if base_category not in ("", "other")
+        else (src_category or base_category)
+    )
+    confidences = [c for c in (base_confidence, src_confidence) if c is not None]
+    return (
+        category,
+        base_slot or src_slot,
+        base_polarity or src_polarity,
+        max(confidences) if confidences else None,
+        base_worthy if base_worthy is not None else src_worthy,
+        base_reason or src_reason,
+        base_functional if base_functional is not None else src_functional,
+    )
 
 
 LEGACY_SINGLE_VALUE_SLOTS = frozenset(

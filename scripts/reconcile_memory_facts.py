@@ -12,8 +12,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.core.types import JsonValue, parse_json_object
 from agent_gateway.services.memory import backup as memory_backup
-from agent_gateway.services.memory import facts as fact_rules
+from agent_gateway.services.memory import entities as entity_store
 from agent_gateway.services.memory import store
 
 
@@ -24,22 +25,16 @@ def _default_db() -> str:
     return str(Path(home).expanduser() / "memory_graph.sqlite")
 
 
-def _meta(raw: object) -> dict[str, Any]:
-    if not isinstance(raw, (str, bytes, bytearray)) or not raw:
-        return {}
-    try:
-        loaded = json.loads(raw)
-    except (TypeError, ValueError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
 def _chunks(items: list[str], size: int = 500) -> Iterator[list[str]]:
     for start in range(0, len(items), size):
         yield items[start : start + size]
 
 
-def _evidence(meta: dict[str, Any]) -> list[str]:
+def _json_list(items: list[str]) -> list[JsonValue]:
+    return [item for item in items]
+
+
+def _evidence(meta: dict[str, JsonValue]) -> list[str]:
     items = meta.get("evidence")
     if not isinstance(items, list):
         return []
@@ -92,12 +87,6 @@ def _disputed_older(
     return older, created
 
 
-def _fact_columns(connection: sqlite3.Connection) -> set[str]:
-    return {
-        str(row[1]) for row in connection.execute("PRAGMA table_info(memory_edges)")
-    }
-
-
 def _resolve_subject_conflicts(
     connection: sqlite3.Connection,
     from_id: str,
@@ -105,71 +94,15 @@ def _resolve_subject_conflicts(
     *,
     dry_run: bool = False,
 ) -> int:
-    columns = _fact_columns(connection)
-    v6 = {"slot", "confidence"} <= columns
-    v7 = {"functional"} <= columns
-    slot_expr = "slot" if v6 else "''"
-    confidence_expr = "confidence" if v6 else "NULL"
-    functional_expr = "functional" if v7 else "NULL"
-    rows: list[tuple[Any, ...]] = connection.execute(
-        f"SELECT edge_id, to_id, predicate, {slot_expr}, {functional_expr}, "
-        f"{confidence_expr}, supports, valid_from, metadata FROM memory_edges "
-        "WHERE from_id=? AND type='fact' AND valid_to IS NULL",
-        (from_id,),
-    ).fetchall()
-    groups: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
-    for row in rows:
-        (
-            edge_id,
-            to_id,
-            predicate,
-            slot,
-            functional,
-            confidence,
-            supports,
-            valid_from,
-            metadata,
-        ) = row
-        slot_key = fact_rules.normalize_slot(slot)
-        if slot_key and fact_rules.is_functional(slot, functional):
-            groups.setdefault(("slot", slot_key), []).append(row)
-        if fact_rules.is_functional(slot, functional) and predicate:
-            groups.setdefault(("predicate", str(predicate)), []).append(row)
-    closed: set[int] = set()
-    closed_count = 0
-    for group in groups.values():
-        if len({str(row[1]) for row in group}) < 2:
-            continue
-        group.sort(
-            key=lambda row: (
-                row[5] is not None,
-                row[5] or 0.0,
-                int(row[6] or 0),
-                str(row[7] or ""),
-                int(row[0]),
-            ),
-            reverse=True,
-        )
-        for row in group[1:]:
-            edge_id = int(row[0])
-            if edge_id in closed:
-                continue
-            closed.add(edge_id)
-            closed_count += 1
-            if dry_run:
-                continue
-            _close(
-                connection,
-                edge_id,
-                _meta(row[8]),
-                now,
-                "reconciled_conflict",
-            )
-            connection.execute(
-                "UPDATE memory_edges SET contradicts=contradicts+1 WHERE edge_id=?",
-                (edge_id,),
-            )
-    return closed_count
+    return entity_store.resolve_slot_conflicts(
+        connection,
+        [from_id],
+        now,
+        close_reason="reconciled_conflict",
+        increment_contradicts=True,
+        dry_run=dry_run,
+        schema_tolerant=True,
+    )
 
 
 def run(
@@ -239,9 +172,9 @@ def run(
         report["next_cursor"] = str(rows[-1][0]) if report["truncated"] else ""
         older_disputed, _created = _disputed_older(connection)
         evidence_ids: set[str] = set()
-        parsed_rows: list[tuple[int, str, dict[str, Any], list[str]]] = []
+        parsed_rows: list[tuple[int, str, dict[str, JsonValue], list[str]]] = []
         for edge_id, from_id, raw in rows:
-            meta = _meta(raw)
+            meta = parse_json_object(raw)
             evidence = _evidence(meta)
             evidence_ids.update(evidence)
             parsed_rows.append((int(edge_id), str(from_id), meta, evidence))
@@ -282,9 +215,9 @@ def run(
                 report["closed"] += 1
                 continue
             if removed:
-                updated = dict(meta)
-                updated["evidence"] = active
-                updated["superseded_evidence"] = removed
+                updated: dict[str, JsonValue] = dict(meta)
+                updated["evidence"] = _json_list(active)
+                updated["superseded_evidence"] = _json_list(removed)
                 if not dry_run:
                     connection.execute(
                         "UPDATE memory_edges SET supports=?, metadata=? "

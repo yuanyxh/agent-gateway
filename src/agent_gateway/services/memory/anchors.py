@@ -14,6 +14,7 @@ import numpy as np
 
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.types import parse_json_object
 from agent_gateway.services.memory import entities as entity_store
 from agent_gateway.services.memory import store
 from agent_gateway.services.memory.anchor_embeddings import (
@@ -28,7 +29,6 @@ from agent_gateway.services.memory.anchor_facts import (
     is_reserved_self_name,
     is_self_entity,
     is_self_role,
-    json_dict,
     load_anchor_facts,
     normalize_alias,
     resolve_anchor_row,
@@ -890,7 +890,7 @@ def anchor_profile(
                 )
             nodes.sort(key=lambda row: str(row[3] or ""), reverse=True)
             for node_id, title, metadata, created_at in nodes:
-                meta = json_dict(metadata)
+                meta = parse_json_object(metadata)
                 content = str(meta.get("fact") or title or "")
                 memories.append(
                     {

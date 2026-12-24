@@ -248,55 +248,64 @@ class GraphStore:
             self.conn.executemany(
                 "INSERT INTO meta(key, value) VALUES (?, ?)", meta.items()
             )
-            self.conn.executemany(
-                "INSERT INTO files(path, lang, size, mtime, content_hash) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [(f.path, f.lang, f.size, f.mtime, f.content_hash) for f in files],
-            )
-            self.conn.executemany(
-                "INSERT INTO symbols(sym_key, path, name, kind, signature, "
-                "start_line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        s.sym_key,
-                        s.path,
-                        s.name,
-                        s.kind,
-                        s.signature,
-                        s.start_line,
-                        s.end_line,
-                    )
-                    for s in symbols
-                ],
-            )
-            self.conn.executemany(
-                "INSERT INTO edges(from_key, to_key, kind, path, start_line, "
-                "end_line, confidence, resolver, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        e.from_key,
-                        e.to_key,
-                        e.kind,
-                        e.path,
-                        e.start_line,
-                        e.end_line,
-                        e.confidence,
-                        e.resolver,
-                        e.status,
-                    )
-                    for e in edges
-                ],
-            )
-            self.conn.executemany(
-                "INSERT INTO unresolved(path, raw_name, kind, line, reason) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [(u.path, u.raw_name, u.kind, u.line, u.reason) for u in unresolved],
-            )
+            self._insert_graph_rows(files, symbols, edges, unresolved)
             self.conn.executemany(
                 "INSERT INTO diagnostics(key, value) VALUES (?, ?)",
                 diagnostics.items(),
             )
+
+    def _insert_graph_rows(
+        self,
+        files: Iterable[FileRow],
+        symbols: Iterable[SymbolRow],
+        edges: Iterable[EdgeRow],
+        unresolved: Iterable[UnresolvedRow],
+    ) -> None:
+        self.conn.executemany(
+            "INSERT INTO files(path, lang, size, mtime, content_hash) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(f.path, f.lang, f.size, f.mtime, f.content_hash) for f in files],
+        )
+        self.conn.executemany(
+            "INSERT INTO symbols(sym_key, path, name, kind, signature, "
+            "start_line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    s.sym_key,
+                    s.path,
+                    s.name,
+                    s.kind,
+                    s.signature,
+                    s.start_line,
+                    s.end_line,
+                )
+                for s in symbols
+            ],
+        )
+        self.conn.executemany(
+            "INSERT INTO edges(from_key, to_key, kind, path, start_line, "
+            "end_line, confidence, resolver, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    e.from_key,
+                    e.to_key,
+                    e.kind,
+                    e.path,
+                    e.start_line,
+                    e.end_line,
+                    e.confidence,
+                    e.resolver,
+                    e.status,
+                )
+                for e in edges
+            ],
+        )
+        self.conn.executemany(
+            "INSERT INTO unresolved(path, raw_name, kind, line, reason) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(u.path, u.raw_name, u.kind, u.line, u.reason) for u in unresolved],
+        )
 
     def replace_file(
         self,
@@ -314,51 +323,7 @@ class GraphStore:
             old_keys = [row["sym_key"] for row in old]
             for table in ("symbols", "edges", "unresolved", "files"):
                 self.conn.execute(f"DELETE FROM {table} WHERE path=?", (file.path,))
-            self.conn.execute(
-                "INSERT INTO files(path, lang, size, mtime, content_hash) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (file.path, file.lang, file.size, file.mtime, file.content_hash),
-            )
-            self.conn.executemany(
-                "INSERT INTO symbols(sym_key, path, name, kind, signature, "
-                "start_line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        s.sym_key,
-                        s.path,
-                        s.name,
-                        s.kind,
-                        s.signature,
-                        s.start_line,
-                        s.end_line,
-                    )
-                    for s in symbols
-                ],
-            )
-            self.conn.executemany(
-                "INSERT INTO edges(from_key, to_key, kind, path, start_line, "
-                "end_line, confidence, resolver, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        e.from_key,
-                        e.to_key,
-                        e.kind,
-                        e.path,
-                        e.start_line,
-                        e.end_line,
-                        e.confidence,
-                        e.resolver,
-                        e.status,
-                    )
-                    for e in edges
-                ],
-            )
-            self.conn.executemany(
-                "INSERT INTO unresolved(path, raw_name, kind, line, reason) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [(u.path, u.raw_name, u.kind, u.line, u.reason) for u in unresolved],
-            )
+            self._insert_graph_rows([file], symbols, edges, unresolved)
             self._rebind(old, symbols)
             self.conn.execute(
                 "UPDATE edges SET status='ok' WHERE to_key=? AND status='stale'",

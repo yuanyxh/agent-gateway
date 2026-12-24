@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -13,6 +14,7 @@ from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import anchor_validation, store
+from agent_gateway.services.memory import facts as fact_rules
 
 logger = setup_logging("server")
 BATCH = 10
@@ -436,15 +438,102 @@ def _reopened_meta(
     return meta
 
 
-def _reopen_fact_meta(
+def _reopen_meta_json(
     existing: Any,
     evidence_items: list[str],
-    columns: dict[str, Any],
     now: str,
     dropped: list[str] | None = None,
+    columns: dict[str, Any] | None = None,
 ) -> str:
     meta = _reopened_meta(existing, evidence_items, now, dropped)
-    return json.dumps(_apply_fact_meta(meta, columns), ensure_ascii=False)
+    if columns is not None:
+        meta = _apply_fact_meta(meta, columns)
+    return json.dumps(meta, ensure_ascii=False)
+
+
+def _fact_edge_columns(connection: sqlite3.Connection) -> set[str]:
+    return {
+        str(row[1]) for row in connection.execute("PRAGMA table_info(memory_edges)")
+    }
+
+
+def resolve_slot_conflicts(
+    connection: sqlite3.Connection,
+    from_ids: Iterable[str],
+    now: str,
+    *,
+    close_reason: str = "contradicted",
+    increment_contradicts: bool = True,
+    dry_run: bool = False,
+    schema_tolerant: bool = False,
+) -> int:
+    """Close active facts that lose a single-value slot/predicate conflict."""
+    columns = (
+        _fact_edge_columns(connection)
+        if schema_tolerant
+        else set(fact_rules.FACT_COLUMN_KEYS)
+    )
+    v6 = {"slot", "confidence"} <= columns
+    v7 = {"functional"} <= columns
+    slot_expr = "slot" if v6 else "''"
+    confidence_expr = "confidence" if v6 else "NULL"
+    functional_expr = "functional" if v7 else "NULL"
+    closed_count = 0
+    subjects = sorted({str(item) for item in from_ids if str(item)})
+    for from_id in subjects:
+        rows = connection.execute(
+            f"SELECT edge_id, to_id, predicate, {slot_expr}, {functional_expr}, "
+            f"{confidence_expr}, supports, valid_from FROM memory_edges "
+            "WHERE from_id=? AND type='fact' AND valid_to IS NULL",
+            (from_id,),
+        ).fetchall()
+        groups: dict[tuple[str, str], list[Any]] = {}
+        for row in rows:
+            (
+                edge_id,
+                to_id,
+                predicate,
+                slot,
+                functional,
+                confidence,
+                supports,
+                valid_from,
+            ) = row
+            slot_key = fact_rules.normalize_slot(slot)
+            if slot_key and fact_rules.is_functional(slot, functional):
+                groups.setdefault(("slot", slot_key), []).append(row)
+            if fact_rules.is_functional(slot, functional) and predicate:
+                groups.setdefault(("predicate", str(predicate)), []).append(row)
+        closed: set[int] = set()
+        for group in groups.values():
+            if len({str(row[1]) for row in group}) < 2:
+                continue
+            group.sort(
+                key=lambda row: (
+                    row[5] is not None,
+                    row[5] or 0.0,
+                    int(row[6] or 0),
+                    str(row[7] or ""),
+                    int(row[0]),
+                ),
+                reverse=True,
+            )
+            for row in group[1:]:
+                edge_id = int(row[0])
+                if edge_id in closed:
+                    continue
+                closed.add(edge_id)
+                closed_count += 1
+                if dry_run:
+                    continue
+                _close_fact_edge(
+                    connection,
+                    edge_id,
+                    now,
+                    close_reason,
+                    increment_contradicts=increment_contradicts,
+                )
+    return closed_count
 
 
 def _ensure_entity(
@@ -502,32 +591,12 @@ def _ensure_entity(
 def _merge_fact_columns(
     existing: tuple[Any, ...], incoming: dict[str, Any]
 ) -> dict[str, Any]:
-    (
-        category,
-        slot,
-        polarity,
-        confidence,
-        anchor_worthy,
-        anchor_reason,
-        functional,
-    ) = existing
-    return {
-        "category": incoming["category"] or (category or ""),
-        "slot": incoming["slot"] or (slot or ""),
-        "polarity": incoming["polarity"] or (polarity or ""),
-        "confidence": (
-            incoming["confidence"] if incoming["confidence"] is not None else confidence
-        ),
-        "anchor_worthy": (
-            incoming["anchor_worthy"]
-            if incoming["anchor_worthy"] is not None
-            else anchor_worthy
-        ),
-        "anchor_reason": incoming["anchor_reason"] or (anchor_reason or ""),
-        "functional": (
-            incoming["functional"] if incoming["functional"] is not None else functional
-        ),
-    }
+    merged = fact_rules.merge_fact_columns(
+        existing,
+        tuple(incoming[key] for key in fact_rules.FACT_COLUMN_KEYS),
+        prefer="incoming",
+    )
+    return dict(zip(fact_rules.FACT_COLUMN_KEYS, merged, strict=True))
 
 
 def _close_fact_edge(
@@ -627,8 +696,6 @@ def merge_fact(
     changed: set[str] | None = None,
 ) -> str:
     """Insert or reinforce one subject-predicate-object fact; returns the action."""
-    from agent_gateway.services.memory import facts as fact_rules
-
     now = now or datetime.now().isoformat()
     subject = str(fact.get("subject") or "").strip()
     predicate = str(fact.get("predicate") or "").strip()
@@ -709,9 +776,7 @@ def merge_fact(
             (
                 now,
                 support_count,
-                _reopen_fact_meta(
-                    raw_meta, active_evidence, merged, now, dropped=dropped
-                ),
+                _reopen_meta_json(raw_meta, active_evidence, now, dropped, merged),
                 merged["category"],
                 merged["slot"],
                 merged["polarity"],
@@ -842,13 +907,6 @@ def reconcile_superseded_memories(
     return result
 
 
-def _restore_edge_meta(
-    existing: Any, evidence_items: list[str], now: str, dropped: list[str]
-) -> str:
-    meta = _reopened_meta(existing, evidence_items, now, dropped)
-    return json.dumps(meta, ensure_ascii=False)
-
-
 def _meta_list(raw: Any, key: str) -> list[str]:
     meta = _load_fact_meta(raw)
     value = meta.get(key)
@@ -909,7 +967,7 @@ def restore_fact_evidence(
                 (
                     now,
                     len(active),
-                    _restore_edge_meta(raw, active, now, dropped),
+                    _reopen_meta_json(raw, active, now, dropped),
                     int(edge_id),
                 ),
             )

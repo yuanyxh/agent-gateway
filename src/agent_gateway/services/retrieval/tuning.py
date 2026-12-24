@@ -11,6 +11,7 @@ import math
 
 from agent_gateway.core import config
 from agent_gateway.core.config_defaults import RETRIEVAL_TUNING_DEFAULTS
+from agent_gateway.core.numbers import coerce_int
 from agent_gateway.core.types import JsonValue
 
 _DEFAULTS: dict[str, JsonValue] = RETRIEVAL_TUNING_DEFAULTS
@@ -49,18 +50,7 @@ def float_value(path: str, default: float) -> float:
 
 
 def int_value(path: str, default: int) -> int:
-    value = get(path, default)
-    if isinstance(value, (int, float)):
-        try:
-            return int(value)
-        except (ValueError, OverflowError):
-            return default
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-    return default
+    return coerce_int(get(path, default), default)
 
 
 def bool_value(path: str, default: bool) -> bool:

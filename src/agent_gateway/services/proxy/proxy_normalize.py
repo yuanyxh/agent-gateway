@@ -8,6 +8,10 @@ output extraction (proxy_usage.py) both reuse this module, avoiding deriving
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+from typing import Any
+
 API_ANTHROPIC = "anthropic"
 API_OPENAI = "openai"
 
@@ -30,14 +34,48 @@ def system_to_text(system: object) -> str:
     return ""
 
 
-def _result_text(content: object) -> str:
-    """tool_result / tool message content → plain text (str or array of blocks)."""
+def content_text(content: object, *, separator: str = "\n") -> str | None:
+    """tool_result / tool message content → plain text; None when no text blocks exist."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return " ".join(
+        parts = [
             b.get("text", "")
             for b in content
             if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        return separator.join(parts) if parts else None
+    return None
+
+
+def set_content_text(container: dict[str, Any], text: str) -> None:
+    """Replace the text in place while preserving the container shell and pairing fields."""
+    if isinstance(container.get("content"), str):
+        container["content"] = text
+    else:
+        container["content"] = [{"type": "text", "text": text}]
+
+
+def parse_client_json(
+    raw: str,
+    *,
+    invalid_event: str,
+    warn: Callable[[str], None],
+) -> tuple[bool, object]:
+    try:
+        return True, json.loads(raw)
+    except json.JSONDecodeError:
+        warn(
+            json.dumps(
+                {
+                    "msg": invalid_event,
+                    "effect": "fall back to built-in defaults",
+                }
+            )
         )
-    return ""
+        return False, None
+
+
+def _result_text(content: object) -> str:
+    """tool_result / tool message content → plain text (str or array of blocks)."""
+    return content_text(content, separator=" ") or ""

@@ -33,10 +33,10 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 
 import httpx
 
+from agent_gateway.core import llm_contract
 from agent_gateway.core.config import (
     ai_api_key,
     llm_timeout,
@@ -44,6 +44,7 @@ from agent_gateway.core.config import (
     summary_model,
 )
 from agent_gateway.core.conventions import format_utc_timestamp
+from agent_gateway.core.llm_contract import FailureKind as FailureKind
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
 from agent_gateway.core.types import JsonValue, require_object
@@ -68,51 +69,16 @@ DEFAULT_SYNC_TIMEOUT = llm_timeout()
 #: Connect phase is bounded separately so a short read cap does not make
 #: connect+read total roughly twice the configured value.
 DEFAULT_CONNECT_TIMEOUT = 2.0
-DEFAULT_RETRY_DELAY = 0.5
-MAX_RETRY_ATTEMPTS = 2
+DEFAULT_RETRY_DELAY = llm_contract.DEFAULT_RETRY_DELAY
+MAX_RETRY_ATTEMPTS = llm_contract.MAX_RETRY_ATTEMPTS
 
 #: Token proxy 503 retry -- **single authority** consumed by proxy_rewrite.py.
 #: `retry_max` is the retry count (total attempts = retry_max + 1); tests may
 #: override both attributes. LLM calls use `RetryPolicy` below.
-DEFAULT_RETRY_503_MAX = 2
-DEFAULT_RETRY_503_DELAY = DEFAULT_RETRY_DELAY
+DEFAULT_RETRY_503_MAX = llm_contract.DEFAULT_RETRY_503_MAX
+DEFAULT_RETRY_503_DELAY = llm_contract.DEFAULT_RETRY_503_DELAY
 
-
-class FailureKind(StrEnum):
-    """Protocol-agnostic failure taxonomy shared by logs, errors and callers."""
-
-    UNCONFIGURED = "unconfigured"
-    TIMEOUT_READ = "timeout_read"
-    TIMEOUT_CONNECT = "timeout_connect"
-    TIMEOUT_WRITE = "timeout_write"
-    TIMEOUT_POOL = "timeout_pool"
-    CONNECTION = "connection"
-    PROTOCOL = "protocol"
-    HTTP_AUTH = "http_auth"
-    HTTP_QUOTA = "http_quota"
-    HTTP_RATE_LIMIT = "http_rate_limit"
-    HTTP_CLIENT = "http_client"
-    HTTP_SERVER = "http_server"
-    INVALID_RESPONSE = "invalid_response"
-    NO_CHOICES = "no_choices"
-    NO_CONTENT = "no_content"
-    EMPTY = "empty"
-    TRUNCATED = "truncated"
-    UNKNOWN = "unknown"
-
-
-RETRYABLE_FAILURE_KINDS: frozenset[str] = frozenset(
-    {
-        FailureKind.TIMEOUT_READ,
-        FailureKind.TIMEOUT_CONNECT,
-        FailureKind.TIMEOUT_WRITE,
-        FailureKind.TIMEOUT_POOL,
-        FailureKind.CONNECTION,
-        FailureKind.PROTOCOL,
-        FailureKind.HTTP_RATE_LIMIT,
-        FailureKind.HTTP_SERVER,
-    }
-)
+RETRYABLE_FAILURE_KINDS: frozenset[str] = llm_contract.RETRYABLE_KINDS_SET
 
 
 @dataclass(frozen=True)
@@ -143,15 +109,7 @@ def is_retryable_kind(kind: str) -> bool:
 
 
 def failure_kind_for_status(status: int) -> FailureKind:
-    if status in (401, 403):
-        return FailureKind.HTTP_AUTH
-    if status == 402:
-        return FailureKind.HTTP_QUOTA
-    if status == 429:
-        return FailureKind.HTTP_RATE_LIMIT
-    if 500 <= status < 600:
-        return FailureKind.HTTP_SERVER
-    return FailureKind.HTTP_CLIENT
+    return llm_contract.failure_kind_for_status(status)
 
 
 def failure_kind_for_exception(exc: BaseException) -> FailureKind:
@@ -304,8 +262,8 @@ def _headers(target: LLMTarget) -> dict[str, str]:
     return headers
 
 
-SYSTEM_PROMPTS_DELIMITER = "---system_prompts"
-CONTENT_DELIMITER = "---content"
+SYSTEM_PROMPTS_DELIMITER = llm_contract.SYSTEM_PROMPTS_DELIMITER
+CONTENT_DELIMITER = llm_contract.CONTENT_DELIMITER
 
 
 def compose_user_prompt(content: str, *, system: str | None = None) -> str:
@@ -313,10 +271,7 @@ def compose_user_prompt(content: str, *, system: str | None = None) -> str:
     system_text = (system or "").strip()
     if not system_text:
         return content
-    return (
-        f"{SYSTEM_PROMPTS_DELIMITER}\n{system_text}\n{SYSTEM_PROMPTS_DELIMITER}\n\n"
-        f"{CONTENT_DELIMITER}\n{content}\n{CONTENT_DELIMITER}"
-    )
+    return llm_contract.fold_system_prompt(system_text, content)
 
 
 def _body(

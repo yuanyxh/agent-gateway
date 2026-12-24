@@ -21,6 +21,7 @@ from agent_gateway.services.proxy.proxy_request_profiles import (
     RequestProfile,
 )
 from agent_gateway.services.proxy.proxy_config import logger
+from agent_gateway.services.proxy.proxy_normalize import parse_client_json
 
 # ---------------------------------------------------------------------------
 # Client allowlist for classifier acceleration
@@ -116,17 +117,12 @@ def load_client_accel(raw: str) -> ClientAccel:
     """Parse MODEL_PROXY_CLIENT_ACCEL; invalid JSON falls back to the built-in allowlist."""
     if not raw:
         return ClientAccel(enabled=True, clients=_builtin_matchers())
-    try:
-        parsed: object = json.loads(raw)
-    except json.JSONDecodeError:
-        logger.warning(
-            json.dumps(
-                {
-                    "msg": Event.CLIENT_ACCEL_JSON_INVALID,
-                    "effect": "fall back to built-in defaults",
-                }
-            )
-        )
+    ok, parsed = parse_client_json(
+        raw,
+        invalid_event=Event.CLIENT_ACCEL_JSON_INVALID,
+        warn=logger.warning,
+    )
+    if not ok:
         return ClientAccel(enabled=True, clients=_builtin_matchers())
     return ClientAccel.from_mapping(parsed)
 
