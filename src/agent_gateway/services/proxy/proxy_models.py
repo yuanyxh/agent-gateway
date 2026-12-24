@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from aiohttp import web
+from agent_gateway.core.observability import Event
 from agent_gateway.core.conventions import HEALTH_STATUS_OK
 from agent_gateway.core.db import conn as dbconn
 from agent_gateway.services.proxy.usage_constants import DB_PATH
@@ -32,7 +33,7 @@ def _models_schema_for(request: web.Request) -> str:
     logger.info(
         json.dumps(
             {
-                "msg": "models_schema_fallback",
+                "msg": Event.MODELS_SCHEMA_FALLBACK,
                 "path": request.path,
                 "schema": "anthropic",
             }

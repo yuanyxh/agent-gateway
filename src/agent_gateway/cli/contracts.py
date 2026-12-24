@@ -17,6 +17,7 @@ from agent_gateway.core.conventions import (
     conventions_contract,
 )
 from agent_gateway.core.config_schema import config_schema_contract
+from agent_gateway.core.observability import observability_contract
 from agent_gateway.cli.api_contract import api_contract
 from agent_gateway.cli.tools_contract import tools_contract
 from agent_gateway.cli.runtime_contracts import (
@@ -50,6 +51,7 @@ CONTRACT_FILES: tuple[tuple[str, str], ...] = (
     ("quality", "quality.json"),
     ("summarize", "summarize.json"),
     ("mesh", "mesh.json"),
+    ("observability", "observability.json"),
 )
 
 _ENV_CALLS = {"get", "setdefault", "_json_env", "flag", "_env_nonempty"}
@@ -569,6 +571,7 @@ def export(dest: Path | None = None) -> Path:
         "quality": quality_contract(),
         "summarize": summarize_contract(),
         "mesh": mesh_contract(),
+        "observability": observability_contract(),
     }
     for name, filename in CONTRACT_FILES:
         _write_json(target / filename, payloads[name])

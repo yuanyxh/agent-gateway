@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import hashlib
 import json
 from typing import Any
@@ -72,7 +73,7 @@ def _observe_unregistered_blob(content_str: str) -> None:
     logger.info(
         json.dumps(
             {
-                "msg": "client_text_miss",
+                "msg": Event.CLIENT_TEXT_MISS,
                 "length": len(content_str),
                 "sample": sample,
             }

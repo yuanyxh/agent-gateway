@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from aiohttp import web
+from agent_gateway.core.observability import Event
 from agent_gateway.services.proxy.proxy_protocol import (
     _detect_api_format,
     _inject_system_prompt,
@@ -110,7 +111,7 @@ async def _prepare_request(
             logger.warning(
                 json.dumps(
                     {
-                        "msg": "format_mismatch",
+                        "msg": Event.FORMAT_MISMATCH,
                         "path": request.path,
                         "by_path": api_format,
                         "by_body": by_body,
@@ -137,7 +138,7 @@ async def _prepare_request(
             logger.warning(
                 json.dumps(
                     {
-                        "msg": "route_fallback",
+                        "msg": Event.ROUTE_FALLBACK,
                         "requested": requested_model,
                         "provider": route_tier,
                         "upstream_model": upstream_model,
@@ -186,7 +187,7 @@ async def _prepare_request(
             logger.info(
                 json.dumps(
                     {
-                        "msg": "first_request_body",
+                        "msg": Event.FIRST_REQUEST_BODY,
                         "api_format": api_format,
                         "body_debug": log_body,
                     }
@@ -194,7 +195,7 @@ async def _prepare_request(
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(
-                json.dumps({"msg": "first_body_log_failed", "error": str(e)})
+                json.dumps({"msg": Event.FIRST_BODY_LOG_FAILED, "error": str(e)})
             )
 
     # Record the original (post-injection) request body before conversion, for record_usage

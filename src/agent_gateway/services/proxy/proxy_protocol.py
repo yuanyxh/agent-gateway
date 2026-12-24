@@ -8,6 +8,7 @@ verbatim without logic changes.
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import json
 import os
 import time
@@ -855,11 +856,17 @@ def _inject_system_prompt(body: dict[str, Any]) -> tuple[bytes | None, int]:
             _sys_prompt_content = content if content else None
             _sys_prompt_mtime = current_mtime
             if _sys_prompt_content and RULE_END_MARK in _sys_prompt_content:
-                logger.warning(json.dumps({"msg": "system_prompt_contains_end_mark"}))
+                logger.warning(
+                    json.dumps(
+                        {
+                            "msg": Event.SYSTEM_PROMPT_CONTAINS_END_MARK,
+                        }
+                    )
+                )
         except Exception as e:
             _sys_prompt_content = None
             logger.warning(
-                json.dumps({"msg": "system_prompt_read_failed", "error": str(e)})
+                json.dumps({"msg": Event.SYSTEM_PROMPT_READ_FAILED, "error": str(e)})
             )
             return None, 0
 
@@ -884,7 +891,7 @@ def _inject_system_prompt(body: dict[str, Any]) -> tuple[bytes | None, int]:
         logger.warning(
             json.dumps(
                 {
-                    "msg": "rule_inject_no_target",
+                    "msg": Event.RULE_INJECT_NO_TARGET,
                     "user_messages": sum(
                         1 for m in messages if m.get("role") == "user"
                     ),

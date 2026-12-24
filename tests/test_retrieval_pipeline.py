@@ -17,6 +17,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 os.environ.setdefault("RETRIEVAL_TRACE", "0")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.observability import validate_event
 from agent_gateway.services.retrieval import config, trace  # noqa: E402
 from agent_gateway.services.retrieval.fusion.score import (  # noqa: E402
     HeatWeightedFusion,
@@ -1189,6 +1190,9 @@ class TraceStatsTest(unittest.TestCase):
         self.assertEqual(captured[0]["rerank_rejected_ids"], ["s"])
         self.assertEqual(captured[0]["promoted_count"], 1)
         self.assertEqual(captured[0]["promoted_ids"], ["w"])
+        self.assertEqual(
+            validate_event("retrieval_trace", "retrieval_trace", captured[0]), []
+        )
 
     def test_layered_trace_status_matches_every_state(self) -> None:
         cases = [

@@ -551,6 +551,7 @@
       ],
       "graph_indexer": [
         "ts",
+        "msg",
         "trace_id",
         "op",
         "project",
@@ -561,6 +562,7 @@
       ],
       "graph_partial_parse": [
         "ts",
+        "msg",
         "op",
         "file",
         "error"
@@ -578,28 +580,54 @@
         "trace_id"
       ],
       "error_log": [
-        "timestamp"
+        "timestamp",
+        "code",
+        "message"
       ],
       "retrieval_trace": [
         "trace_id",
         "tool",
-        "profile",
         "query",
         "status",
+        "returned",
+        "lead",
+        "latency_ms",
+        "profile",
+        "semantic_query",
+        "query_lang",
+        "passes",
+        "fusion",
+        "reranked",
+        "gate",
         "count",
-        "related_count"
+        "related_count",
+        "related",
+        "filtered",
+        "fallback_count",
+        "floor_fallback_count",
+        "rerank_fallback_count",
+        "error",
+        "layers",
+        "candidate_count",
+        "candidate_ids",
+        "rerank_rescued_count",
+        "rerank_rejected_count",
+        "rerank_rejected_ids",
+        "promoted_count",
+        "promoted_ids",
+        "promoted_lead"
       ],
       "snapshot": [
         "msg",
-        "trace_id",
         "operation",
+        "trace_id",
         "status",
+        "elapsed_ms",
+        "error_code",
         "collections",
         "point_count",
         "payload_count",
-        "shard_count",
-        "elapsed_ms",
-        "error_code"
+        "shard_count"
       ],
       "schedule_run": [
         "msg",

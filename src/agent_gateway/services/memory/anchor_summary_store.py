@@ -11,6 +11,7 @@ from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event, get_event
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import store
 from agent_gateway.services.memory.anchor_facts import (
@@ -43,10 +44,13 @@ def _log_refresh(
     latency_ms: float = 0.0,
     error_code: str = "",
 ) -> None:
+    spec = get_event("server", Event.ANCHOR_SUMMARY_REFRESH)
+    marker = spec.marker if spec is not None else Event.ANCHOR_SUMMARY_REFRESH.value
     logger.info(
-        "[anchor_summary] refresh anchor_id=%s lang=%s trigger=%s result=%s mode=%s "
+        "%s anchor_id=%s lang=%s trigger=%s result=%s mode=%s "
         "facts_total=%s delta_added=%s delta_changed=%s delta_removed=%s "
         "chunks=%s llm_calls=%s latency_ms=%s error_code=%s",
+        marker,
         anchor_id,
         lang,
         trigger,

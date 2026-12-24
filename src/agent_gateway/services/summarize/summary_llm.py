@@ -13,6 +13,7 @@ import httpx
 
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core.config import ai_api_key, notes_dir
+from agent_gateway.core.observability import SUMMARIZE_ERROR_CODES
 from agent_gateway.core.log_utils import (
     setup_logging,
     write_error_log as _shared_write_error_log,
@@ -39,7 +40,9 @@ logger = setup_logging("summarize")
 _HTTP = httpx.Client(timeout=SUMMARY_API_TIMEOUT)
 
 
-def write_error_log(msg: str, code: str = "UNKNOWN") -> None:
+def write_error_log(msg: str, code: str) -> None:
+    if code not in SUMMARIZE_ERROR_CODES:
+        raise ValueError(f"unknown summarize error code: {code!r}")
     try:
         _shared_write_error_log(
             str(ERROR_LOG),

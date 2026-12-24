@@ -18,6 +18,7 @@ import numpy as np
 
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event, get_event
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval import rerank as rerank
 from agent_gateway.services.retrieval.text.analyzer import split_terms
@@ -231,8 +232,11 @@ def _log_selection(detail: dict[str, Any]) -> None:
         "rerank_scored": detail.get("rerank_scored"),
         "latency_ms": detail.get("latency_ms"),
     }
+    spec = get_event("server", Event.ANCHORS_RELEVANCE)
+    marker = spec.marker if spec is not None else Event.ANCHORS_RELEVANCE.value
     logger.info(
-        "[anchors] relevance %s",
+        "%s %s",
+        marker,
         json.dumps(summary, ensure_ascii=False, sort_keys=True),
     )
 
@@ -616,6 +620,7 @@ def backfill_fact_embeddings(
         "identity": identity,
     }
     if dry_run or not pending:
+        _log_backfill_result(result)
         return result
     size = int(batch_size) if int(batch_size) > 0 else EMBED_BATCH
     for start in range(0, len(pending), size):
@@ -637,11 +642,18 @@ def backfill_fact_embeddings(
         except sqlite3.Error as e:
             logger.warning(f"[anchors] fact vector backfill batch failed: {e}")
             result["failed"] += len(rows)
+    _log_backfill_result(result)
+    return result
+
+
+def _log_backfill_result(result: dict[str, Any]) -> None:
+    backfill_spec = get_event("server", Event.FACT_EMBEDDING_BACKFILL)
+    assert backfill_spec is not None
     logger.info(
-        "[anchors] fact embedding backfill %s",
+        "%s %s",
+        backfill_spec.marker,
         json.dumps(result, ensure_ascii=False, sort_keys=True),
     )
-    return result
 
 
 __all__ = [

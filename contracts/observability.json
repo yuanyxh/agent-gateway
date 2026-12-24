@@ -1,0 +1,1398 @@
+{
+  "package": "agent-gateway",
+  "contract_version": 1,
+  "channels": {
+    "server": {
+      "path": "server.log",
+      "format": "text",
+      "events": [
+        "tool_call",
+        "anchor_summary_refresh",
+        "anchors_relevance",
+        "fact_embedding_backfill",
+        "schedule_run",
+        "snapshot"
+      ],
+      "rotation": "general.logMaxSize/general.logBackupCount",
+      "privacy_tier": "standard"
+    },
+    "llm_client": {
+      "path": "llm_client.log",
+      "format": "jsonl",
+      "events": [
+        "llm_call_ok",
+        "llm_call_retry",
+        "llm_call_failed",
+        "llm_not_configured"
+      ],
+      "rotation": "general.logMaxSize/general.logBackupCount",
+      "privacy_tier": "standard"
+    },
+    "token_proxy": {
+      "path": "token_proxy.log",
+      "format": "jsonl",
+      "events": [
+        "classifier_check_skip",
+        "classifier_client_not_allowed",
+        "classifier_thinking_disabled",
+        "classifier_verdict_repaired",
+        "classifier_verdict_unrepairable",
+        "client_accel_json_invalid",
+        "client_accel_not_object",
+        "client_config_missing",
+        "client_text_json_invalid",
+        "client_text_miss",
+        "client_text_not_object",
+        "first_body_log_failed",
+        "first_request_body",
+        "format_mismatch",
+        "gateway_slow_request",
+        "models_schema_fallback",
+        "note_strip",
+        "output_filter",
+        "profile_model_override",
+        "provider_api_format_invalid",
+        "provider_config_missing",
+        "providers_json_invalid",
+        "proxy_error",
+        "proxy_http_error_body",
+        "proxy_request",
+        "proxy_retry",
+        "request_converted",
+        "route_fallback",
+        "rule_inject_no_target",
+        "startup",
+        "startup_failed",
+        "stream_interrupted",
+        "stream_multiple_message_start",
+        "system_prompt_contains_end_mark",
+        "system_prompt_read_failed",
+        "tool_output_dedup",
+        "tool_output_record_failed",
+        "upstream_balance_exhausted",
+        "usage_record_failed",
+        "usage_recorded",
+        "usage_resolver_new_model",
+        "usage_resolver_refreshed",
+        "write_eof_failed"
+      ],
+      "rotation": "general.logMaxSize/general.logBackupCount",
+      "privacy_tier": "mixed"
+    },
+    "quality": {
+      "path": "quality.log",
+      "format": "jsonl",
+      "events": [
+        "quality_score",
+        "quality_batch",
+        "quality_warning"
+      ],
+      "rotation": "general.logMaxSize/general.logBackupCount",
+      "privacy_tier": "standard"
+    },
+    "graph": {
+      "path": ".agent-gateway/graph.log (project root) or cache/graph.log",
+      "format": "jsonl",
+      "events": [
+        "graph_indexer",
+        "graph_partial_parse",
+        "skipped_large",
+        "skipped_dir",
+        "index_failed",
+        "graph_marker_error",
+        "graph_parser_unavailable",
+        "graph_internal_error"
+      ],
+      "rotation": "general.logMaxSize/general.logBackupCount",
+      "privacy_tier": "standard"
+    },
+    "summarize_error": {
+      "path": "<NOTES_DIR>/流水线错误日志.jsonl",
+      "format": "jsonl",
+      "events": [
+        "error_log"
+      ],
+      "rotation": "append (no rotation)",
+      "privacy_tier": "standard"
+    },
+    "retrieval_trace": {
+      "path": "retrieval/YYYY-MM-DD.jsonl",
+      "format": "jsonl",
+      "events": [
+        "retrieval_trace"
+      ],
+      "rotation": "RETRIEVAL_TRACE_DAYS default 14",
+      "privacy_tier": "internal_trace"
+    },
+    "swift_debug_llm": {
+      "path": "debug.log",
+      "format": "debug_prefixed_json",
+      "events": [
+        "llm_call_ok",
+        "llm_call_retry",
+        "llm_call_failed"
+      ],
+      "rotation": "general.logMaxSize/general.logBackupCount",
+      "privacy_tier": "standard"
+    }
+  },
+  "events": {
+    "server": {
+      "tool_call": {
+        "format": "kv",
+        "marker": "",
+        "required_fields": [
+          "name",
+          "ok",
+          "elapsed_ms",
+          "trace_id"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "anchor_summary_refresh": {
+        "format": "kv_prefixed",
+        "marker": "[anchor_summary] refresh",
+        "required_fields": [
+          "anchor_id",
+          "lang",
+          "trigger",
+          "result",
+          "mode",
+          "facts_total",
+          "delta_added",
+          "delta_changed",
+          "delta_removed",
+          "chunks",
+          "llm_calls",
+          "latency_ms",
+          "error_code"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "anchors_relevance": {
+        "format": "marker_json",
+        "marker": "[anchors] relevance",
+        "required_fields": [
+          "engine",
+          "degraded",
+          "facts_total",
+          "pool_size",
+          "kept",
+          "filtered",
+          "vector_ready",
+          "vector_missing",
+          "vector_embedded",
+          "rerank_scored",
+          "latency_ms"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "fact_embedding_backfill": {
+        "format": "marker_json",
+        "marker": "[anchors] fact embedding backfill",
+        "required_fields": [
+          "total",
+          "existing",
+          "skipped",
+          "pending",
+          "embedded",
+          "failed",
+          "dry_run",
+          "identity"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "schedule_run": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "trace_id",
+          "task",
+          "status",
+          "started_at",
+          "ended_at",
+          "elapsed_ms",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "snapshot": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "operation",
+          "trace_id",
+          "status",
+          "elapsed_ms",
+          "error_code"
+        ],
+        "optional_fields": [
+          "collections",
+          "point_count",
+          "payload_count",
+          "shard_count"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      }
+    },
+    "llm_client": {
+      "llm_call_ok": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "timestamp",
+          "msg",
+          "label",
+          "attempt",
+          "attempts",
+          "duration_ms"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "llm_call_retry": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "timestamp",
+          "msg",
+          "label",
+          "kind",
+          "attempt",
+          "attempts",
+          "duration_ms",
+          "error",
+          "delay_ms",
+          "retryable"
+        ],
+        "optional_fields": [
+          "status"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "llm_call_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "timestamp",
+          "msg",
+          "label",
+          "kind",
+          "attempt",
+          "attempts",
+          "duration_ms",
+          "error",
+          "retryable"
+        ],
+        "optional_fields": [
+          "status"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "llm_not_configured": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "timestamp",
+          "msg",
+          "label",
+          "kind"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      }
+    },
+    "token_proxy": {
+      "classifier_check_skip": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "client",
+          "messages",
+          "model",
+          "msg",
+          "stream",
+          "tools"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_client_not_allowed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "user_agent"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_thinking_disabled": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "client",
+          "messages",
+          "model",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_verdict_repaired": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "old_stop_reason",
+          "reason",
+          "severity"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_verdict_unrepairable": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "reason"
+        ],
+        "optional_fields": [
+          "stop_reason"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "client_accel_json_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "client_accel_not_object": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "client_config_missing": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "keys",
+          "msg",
+          "scope"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "client_text_json_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "client_text_miss": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "length",
+          "msg",
+          "sample"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [
+          "sample"
+        ],
+        "internal_trace": true
+      },
+      "client_text_not_object": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "first_body_log_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "first_request_body": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "api_format",
+          "body_debug",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [
+          "body_debug"
+        ],
+        "internal_trace": true
+      },
+      "format_mismatch": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "by_body",
+          "by_path",
+          "effect",
+          "msg",
+          "path"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "gateway_slow_request": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "latency_ms",
+          "msg",
+          "path",
+          "status",
+          "upstream"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "models_schema_fallback": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "path",
+          "schema"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "note_strip": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "api_format",
+          "msg",
+          "removed"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "output_filter": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "api_format",
+          "msg"
+        ],
+        "optional_fields": [
+          "folded",
+          "minified",
+          "saved_bytes",
+          "truncated",
+          "unlisted_tools"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "profile_model_override": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "from",
+          "msg",
+          "profile",
+          "to"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "provider_api_format_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "msg",
+          "provider",
+          "value"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "provider_config_missing": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "keys",
+          "msg",
+          "provider"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "providers_json_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "proxy_error": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "error_type",
+          "latency_ms",
+          "msg",
+          "path",
+          "stage"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "proxy_http_error_body": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "body",
+          "latency_ms",
+          "model",
+          "msg",
+          "status"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [
+          "body"
+        ],
+        "internal_trace": true
+      },
+      "proxy_request": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "latency_ms",
+          "method",
+          "model",
+          "msg",
+          "path",
+          "status"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "proxy_retry": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "attempt",
+          "latency_ms",
+          "msg",
+          "path"
+        ],
+        "optional_fields": [
+          "error_type",
+          "model",
+          "reason"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "request_converted": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "direction",
+          "msg",
+          "provider"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "route_fallback": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "provider",
+          "requested",
+          "upstream_model"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "rule_inject_no_target": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "user_messages"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "startup": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "db",
+          "msg",
+          "port",
+          "providers",
+          "tool_output_db",
+          "upstream"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "startup_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "stream_interrupted": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "elapsed_ms",
+          "error",
+          "error_type",
+          "msg",
+          "received",
+          "since_last_chunk_ms",
+          "stage",
+          "ts"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "stream_multiple_message_start": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "count",
+          "model",
+          "msg",
+          "path"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "system_prompt_contains_end_mark": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "system_prompt_read_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "tool_output_dedup": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "api_format",
+          "msg",
+          "replaced"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "tool_output_record_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "upstream_balance_exhausted": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error_message",
+          "msg",
+          "provider",
+          "truncated",
+          "upstream"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "usage_record_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "usage_recorded": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "input_tokens",
+          "latency_ms",
+          "model",
+          "msg",
+          "output_tokens",
+          "request_level",
+          "tool_name",
+          "tool_names"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "usage_resolver_new_model": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "model",
+          "msg",
+          "paths"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "usage_resolver_refreshed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "model",
+          "msg",
+          "new_paths"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "write_eof_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "error",
+          "error_type",
+          "msg",
+          "received",
+          "stream_error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      }
+    },
+    "quality": {
+      "quality_score": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "trace_id",
+          "profile",
+          "status",
+          "ok",
+          "score",
+          "category",
+          "types",
+          "engine",
+          "cached",
+          "truncated",
+          "error_code",
+          "elapsed_ms"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "quality_batch": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "trace_id",
+          "profile",
+          "caller",
+          "total",
+          "ok",
+          "failed",
+          "elapsed_ms"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "quality_warning": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "component",
+          "operation",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      }
+    },
+    "graph": {
+      "graph_indexer": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "trace_id",
+          "op",
+          "project",
+          "file",
+          "elapsed_ms",
+          "edge_count",
+          "unresolved_count"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "graph_partial_parse": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "op",
+          "file",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "skipped_large": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "file",
+          "size"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "skipped_dir": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "dir"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "index_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "file",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "graph_marker_error": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "phase",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "graph_parser_unavailable": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "language",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "graph_internal_error": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      }
+    },
+    "summarize_error": {
+      "error_log": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "timestamp",
+          "code",
+          "message"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      }
+    },
+    "retrieval_trace": {
+      "retrieval_trace": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "trace_id",
+          "tool",
+          "query",
+          "status",
+          "returned",
+          "lead",
+          "latency_ms"
+        ],
+        "optional_fields": [
+          "profile",
+          "semantic_query",
+          "query_lang",
+          "passes",
+          "fusion",
+          "reranked",
+          "gate",
+          "count",
+          "related_count",
+          "related",
+          "filtered",
+          "fallback_count",
+          "floor_fallback_count",
+          "rerank_fallback_count",
+          "error",
+          "layers",
+          "candidate_count",
+          "candidate_ids",
+          "rerank_rescued_count",
+          "rerank_rejected_count",
+          "rerank_rejected_ids",
+          "promoted_count",
+          "promoted_ids",
+          "promoted_lead"
+        ],
+        "controlled_fields": [
+          "query",
+          "semantic_query",
+          "returned",
+          "lead",
+          "related"
+        ],
+        "internal_trace": true
+      }
+    },
+    "swift_debug_llm": {
+      "llm_call_ok": {
+        "format": "debug_prefixed_json",
+        "marker": "[llm]",
+        "required_fields": [
+          "timestamp",
+          "msg",
+          "label",
+          "attempt",
+          "attempts",
+          "duration_ms"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "llm_call_retry": {
+        "format": "debug_prefixed_json",
+        "marker": "[llm]",
+        "required_fields": [
+          "timestamp",
+          "msg",
+          "label",
+          "kind",
+          "attempt",
+          "attempts",
+          "duration_ms",
+          "error",
+          "delay_ms",
+          "retryable"
+        ],
+        "optional_fields": [
+          "status"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "llm_call_failed": {
+        "format": "debug_prefixed_json",
+        "marker": "[llm]",
+        "required_fields": [
+          "timestamp",
+          "msg",
+          "label",
+          "kind",
+          "attempt",
+          "attempts",
+          "duration_ms",
+          "error",
+          "retryable"
+        ],
+        "optional_fields": [
+          "status"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      }
+    }
+  },
+  "privacy": {
+    "forbidden_fields": [
+      "content",
+      "query",
+      "semantic_query",
+      "facts_text",
+      "facts",
+      "evidence",
+      "prompt",
+      "system_prompt",
+      "api_key",
+      "authorization",
+      "body_debug",
+      "body",
+      "request_body",
+      "response_body",
+      "sample",
+      "returned",
+      "lead",
+      "related"
+    ],
+    "controlled_trace_fields": {
+      "token_proxy": {
+        "first_request_body": [
+          "body_debug"
+        ],
+        "proxy_http_error_body": [
+          "body"
+        ],
+        "client_text_miss": [
+          "sample"
+        ]
+      },
+      "retrieval_trace": {
+        "retrieval_trace": [
+          "query",
+          "semantic_query",
+          "returned",
+          "lead",
+          "related"
+        ]
+      }
+    },
+    "policy": "controlled fields are internal-only; never exposed via API or tools"
+  },
+  "trace": {
+    "header": "X-Trace-Id",
+    "prefix": "rt_",
+    "pattern": "^rt_[0-9]{8}_[0-9]{6}_[0-9a-f]{6}$",
+    "generation": "rt_{YYYYMMDD}_{HHMMSS}_{uuid4_hex_6}",
+    "timestamp_format": "YYYY-MM-DDTHH:MM:SS.sssZ",
+    "timestamp_pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+    "contextvar": {
+      "module": "agent_gateway.core.trace_context",
+      "variable": "_current",
+      "api": [
+        "new_id",
+        "bind",
+        "reset",
+        "current"
+      ]
+    },
+    "retrieval": {
+      "module": "agent_gateway.services.retrieval.trace",
+      "api": [
+        "new_trace_id",
+        "current_or_new",
+        "record"
+      ]
+    },
+    "http_propagation": {
+      "request_header": "X-Trace-Id",
+      "response_header": "X-Trace-Id",
+      "middleware": "agent_gateway.services.proxy.token_proxy"
+    }
+  },
+  "error_vocabulary": {
+    "llm_failure_kinds": [
+      "unconfigured",
+      "timeout_read",
+      "timeout_connect",
+      "timeout_write",
+      "timeout_pool",
+      "connection",
+      "protocol",
+      "http_auth",
+      "http_quota",
+      "http_rate_limit",
+      "http_client",
+      "http_server",
+      "invalid_response",
+      "no_choices",
+      "no_content",
+      "empty",
+      "truncated",
+      "unknown"
+    ],
+    "llm_retryable_kinds": [
+      "timeout_read",
+      "timeout_connect",
+      "timeout_write",
+      "timeout_pool",
+      "connection",
+      "protocol",
+      "http_rate_limit",
+      "http_server"
+    ],
+    "swift_llm_failure_kinds": [
+      "unconfigured",
+      "timeout_read",
+      "timeout_connect",
+      "timeout_write",
+      "timeout_pool",
+      "connection",
+      "protocol",
+      "cancelled",
+      "http_auth",
+      "http_quota",
+      "http_rate_limit",
+      "http_client",
+      "http_server",
+      "invalid_response",
+      "empty",
+      "invalid_url",
+      "encode_failed",
+      "unknown"
+    ],
+    "schedule_run_statuses": [
+      "idle",
+      "running",
+      "ok",
+      "timeout",
+      "error",
+      "skipped",
+      "disabled"
+    ],
+    "quality_log_statuses": [
+      "cached",
+      "error",
+      "short_circuit",
+      "degraded",
+      "ok"
+    ],
+    "summarize_error_codes": [
+      "AGGREGATE_JSON",
+      "COLD_SYNC",
+      "COLD_SYNC_DEAD_LETTER",
+      "CONFIG",
+      "FETCH_MEMORY",
+      "GIT_ADD",
+      "GIT_COMMIT",
+      "GIT_ERROR",
+      "GIT_TIMEOUT",
+      "PROMPT_JSON_MISS",
+      "PROMPT_JSON_PARSE",
+      "REFINE_FALLBACK",
+      "REFINE_GEN",
+      "REFINE_JUDGE",
+      "REFINE_JUDGE_JSON",
+      "REFINE_KEYWORD",
+      "REFINE_KEYWORD_DEAD_LETTER",
+      "RULES_JSON",
+      "RULES_LLM",
+      "UNKNOWN",
+      "WRITE"
+    ]
+  },
+  "table_fields": {
+    "gateway_log": [
+      "timestamp",
+      "method",
+      "path",
+      "content_length",
+      "status_code",
+      "error_type",
+      "error_message",
+      "upstream",
+      "latency_ms",
+      "trace_id"
+    ]
+  },
+  "surfaces_refs": {
+    "gateway_log": {
+      "contract": "proxy.json",
+      "path": "response.logging",
+      "table": "gateway_log",
+      "fields_ref": "response.logging.fields"
+    },
+    "api_usage": {
+      "contract": "proxy.json",
+      "path": "usage.tables.api_usage",
+      "table": "api_usage"
+    },
+    "tool_output_log": {
+      "contract": "proxy.json",
+      "path": "usage.tables.tool_output",
+      "table": "tool_output_log"
+    },
+    "quality_events": {
+      "contract": "quality.json",
+      "path": "logs.events",
+      "table": "quality_events"
+    },
+    "schedule_status": {
+      "contract": "memory.json",
+      "path": "schedules",
+      "fields_ref": "schedules.log_fields"
+    },
+    "conventions_logging": {
+      "contract": "conventions.json",
+      "path": "logging.fields"
+    }
+  },
+  "legacy_logging_events": [
+    "tool_call",
+    "quality_score",
+    "quality_batch",
+    "graph_indexer",
+    "graph_partial_parse",
+    "gateway_log",
+    "error_log",
+    "retrieval_trace",
+    "snapshot",
+    "schedule_run"
+  ],
+  "conventions_ref": "conventions.json"
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core.config_schema import CONFIG_KEYS as _CONFIG_KEYS
+from agent_gateway.core.observability import Event, event_fields
 
 from agent_gateway.core import storage
 from agent_gateway.core.conventions import (
@@ -12,7 +13,6 @@ from agent_gateway.core.conventions import (
     DOMAIN_STATUSES,
     ERROR_NAMESPACES,
     ERROR_SNAPSHOT_LOCKED,
-    SCHEDULE_RUN_LOG_FIELDS,
     TIMESTAMP_FORMAT,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
@@ -312,8 +312,8 @@ def _schedules_section() -> dict[str, Any]:
             "timezone": "UTC",
             "fields": ["last_started_at", "last_finished_at", "next_run_at"],
         },
-        "log_event": "schedule_run",
-        "log_fields": list(SCHEDULE_RUN_LOG_FIELDS),
+        "log_event": Event.SCHEDULE_RUN.value,
+        "log_fields": list(event_fields("schedule_run")),
         "conventions_ref": "conventions.json",
     }
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -14,8 +13,10 @@ from agent_gateway.core.conventions import (
     format_utc_timestamp,
     new_trace_id,
 )
+from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 
-logger = logging.getLogger("gateway.schedule")
+logger = setup_logging("server")
 
 TASK_NAMES = ("archive", "consolidation", "replay", "pending_reconcile")
 STATUS_VALUES = tuple(DOMAIN_STATUSES["schedule_run_status"])
@@ -101,7 +102,7 @@ def finish(
     logger.info(
         json.dumps(
             {
-                "msg": "schedule_run",
+                "msg": Event.SCHEDULE_RUN,
                 "task": name,
                 "status": status,
                 "trace_id": snapshot.get("last_trace_id"),

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core import storage
+from agent_gateway.core.observability import TABLE_FIELDS
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
     ERROR_NAMESPACES,
@@ -307,9 +308,7 @@ def proxy_contract() -> dict[str, Any]:
             },
             "logging": {
                 "gateway_log_table": "gateway_log",
-                "fields": list(
-                    "timestamp method path content_length status_code error_type error_message upstream latency_ms trace_id".split()
-                ),
+                "fields": list(TABLE_FIELDS["gateway_log"]),
                 "slow_request_ms": 60_000,
             },
         },

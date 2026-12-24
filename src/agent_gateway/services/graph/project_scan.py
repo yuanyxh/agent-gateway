@@ -1,6 +1,7 @@
 """Scan a project and write its graph through the gateway-owned store."""
 
 from __future__ import annotations
+from agent_gateway.core.conventions import format_utc_timestamp
 
 import importlib
 import json
@@ -8,10 +9,10 @@ import os
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from agent_gateway.core import config as gateway_config, project_paths
+from agent_gateway.core.observability import Event
 from agent_gateway.core.types import JsonValue
 from agent_gateway.services.graph import resolver, store
 from agent_gateway.services.graph.analysis import (
@@ -95,7 +96,13 @@ def _discover(root: str) -> dict[str, DiscoveredFile]:
         if stat.st_size > MAX_FILE_BYTES:
             logger.warning(
                 json.dumps(
-                    {"event": "skipped_large", "file": rel, "size": stat.st_size}
+                    {
+                        "ts": format_utc_timestamp(),
+                        "msg": Event.SKIPPED_LARGE,
+                        "event": Event.SKIPPED_LARGE,
+                        "file": rel,
+                        "size": stat.st_size,
+                    }
                 )
             )
             continue
@@ -308,7 +315,7 @@ def stamp_freshness(db: store.GraphStore, root: str) -> None:
     head = _git_head(root)
     if head:
         db.set_meta("git_head", head)
-    db.set_meta("updated_at", datetime.now(timezone.utc).isoformat())
+    db.set_meta("updated_at", format_utc_timestamp())
 
 
 def sync(root: str, engine: str, schema: str) -> dict[str, object]:
@@ -364,7 +371,7 @@ def sync(root: str, engine: str, schema: str) -> dict[str, object]:
             "schema_version": schema,
             "root": root,
             "git_head": current_head,
-            "built_at": datetime.now(timezone.utc).isoformat(),
+            "built_at": format_utc_timestamp(),
             "full_build_elapsed_ms": str(elapsed_ms),
         }
         partial_files = sorted(

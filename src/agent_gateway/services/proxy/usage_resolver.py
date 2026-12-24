@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import json
 import re
 from datetime import datetime, timezone
@@ -138,7 +139,7 @@ class UsageFieldResolver:
                 logger.info(
                     json.dumps(
                         {
-                            "msg": "usage_resolver_new_model",
+                            "msg": Event.USAGE_RESOLVER_NEW_MODEL,
                             "model": model,
                             "paths": paths,
                         }
@@ -195,7 +196,7 @@ class UsageFieldResolver:
                 logger.info(
                     json.dumps(
                         {
-                            "msg": "usage_resolver_refreshed",
+                            "msg": Event.USAGE_RESOLVER_REFRESHED,
                             "model": model,
                             "new_paths": refreshed_paths,
                         }

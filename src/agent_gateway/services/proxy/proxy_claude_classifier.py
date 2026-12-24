@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import json
 import re
 from collections.abc import Mapping
@@ -59,7 +60,7 @@ class ClientAccel:
             logger.warning(
                 json.dumps(
                     {
-                        "msg": "client_accel_not_object",
+                        "msg": Event.CLIENT_ACCEL_NOT_OBJECT,
                         "effect": "fall back to built-in defaults",
                     }
                 )
@@ -120,7 +121,7 @@ def load_client_accel(raw: str) -> ClientAccel:
         logger.warning(
             json.dumps(
                 {
-                    "msg": "client_accel_json_invalid",
+                    "msg": Event.CLIENT_ACCEL_JSON_INVALID,
                     "effect": "fall back to built-in defaults",
                 }
             )
@@ -203,7 +204,7 @@ def match_claude_classifier(body: dict[str, Any], headers: HeaderSource) -> bool
         logger.info(
             json.dumps(
                 {
-                    "msg": "classifier_client_not_allowed",
+                    "msg": Event.CLASSIFIER_CLIENT_NOT_ALLOWED,
                     "user_agent": _header(headers, "user-agent")[:80],
                 }
             )
@@ -211,10 +212,10 @@ def match_claude_classifier(body: dict[str, Any], headers: HeaderSource) -> bool
         return False
     messages = body.get("messages") or []
     if not is_claude_classifier_shape(body):
-        logger.debug(
+        logger.info(
             json.dumps(
                 {
-                    "msg": "classifier_check_skip",
+                    "msg": Event.CLASSIFIER_CHECK_SKIP,
                     "client": client,
                     "model": body.get("model", ""),
                     "stream": body.get("stream"),
@@ -224,10 +225,10 @@ def match_claude_classifier(body: dict[str, Any], headers: HeaderSource) -> bool
             )
         )
         return False
-    logger.debug(
+    logger.info(
         json.dumps(
             {
-                "msg": "classifier_thinking_disabled",
+                "msg": Event.CLASSIFIER_THINKING_DISABLED,
                 "client": client,
                 "model": body.get("model", ""),
                 "messages": len(messages),
@@ -368,7 +369,9 @@ def guard_classifier_response(payload: bytes) -> bytes:
         parsed = json.loads(payload)
     except (json.JSONDecodeError, UnicodeDecodeError):
         logger.info(
-            json.dumps({"msg": "classifier_verdict_unrepairable", "reason": "bad_json"})
+            json.dumps(
+                {"msg": Event.CLASSIFIER_VERDICT_UNREPAIRABLE, "reason": "bad_json"}
+            )
         )
         return payload
     if not isinstance(parsed, dict):
@@ -390,7 +393,7 @@ def guard_classifier_response(payload: bytes) -> bytes:
         logger.info(
             json.dumps(
                 {
-                    "msg": "classifier_verdict_unrepairable",
+                    "msg": Event.CLASSIFIER_VERDICT_UNREPAIRABLE,
                     "reason": "no_unambiguous_severity",
                     "stop_reason": stop_reason_str,
                 }
@@ -404,7 +407,7 @@ def guard_classifier_response(payload: bytes) -> bytes:
     logger.info(
         json.dumps(
             {
-                "msg": "classifier_verdict_repaired",
+                "msg": Event.CLASSIFIER_VERDICT_REPAIRED,
                 "reason": reason,
                 "severity": value,
                 "old_stop_reason": stop_reason_str,

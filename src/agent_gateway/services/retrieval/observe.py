@@ -30,6 +30,8 @@ def record_call(
         "profile": tool,
         "query": query,
         "query_lang": detect_language(query),
+        "returned": [],
+        "lead": None,
         "status": status,
         "count": count,
         "layers": layers or [],

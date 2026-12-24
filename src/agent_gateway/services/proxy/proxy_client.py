@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -46,7 +47,7 @@ class ClientText:
             logger.warning(
                 json.dumps(
                     {
-                        "msg": "client_text_not_object",
+                        "msg": Event.CLIENT_TEXT_NOT_OBJECT,
                         "effect": "fall back to built-in defaults",
                     }
                 )
@@ -92,7 +93,7 @@ def _warn_missing(
         logger.warning(
             json.dumps(
                 {
-                    "msg": "client_config_missing",
+                    "msg": Event.CLIENT_CONFIG_MISSING,
                     "scope": scope,
                     "keys": missing,
                     "effect": "missing keys fall back to built-in defaults",
@@ -111,7 +112,7 @@ def load_client_text(raw: str) -> ClientText:
         logger.warning(
             json.dumps(
                 {
-                    "msg": "client_text_json_invalid",
+                    "msg": Event.CLIENT_TEXT_JSON_INVALID,
                     "effect": "fall back to built-in defaults",
                 }
             )

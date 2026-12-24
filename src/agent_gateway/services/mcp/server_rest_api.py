@@ -16,12 +16,12 @@ from starlette.responses import JSONResponse
 from agent_gateway.core.conventions import (
     ERROR_INTERNAL,
     ERROR_INVALID_REQUEST,
-    SCHEDULE_RUN_LOG_FIELDS,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
     error_envelope,
     success_envelope,
 )
+from agent_gateway.core.observability import Event, event_fields
 from agent_gateway.core.embedder import (
     EMBEDDER_DIMS,
     EMBEDDER_MODEL,
@@ -655,7 +655,10 @@ async def api_retrieval_rebuild_status(request: Request) -> JSONResponse:
 async def api_retrieval_stats(request: Request) -> JSONResponse:
     limit = int(request.query_params.get("limit", "50"))
     return JSONResponse(
-        {"stats": retrieval_trace.stats(), "recent": retrieval_trace.recent(limit)}
+        {
+            "stats": retrieval_trace.stats(),
+            "recent": retrieval_trace.public_recent(limit),
+        }
     )
 
 
@@ -775,8 +778,8 @@ async def api_memory_schedules(request: Request) -> JSONResponse:
                 "time_format": "UTC RFC3339 milliseconds",
                 "status_field": "status",
                 "status_values": list(schedule_status.STATUS_VALUES),
-                "log_event": "schedule_run",
-                "log_fields": list(SCHEDULE_RUN_LOG_FIELDS),
+                "log_event": Event.SCHEDULE_RUN.value,
+                "log_fields": list(event_fields("schedule_run")),
             },
         )
     )

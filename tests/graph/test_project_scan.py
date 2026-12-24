@@ -137,16 +137,13 @@ class ProjectScanTest(unittest.TestCase):
         self.assertEqual(_stats(result)["files"], 2)
         events = [json.loads(call.args[0]) for call in logger.warning.call_args_list]
         skipped = [item for item in events if item["event"] == "skipped_large"]
-        self.assertEqual(
-            skipped,
-            [
-                {
-                    "event": "skipped_large",
-                    "file": "big.py",
-                    "size": MAX_FILE_BYTES + 1,
-                }
-            ],
-        )
+        self.assertEqual(len(skipped), 1)
+        row = skipped[0]
+        self.assertEqual(row["event"], "skipped_large")
+        self.assertEqual(row["msg"], "skipped_large")
+        self.assertEqual(row["file"], "big.py")
+        self.assertEqual(row["size"], MAX_FILE_BYTES + 1)
+        self.assertIn("ts", row)
 
     def test_partial_parse_is_recorded_in_diagnostics(self) -> None:
         (self.root / "broken.py").write_text("def broken(:\n    pass\n")

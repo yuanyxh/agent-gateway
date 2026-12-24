@@ -100,6 +100,7 @@ from agent_gateway.services.mcp.server_skills import (
 from agent_gateway.services.read.read_service import read_url
 from agent_gateway.services.search import web_search
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 
 logger = setup_logging("server")
 
@@ -184,7 +185,7 @@ async def _dispatch_tool(name: str, arguments: dict[str, Any]) -> list[TextConte
         raise
     finally:
         logger.info(
-            f"tool_call name={name} ok={ok} "
+            f"{Event.TOOL_CALL.value} name={name} ok={ok} "
             f"elapsed_ms={int((time.perf_counter() - started) * 1000)} "
             f"trace_id={trace_id}"
         )
