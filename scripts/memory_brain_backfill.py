@@ -85,12 +85,13 @@ async def backfill_entities(
     limit: int = 0,
 ) -> dict[str, Any]:
     from agent_gateway.core.runtime_state import get_hot_memory
-    from agent_gateway.core.settings import DEFAULT_USER_ID
+    from agent_gateway.core.tenant import TenantContext
     from agent_gateway.services.mcp import server_memory
 
+    context = TenantContext.default_local()
     rows: list[dict[str, Any]] = []
-    await server_memory.ensure_hot_memory()
-    user_id = str(DEFAULT_USER_ID or "").strip()
+    await server_memory.ensure_hot_memory(context=context)
+    user_id = str(context.user_id or "").strip()
     if get_hot_memory() is not None and user_id:
         try:
             data = get_hot_memory().get_all(filters={"user_id": user_id}, top_k=100_000)

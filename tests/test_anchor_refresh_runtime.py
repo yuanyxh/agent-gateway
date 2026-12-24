@@ -15,11 +15,10 @@ from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
-from starlette.requests import Request  # noqa: E402
-from starlette.types import Receive, Scope, Send  # noqa: E402
 
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
-from agent_gateway.services.mcp import server_app, server_rest_api  # noqa: E402
+from agent_gateway.services.memory.service import MemoryService  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     anchor_summary_refresh,
     anchor_summary_store,
@@ -89,43 +88,25 @@ class RuntimeContextTests(unittest.IsolatedAsyncioTestCase):
         runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime()
         seen: list[Any] = []
 
-        async def downstream(scope: Scope, receive: Receive, send: Send) -> None:
-            _ = (scope, receive, send)
-            seen.append(anchor_summary_refresh.current_refresh_runtime())
+        class _FakeMemoryRuntime:
+            def activate(self) -> Any:
+                from contextlib import contextmanager
 
-        app = server_app._bind_refresh_runtime(downstream, runtime)
-        await app(
-            cast(Scope, {"type": "http"}),
-            cast(Receive, mock.AsyncMock()),
-            cast(Send, mock.AsyncMock()),
+                @contextmanager
+                def _scope() -> Any:
+                    yield self
+
+                return _scope()
+
+        service = MemoryService(
+            TenantContext.default_local(),
+            cast(Any, _FakeMemoryRuntime()),
+            runtime,
         )
+        async with service.active():
+            seen.append(anchor_summary_refresh.current_refresh_runtime())
         self.assertIs(seen[0], runtime)
         self.assertIsNone(anchor_summary_refresh.current_refresh_runtime())
-
-    async def test_run_server_starts_and_stops_runtime(self) -> None:
-        for should_fail in (False, True):
-            fake = _FakeRuntime()
-            seen: list[Any] = []
-
-            async def fake_run(runtime: Any) -> None:
-                seen.append(anchor_summary_refresh.current_refresh_runtime())
-                if should_fail:
-                    raise RuntimeError("boom")
-
-            with (
-                mock.patch.object(
-                    server_app, "AnchorSummaryRefreshRuntime", return_value=fake
-                ),
-                mock.patch.object(server_app, "_run_application", new=fake_run),
-            ):
-                if should_fail:
-                    with self.assertRaises(RuntimeError):
-                        await server_app.run_server()
-                else:
-                    await server_app.run_server()
-            self.assertEqual(fake.started, 1)
-            self.assertEqual(fake.stopped, 1)
-            self.assertIs(seen[0], fake)
 
 
 class SummaryRuntimeFixture(unittest.IsolatedAsyncioTestCase):
@@ -416,7 +397,14 @@ class RuntimeLifecycleTests(SummaryRuntimeFixture):
         runtime = anchor_summary_refresh.AnchorSummaryRefreshRuntime()
         seen: list[Any] = []
 
-        def fake_impl(hot_memory: Any, qdrant: Any, now: Any) -> tuple[int, int, int]:
+        def fake_impl(
+            hot_memory: Any,
+            qdrant: Any,
+            now: Any,
+            *,
+            context: Any = None,
+        ) -> tuple[int, int, int]:
+            _ = context
             _ = (hot_memory, qdrant, now)
             seen.append(anchor_summary_refresh.current_refresh_runtime())
             return (0, 0, 0)
@@ -610,10 +598,13 @@ class AccessFilterTests(SummaryRuntimeFixture):
                 return_value=db_stats,
             ),
         ):
-            response = await server_rest_api.api_memory_anchor_summaries(
-                cast(Request, mock.MagicMock())
+            service = MemoryService(
+                TenantContext.default_local(),
+                cast(Any, mock.MagicMock()),
+                runtime,
             )
-        payload = json.loads(bytes(response.body))
+            response = await service.memory_anchor_summaries()
+        payload = response.body
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["queue"]["skipped"], 2)
         self.assertEqual(payload["inflight"], [])

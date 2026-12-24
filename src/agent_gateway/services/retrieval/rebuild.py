@@ -25,7 +25,6 @@ from qdrant_client.models import (
     VectorParams,
 )
 
-from agent_gateway.core.embedder import EMBEDDER_SPEC
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.models import (
     configured_model_id,
@@ -33,6 +32,8 @@ from agent_gateway.core.models import (
     model_spec,
     model_tag,
 )
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
 logger = setup_logging("server")
 
@@ -41,26 +42,60 @@ BATCH = 128
 MAX_CHARS = 2000
 #: Measured on M2 Pro: 131ms/text at 1 thread, 35ms/text at 4.
 ENCODER_THREADS = 4
-_STATE: dict[str, Any] = {
-    "running": False,
-    "target": "",
-    "model": "",
-    "done": 0,
-    "total": 0,
-    "error": "",
-    "stage": "",
-}
-_LOCK = threading.Lock()
+_STATES: dict[tuple[str, str], dict[str, Any]] = {}
+_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_STATES_GUARD = threading.Lock()
 
 
-def status() -> dict[str, Any]:
-    with _LOCK:
-        return dict(_STATE)
+def _blank_state() -> dict[str, Any]:
+    return {
+        "running": False,
+        "target": "",
+        "model": "",
+        "done": 0,
+        "total": 0,
+        "error": "",
+        "stage": "",
+    }
 
 
-def _set(**kwargs: Any) -> None:
-    with _LOCK:
-        _STATE.update(kwargs)
+def _state_key(context: TenantContext | None = None) -> tuple[str, str]:
+    resolved = context
+    if resolved is None:
+        resolved = current_tenant_context()
+    if resolved is None:
+        resolved = TenantContext.default_local()
+    return resolved.tenant_id, resolved.root
+
+
+def _lock_for(key: tuple[str, str]) -> threading.Lock:
+    with _STATES_GUARD:
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _LOCKS[key] = lock
+        return lock
+
+
+def _state_for(key: tuple[str, str]) -> dict[str, Any]:
+    with _STATES_GUARD:
+        state = _STATES.get(key)
+        if state is None:
+            state = _blank_state()
+            _STATES[key] = state
+        return state
+
+
+def status(context: TenantContext | None = None) -> dict[str, Any]:
+    key = _state_key(context)
+    with _lock_for(key):
+        return dict(_state_for(key))
+
+
+def _set(context: TenantContext | None = None, **kwargs: Any) -> None:
+    key = _state_key(context)
+    with _lock_for(key):
+        _state_for(key).update(kwargs)
 
 
 def _encoder(model_id: str, cache_dir: str) -> TextEmbedding:
@@ -223,19 +258,37 @@ def _is_rebuild_temp(name: str) -> bool:
     return "__rebuild_" in str(name or "")
 
 
-def _cold_source_name(client: Any, target: str) -> str:
+def _cold_source_name(
+    client: Any, target: str, context: TenantContext | None = None
+) -> str:
     target = str(target or "")
+    scope = context if context is not None else TenantContext.default_local()
+    layout = StorageLayout.from_config(scope)
     aliases = _aliases(client)
     collections = _collection_names(client)
-    configured = index_name("knowledge_base", model_tag(configured_model_id()))
+    configured = index_name("knowledge_base", model_tag(configured_model_id(context)))
+    if layout.qdrant_remote:
+        configured = f"{configured}_{layout.collection_namespace}"
     configured_backing = aliases.get(configured) or configured
     target_backing = aliases.get(target) or target
     active_backings = set(aliases.values())
+    namespace_suffix = f"_{layout.collection_namespace}" if layout.qdrant_remote else ""
+    owned_backings = {
+        backing
+        for alias, backing in aliases.items()
+        if not namespace_suffix or alias.endswith(namespace_suffix)
+    }
 
     def eligible(name: str) -> bool:
         if name not in collections:
             return False
         if name != "knowledge_base" and not name.startswith("knowledge_base_"):
+            return False
+        if (
+            namespace_suffix
+            and name not in owned_backings
+            and not name.endswith(namespace_suffix)
+        ):
             return False
         if _is_rebuild_temp(name) and name not in active_backings:
             return False
@@ -272,8 +325,8 @@ def _hot_target_path(qdrant_path: str, model_id: str) -> str:
     return os.path.join(qdrant_path, index_name("mem0", model_tag(model_id)))
 
 
-def _hot_live_path(qdrant_path: str) -> str:
-    return _hot_target_path(qdrant_path, configured_model_id())
+def _hot_live_path(qdrant_path: str, context: TenantContext | None = None) -> str:
+    return _hot_target_path(qdrant_path, configured_model_id(context))
 
 
 def _hot_source_path(
@@ -282,11 +335,12 @@ def _hot_source_path(
     *,
     model_id: str = "",
     hot_store: Any = None,
+    context: TenantContext | None = None,
 ) -> str:
     target_dir = os.path.realpath(
-        _hot_target_path(qdrant_path, model_id or configured_model_id())
+        _hot_target_path(qdrant_path, model_id or configured_model_id(context))
     )
-    live_dir = os.path.realpath(_hot_live_path(qdrant_path))
+    live_dir = os.path.realpath(_hot_live_path(qdrant_path, context))
     try:
         entries = sorted(os.listdir(qdrant_path))
     except OSError:
@@ -457,8 +511,14 @@ def _rebuild_cold(
     progress: Callable[[int, int], None],
     *,
     spec: Any = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    spec = spec or EMBEDDER_SPEC
+    spec = (
+        spec
+        or StorageLayout.from_config(
+            context if context is not None else TenantContext.default_local()
+        ).embedder_spec
+    )
     if not source or not target:
         raise ValueError("cold rebuild source and target are required")
     return _rebuild_collection(
@@ -485,10 +545,17 @@ def _rebuild_hot(
     progress: Callable[[int, int], None],
     *,
     target_path: str = "",
+    target_collection: str = "",
     source_client: QdrantClient | None = None,
     spec: Any = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    spec = spec or EMBEDDER_SPEC
+    spec = (
+        spec
+        or StorageLayout.from_config(
+            context if context is not None else TenantContext.default_local()
+        ).embedder_spec
+    )
     if not source_path or not source_collection:
         raise ValueError("hot rebuild source path and collection are required")
     same_index = bool(
@@ -502,7 +569,7 @@ def _rebuild_hot(
             source_client=source,
             target_client=target,
             source_collection=source_collection,
-            target_collection=source_collection,
+            target_collection=target_collection or source_collection,
             encoder=encoder,
             progress=progress,
             spec=spec,
@@ -512,7 +579,7 @@ def _rebuild_hot(
             error_prefix="hot rebuild source collection missing",
             result_source=source_path,
             result_target_path=target_path,
-            include_target_path=True,
+            include_target_path=bool(target_path),
         )
     finally:
         if source_client is None:
@@ -526,32 +593,63 @@ def _run(
     hot_store: Any,
     qdrant_path: str,
     cache_dir: str,
+    *,
+    context: TenantContext | None = None,
 ) -> None:
     try:
+        scope = (
+            context
+            if context is not None
+            else current_tenant_context() or TenantContext.default_local()
+        )
+        layout = StorageLayout.from_config(scope)
         tag = model_tag(model_id)
         encoder = _encoder(model_id, cache_dir)
-        _set(stage="loading_model")
+        _set(context=scope, stage="loading_model")
         list(encoder.embed(["warmup"]))
         spec = model_spec(model_id, _dims(encoder))
         results: list[dict[str, Any]] = []
         cold_plan = None
         if target in ("cold", "all") and cold_client is not None:
             target_collection = index_name("knowledge_base", tag)
-            source = _cold_source_name(cold_client, target_collection)
+            if layout.qdrant_remote:
+                target_collection = f"{target_collection}_{layout.collection_namespace}"
+            source = _cold_source_name(cold_client, target_collection, scope)
             cold_plan = (source, target_collection)
-        hot_plan = None
+        hot_plan: tuple[str, str, str, str, bool] | None = None
         if target in ("hot", "all") and hot_store is not None:
-            target_path = _hot_target_path(qdrant_path, model_id)
-            live_path = _hot_live_path(qdrant_path)
-            source_path = _hot_source_path(
-                qdrant_path,
-                hot_store.collection_name,
-                model_id=model_id,
-                hot_store=hot_store,
-            )
-            hot_plan = (source_path, target_path, hot_store.collection_name, live_path)
+            if layout.qdrant_remote:
+                target_collection = hot_store.collection_name
+                if layout.collection_namespace:
+                    target_collection = (
+                        f"{index_name('mem0', tag)}_{layout.collection_namespace}"
+                    )
+                hot_plan = (
+                    "remote",
+                    "",
+                    hot_store.collection_name,
+                    target_collection,
+                    True,
+                )
+            else:
+                target_path = _hot_target_path(qdrant_path, model_id)
+                live_path = _hot_live_path(qdrant_path, scope)
+                source_path = _hot_source_path(
+                    qdrant_path,
+                    hot_store.collection_name,
+                    model_id=model_id,
+                    hot_store=hot_store,
+                    context=scope,
+                )
+                hot_plan = (
+                    source_path,
+                    target_path,
+                    hot_store.collection_name,
+                    hot_store.collection_name,
+                    False,
+                )
         if cold_plan is not None:
-            _set(stage="cold", done=0, total=0)
+            _set(context=scope, stage="cold", done=0, total=0)
             source, target_collection = cold_plan
             results.append(
                 _rebuild_cold(
@@ -559,49 +657,72 @@ def _run(
                     source,
                     target_collection,
                     encoder,
-                    lambda done, total: _set(done=done, total=total),
+                    lambda done, total: _set(context=scope, done=done, total=total),
                     spec=spec,
                 )
             )
         if hot_plan is not None:
-            _set(stage="hot", done=0, total=0)
-            source_path, target_path, collection, live_path = hot_plan
-            target_client = hot_store.client
-            close_target = False
-            same_target_live = os.path.realpath(target_path) == os.path.realpath(
-                live_path
-            )
-            if not same_target_live:
-                target_client = QdrantClient(path=target_path)
-                close_target = True
-            source_path_real = os.path.realpath(source_path)
-            if source_path_real == os.path.realpath(live_path):
-                source_client = hot_store.client
-            elif source_path_real == os.path.realpath(target_path):
-                source_client = target_client
-            else:
-                source_client = None
-            try:
+            _set(context=scope, stage="hot", done=0, total=0)
+            source_path, target_path, collection, target_collection, remote = hot_plan
+            if remote:
                 results.append(
                     _rebuild_hot(
                         source_path,
-                        target_client,
+                        hot_store.client,
                         collection,
                         encoder,
-                        lambda done, total: _set(done=done, total=total),
-                        target_path=target_path,
-                        source_client=source_client,
+                        lambda done, total: _set(context=scope, done=done, total=total),
+                        target_collection=target_collection,
+                        source_client=hot_store.client,
                         spec=spec,
                     )
                 )
-            finally:
-                if close_target:
-                    target_client.close()
-        _set(running=False, stage="done", results=results)
+            else:
+                live_path = _hot_live_path(qdrant_path, scope)
+                target_client = hot_store.client
+                close_target = False
+                same_target_live = os.path.realpath(target_path) == os.path.realpath(
+                    live_path
+                )
+                if not same_target_live:
+                    target_client = QdrantClient(path=target_path)
+                    close_target = True
+                source_path_real = os.path.realpath(source_path)
+                if source_path_real == os.path.realpath(live_path):
+                    source_client = hot_store.client
+                elif source_path_real == os.path.realpath(target_path):
+                    source_client = target_client
+                else:
+                    source_client = None
+                try:
+                    results.append(
+                        _rebuild_hot(
+                            source_path,
+                            target_client,
+                            collection,
+                            encoder,
+                            lambda done, total: _set(
+                                context=scope, done=done, total=total
+                            ),
+                            target_path=target_path,
+                            target_collection=target_collection,
+                            source_client=source_client,
+                            spec=spec,
+                        )
+                    )
+                finally:
+                    if close_target:
+                        target_client.close()
+        _set(context=scope, running=False, stage="done", results=results)
         logger.info(f"[rebuild] finished: {results}")
     except Exception as e:  # noqa: BLE001 - surface the error through status
         logger.error(f"[rebuild] failed: {e}")
-        _set(running=False, stage="failed", error=f"{type(e).__name__}: {e}")
+        _set(
+            context=scope,
+            running=False,
+            stage="failed",
+            error=f"{type(e).__name__}: {e}",
+        )
 
 
 def start(
@@ -611,11 +732,20 @@ def start(
     hot_store: Any,
     qdrant_path: str,
     cache_dir: str,
+    *,
+    context: TenantContext | None = None,
 ) -> bool:
-    with _LOCK:
-        if _STATE["running"]:
+    scope = (
+        context
+        if context is not None
+        else current_tenant_context() or TenantContext.default_local()
+    )
+    key = _state_key(scope)
+    with _lock_for(key):
+        state = _state_for(key)
+        if state["running"]:
             return False
-        _STATE.update(
+        state.update(
             running=True,
             target=target,
             model=model_id,
@@ -623,10 +753,12 @@ def start(
             total=0,
             error="",
             stage="starting",
+            results=[],
         )
     threading.Thread(
         target=_run,
         args=(target, model_id, cold_client, hot_store, qdrant_path, cache_dir),
+        kwargs={"context": scope},
         daemon=True,
     ).start()
     return True

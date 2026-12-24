@@ -143,9 +143,10 @@ def _pending_embeddings(
     force: bool = False,
 ) -> int:
     try:
-        from agent_gateway.core import embedder as server_embed
+        from agent_gateway.core.settings import StorageLayout
+        from agent_gateway.core.tenant import TenantContext
 
-        model = server_embed.EMBEDDER_MODEL
+        model = StorageLayout.from_config(TenantContext.default_local()).embedder_model
     except Exception:  # noqa: BLE001 - dry run without embedder
         model = ""
     if not _has_table(connection, "anchors"):

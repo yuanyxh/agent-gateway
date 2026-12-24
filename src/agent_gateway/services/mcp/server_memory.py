@@ -16,24 +16,27 @@ from mcp.types import TextContent
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.settings import (
-    COLD_COLLECTION,
     COLD_STALE_FIELD,
     ERR_HOT_LAYER_NOT_READY,
     ERR_MEMORY_IDS_EMPTY,
     ERR_VALUE_INVALID,
-    HOT_INIT_RUNTIME_COOLDOWN,
     PROCESSED_MAX_BIT,
     STATUS_ARCHIVED,
     STATUS_DELETED,
+    MemoryTuning,
+    StorageLayout,
     err_bit_out_of_range,
 )
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.runtime_state import (
     get_qdrant,
 )
 from agent_gateway.services.mcp.server_utils import dumps
 from agent_gateway.services.mcp.server_utils import register as _register
 from agent_gateway.services.memory import entities as memory_entities
+from agent_gateway.services.memory import projection as memory_projection
 from agent_gateway.services.memory import store as memory_store
+from agent_gateway.services.memory import write_sync
 from agent_gateway.services.retrieval.arms.recall import (  # noqa: F401
     dense_vector as _dense_vector,
     dot as _dot,
@@ -43,12 +46,11 @@ from agent_gateway.services.retrieval.arms.recall import (  # noqa: F401
 from agent_gateway.services.memory.hot import (  # noqa: F401
     _patch_mem0_fastembed,
     _MERGE_TASKS as _hot_MERGE_TASKS,
-    MEM0_CONFIG,
     _hot_runtime_failures,
-    _hot_last_init_attempt,
+    _hot_last_init_attempts as _hot_last_init_attempt,
     _hot_retry_delay,
     _init_hot_memory,
-    _ensure_hot_lock,
+    _hot_ensure_locks as _ensure_hot_lock,
     ensure_hot_memory as ensure_hot_memory,
     _note_needles,
     _new_episode_id,
@@ -93,13 +95,16 @@ _MERGE_TASKS = _hot_MERGE_TASKS
 
 
 def _hot_not_ready_response() -> list[TextContent]:
+    cooldown = MemoryTuning.from_config(
+        TenantContext.default_local()
+    ).hot_init_runtime_cooldown
     return [
         TextContent(
             type="text",
             text=dumps(
                 {
                     "error": ERR_HOT_LAYER_NOT_READY,
-                    "retry_after_seconds": HOT_INIT_RUNTIME_COOLDOWN,
+                    "retry_after_seconds": cooldown,
                 }
             ),
         )
@@ -228,11 +233,25 @@ async def _handle_forget(arguments: dict[str, Any]) -> list[TextContent]:
             result["success"] = False
         else:
             try:
-                get_qdrant().set_payload(
-                    collection_name=COLD_COLLECTION,
-                    payload={"archived": True, COLD_STALE_FIELD: True},
-                    points=[point_id],
+                ctx = TenantContext.default_local()
+                layout = StorageLayout.from_config(ctx)
+                intent = await asyncio.to_thread(
+                    write_sync.begin,
+                    ctx,
+                    "cold",
+                    point_id,
+                    "forget",
+                    payload={"point_id": point_id, "archived": True},
                 )
+                try:
+                    get_qdrant().set_payload(
+                        collection_name=layout.cold_collection,
+                        payload={"archived": True, COLD_STALE_FIELD: True},
+                        points=[point_id],
+                    )
+                except Exception as e:
+                    write_sync.fail(intent, e)
+                    raise
                 node = await asyncio.to_thread(
                     memory_store.find_node_by_point_id, point_id
                 )
@@ -241,6 +260,21 @@ async def _handle_forget(arguments: dict[str, Any]) -> list[TextContent]:
                     node_updated = await asyncio.to_thread(
                         memory_store.set_status, node["node_id"], STATUS_ARCHIVED
                     )
+                    try:
+                        record = memory_projection.project_status(
+                            ctx,
+                            "cold",
+                            str(node["node_id"]),
+                            STATUS_ARCHIVED,
+                            generation=intent.generation,
+                        )
+                        applied = await asyncio.to_thread(
+                            memory_projection.apply_record, ctx, record
+                        )
+                        if applied:
+                            write_sync.ack(intent)
+                    except Exception as e:  # noqa: BLE001 - outbox retries projection
+                        write_sync.fail(intent, e)
                     try:
                         await asyncio.to_thread(
                             memory_entities.reconcile_superseded_memories,

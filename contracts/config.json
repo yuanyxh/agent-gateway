@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 355,
+  "key_count": 357,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -4588,6 +4588,42 @@
       "constraints": {},
       "description": "empty derives <GATEWAY_HOME>/data/qdrant; env QDRANT_PATH overrides"
     },
+    "memory.qdrantUrl": {
+      "path": "memory.qdrantUrl",
+      "type": "string",
+      "default": "",
+      "env": "QDRANT_URL",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "Qdrant service URL; empty uses local path, env QDRANT_URL overrides"
+    },
+    "memory.qdrantApiKey": {
+      "path": "memory.qdrantApiKey",
+      "type": "string",
+      "default": "",
+      "env": "QDRANT_API_KEY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "Qdrant service API key; env QDRANT_API_KEY overrides"
+    },
     "memory.embedder.cacheDir": {
       "path": "memory.embedder.cacheDir",
       "type": "string",
@@ -7158,7 +7194,7 @@
       ]
     },
     "shared": {
-      "count": 133,
+      "count": 135,
       "keys": [
         "language",
         "llm.apiKey",
@@ -7206,7 +7242,9 @@
         "memory.neuron.trashDays",
         "memory.projects",
         "memory.protectImportance",
+        "memory.qdrantApiKey",
         "memory.qdrantPath",
+        "memory.qdrantUrl",
         "memory.rankSignal.access",
         "memory.rankSignal.quality",
         "memory.rankSignal.recency",

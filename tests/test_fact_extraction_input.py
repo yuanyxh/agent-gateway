@@ -14,10 +14,12 @@ from mcp.types import TextContent  # noqa: E402
 
 from agent_gateway.services.mcp import server_memory
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
-from agent_gateway.core.settings import (  # noqa: E402
-    CONTRADICTION_SIMILARITY_MAX,
-    CONTRADICTION_SIMILARITY_MIN,
-)
+from agent_gateway.core.settings import MemoryTuning  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
+
+_TUNING = MemoryTuning.from_config(TenantContext.default_local())
+CONTRADICTION_SIMILARITY_MAX = _TUNING.contradiction_similarity_max
+CONTRADICTION_SIMILARITY_MIN = _TUNING.contradiction_similarity_min
 
 
 async def _resolve_contents(
@@ -62,7 +64,7 @@ class FactExtractionInputTest(unittest.TestCase):
 
     def test_empty_band_extracts_from_content_only(self) -> None:
         hot, extract, check = self._run([])
-        extract.assert_awaited_once_with(self.content, "m1")
+        extract.assert_awaited_once_with(self.content, "m1", None)
         check.assert_not_awaited()
         self.assertEqual(hot.search_calls, [f"{self.content}\nContext: {self.context}"])
         self.assertNotIn("Context:", extract.call_args[0][0])

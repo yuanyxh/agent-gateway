@@ -48,16 +48,20 @@ P8_ENV_KEYS = (
 PROBE = r"""
 import json
 from agent_gateway.core import config
-from agent_gateway.core import settings
-from agent_gateway.core import embedder
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.synonyms import load_synonyms
 from agent_gateway.core.tool_defaults import load_defaults
-from agent_gateway.services.proxy import proxy_config
+from agent_gateway.services.proxy import proxy_config as proxy_cfg_mod
 from agent_gateway.services.proxy import usage_constants
 from agent_gateway.services.proxy.proxy_claude_classifier import load_client_accel
 from agent_gateway.services.proxy.proxy_client import load_client_text
 from agent_gateway.cli import env_builder
 
+ctx = TenantContext.default_local()
+layout = StorageLayout.from_config(ctx)
+cfg = proxy_cfg_mod.get_proxy_config(ctx)
+client_text = usage_constants.client_text(ctx)
 accel_loaded = load_client_accel(config.proxy_client_accel_text())
 text_loaded = load_client_text(config.proxy_client_text_text())
 payload = {
@@ -79,34 +83,34 @@ payload = {
         "proxy_tool_output_dedup": config.proxy_tool_output_dedup(),
     },
     "settings": {
-        "QDRANT_PATH": settings.QDRANT_PATH,
-        "MEM0_QDRANT_PATH": settings.MEM0_QDRANT_PATH,
-        "MODEL_TAG": settings.MODEL_TAG,
-        "COLD_COLLECTION": settings.COLD_COLLECTION,
+        "QDRANT_PATH": layout.qdrant_path,
+        "MEM0_QDRANT_PATH": layout.mem0_qdrant_path,
+        "MODEL_TAG": layout.model_tag,
+        "COLD_COLLECTION": layout.cold_collection,
     },
     "embedder": {
-        "model": embedder.EMBEDDER_MODEL,
-        "cache_dir": embedder.FASTEMBED_CACHE_DIR,
-        "idle": embedder.IDLE_UNLOAD_SECONDS,
-        "dims": int(embedder.EMBEDDER_DIMS),
-        "tag": embedder.EMBEDDER_SPEC.tag,
-        "identity": embedder.EMBEDDER_SPEC.identity,
+        "model": layout.embedder_model,
+        "cache_dir": layout.fastembed_cache_dir,
+        "idle": layout.embedder_idle_unload_seconds,
+        "dims": int(layout.embedder_dims),
+        "tag": layout.embedder_spec.tag,
+        "identity": layout.embedder_spec.identity,
     },
     "synonyms": load_synonyms(),
     "tool_defaults": load_defaults(),
-    "client_text": None if usage_constants.CLIENT_TEXT is None else {
-        "continuation_prefixes": list(usage_constants.CLIENT_TEXT.continuation_prefixes),
-        "summary_prefixes": list(usage_constants.CLIENT_TEXT.summary_prefixes),
-        "injected_tags": list(usage_constants.CLIENT_TEXT.injected_tags),
+    "client_text": {
+        "continuation_prefixes": list(client_text.continuation_prefixes),
+        "summary_prefixes": list(client_text.summary_prefixes),
+        "injected_tags": list(client_text.injected_tags),
     },
     "proxy_config": {
-        "UPSTREAM_URL": proxy_config.UPSTREAM_URL,
-        "PROVIDERS_JSON": proxy_config.PROVIDERS_JSON,
-        "CLIENT_ACCEL_JSON": proxy_config.CLIENT_ACCEL_JSON,
-        "OUTPUT_FILTER_JSON": proxy_config.OUTPUT_FILTER_JSON,
-        "CLASSIFIER_MODEL": proxy_config.CLASSIFIER_MODEL,
-        "TOOL_OUTPUT_DEDUP_ENABLED": proxy_config.TOOL_OUTPUT_DEDUP_ENABLED,
-        "RESPONSE_NOTE_ENABLED": proxy_config.RESPONSE_NOTE_ENABLED,
+        "UPSTREAM_URL": cfg.upstream_url,
+        "PROVIDERS_JSON": cfg.providers_json,
+        "CLIENT_ACCEL_JSON": cfg.client_accel_json,
+        "OUTPUT_FILTER_JSON": cfg.output_filter_json,
+        "CLASSIFIER_MODEL": cfg.classifier_model,
+        "TOOL_OUTPUT_DEDUP_ENABLED": cfg.tool_output_dedup_enabled,
+        "RESPONSE_NOTE_ENABLED": cfg.response_note_enabled,
     },
     "env_builder": {
         "mcp": env_builder.mcp_environment(9123),

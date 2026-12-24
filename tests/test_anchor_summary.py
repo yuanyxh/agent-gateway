@@ -185,7 +185,7 @@ class SummaryFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class SchemaMigrationTests(SummaryFixture):
-    def test_fresh_schema_is_v10_with_anchor_summaries(self) -> None:
+    def test_fresh_schema_is_current_with_anchor_summaries(self) -> None:
         with store.connect(self.db) as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             tables = {
@@ -194,10 +194,17 @@ class SchemaMigrationTests(SummaryFixture):
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 ).fetchall()
             }
-        self.assertEqual(version, 10)
+            indexes = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index'"
+                ).fetchall()
+            }
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertIn("anchor_summaries", tables)
+        self.assertIn("idx_nodes_episode", indexes)
 
-    def test_v9_upgrade_creates_pre_v10_backup_once(self) -> None:
+    def test_v9_upgrade_creates_pre_v10_and_pre_v11_backup_once(self) -> None:
         path = os.path.join(self._tmp.name, "legacy.sqlite")
         with store.connect(path) as connection:
             connection.execute(
@@ -218,15 +225,17 @@ class SchemaMigrationTests(SummaryFixture):
                 "SELECT 1 FROM sqlite_master WHERE type='table' "
                 "AND name='anchor_summaries'"
             ).fetchone()
-        self.assertEqual(version, 10)
+        self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertEqual(int(kept), 1)
         self.assertIsNotNone(has_table)
-        backups = list(Path(self._tmp.name).glob("legacy.pre-v10-*.sqlite"))
-        self.assertEqual(len(backups), 1)
+        for prefix in ("pre-v10", "pre-v11"):
+            backups = list(Path(self._tmp.name).glob(f"legacy.{prefix}-*.sqlite"))
+            self.assertEqual(len(backups), 1)
         with store.connect(path):
             pass
-        backups = list(Path(self._tmp.name).glob("legacy.pre-v10-*.sqlite"))
-        self.assertEqual(len(backups), 1)
+        for prefix in ("pre-v10", "pre-v11"):
+            backups = list(Path(self._tmp.name).glob(f"legacy.{prefix}-*.sqlite"))
+            self.assertEqual(len(backups), 1)
 
 
 class SummaryGenerationTests(SummaryFixture):

@@ -10,7 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from agent_gateway.core import config, config_loader, paths
+from agent_gateway.core import config, paths
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.config import (
     embedder_idle_unload_configured,
     embedder_model_configured,
@@ -26,16 +27,16 @@ from agent_gateway.core.config import (
 )
 
 
-def config_root() -> Path:
-    return paths.gateway_home()
+def config_root(context: TenantContext | None = None) -> Path:
+    return Path(context.root) if context is not None else paths.gateway_home()
 
 
-def mcp_enabled() -> bool:
-    return config_loader.value("server.mcp.enabled", False) is True
+def mcp_enabled(context: TenantContext | None = None) -> bool:
+    return config.yaml_value("server.mcp.enabled", False, context=context) is True
 
 
-def proxy_enabled() -> bool:
-    return config_loader.value("server.proxy.enabled", False) is True
+def proxy_enabled(context: TenantContext | None = None) -> bool:
+    return config.yaml_value("server.proxy.enabled", False, context=context) is True
 
 
 def _dumps(value: Any) -> str:
@@ -43,32 +44,38 @@ def _dumps(value: Any) -> str:
     return rendered
 
 
-def mcp_environment(port: int) -> dict[str, str]:
-    root = config_root()
+def mcp_environment(port: int, context: TenantContext | None = None) -> dict[str, str]:
+    root = config_root(context)
     env = {
         "MCP_PORT": str(port),
         "MEMORY_SERVER_URL": f"http://127.0.0.1:{port}",
         "GATEWAY_HOME": str(root),
-        "QDRANT_PATH": config.qdrant_path(),
-        "FASTEMBED_CACHE_PATH": config.fastembed_cache_path(),
+        "QDRANT_PATH": config.qdrant_path(context),
+        "FASTEMBED_CACHE_PATH": config.fastembed_cache_path(context),
     }
-    if embedder_model_configured():
-        env["EMBEDDER_MODEL"] = config.embedder_model()
-    if embedder_idle_unload_configured():
-        env["EMBEDDER_IDLE_UNLOAD_SECONDS"] = str(config.embedder_idle_unload_seconds())
-    synonyms = config.mcp_synonyms_text()
+    if embedder_model_configured(context):
+        env["EMBEDDER_MODEL"] = config.embedder_model(context)
+    if embedder_idle_unload_configured(context):
+        env["EMBEDDER_IDLE_UNLOAD_SECONDS"] = str(
+            config.embedder_idle_unload_seconds(context)
+        )
+    synonyms = config.mcp_synonyms_text(context)
     if synonyms:
         env["MCP_SYNONYMS"] = synonyms
-    defaults = config.mcp_tool_defaults_text()
+    defaults = config.mcp_tool_defaults_text(context)
     if defaults:
         env["MCP_TOOL_DEFAULTS"] = defaults
+    if context is not None:
+        env["GATEWAY_TENANT_ID"] = context.tenant_id
+        env["GATEWAY_TENANT_ROOT"] = context.root
+        env["GATEWAY_USER_ID"] = context.user_id
     return env
 
 
 class _ProxyPayloads:
     @staticmethod
-    def providers() -> list[dict[str, Any]]:
-        text = proxy_providers_text()
+    def providers(context: TenantContext | None = None) -> list[dict[str, Any]]:
+        text = proxy_providers_text(context)
         if not text:
             return []
         try:
@@ -80,8 +87,10 @@ class _ProxyPayloads:
         return parsed if isinstance(parsed, list) else []
 
     @staticmethod
-    def client_accel() -> dict[str, Any] | None:
-        text = proxy_client_accel_text()
+    def client_accel(
+        context: TenantContext | None = None,
+    ) -> dict[str, Any] | None:
+        text = proxy_client_accel_text(context)
         if not text:
             return None
         import json
@@ -93,8 +102,10 @@ class _ProxyPayloads:
         return parsed if isinstance(parsed, dict) else None
 
     @staticmethod
-    def client_text() -> dict[str, Any] | None:
-        text = proxy_client_text_text()
+    def client_text(
+        context: TenantContext | None = None,
+    ) -> dict[str, Any] | None:
+        text = proxy_client_text_text(context)
         if not text:
             return None
         import json
@@ -106,8 +117,10 @@ class _ProxyPayloads:
         return parsed if isinstance(parsed, dict) else None
 
     @staticmethod
-    def output_filter() -> dict[str, Any] | None:
-        text = proxy_output_filter_text()
+    def output_filter(
+        context: TenantContext | None = None,
+    ) -> dict[str, Any] | None:
+        text = proxy_output_filter_text(context)
         if not text:
             return None
         import json
@@ -119,28 +132,65 @@ class _ProxyPayloads:
         return parsed if isinstance(parsed, dict) else None
 
 
-def proxy_environment(port: int) -> dict[str, str]:
-    env = {"MODEL_PROXY_PORT": str(port), "GATEWAY_HOME": str(config_root())}
-    providers = _ProxyPayloads.providers()
+def worker_environment(context: TenantContext | None = None) -> dict[str, str]:
+    root = config_root(context)
+    env = {
+        "GATEWAY_HOME": str(root),
+        "QDRANT_PATH": config.qdrant_path(context),
+        "FASTEMBED_CACHE_PATH": config.fastembed_cache_path(context),
+    }
+    if context is not None:
+        env["GATEWAY_TENANT_ID"] = context.tenant_id
+        env["GATEWAY_TENANT_ROOT"] = context.root
+        env["GATEWAY_USER_ID"] = context.user_id
+    if embedder_model_configured(context):
+        env["EMBEDDER_MODEL"] = config.embedder_model(context)
+    if embedder_idle_unload_configured(context):
+        env["EMBEDDER_IDLE_UNLOAD_SECONDS"] = str(
+            config.embedder_idle_unload_seconds(context)
+        )
+    synonyms = config.mcp_synonyms_text(context)
+    if synonyms:
+        env["MCP_SYNONYMS"] = synonyms
+    defaults = config.mcp_tool_defaults_text(context)
+    if defaults:
+        env["MCP_TOOL_DEFAULTS"] = defaults
+    return env
+
+
+def proxy_environment(
+    port: int, context: TenantContext | None = None
+) -> dict[str, str]:
+    env = {
+        "MODEL_PROXY_PORT": str(port),
+        "GATEWAY_HOME": str(config_root(context)),
+    }
+    if context is not None:
+        env["GATEWAY_TENANT_ID"] = context.tenant_id
+        env["GATEWAY_TENANT_ROOT"] = context.root
+        env["GATEWAY_USER_ID"] = context.user_id
+    providers = _ProxyPayloads.providers(context)
     if providers:
-        env["MODEL_PROXY_PROVIDERS"] = proxy_providers_text()
+        env["MODEL_PROXY_PROVIDERS"] = proxy_providers_text(context)
     else:
-        env["MODEL_PROXY_URL"] = proxy_url()
-    accel = _ProxyPayloads.client_accel()
+        env["MODEL_PROXY_URL"] = proxy_url(context)
+    accel = _ProxyPayloads.client_accel(context)
     if accel is not None:
         env["MODEL_PROXY_CLIENT_ACCEL"] = _dumps(accel)
-    classifier = proxy_classifier_model()
+    classifier = proxy_classifier_model(context)
     if classifier:
         env["MODEL_PROXY_CLASSIFIER_MODEL"] = classifier
-    text = _ProxyPayloads.client_text()
+    text = _ProxyPayloads.client_text(context)
     if text is not None:
         env["MODEL_PROXY_CLIENT_TEXT"] = _dumps(text)
-    env["MODEL_PROXY_TOOL_OUTPUT_DEDUP"] = "1" if proxy_tool_output_dedup() else "0"
-    output_filter = _ProxyPayloads.output_filter()
+    env["MODEL_PROXY_TOOL_OUTPUT_DEDUP"] = (
+        "1" if proxy_tool_output_dedup(context) else "0"
+    )
+    output_filter = _ProxyPayloads.output_filter(context)
     if output_filter is not None:
         env["MODEL_PROXY_OUTPUT_FILTER"] = _dumps(output_filter)
     env["MODEL_PROXY_RESPONSE_NOTE"] = (
-        "1" if proxy_response_annotation_enabled() else "0"
+        "1" if proxy_response_annotation_enabled(context) else "0"
     )
-    env["MODEL_PROXY_CONTEXT_WARN"] = str(proxy_context_warn_tokens())
+    env["MODEL_PROXY_CONTEXT_WARN"] = str(proxy_context_warn_tokens(context))
     return env

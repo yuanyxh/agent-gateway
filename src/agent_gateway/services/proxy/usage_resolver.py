@@ -10,20 +10,45 @@ from typing import Any
 
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core.db import conn as dbconn
+from agent_gateway.core.tenant import TenantContext
 
 
-from agent_gateway.services.proxy.usage_constants import CLIENT_TEXT, DB_PATH, logger
+from agent_gateway.services.proxy.usage_constants import (
+    client_text,
+    db_path,
+    logger,
+)
+
+_TAG_RE_CACHE: dict[tuple[str, ...], re.Pattern[str]] = {}
+
+
+def _tag_re(context: TenantContext | None = None) -> re.Pattern[str]:
+    tags = client_text(context).injected_tags
+    cached = _TAG_RE_CACHE.get(tags)
+    if cached is None:
+        cached = re.compile(
+            r"</?(?:" + "|".join(re.escape(t) for t in tags) + r")\b[^>]*>",
+            re.IGNORECASE,
+        )
+        _TAG_RE_CACHE[tags] = cached
+    return cached
+
+
+def strip_client_tags(text: str, context: TenantContext | None = None) -> str:
+    return _tag_re(context).sub("", text)
 
 
 class UsageFieldResolver:
     """Locate the usage field path from the response structure, never the model name."""
 
     def __init__(self) -> None:
-        self._cache: dict[tuple[str, str], dict[str, Any]] = {}
+        self._cache: dict[tuple[str, str, str], dict[str, Any]] = {}
 
-    def _load_from_db(self, provider: str, model: str) -> dict[str, Any] | None:
+    def _load_from_db(
+        self, provider: str, model: str, context: TenantContext | None = None
+    ) -> dict[str, Any] | None:
         try:
-            with dbconn(DB_PATH) as conn:
+            with dbconn(db_path(context)) as conn:
                 row = conn.execute(
                     "SELECT input_path, output_path, cache_read_path, cache_write_path "
                     "FROM usage_field_cache WHERE provider=? AND model=?",
@@ -40,9 +65,15 @@ class UsageFieldResolver:
             pass
         return None
 
-    def _save_to_db(self, provider: str, model: str, paths: dict[str, Any]) -> None:
+    def _save_to_db(
+        self,
+        provider: str,
+        model: str,
+        paths: dict[str, Any],
+        context: TenantContext | None = None,
+    ) -> None:
         try:
-            with dbconn(DB_PATH) as conn:
+            with dbconn(db_path(context)) as conn:
                 conn.execute(
                     "INSERT OR REPLACE INTO usage_field_cache "
                     "(provider, model, input_path, output_path, cache_read_path, cache_write_path, updated_at) "
@@ -101,13 +132,18 @@ class UsageFieldResolver:
         return cur
 
     async def resolve(
-        self, response_body: dict[str, Any], provider: str = "default"
+        self,
+        response_body: dict[str, Any],
+        provider: str = "default",
+        *,
+        context: TenantContext | None = None,
     ) -> dict[str, int]:
-        """Resolve the usage fields, returning {input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}."""
+        """Resolve usage fields and return token counts."""
         model = response_body.get("model", "unknown")
-        key = (provider, model)
+        root = (context if context is not None else TenantContext.default_local()).root
+        key = (provider, model, root)
 
-        paths = self._cache.get(key) or self._load_from_db(provider, model)
+        paths = self._cache.get(key) or self._load_from_db(provider, model, context)
 
         if not paths:
             usage_data = response_body.get("usage", {})
@@ -128,14 +164,14 @@ class UsageFieldResolver:
                     }
             if paths:
                 self._cache[key] = paths
-                self._save_to_db(provider, model, paths)
+                self._save_to_db(provider, model, paths, context)
 
         if not paths:
             # First time seeing this model; call the model to identify
             paths = await self._ask_model(response_body)
             if paths:
                 self._cache[key] = paths
-                self._save_to_db(provider, model, paths)
+                self._save_to_db(provider, model, paths, context)
                 logger.info(
                     json.dumps(
                         {
@@ -170,7 +206,7 @@ class UsageFieldResolver:
             refreshed_paths = await self._ask_model(response_body)
             if refreshed_paths and refreshed_paths != paths:
                 self._cache[key] = refreshed_paths
-                self._save_to_db(provider, model, refreshed_paths)
+                self._save_to_db(provider, model, refreshed_paths, context)
                 usage = {
                     "input_tokens": self._safe_int(
                         self._get_by_path(
@@ -225,17 +261,3 @@ class UsageFieldResolver:
 
 
 resolver = UsageFieldResolver()
-
-
-#: **Registered** client-injected tags to strip from user text.
-#:
-#: Strip by name only; do not treat any `<...>` as a tag: when the user input contains
-#: comparison operators (`if x < y and y > z`) or HTML fragments, a generic tag cleanup
-#: eats the whole middle section — measured: `'if x < y and y > z: pass'` was cleaned to
-#: `'if x z: pass'`, seriously distorting the log fields.
-CLIENT_INJECTED_TAGS = CLIENT_TEXT.injected_tags
-
-_TAG_RE = re.compile(
-    r"</?(?:" + "|".join(re.escape(t) for t in CLIENT_INJECTED_TAGS) + r")\b[^>]*>",
-    re.IGNORECASE,
-)

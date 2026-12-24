@@ -4,21 +4,61 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.paths import gateway_cache
-from agent_gateway.services.memory import forgetting, network, network_build, store
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
+from agent_gateway.services.memory import (
+    forgetting,
+    network,
+    network_build,
+    store,
+    write_sync,
+)
 
 logger = setup_logging("server")
 
-ACTIVE_MIN_STRENGTH = config.yaml_value("memory.lifecycle.activeMinStrength", 0.45)
-WARM_MIN_STRENGTH = config.yaml_value("memory.lifecycle.warmMinStrength", 0.20)
-WEAK_IDLE_DAYS = config.yaml_value("memory.lifecycle.weakIdleDays", 30)
-WEAK_IMPORTANCE_MAX = config.yaml_value("memory.lifecycle.weakImportanceMax", 3)
-ARCHIVE_IDLE_DAYS = config.yaml_value("memory.lifecycle.archiveIdleDays", 90)
+
+@dataclass(frozen=True)
+class LifecycleTuning:
+    active_min_strength: float
+    warm_min_strength: float
+    weak_idle_days: int
+    weak_importance_max: int
+    archive_idle_days: int
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> LifecycleTuning:
+        return cls(
+            active_min_strength=float(
+                config.yaml_value(
+                    "memory.lifecycle.activeMinStrength", 0.45, context=context
+                )
+            ),
+            warm_min_strength=float(
+                config.yaml_value(
+                    "memory.lifecycle.warmMinStrength", 0.20, context=context
+                )
+            ),
+            weak_idle_days=int(
+                config.yaml_value("memory.lifecycle.weakIdleDays", 30, context=context)
+            ),
+            weak_importance_max=int(
+                config.yaml_value(
+                    "memory.lifecycle.weakImportanceMax", 3, context=context
+                )
+            ),
+            archive_idle_days=int(
+                config.yaml_value(
+                    "memory.lifecycle.archiveIdleDays", 90, context=context
+                )
+            ),
+        )
 
 
 def _nodes(db_path: str | None = None) -> dict[str, dict[str, Any]]:
@@ -55,10 +95,12 @@ def _meta(node: dict[str, Any]) -> dict[str, Any]:
     return node.get("metadata") or {}
 
 
-def _protected(node: dict[str, Any]) -> tuple[bool, int]:
+def _protected(
+    node: dict[str, Any], context: TenantContext | None = None
+) -> tuple[bool, int]:
     meta = _meta(node)
     importance = int(meta.get("importance") or 5)
-    threshold = config.memory_protect_importance()
+    threshold = config.memory_protect_importance(context)
     protected = bool(meta.get("protected")) or (
         threshold is not None and importance >= threshold
     )
@@ -70,9 +112,12 @@ def classify_tiers(
     now: datetime | None = None,
     db_path: str | None = None,
     dry_run: bool = False,
+    context: TenantContext | None = None,
 ) -> dict[str, int]:
     now = now or datetime.now()
-    archive_days = config.memory_neuron_archive_days()
+    ctx = context if context is not None else TenantContext.default_local()
+    tuning = LifecycleTuning.from_config(ctx)
+    archive_days = config.memory_neuron_archive_days(ctx)
     nodes = _nodes(db_path)
     membership = network.membership_map(db_path=db_path)
     degrees = _degrees(db_path)
@@ -87,7 +132,7 @@ def classify_tiers(
         node = nodes.get(str(node_id))
         if node is None:
             continue
-        protected, importance = _protected(node)
+        protected, importance = _protected(node, ctx)
         meta = _meta(node)
         last = (
             str(last_active or "")
@@ -99,8 +144,8 @@ def classify_tiers(
         weak = (
             degree == 0
             and int(activation_count or 0) == 0
-            and importance <= WEAK_IMPORTANCE_MAX
-            and idle >= WEAK_IDLE_DAYS
+            and importance <= tuning.weak_importance_max
+            and idle >= tuning.weak_idle_days
         )
         purge_after = None
         if protected:
@@ -108,11 +153,14 @@ def classify_tiers(
         elif weak:
             tier = "archive"
             purge_after = (now + timedelta(days=archive_days)).isoformat()
-        elif float(strength or 0.0) >= ACTIVE_MIN_STRENGTH or idle <= WEAK_IDLE_DAYS:
+        elif (
+            float(strength or 0.0) >= tuning.active_min_strength
+            or idle <= tuning.weak_idle_days
+        ):
             tier = "active"
-        elif float(strength or 0.0) >= WARM_MIN_STRENGTH:
+        elif float(strength or 0.0) >= tuning.warm_min_strength:
             tier = "warm"
-        elif idle >= ARCHIVE_IDLE_DAYS:
+        elif idle >= tuning.archive_idle_days:
             tier = "archive"
             purge_after = (now + timedelta(days=archive_days)).isoformat()
         else:
@@ -127,7 +175,11 @@ def classify_tiers(
 
 
 def mark_trashed(
-    node_id: str, *, now: datetime | None = None, db_path: str | None = None
+    node_id: str,
+    *,
+    now: datetime | None = None,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> bool:
     now = now or datetime.now()
     return network.upsert_activation(
@@ -136,7 +188,7 @@ def mark_trashed(
             "tier": "trash",
             "tier_changed_at": now.isoformat(),
             "purge_after": (
-                now + timedelta(days=config.memory_neuron_trash_days())
+                now + timedelta(days=config.memory_neuron_trash_days(context))
             ).isoformat(),
         },
         db_path=db_path,
@@ -175,8 +227,11 @@ def purge_expired(
     db_path: str | None = None,
     dry_run: bool = False,
     batch: int = 500,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
+    ctx = context if context is not None else TenantContext.default_local()
+    cold_collection = StorageLayout.from_config(ctx).cold_collection
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT a.node_id, a.tier, a.purge_after FROM memory_activation a "
@@ -205,6 +260,18 @@ def purge_expired(
         }
     hot = _hot()
     qdrant = _qdrant()
+    try:
+        sync = write_sync.sync_store(ctx)
+    except Exception as e:  # noqa: BLE001 - purge fails closed without outbox
+        logger.error(f"[memory-lifecycle] outbox unavailable, purge refused: {e}")
+        return {
+            "eligible": len(eligible),
+            "deleted": 0,
+            "failed": len(eligible),
+            "neurons_removed": 0,
+            "dry_run": False,
+            "error": f"outbox unavailable: {e}",
+        }
     deleted = 0
     failed = 0
     logged: list[dict[str, Any]] = []
@@ -216,7 +283,7 @@ def purge_expired(
                     "DELETE FROM memory_activation WHERE node_id=?", (node_id,)
                 )
             continue
-        protected, _ = _protected(node)
+        protected, _ = _protected(node, ctx)
         if protected:
             continue
         layer = str(node.get("layer") or "")
@@ -230,6 +297,40 @@ def purge_expired(
         if layer == "cold" and (qdrant is None or not point_id):
             logger.warning(
                 f"[memory-lifecycle] purge skipped, cold store absent: {node_id}"
+            )
+            failed += 1
+            continue
+        source_id = node_id if layer == "hot" else (point_id or node_id)
+        try:
+            tombstone_id = sync.record_tombstone(
+                layer,
+                source_id,
+                node_id=node_id,
+                point_id=point_id,
+                reason=f"purge:{tier}",
+            )
+        except Exception as e:  # noqa: BLE001 - refuse delete without tombstone
+            logger.error(
+                f"[memory-lifecycle] tombstone failed, purge refused {node_id}: {e}"
+            )
+            failed += 1
+            continue
+        try:
+            intent = write_sync.begin(
+                ctx,
+                layer,
+                source_id,
+                "delete",
+                payload={
+                    "node_id": node_id,
+                    "point_id": point_id,
+                    "layer": layer,
+                },
+                store=sync,
+            )
+        except Exception as e:  # noqa: BLE001 - refuse delete without intent
+            logger.error(
+                f"[memory-lifecycle] outbox failed, purge refused {node_id}: {e}"
             )
             failed += 1
             continue
@@ -247,10 +348,16 @@ def purge_expired(
 
                     memory_archive.delete_archived_point(hot, node_id)
             elif layer == "cold":
-                from agent_gateway.core.settings import COLD_COLLECTION
-
                 qdrant.delete(
-                    collection_name=COLD_COLLECTION, points_selector=[point_id]
+                    collection_name=cold_collection, points_selector=[point_id]
+                )
+            else:
+                raise ValueError(f"unsupported purge layer: {layer}")
+            try:
+                sync.mark_primary_deleted(tombstone_id)
+            except Exception as e:  # noqa: BLE001 - worker confirms from primary state
+                logger.warning(
+                    f"[memory-lifecycle] tombstone mark failed for {node_id}: {e}"
                 )
             with store.connect(db_path) as connection:
                 connection.execute(
@@ -266,7 +373,10 @@ def purge_expired(
                 connection.execute(
                     "DELETE FROM memory_activation WHERE node_id=?", (node_id,)
                 )
+            sync.confirm_tombstone(tombstone_id)
+            write_sync.ack(intent)
         except Exception as e:  # noqa: BLE001 - one failed delete must not stop the batch
+            write_sync.fail(intent, e)
             logger.warning(f"[memory-lifecycle] purge failed for {node_id}: {e}")
             failed += 1
             continue
@@ -280,7 +390,7 @@ def purge_expired(
             }
         )
     _log_purged(logged)
-    reconciled = network_build.reconcile_network(db_path=db_path)
+    reconciled = network_build.reconcile_network(db_path=db_path, context=ctx)
     return {
         "eligible": len(eligible),
         "deleted": deleted,

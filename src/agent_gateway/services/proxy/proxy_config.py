@@ -1,8 +1,11 @@
 """Proxy configuration, provider routing, and shared HTTP session."""
 
+from __future__ import annotations
+
 import asyncio
 import json
 import os
+from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
@@ -10,37 +13,70 @@ from aiohttp import web
 from agent_gateway.core.observability import Event
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import (
+    LOCAL_TENANT_ID,
+    TenantContext,
+    current_tenant_context,
+)
 from agent_gateway.services.proxy.proxy_provider import (
     missing_keys,
 )
 
-# ---------------------------------------------------------------------------
-# Configuration (dedicated env; common config in config.py, protocol/usage config in their own submodules)
-# ---------------------------------------------------------------------------
 
-PORT = int(os.environ.get("MODEL_PROXY_PORT", "8080"))
-UPSTREAM_URL = (
-    config.proxy_url()
-)  # compatibility: single upstream when providers is empty
-# providers routing table (JSON env, serialized on the Swift side from config.yaml):
-#   [{"name","url","apiFormat":"anthropic|openai","apiKey","models":[".."]}, ...]
-# Routing rule: body.model exactly matches some provider.models → that provider (upstream
-# model uses the original value); no match → providers[0] as fallback, upstream model uses
-# its models[0].
-PROVIDERS_JSON = config.proxy_providers_text()
-# classifier acceleration's client allowlist (JSON env, serialized on the Swift side from
-# config.yaml modelProxy.clientAccel; empty string by default → proxy_client uses the
-# built-in default allowlist, i.e. historical behavior)
-CLIENT_ACCEL_JSON = config.proxy_client_accel_text()
-# Byte-identical tool_result dedup switch (server.proxy.toolOutputDedup → env). On by
-# default: repeated identical tool output is collapsed to a short note after the first copy.
-TOOL_OUTPUT_DEDUP_ENABLED = config.proxy_tool_output_dedup()
-# Tool-output slimming config (server.proxy.outputFilter → env, JSON string).
-# Empty string by default means the Python-side built-in default (on, max_bytes 8000),
-# isomorphic with tool-output dedup.
-OUTPUT_FILTER_JSON = config.proxy_output_filter_text()
-# Response-side append of "what was rewritten this turn" (config.yaml modelProxy.responseAnnotation → env).
-RESPONSE_NOTE_ENABLED = config.proxy_response_annotation_enabled()
+@dataclass(frozen=True)
+class ProxyConfig:
+    port: int
+    upstream_url: str
+    providers_json: str
+    providers: tuple[dict[str, Any], ...]
+    client_accel_json: str
+    tool_output_dedup_enabled: bool
+    output_filter_json: str
+    response_note_enabled: bool
+    classifier_model: str
+    client_text: str
+    context_warn_tokens: int
+    context: TenantContext
+
+    @classmethod
+    def from_config(cls, context: TenantContext | None = None) -> ProxyConfig:
+        if context is not None:
+            ctx = context
+        else:
+            bound = current_tenant_context()
+            ctx = bound if bound is not None else TenantContext.default_local()
+        env_port = (
+            os.environ.get("MODEL_PROXY_PORT")
+            if ctx.tenant_id == LOCAL_TENANT_ID
+            else None
+        )
+        if env_port:
+            try:
+                port = int(env_port)
+            except ValueError:
+                port = int(config.yaml_value("server.proxy.port", 8080, context=ctx))
+        else:
+            port = int(config.yaml_value("server.proxy.port", 8080, context=ctx))
+        providers_json = config.proxy_providers_text(ctx)
+        return cls(
+            port=port,
+            upstream_url=config.proxy_url(ctx),
+            providers_json=providers_json,
+            providers=tuple(_load_providers(providers_json)),
+            client_accel_json=config.proxy_client_accel_text(ctx),
+            tool_output_dedup_enabled=config.proxy_tool_output_dedup(ctx),
+            output_filter_json=config.proxy_output_filter_text(ctx),
+            response_note_enabled=config.proxy_response_annotation_enabled(ctx),
+            classifier_model=config.proxy_classifier_model(ctx),
+            client_text=config.proxy_client_text_text(ctx),
+            context_warn_tokens=config.proxy_context_warn_tokens(ctx),
+            context=ctx,
+        )
+
+
+def get_proxy_config(context: TenantContext | None = None) -> ProxyConfig:
+    return ProxyConfig.from_config(context)
+
 
 #: The response compression encoding whitelist **declared by ourselves** when forwarding to
 #: the upstream (not passing through the client's Accept-Encoding).
@@ -114,11 +150,13 @@ async def _close_session(_app: web.Application) -> None:
         await session.close()
 
 
-def _load_providers() -> list[dict[str, Any]]:
-    if not PROVIDERS_JSON:
+def _load_providers(providers_json: str | None = None) -> list[dict[str, Any]]:
+    if providers_json is None:
+        providers_json = config.proxy_providers_text()
+    if not providers_json:
         return []
     try:
-        parsed = json.loads(PROVIDERS_JSON)
+        parsed = json.loads(providers_json)
     except json.JSONDecodeError:
         logger.warning(
             json.dumps({"msg": Event.PROVIDERS_JSON_INVALID, "error": "bad JSON"})
@@ -148,29 +186,22 @@ def _load_providers() -> list[dict[str, Any]]:
     return out
 
 
-PROVIDERS = _load_providers()
-
-#: Model override for the safety-classifier request profile (empty = keep the requested model).
-CLASSIFIER_MODEL = config.proxy_classifier_model()
-
-
-def _resolve_provider(model: str) -> tuple[dict[str, Any], str]:
-    """Route a provider by body.model, returning (provider, upstream model name).
-
-    - model matches some provider.models → that provider, upstream model uses the original value
-    - no match → providers[0] as fallback, upstream model uses its models[0]
-    - providers empty → compatible with the legacy single upstream (url + passed-through key)
-    """
-    for p in PROVIDERS:
+def _resolve_provider(
+    model: str, cfg: ProxyConfig | None = None
+) -> tuple[dict[str, Any], str]:
+    """Route a provider by body.model, returning (provider, upstream model name)."""
+    cfg = cfg if cfg is not None else get_proxy_config()
+    providers = list(cfg.providers)
+    for p in providers:
         if model in p.get("models", []):
             return p, model
-    if PROVIDERS:
-        default = PROVIDERS[0]
+    if providers:
+        default = providers[0]
         models = default.get("models") or ["unknown"]
         return default, models[0]
     return {
         "name": "legacy",
-        "url": UPSTREAM_URL,
+        "url": cfg.upstream_url,
         "apiFormat": "anthropic",
         "apiKey": "",
     }, model

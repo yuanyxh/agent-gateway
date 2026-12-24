@@ -12,6 +12,7 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.memory import graph_index, replay, store  # noqa: E402
 
@@ -131,7 +132,8 @@ class RunTests(_ReplayCase):
                 "SELECT weight, inferred, relation, metadata FROM synapses "
                 "WHERE from_neuron='a' AND to_neuron='c'"
             ).fetchone()
-        self.assertAlmostEqual(row[0], replay.INFER_WEIGHT)
+        settings = replay.ReplaySettings.from_config(TenantContext.default_local())
+        self.assertAlmostEqual(row[0], settings.infer_weight)
         self.assertEqual((row[1], row[2]), (1, "inferred"))
         self.assertIn(result["run_id"], row[3])
 

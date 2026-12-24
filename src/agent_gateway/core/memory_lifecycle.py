@@ -38,6 +38,7 @@ COLD_STALE_FIELD = "stale"
 # retrieval filtering, because mem0 drops identity keys written through metadata.
 VISIBILITY_FIELD = "visibility"
 OWNER_AGENT_FIELD = "owner_agent_id"
+EPISODE_FIELD = "episode_id"
 
 
 def is_public(meta: Mapping[str, object] | None) -> bool:

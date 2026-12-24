@@ -14,10 +14,14 @@ import numpy as np  # noqa: E402
 
 from agent_gateway.core import runtime_state as server_state  # noqa: E402
 from agent_gateway.core.settings import (  # noqa: E402
-    EPISODE_EXPAND_PER_GROUP,
     EPISODE_FIELD,
-    EPISODE_MAX_GROUP_SIZE,
+    MemoryTuning,
 )
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
+
+_TUNING = MemoryTuning.from_config(TenantContext.default_local())
+EPISODE_EXPAND_PER_GROUP = _TUNING.episode_expand_per_group
+EPISODE_MAX_GROUP_SIZE = _TUNING.episode_max_group_size
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402

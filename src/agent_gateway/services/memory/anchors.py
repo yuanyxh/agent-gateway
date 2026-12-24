@@ -14,6 +14,8 @@ import numpy as np
 
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.types import parse_json_object
 from agent_gateway.services.memory import entities as entity_store
 from agent_gateway.services.memory import store
@@ -54,6 +56,14 @@ ALIAS_SCAN_LIMIT = 2000
 
 
 SQLITE_CHUNK = 500
+
+
+def _ctx(context: TenantContext | None) -> TenantContext:
+    return context if context is not None else TenantContext.default_local()
+
+
+def _layout(context: TenantContext | None) -> StorageLayout:
+    return StorageLayout.from_config(_ctx(context))
 
 
 def _sql_chunks(items: list[str], size: int = SQLITE_CHUNK) -> Iterator[list[str]]:
@@ -174,6 +184,7 @@ def ensure_default_anchors(
     db_path: str | None = None,
     now: str | None = None,
     refresh_embedding: bool = True,
+    context: TenantContext | None = None,
 ) -> str:
     now = now or _now()
     canonical = SELF_ENTITY_ID
@@ -259,8 +270,12 @@ def ensure_default_anchors(
                         ALIAS_SOURCE_RESERVED,
                     ),
                 )
-    if refresh_embedding and config.memory_anchors_fuzzy_match() and embedding_missing:
-        _maybe_refresh_embedding(canonical, db_path=db_path)
+    if (
+        refresh_embedding
+        and config.memory_anchors_fuzzy_match(context)
+        and embedding_missing
+    ):
+        _maybe_refresh_embedding(canonical, db_path=db_path, context=context)
     return canonical
 
 
@@ -321,19 +336,27 @@ def _entity_metrics(
     return metrics
 
 
-def _meets_threshold(metric: dict[str, int]) -> bool:
-    if metric["mentions"] < config.memory_anchors_min_mentions():
+def _meets_threshold(
+    metric: dict[str, int], context: TenantContext | None = None
+) -> bool:
+    if metric["mentions"] < config.memory_anchors_min_mentions(context):
         return False
     return bool(
-        metric["degree"] >= config.memory_anchors_min_fact_degree()
-        or metric["importance"] >= config.memory_anchors_min_importance()
+        metric["degree"] >= config.memory_anchors_min_fact_degree(context)
+        or metric["importance"] >= config.memory_anchors_min_importance(context)
     )
 
 
-def _score(metric: dict[str, int]) -> float:
-    mentions_weight = config.yaml_value("memory.anchors.score.mentionsWeight", 1.0)
-    degree_weight = config.yaml_value("memory.anchors.score.degreeWeight", 0.5)
-    importance_weight = config.yaml_value("memory.anchors.score.importanceWeight", 0.1)
+def _score(metric: dict[str, int], context: TenantContext | None = None) -> float:
+    mentions_weight = config.yaml_value(
+        "memory.anchors.score.mentionsWeight", 1.0, context=context
+    )
+    degree_weight = config.yaml_value(
+        "memory.anchors.score.degreeWeight", 0.5, context=context
+    )
+    importance_weight = config.yaml_value(
+        "memory.anchors.score.importanceWeight", 0.1, context=context
+    )
     return (
         float(mentions_weight) * float(metric["mentions"])
         + float(degree_weight) * float(metric["degree"])
@@ -351,6 +374,7 @@ def promote_entity(
     db_path: str | None = None,
     now: str | None = None,
     refresh_embedding: bool = True,
+    context: TenantContext | None = None,
 ) -> bool:
     now = now or _now()
     entity_id = str(entity_id or "")
@@ -364,7 +388,7 @@ def promote_entity(
             return False
         if not explicit:
             metric = _entity_metrics(connection, {entity_id}).get(entity_id)
-            if not metric or not _meets_threshold(metric):
+            if not metric or not _meets_threshold(metric, context):
                 return False
         _sync_entity_aliases(connection, entity_id, now)
         connection.execute(
@@ -381,7 +405,7 @@ def promote_entity(
             (entity_id, kind, str(scope or ""), int(priority), now, now),
         )
     if refresh_embedding:
-        refresh_anchor_embedding(entity_id, db_path=db_path, now=now)
+        refresh_anchor_embedding(entity_id, db_path=db_path, now=now, context=context)
     try:
         from agent_gateway.services.memory import anchor_summary_refresh
 
@@ -399,6 +423,7 @@ def auto_promote(
     db_path: str | None = None,
     now: str | None = None,
     refresh_embedding: bool = True,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     now = now or _now()
     promoted_ids: list[str] = []
@@ -438,15 +463,16 @@ def auto_promote(
             if info and (info["protected"] or info["implicit"]):
                 continue
             metric = metrics.get(eid)
-            if not metric or not _meets_threshold(metric):
+            if not metric or not _meets_threshold(metric, context):
                 continue
-            eligible.append((_score(metric), eid))
+            eligible.append((_score(metric, context), eid))
         ranked_ids = existing_active | {eid for _, eid in eligible}
         ranked = sorted(
             (
                 (
                     _score(
-                        metrics.get(eid, {"mentions": 0, "degree": 0, "importance": 0})
+                        metrics.get(eid, {"mentions": 0, "degree": 0, "importance": 0}),
+                        context,
                     ),
                     eid,
                 )
@@ -454,7 +480,7 @@ def auto_promote(
             ),
             key=lambda item: (-item[0], item[1]),
         )
-        keep = {eid for _, eid in ranked[: config.memory_anchors_auto_max()]}
+        keep = {eid for _, eid in ranked[: config.memory_anchors_auto_max(context)]}
         promoted = 0
         for _, eid in eligible:
             if eid not in keep:
@@ -483,7 +509,7 @@ def auto_promote(
         ).fetchone()[0]
     if refresh_embedding:
         for eid in promoted_ids:
-            refresh_anchor_embedding(eid, db_path=db_path, now=now)
+            refresh_anchor_embedding(eid, db_path=db_path, now=now, context=context)
     if promoted_ids:
         try:
             from agent_gateway.services.memory import anchor_summary_refresh
@@ -649,9 +675,10 @@ def resolve_anchors(
     fuzzy_floor: float | None = None,
     recall: bool = False,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
     if fuzzy_floor is None:
-        fuzzy_floor = config.memory_anchors_fuzzy_floor()
+        fuzzy_floor = config.memory_anchors_fuzzy_floor(context)
     raw = str(text or "").strip()
     if not raw:
         return []
@@ -714,7 +741,13 @@ def resolve_anchors(
         if fuzzy and len(results) < limit:
             results.extend(
                 _fuzzy_matches(
-                    connection, raw, results, limit, fuzzy_floor, recall=recall
+                    connection,
+                    raw,
+                    results,
+                    limit,
+                    fuzzy_floor,
+                    recall=recall,
+                    context=context,
                 )
             )
     for item in results:
@@ -731,12 +764,14 @@ def _fuzzy_matches(
     fuzzy_floor: float,
     *,
     recall: bool = False,
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
     try:
         from agent_gateway.core import embedder as server_embed
 
-        model = server_embed.EMBEDDER_MODEL
-        query = server_embed.embed_query(text)
+        layout = _layout(context)
+        model = layout.embedder_model
+        query = server_embed.embed_query(text, layout)
     except Exception as e:  # noqa: BLE001 - fuzzy is an enhancement
         logger.warning(f"[anchors] fuzzy query embed failed: {e}")
         return []
@@ -745,7 +780,12 @@ def _fuzzy_matches(
     query = np.asarray(query, dtype=np.float32)
     seen = {item["entity_id"] for item in existing}
     candidate_limit = max(
-        1, int(config.yaml_value("memory.anchors.fuzzyCandidateLimit", 200))
+        1,
+        int(
+            config.yaml_value(
+                "memory.anchors.fuzzyCandidateLimit", 200, context=context
+            )
+        ),
     )
     rows = connection.execute(
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.use_count, "

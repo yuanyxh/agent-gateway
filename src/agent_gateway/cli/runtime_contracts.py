@@ -22,8 +22,10 @@ from agent_gateway.core.conventions import (
     TRACE_ID_HEADER,
 )
 from agent_gateway.core.daemon import (
-    SERVICE_MCP,
+    SERVICE_GATEWAY_EDGE,
+    SERVICE_MEMORY_WORKER,
     SERVICE_PROXY,
+    SERVICE_SCHEDULER_WORKER,
 )
 from agent_gateway.core.project_paths import DEFAULT_STATE_DIR, GRAPH_DB
 from agent_gateway.core.storage import RUNTIME_DIR
@@ -329,6 +331,12 @@ def runtime_contract() -> dict[str, Any]:
         "package": "agent-gateway",
         "contract_version": CONTRACT_VERSION,
         "conventions_file": "conventions.json",
+        "tenant": {
+            "default_tenant_id": "local",
+            "id_env": "GATEWAY_TENANT_ID",
+            "root_env": "GATEWAY_TENANT_ROOT",
+            "user_env": "GATEWAY_USER_ID",
+        },
         "paths": {
             "gateway_home": {
                 "env": GATEWAY_HOME_ENV,
@@ -345,8 +353,15 @@ def runtime_contract() -> dict[str, Any]:
             "runtime_dir": f"<GATEWAY_HOME>/{RUNTIME_DIR}",
         },
         "services": {
-            SERVICE_MCP: {
-                **_service_runtime(SERVICE_MCP, "agent_gateway.services.mcp.server"),
+            "gatewayEdge": {
+                "name": SERVICE_GATEWAY_EDGE,
+                "module": "agent_gateway.services.edge.server",
+                "bootstrap": (
+                    'python -c "import sys; from '
+                    'agent_gateway.services.edge.server import main; sys.exit(main())"'
+                ),
+                "state_file": f"{RUNTIME_DIR}/{SERVICE_GATEWAY_EDGE}.json",
+                "state_path_under_home": (f"{RUNTIME_DIR}/{SERVICE_GATEWAY_EDGE}.json"),
                 "port": {
                     "config_key": "server.mcp.port",
                     "launcher_base_port": 9001,
@@ -363,6 +378,8 @@ def runtime_contract() -> dict[str, Any]:
                 "health_response_fields": {
                     "status": "ok",
                     "service": "string",
+                    "ready": "boolean",
+                    "components": "object",
                     "memory_network": "object|{error:string}",
                     "quality": "object|{error:string}",
                 },
@@ -378,6 +395,61 @@ def runtime_contract() -> dict[str, Any]:
                     "match": "stderr line contains any value",
                     "contract_note": "uvicorn standard log output; host startup detection convention, not emitted by gateway code",
                 },
+                "stop_timeout_seconds": 5.0,
+            },
+            "memoryWorker": {
+                "name": SERVICE_MEMORY_WORKER,
+                "module": "agent_gateway.services.memory.worker",
+                "bootstrap": (
+                    'python -c "import sys; from '
+                    'agent_gateway.services.memory.worker import main; sys.exit(main())"'
+                ),
+                "state_file": f"{RUNTIME_DIR}/{SERVICE_MEMORY_WORKER}.json",
+                "state_path_under_home": (
+                    f"{RUNTIME_DIR}/{SERVICE_MEMORY_WORKER}.json"
+                ),
+                "transport": "uds",
+                "socket": {
+                    "path_template": "<tenant_root>/run/memory-worker.sock",
+                    "relative_path": f"run/{SERVICE_MEMORY_WORKER}.sock",
+                    "lock_path": f"run/{SERVICE_MEMORY_WORKER}.lock",
+                    "dir_permissions": "0700",
+                    "socket_permissions": "0600",
+                },
+                "health_method": "health",
+                "status_method": "status",
+                "ready_signals": {
+                    "values": ["memory_worker_ready"],
+                    "match": "stderr line contains any value",
+                },
+                "stop_timeout_seconds": 5.0,
+            },
+            "schedulerWorker": {
+                "name": SERVICE_SCHEDULER_WORKER,
+                "module": "agent_gateway.services.scheduler.worker",
+                "bootstrap": (
+                    'python -c "import sys; from '
+                    'agent_gateway.services.scheduler.worker import main; sys.exit(main())"'
+                ),
+                "state_file": f"{RUNTIME_DIR}/{SERVICE_SCHEDULER_WORKER}.json",
+                "state_path_under_home": (
+                    f"{RUNTIME_DIR}/{SERVICE_SCHEDULER_WORKER}.json"
+                ),
+                "transport": "uds",
+                "socket": {
+                    "path_template": "<tenant_root>/run/scheduler-worker.sock",
+                    "relative_path": f"run/{SERVICE_SCHEDULER_WORKER}.sock",
+                    "lock_path": f"run/{SERVICE_SCHEDULER_WORKER}.lock",
+                    "dir_permissions": "0700",
+                    "socket_permissions": "0600",
+                },
+                "health_method": "health",
+                "status_method": "status",
+                "ready_signals": {
+                    "values": ["scheduler_worker_ready"],
+                    "match": "stderr line contains any value",
+                },
+                "stop_timeout_seconds": 5.0,
             },
             SERVICE_PROXY: {
                 **_service_runtime(
@@ -402,17 +474,31 @@ def runtime_contract() -> dict[str, Any]:
             "dir": RUNTIME_DIR,
             "path_template": f"<GATEWAY_HOME>/{RUNTIME_DIR}/{{service}}.json",
             "files": {
-                SERVICE_MCP: f"{RUNTIME_DIR}/{SERVICE_MCP}.json",
+                SERVICE_GATEWAY_EDGE: f"{RUNTIME_DIR}/{SERVICE_GATEWAY_EDGE}.json",
+                SERVICE_MEMORY_WORKER: f"{RUNTIME_DIR}/{SERVICE_MEMORY_WORKER}.json",
+                SERVICE_SCHEDULER_WORKER: (
+                    f"{RUNTIME_DIR}/{SERVICE_SCHEDULER_WORKER}.json"
+                ),
                 SERVICE_PROXY: f"{RUNTIME_DIR}/{SERVICE_PROXY}.json",
             },
-            "service_names": [SERVICE_MCP, SERVICE_PROXY],
+            "service_names": [
+                SERVICE_GATEWAY_EDGE,
+                SERVICE_MEMORY_WORKER,
+                SERVICE_SCHEDULER_WORKER,
+                SERVICE_PROXY,
+            ],
             "fields": {
                 "service": {
                     "type": "string",
                     "required": True,
-                    "values": [SERVICE_MCP, SERVICE_PROXY],
+                    "values": [
+                        SERVICE_GATEWAY_EDGE,
+                        SERVICE_MEMORY_WORKER,
+                        SERVICE_SCHEDULER_WORKER,
+                        SERVICE_PROXY,
+                    ],
                 },
-                "port": {"type": "integer", "required": True, "min": 1},
+                "port": {"type": "integer", "required": False, "min": 1},
                 "pid": {"type": "integer", "required": True, "min": 1},
                 "startedAt": {
                     "type": "number",
@@ -447,6 +533,13 @@ def runtime_contract() -> dict[str, Any]:
         },
         "fixed_identifiers": {
             "mcp_service": MCP_SERVICE_NAME,
+            "gateway_edge_service": SERVICE_GATEWAY_EDGE,
+            "role_services": {
+                "gatewayEdge": SERVICE_GATEWAY_EDGE,
+                "memoryWorker": SERVICE_MEMORY_WORKER,
+                "schedulerWorker": SERVICE_SCHEDULER_WORKER,
+                "proxy": SERVICE_PROXY,
+            },
             "mesh_gateway_name": MESH_GATEWAY_NAME,
             "mesh_gateway_capabilities": ["mesh"],
             "mesh_gateway_health_response": {"ok": True, "gateway": "gateway_id"},
@@ -463,17 +556,22 @@ def runtime_contract() -> dict[str, Any]:
                 "transport_error": "unhealthy",
             },
             "endpoints": {
-                "mcp": {
+                "gatewayEdge": {
                     "path": "/health",
                     "methods": ["GET"],
                     "fields": [
                         "status",
                         "service",
+                        "ready",
+                        "components",
                         "memory_network",
                         "quality",
                     ],
                     "expected_service": MCP_SERVICE_NAME,
-                    "degraded_fields": ["memory_network.error", "quality.error"],
+                    "degraded_fields": [
+                        "memory_network.error",
+                        "quality.error",
+                    ],
                 },
                 "proxy": {
                     "path": "/health",

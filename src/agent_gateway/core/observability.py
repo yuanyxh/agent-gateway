@@ -881,7 +881,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "tool_output_db",
                 "upstream",
             ],
-            optional_fields=[],
+            optional_fields=["tenant_id"],
             controlled_fields=[],
         )
     )
@@ -1015,7 +1015,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "tool_name",
                 "tool_names",
             ],
-            optional_fields=[],
+            optional_fields=["tenant_id", "trace_id"],
             controlled_fields=[],
         )
     )

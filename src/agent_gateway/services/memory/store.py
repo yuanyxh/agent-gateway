@@ -22,6 +22,7 @@ from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core import storage
 from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.core.paths import gateway_home
+from agent_gateway.core.tenant import current_tenant_context
 
 logger = setup_logging("server")
 
@@ -284,6 +285,9 @@ CREATE INDEX IF NOT EXISTS idx_edges_fact_anchor
   ON memory_edges(from_id, anchor_worthy) WHERE type='fact';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_merges_candidate
   ON entity_merges(source_id, target_id) WHERE decision='candidate';
+CREATE INDEX IF NOT EXISTS idx_nodes_episode
+  ON memory_nodes(json_extract(metadata, '$.episode_id'))
+  WHERE json_valid(metadata);
 """
 
 NODE_FIELDS = (
@@ -320,7 +324,10 @@ ON CONFLICT(node_id) DO UPDATE SET
 
 
 def graph_db_path() -> Path:
-    """Graph database lives beside the gateway state, separate from the vectors."""
+    """Graph database lives beside the tenant state, separate from the vectors."""
+    context = current_tenant_context()
+    if context is not None:
+        return Path(context.root) / storage.MEMORY_GRAPH_DB
     return gateway_home() / storage.MEMORY_GRAPH_DB
 
 

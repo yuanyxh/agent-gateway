@@ -10,11 +10,7 @@ from agent_gateway.services.summarize.summary_llm import (
     write_error_log,
 )
 
-from agent_gateway.services.summarize.constants import (
-    EXTRACTS_DIR,
-    SUMMARY_DUP_SIM_THRESHOLD,
-    SUMMARY_EXCLUDE_DIRS,
-)
+from agent_gateway.services.summarize import constants as sum_constants
 from agent_gateway.services.summarize.storage import (
     _normalize_slug,
     record_cold_sync_pending,
@@ -42,7 +38,7 @@ def _strip_leading_h1(content: str) -> str:
 
 
 def _extract_root() -> Path:
-    return EXTRACTS_DIR.resolve()
+    return sum_constants.extracts_dir().resolve()
 
 
 def _inside_extracts(path: Path) -> Path:
@@ -128,7 +124,7 @@ def _sanitize_new_dir(dir_name: str) -> str:
         or "\\" in raw
         or "\x00" in raw
         or raw in (".", "..")
-        or raw in SUMMARY_EXCLUDE_DIRS
+        or raw in sum_constants.summary_exclude_dirs()
     ):
         if raw:
             logger.warning(f"unsafe new directory {dir_name!r}, using extracts root")
@@ -157,7 +153,7 @@ def _write_articles_v2(
     for item in results:
         try:
             if item["action"] in ("merge", "fallback_merge"):
-                filepath = EXTRACTS_DIR / item["target"]
+                filepath = sum_constants.extracts_dir() / item["target"]
                 _inside_extracts(filepath)
                 _prepare_extract_dir(filepath.parent)
                 is_append = True
@@ -168,7 +164,7 @@ def _write_articles_v2(
                 if str(filepath) in updated:
                     cur_text = filepath.read_text(encoding="utf-8")
                     sim = _max_segment_similarity(item.get("content", ""), cur_text)
-                    if sim > SUMMARY_DUP_SIM_THRESHOLD:
+                    if sim > sum_constants.summary_dup_sim_threshold():
                         logger.warning(
                             f"batch-write re-check: {item['target']} similarity {sim:.2f} to an"
                             f" earlier write in the same run too high, skipping"
@@ -176,7 +172,11 @@ def _write_articles_v2(
                         continue
             else:
                 dir_name = _sanitize_new_dir(item["dir"])
-                target_dir = EXTRACTS_DIR / dir_name if dir_name else EXTRACTS_DIR
+                target_dir = (
+                    sum_constants.extracts_dir() / dir_name
+                    if dir_name
+                    else sum_constants.extracts_dir()
+                )
                 _prepare_extract_dir(target_dir)
                 filepath, is_append = resolve_target_file(target_dir, item["title"])
                 _inside_extracts(filepath)

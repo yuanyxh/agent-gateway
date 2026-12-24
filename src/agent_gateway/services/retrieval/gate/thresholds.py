@@ -14,6 +14,7 @@ from pathlib import Path
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core import storage
 from agent_gateway.core.paths import gateway_home
+from agent_gateway.core.tenant import TenantContext
 
 logger = setup_logging("server")
 
@@ -31,13 +32,16 @@ PROVISIONAL_FLOORS: dict[str, float] = {
 _warned: set[str] = set()
 
 
-def override_path() -> Path:
+def override_path(context: TenantContext | None = None) -> Path:
     """Calibrated floors live in the data dir, written by auto-calibration."""
-    return gateway_home() / storage.RETRIEVAL_THRESHOLDS_FILE
+    root = gateway_home() if context is None else context.root
+    return Path(root) / storage.RETRIEVAL_THRESHOLDS_FILE
 
 
-def _override(tag: str) -> dict[str, float] | None:
-    path = override_path()
+def _override(
+    tag: str, context: TenantContext | None = None
+) -> dict[str, float] | None:
+    path = override_path(context)
     if not path.is_file():
         return None
     try:
@@ -52,13 +56,13 @@ def _override(tag: str) -> dict[str, float] | None:
     return {key: float(entry[key]) for key in FLOOR_KEYS}
 
 
-def is_calibrated(tag: str) -> bool:
-    return _override(tag) is not None
+def is_calibrated(tag: str, context: TenantContext | None = None) -> bool:
+    return _override(tag, context) is not None
 
 
-def floors_for(tag: str) -> dict[str, float]:
+def floors_for(tag: str, context: TenantContext | None = None) -> dict[str, float]:
     """Floors for a model; provisional values until calibration lands."""
-    tuned = _override(tag)
+    tuned = _override(tag, context)
     if tuned is not None:
         return tuned
     if tag not in _warned:

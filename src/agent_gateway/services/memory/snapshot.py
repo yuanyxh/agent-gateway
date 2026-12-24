@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, SparseVectorParams, VectorParams
+from qdrant_client.models import (
+    DeleteAlias,
+    DeleteAliasOperation,
+    Distance,
+    PointStruct,
+    SparseVectorParams,
+    VectorParams,
+)
 
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
@@ -36,6 +43,8 @@ from agent_gateway.core.conventions import (
 )
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.types import (
     BoundaryError,
     JsonValue,
@@ -75,21 +84,20 @@ class SnapshotError(RuntimeError):
             self.http_status = int(status) if isinstance(status, int) else 400
 
 
-def _embedder_identity() -> dict[str, JsonValue]:
-    from agent_gateway.core.embedder import (
-        EMBEDDER_DIMS,
-        EMBEDDER_MODEL,
-        EMBEDDER_SPEC,
-    )
-
+def _embedder_identity(
+    context: TenantContext | None = None,
+) -> dict[str, JsonValue]:
+    ctx = context if context is not None else TenantContext.default_local()
+    layout = StorageLayout.from_config(ctx)
+    spec = layout.embedder_spec
     return {
-        "model": EMBEDDER_MODEL,
-        "tag": EMBEDDER_SPEC.tag,
-        "dims": int(EMBEDDER_DIMS),
-        "identity": EMBEDDER_SPEC.identity,
-        "query_prefix": EMBEDDER_SPEC.query_prefix,
-        "doc_prefix": EMBEDDER_SPEC.doc_prefix,
-        "max_tokens": int(EMBEDDER_SPEC.max_tokens),
+        "model": layout.embedder_model,
+        "tag": spec.tag,
+        "dims": int(layout.embedder_dims),
+        "identity": spec.identity,
+        "query_prefix": spec.query_prefix,
+        "doc_prefix": spec.doc_prefix,
+        "max_tokens": int(spec.max_tokens),
     }
 
 
@@ -226,6 +234,36 @@ def _collection_names(client: QdrantClient) -> list[str]:
         raise SnapshotError(ERROR_INTERNAL, f"list collections failed: {exc}") from exc
 
 
+def _collection_aliases(client: QdrantClient) -> dict[str, str]:
+    try:
+        response = client.get_aliases()
+    except Exception:
+        return {}
+    items = getattr(response, "aliases", response) or []
+    aliases: dict[str, str] = {}
+    for item in items:
+        alias = getattr(item, "alias_name", None)
+        collection = getattr(item, "collection_name", None)
+        if alias and collection:
+            aliases[str(alias)] = str(collection)
+    return aliases
+
+
+def _selected_collection_names(
+    client: QdrantClient, allowed: tuple[str, ...] | None
+) -> list[str]:
+    names = _collection_names(client)
+    if allowed is None:
+        return names
+    allowed_set = set(allowed)
+    aliases = _collection_aliases(client)
+    return [
+        name
+        for name in allowed
+        if name in allowed_set and (name in names or aliases.get(name) in names)
+    ]
+
+
 def _safe_name(name: str) -> str:
     cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name)
     return cleaned or "collection"
@@ -273,6 +311,8 @@ def _prepare_clients(
     ):
         if provided is not None:
             clients[store_id] = (provided, False)
+        elif not path:
+            clients[store_id] = (None, False)
         elif store_id == "hot" and not os.path.isdir(path) and os.path.isdir(cold_path):
             clients[store_id] = (None, False)
         else:
@@ -931,6 +971,33 @@ def _check_batch_size(batch_size: int) -> None:
         )
 
 
+def _confined_snapshot_dir(
+    raw: str,
+    context: TenantContext | None,
+    *,
+    required: bool,
+) -> Path:
+    expanded = Path(os.path.abspath(os.path.expanduser(str(raw))))
+    if context is not None:
+        base = os.path.realpath(context.root)
+        real = os.path.realpath(str(expanded))
+        try:
+            inside = os.path.commonpath([base, real]) == base
+        except ValueError:
+            inside = False
+        if not inside:
+            raise SnapshotError(
+                ERROR_INVALID_REQUEST,
+                "snapshot path escapes tenant root",
+                namespace="rest",
+            )
+    if required and not expanded.is_dir():
+        raise SnapshotError(
+            ERROR_SNAPSHOT_MISSING_DIR, f"snapshot dir missing: {expanded}"
+        )
+    return expanded
+
+
 def export_snapshot(
     target_dir: str,
     *,
@@ -941,6 +1008,9 @@ def export_snapshot(
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_points: int | None = None,
     time_budget_seconds: float | None = None,
+    context: TenantContext | None = None,
+    cold_collections: tuple[str, ...] | None = None,
+    hot_collections: tuple[str, ...] | None = None,
 ) -> dict[str, JsonValue]:
     """Export both Qdrant stores into target_dir with resumable shards."""
     _check_batch_size(batch_size)
@@ -962,7 +1032,7 @@ def export_snapshot(
         )
     cold_path = os.path.abspath(os.path.expanduser(str(cold_path)))
     hot_path = os.path.abspath(os.path.expanduser(str(hot_path)))
-    target = Path(os.path.abspath(os.path.expanduser(str(target_dir))))
+    target = _confined_snapshot_dir(target_dir, context, required=False)
     if target.exists() and not target.is_dir():
         raise SnapshotError(
             ERROR_SNAPSHOT_INVALID_STATE, f"target is not a directory: {target}"
@@ -972,7 +1042,7 @@ def export_snapshot(
     started = time.monotonic()
     clients: dict[str, tuple[QdrantClient | None, bool]] = {}
     try:
-        embedder = _embedder_identity()
+        embedder = _embedder_identity(context)
         manifest = _load_manifest(target)
         if manifest is not None:
             _check_manifest_header(manifest)
@@ -1023,7 +1093,9 @@ def export_snapshot(
                 client = clients[store_id][0]
                 if client is None:
                     continue
-                for name in _collection_names(client):
+                allowed = cold_collections if store_id == "cold" else hot_collections
+                names = _selected_collection_names(client, allowed)
+                for name in names:
                     info = client.get_collection(name)
                     expected = int(client.count(name, exact=True).count)
                     sparse_vectors: list[JsonValue] = [*_sparse_names(info)]
@@ -1101,7 +1173,7 @@ def export_snapshot(
             if client is None:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_MISSING_DIR,
-                    f"hot qdrant directory missing: {hot_path}",
+                    f"hot qdrant store missing: {hot_path or 'remote'}",
                 )
             name_value = collection.get("name")
             if not isinstance(name_value, str) or not name_value:
@@ -1496,13 +1568,11 @@ def _verify_resume_state(source: Path, manifest: dict[str, JsonValue]) -> None:
     _refresh_manifest_totals(manifest)
 
 
-def validate_snapshot(source_dir: str) -> dict[str, JsonValue]:
+def validate_snapshot(
+    source_dir: str, *, context: TenantContext | None = None
+) -> dict[str, JsonValue]:
     """Validate manifest, embedder identity/dims, shards, and point counts."""
-    source = Path(os.path.abspath(os.path.expanduser(str(source_dir))))
-    if not source.is_dir():
-        raise SnapshotError(
-            ERROR_SNAPSHOT_MISSING_DIR, f"snapshot dir missing: {source}"
-        )
+    source = _confined_snapshot_dir(source_dir, context, required=True)
     manifest = _load_manifest(source)
     if manifest is None:
         raise SnapshotError(
@@ -1519,7 +1589,7 @@ def validate_snapshot(source_dir: str) -> dict[str, JsonValue]:
             else ERROR_SNAPSHOT_INVALID_STATE
         )
         raise SnapshotError(code, f"snapshot is not complete: {status}")
-    embedder = _embedder_identity()
+    embedder = _embedder_identity(context)
     saved_embedder = manifest.get("embedder")
     if not isinstance(saved_embedder, dict):
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "embedder missing")
@@ -1823,19 +1893,156 @@ def _swap_paths(
     return [backup for _, backup in records if backup is not None]
 
 
+def _validate_remote_scope(
+    manifest: Mapping[str, JsonValue], layout: StorageLayout
+) -> None:
+    expected = {"cold": layout.cold_collection, "hot": layout.hot_collection}
+    raw = manifest.get("collections")
+    if not isinstance(raw, list):
+        return
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        store = str(item.get("store") or "")
+        name = str(item.get("name") or "")
+        if store not in expected or name != expected[store]:
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST,
+                "snapshot collection is outside tenant scope",
+            )
+
+
+def _remote_collection_present(client: QdrantClient, name: str) -> bool:
+    checker = getattr(client, "collection_exists", None)
+    if callable(checker):
+        try:
+            return bool(checker(name))
+        except Exception:
+            pass
+    try:
+        return name in {item.name for item in client.get_collections().collections}
+    except Exception:
+        return False
+
+
+def _remove_remote_target(client: QdrantClient, name: str) -> None:
+    backing = _collection_aliases(client).get(name)
+    if backing is not None:
+        try:
+            client.update_collection_aliases(
+                [DeleteAliasOperation(delete_alias=DeleteAlias(alias_name=name))]
+            )
+        except Exception as exc:
+            raise SnapshotError(
+                ERROR_INTERNAL, f"delete alias {name} failed: {exc}"
+            ) from exc
+        if backing != name and _remote_collection_present(client, backing):
+            try:
+                client.delete_collection(backing)
+            except Exception as exc:
+                raise SnapshotError(
+                    ERROR_INTERNAL, f"delete backing {backing} failed: {exc}"
+                ) from exc
+        return
+    if _remote_collection_present(client, name):
+        client.delete_collection(name)
+
+
+def _restore_remote_snapshot(
+    manifest: Mapping[str, JsonValue],
+    source: Path,
+    layout: StorageLayout,
+    batch_size: int,
+) -> dict[str, Any]:
+    _validate_remote_scope(manifest, layout)
+    client = QdrantClient(
+        url=layout.qdrant_url,
+        api_key=layout.qdrant_api_key or None,
+        force_disable_check_same_thread=True,
+    )
+    restored: list[str] = []
+    try:
+        raw = manifest.get("collections")
+        items = (
+            [item for item in raw if isinstance(item, dict)]
+            if isinstance(raw, list)
+            else []
+        )
+        for collection in items:
+            name_value = collection.get("name")
+            if not isinstance(name_value, str) or not name_value:
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection name"
+                )
+            name = name_value
+            _remove_remote_target(client, name)
+            _create_collection(client, name, collection)
+            pending: list[dict[str, Any]] = []
+            for shard in _manifest_object_list(
+                collection.get("shards"), "collection.shards"
+            ):
+                shard_file = shard.get("file")
+                if not isinstance(shard_file, str) or not shard_file:
+                    raise SnapshotError(
+                        ERROR_SNAPSHOT_INVALID_MANIFEST, "shard file must be string"
+                    )
+                shard_path = source / shard_file
+                for raw_line in shard_path.read_text(encoding="utf-8").split("\n"):
+                    if not raw_line.strip():
+                        continue
+                    pending.append(json.loads(raw_line))
+                    if len(pending) >= batch_size:
+                        _upsert_points(client, name, pending)
+                        pending = []
+            if pending:
+                _upsert_points(client, name, pending)
+            actual = int(client.count(name, exact=True).count)
+            if actual != _int_of(collection.get("point_count")):
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_POINT_MISMATCH,
+                    f"restored collection {name} count {actual} != {collection.get('point_count')}",
+                )
+            restored.append(name)
+    finally:
+        _close_quietly(client)
+    return {
+        "status": "restored",
+        "source_dir": str(source),
+        "cold_path": "remote",
+        "hot_path": "remote",
+        "collections": restored,
+        "cold_collections": [
+            name for name in restored if name == layout.cold_collection
+        ],
+        "hot_collections": [name for name in restored if name == layout.hot_collection],
+        "point_count": _int_of(manifest.get("point_count")),
+        "payload_count": _int_of(manifest.get("payload_count")),
+        "shard_count": _int_of(manifest.get("shard_count")),
+        "backups": [],
+        "mode": "remote",
+    }
+
+
 def restore_snapshot(
     source_dir: str,
     *,
     cold_path: str,
     hot_path: str,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     """Validate a snapshot and restore both Qdrant stores after full verification."""
     _check_batch_size(batch_size)
     schedule_status.start("snapshot_restore")
     try:
-        manifest = validate_snapshot(source_dir)
+        manifest = validate_snapshot(source_dir, context=context)
         source = Path(os.path.abspath(os.path.expanduser(str(source_dir))))
+        if context is not None:
+            layout = StorageLayout.from_config(context)
+            if layout.qdrant_remote:
+                result = _restore_remote_snapshot(manifest, source, layout, batch_size)
+                schedule_status.finish("snapshot_restore", "ok", result=result)
+                return result
         cold = Path(os.path.abspath(os.path.expanduser(str(cold_path))))
         hot = Path(os.path.abspath(os.path.expanduser(str(hot_path))))
         cold_parent = cold.parent
@@ -1899,14 +2106,13 @@ def restore_snapshot(
         raise
 
 
-def default_store_paths() -> tuple[str, str]:
-    """Default cold root and derived hot root from the shared config accessors."""
-    from agent_gateway.core import config
-    from agent_gateway.core.models import index_name, model_tag
-
-    cold = config.qdrant_path()
-    hot = os.path.join(cold, index_name("mem0", model_tag(config.embedder_model())))
-    return cold, hot
+def default_store_paths(
+    context: TenantContext | None = None,
+) -> tuple[str, str]:
+    """Default cold root and derived hot root from the tenant layout."""
+    ctx = context if context is not None else TenantContext.default_local()
+    layout = StorageLayout.from_config(ctx)
+    return layout.qdrant_path, layout.mem0_qdrant_path
 
 
 class _SnapshotParser(argparse.ArgumentParser):
@@ -1971,7 +2177,12 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
     try:
-        default_cold, _ = default_store_paths()
+        from agent_gateway.core.tenant import tenant_from_env
+
+        context = tenant_from_env()
+        layout = StorageLayout.from_config(context)
+        default_cold = layout.qdrant_path
+        default_hot_path = layout.mem0_qdrant_path
     except Exception as exc:
         _emit(
             {
@@ -1985,13 +2196,18 @@ def main(argv: list[str] | None = None) -> int:
         return CLI_EXIT_CODES["operation_error"]
     cold_path = getattr(args, "qdrant_path", "") or default_cold
     try:
-        from agent_gateway.core import config
         from agent_gateway.core.models import index_name, model_tag
 
-        derived_hot = os.path.join(
-            os.path.expanduser(cold_path),
-            index_name("mem0", model_tag(config.embedder_model())),
-        )
+        default_cold_abs = os.path.expanduser(cold_path)
+        if layout.qdrant_remote:
+            derived_hot = ""
+        elif os.path.realpath(default_cold_abs) == os.path.realpath(default_cold):
+            derived_hot = default_hot_path
+        else:
+            derived_hot = os.path.join(
+                default_cold_abs,
+                index_name("mem0", model_tag(layout.embedder_model)),
+            )
     except Exception:
         derived_hot = os.path.join(os.path.expanduser(cold_path), "mem0")
     hot_path = getattr(args, "hot_path", "") or derived_hot
@@ -2004,7 +2220,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise SnapshotError(
                     ERROR_INVALID_REQUEST, "--source-dir is required", namespace="rest"
                 )
-            manifest = validate_snapshot(source_dir)
+            manifest = validate_snapshot(
+                source_dir, context=context if layout.qdrant_remote else None
+            )
+            if layout.qdrant_remote:
+                _validate_remote_scope(manifest, layout)
             collections = _manifest_object_list(
                 manifest.get("collections"), "collections"
             )
@@ -2037,14 +2257,35 @@ def main(argv: list[str] | None = None) -> int:
                 raise SnapshotError(
                     ERROR_INVALID_REQUEST, "--target-dir is required", namespace="rest"
                 )
-            manifest = export_snapshot(
-                target_dir,
-                cold_path=cold_path,
-                hot_path=hot_path,
-                batch_size=args.batch_size,
-                max_points=args.max_points,
-                time_budget_seconds=args.time_budget_seconds,
+            remote_client = (
+                QdrantClient(
+                    url=layout.qdrant_url,
+                    api_key=layout.qdrant_api_key or None,
+                    force_disable_check_same_thread=True,
+                )
+                if layout.qdrant_remote
+                else None
             )
+            try:
+                manifest = export_snapshot(
+                    target_dir,
+                    cold_path=cold_path,
+                    hot_path=hot_path,
+                    cold_client=remote_client,
+                    hot_client=remote_client,
+                    batch_size=args.batch_size,
+                    max_points=args.max_points,
+                    time_budget_seconds=args.time_budget_seconds,
+                    context=context if layout.qdrant_remote else None,
+                    cold_collections=(layout.cold_collection,)
+                    if layout.qdrant_remote
+                    else None,
+                    hot_collections=(layout.hot_collection,)
+                    if layout.qdrant_remote
+                    else None,
+                )
+            finally:
+                _close_quietly(remote_client)
             result = manifest
             schedule_status.finish(
                 "snapshot_cli",
@@ -2063,6 +2304,7 @@ def main(argv: list[str] | None = None) -> int:
                 cold_path=cold_path,
                 hot_path=hot_path,
                 batch_size=args.batch_size,
+                context=context if layout.qdrant_remote else None,
             )
             result = restored
             schedule_status.finish(

@@ -8,8 +8,8 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.services.mcp import server  # noqa: E402
-from agent_gateway.services.mcp import server_rest  # noqa: E402
+from agent_gateway.services.edge import app as edge_app  # noqa: E402
+from agent_gateway.services.rest import routes as server_rest  # noqa: E402
 from agent_gateway.services.quality import service as quality_service  # noqa: E402
 
 
@@ -107,7 +107,7 @@ class QualityRestTest(unittest.TestCase):
             "agent_gateway.services.quality.service.health_snapshot",
             side_effect=RuntimeError("bad"),
         ):
-            app = server.build_asgi(Starlette())
+            app = edge_app.build_asgi(Starlette())
             client = TestClient(app)
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)

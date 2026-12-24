@@ -164,8 +164,6 @@ def matches_accel_client(headers: HeaderSource, accel: ClientAccel) -> str | Non
     return None
 
 
-CLIENT_ACCEL = load_client_accel(proxy_config.CLIENT_ACCEL_JSON)
-
 # ---------------------------------------------------------------------------
 # Request profile
 # ---------------------------------------------------------------------------
@@ -196,7 +194,9 @@ def is_claude_classifier_shape(body: dict[str, Any]) -> bool:
 
 
 def match_claude_classifier(body: dict[str, Any], headers: HeaderSource) -> bool:
-    client = matches_accel_client(headers, CLIENT_ACCEL)
+    client = matches_accel_client(
+        headers, load_client_accel(proxy_config.get_proxy_config().client_accel_json)
+    )
     if not client:
         logger.info(
             json.dumps(
@@ -243,11 +243,12 @@ def adjust_classifier_request(body: dict[str, Any], _api_format: str) -> None:
             body["max_tokens"] = _CLASSIFIER_MAX_TOKENS_MIN
 
 
-def _claude_classifier_policy() -> RequestPolicy:
+def _claude_classifier_policy(context: Any = None) -> RequestPolicy:
+    cfg = proxy_config.get_proxy_config(context)
     return RequestPolicy(
         name="claude-classifier",
         bypass_rewrites=True,
-        model=proxy_config.CLASSIFIER_MODEL or None,
+        model=cfg.classifier_model or None,
         disable_thinking=True,
         adjust_body=adjust_classifier_request,
         response_guard=guard_classifier_response,

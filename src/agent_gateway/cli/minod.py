@@ -12,21 +12,25 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.cli import env_builder
-from agent_gateway.core import config_loader, daemon, paths, ports
+from agent_gateway.core import config_loader, daemon, ports
+from agent_gateway.core.tenant import TenantContext, TenantError, tenant_from_env
 
 MIN_PYTHON = (3, 12)
 
 #: service -> (config key for an explicit port, default start port)
 SERVICE_PORTS = {
-    daemon.SERVICE_MCP: ("server.mcp.port", 9001),
+    daemon.SERVICE_GATEWAY_EDGE: ("server.mcp.port", 9001),
     daemon.SERVICE_PROXY: ("server.proxy.port", 8613),
 }
 
 #: service -> module exposing `main()`
 SERVICE_MODULES = {
-    daemon.SERVICE_MCP: "agent_gateway.services.mcp.server",
+    daemon.SERVICE_MEMORY_WORKER: "agent_gateway.services.memory.worker",
+    daemon.SERVICE_SCHEDULER_WORKER: "agent_gateway.services.scheduler.worker",
+    daemon.SERVICE_GATEWAY_EDGE: "agent_gateway.services.edge.server",
     daemon.SERVICE_PROXY: "agent_gateway.services.proxy.token_proxy",
 }
 
@@ -66,13 +70,16 @@ def _alive(pid: object) -> bool:
     return True
 
 
-def _resolve_port(service: str) -> int:
+def _resolve_port(service: str, context: TenantContext) -> int:
     """Explicit config → recorded healthy service → first free port."""
     key, base = SERVICE_PORTS[service]
-    configured = config_loader.value(key, 0)
+    document = config_loader.load_document(
+        config_loader.config_file_for_root(context.root)
+    )
+    configured = config_loader.value_in(document, key, 0)
     if isinstance(configured, int) and configured > 0:
         return configured
-    state = daemon.read_state(service)
+    state = daemon.read_state_for(service, context)
     if state:
         port, pid = state.get("port"), state.get("pid")
         if isinstance(port, int) and _alive(pid):
@@ -81,24 +88,29 @@ def _resolve_port(service: str) -> int:
     return ports.find_available(base)
 
 
-def _environment(service: str, port: int) -> dict[str, str]:
+def _environment(
+    service: str, port: int | None, context: TenantContext | None = None
+) -> dict[str, str]:
     env = dict(os.environ)
-    if service == daemon.SERVICE_MCP:
-        env.update(env_builder.mcp_environment(port))
+    if service == daemon.SERVICE_GATEWAY_EDGE:
+        env.update(env_builder.mcp_environment(port or 9001, context))
+    elif service == daemon.SERVICE_PROXY:
+        env.update(env_builder.proxy_environment(port or 8613, context))
     else:
-        env.update(env_builder.proxy_environment(port))
+        env.update(env_builder.worker_environment(context))
     env.setdefault("PYTHONUNBUFFERED", "1")
     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     return env
 
 
-def check() -> int:
+def check(context: TenantContext | None = None) -> int:
     """Report whether a standalone run has everything it needs."""
+    context = context if context is not None else TenantContext.default_local()
     ok = True
-    root = str(paths.gateway_home())
+    root = str(context.root)
     ok = _report(bool(root), f"config root: {root}") and ok
 
-    path = config_loader.config_file()
+    path = config_loader.config_file_for_root(context.root)
     if path.is_file():
         parsed, message = _config_parses(path)
         ok = _report(parsed, message) and ok
@@ -110,10 +122,16 @@ def check() -> int:
         _report(sys.version_info[:2] >= MIN_PYTHON, f"python {version} (need >= 3.12)")
         and ok
     )
-    ok = _report(daemon.state_dir() is not None, "runtime state dir resolvable") and ok
+    ok = (
+        _report(
+            bool(context.root) and Path(context.root).is_dir(),
+            "runtime state dir resolvable",
+        )
+        and ok
+    )
 
     for service in SERVICE_PORTS:
-        port = _resolve_port(service)
+        port = _resolve_port(service, context)
         online = not ports.is_available(port) and daemon.health_ok(
             _health_url(port), timeout=0.5
         )
@@ -129,7 +147,9 @@ def check() -> int:
     return 0 if ok else 1
 
 
-def _shutdown(children: dict[str, subprocess.Popen[bytes]]) -> None:
+def _shutdown(
+    children: dict[str, subprocess.Popen[bytes]], context: TenantContext
+) -> None:
     for proc in children.values():
         if proc.poll() is None:
             proc.terminate()
@@ -140,40 +160,59 @@ def _shutdown(children: dict[str, subprocess.Popen[bytes]]) -> None:
             proc.kill()
             proc.wait()
     for service in children:
-        daemon.clear_state(service)
+        daemon.clear_state_for(service, context)
 
 
-def serve(services: list[str]) -> int:
-    """Start the requested services, record their ports, stop them together."""
+def serve(services: list[str], context: TenantContext | None = None) -> int:
+    """Start the requested roles in order, record ports, stop them together."""
+    context = context if context is not None else TenantContext.default_local()
     stop = threading.Event()
     daemon.install_stop_handlers(stop)
     children: dict[str, subprocess.Popen[bytes]] = {}
+    ports: dict[str, int] = {}
     try:
-        for service in services:
-            port = _resolve_port(service)
-            if not ports.is_available(port):
-                print(f"[agent-gateway] {service}: port {port} is already in use")
-                return 1
+        ordered = [name for name in SERVICE_MODULES if name in services]
+        for service in ordered:
+            port: int | None = None
+            if service in SERVICE_PORTS:
+                port = _resolve_port(service, context)
+                if not ports_available(port):
+                    print(f"[agent-gateway] {service}: port {port} is already in use")
+                    return 1
             bootstrap = f"from {SERVICE_MODULES[service]} import main; main()"
             proc = subprocess.Popen(
-                [sys.executable, "-c", bootstrap], env=_environment(service, port)
+                [sys.executable, "-c", bootstrap],
+                env=_environment(service, port, context),
             )
             children[service] = proc
-            daemon.write_state(service, port, pid=proc.pid)
-            print(f"[agent-gateway] {service} starting on {port} (pid {proc.pid})")
+            if port is not None:
+                ports[service] = port
+                daemon.write_state_for(service, context, port=port, pid=proc.pid)
+                print(f"[agent-gateway] {service} starting on {port} (pid {proc.pid})")
+            else:
+                print(f"[agent-gateway] {service} starting (pid {proc.pid})")
 
         for service, proc in children.items():
-            state = daemon.read_state(service) or {}
-            port = int(state.get("port", 0))
+            if service in ports:
+                port = ports[service]
 
-            def _healthy(p: int = port) -> bool:
-                return daemon.health_ok(_health_url(p))
+                def _healthy(p: int = port) -> bool:
+                    return daemon.health_ok(_health_url(p))
 
-            if daemon.wait_until(_healthy, HEALTH_TIMEOUT):
-                print(f"[agent-gateway] {service} healthy")
+                if daemon.wait_until(_healthy, HEALTH_TIMEOUT):
+                    print(f"[agent-gateway] {service} healthy")
+                else:
+                    print(f"[agent-gateway] {service} failed health check")
+                    return 1
             else:
-                print(f"[agent-gateway] {service} failed health check")
-                return 1
+                socket_file = os.path.join(context.root, "run", f"{service}.sock")
+
+                def _socket_ready(path: str = socket_file, p: Any = proc) -> bool:
+                    return os.path.exists(path) and p.poll() is None
+
+                if not daemon.wait_until(_socket_ready, HEALTH_TIMEOUT):
+                    print(f"[agent-gateway] {service} failed to become ready")
+                    return 1
 
         while not stop.is_set():
             if any(proc.poll() is not None for proc in children.values()):
@@ -182,7 +221,11 @@ def serve(services: list[str]) -> int:
             stop.wait(0.5)
         return 0
     finally:
-        _shutdown(children)
+        _shutdown(children, context)
+
+
+def ports_available(port: int) -> bool:
+    return ports.is_available(port)
 
 
 def graph_command(argv: list[str]) -> int:
@@ -217,6 +260,10 @@ def main(argv: list[str] | None = None) -> int:
     args_in = list(sys.argv[1:] if argv is None else argv)
     if args_in[:1] == ["graph"]:
         return graph_command(args_in[1:])
+    if args_in[:1] == ["runtime"]:
+        from agent_gateway.cli.runtime_status import runtime_command
+
+        return runtime_command(args_in[1:])
 
     parser = argparse.ArgumentParser(
         prog="agent-gateway", description="AI capability layer for Utility clients"
@@ -247,11 +294,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="report config keys read in source but missing from schema",
     )
-    parser.add_argument("--service", choices=("mcp", "proxy", "all"), default="all")
+    parser.add_argument(
+        "--service",
+        choices=(
+            "gateway-edge",
+            "memory-worker",
+            "scheduler-worker",
+            "proxy",
+            "all",
+        ),
+        default="all",
+    )
     args = parser.parse_args(argv)
 
     if args.check:
-        return check()
+        try:
+            return check(tenant_from_env())
+        except TenantError as exc:
+            print(f"[agent-gateway] check failed: {exc}")
+            return 2
     if args.export_contracts:
         from pathlib import Path
 
@@ -286,16 +347,26 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 2
 
+    try:
+        context = tenant_from_env()
+    except TenantError as exc:
+        print(f"[agent-gateway] invalid tenant: {exc}")
+        return 2
     requested = list(SERVICE_MODULES) if args.service == "all" else [args.service]
+    mcp_on = env_builder.mcp_enabled(context)
     enabled = {
-        daemon.SERVICE_MCP: env_builder.mcp_enabled(),
-        daemon.SERVICE_PROXY: env_builder.proxy_enabled(),
+        daemon.SERVICE_MEMORY_WORKER: mcp_on,
+        daemon.SERVICE_SCHEDULER_WORKER: mcp_on,
+        daemon.SERVICE_GATEWAY_EDGE: mcp_on,
+        daemon.SERVICE_PROXY: env_builder.proxy_enabled(context),
     }
     selected = [service for service in requested if enabled[service]]
     if not selected:
-        print("[agent-gateway] nothing to serve: mcp and modelProxy are both off")
+        print(
+            "[agent-gateway] nothing to serve: gatewayEdge and modelProxy are both off"
+        )
         return 1
-    return serve(selected)
+    return serve(selected, context)
 
 
 if __name__ == "__main__":

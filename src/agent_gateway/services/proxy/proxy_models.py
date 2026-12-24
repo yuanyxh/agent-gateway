@@ -7,10 +7,11 @@ from aiohttp import web
 from agent_gateway.core.observability import Event
 from agent_gateway.core.conventions import HEALTH_STATUS_OK
 from agent_gateway.core.db import conn as dbconn
-from agent_gateway.services.proxy.usage_constants import DB_PATH
+from agent_gateway.core.tenant import TenantContext
+from agent_gateway.services.proxy.usage_constants import db_path
 
 
-from agent_gateway.services.proxy.proxy_config import PROVIDERS, logger
+from agent_gateway.services.proxy.proxy_config import get_proxy_config, logger
 
 _MODEL_CREATED_EPOCH = 1767225600
 
@@ -53,8 +54,9 @@ async def _handle_models(request: web.Request) -> web.Response:
 
     Providing only one would make the other protocol's SDK fail to parse.
     """
+    cfg = get_proxy_config()
     entries: list[tuple[str, str]] = [
-        (p.get("name", ""), m) for p in PROVIDERS for m in p.get("models", [])
+        (p.get("name", ""), m) for p in cfg.providers for m in p.get("models", [])
     ]
 
     if _models_schema_for(request) == "openai":
@@ -112,7 +114,7 @@ async def handle_health(request: web.Request) -> web.Response:
 async def handle_usage_summary(request: web.Request) -> web.Response:
     """Today's usage summary (for Swift to query)."""
     try:
-        with dbconn(DB_PATH) as conn:
+        with dbconn(db_path(TenantContext.default_local())) as conn:
             row = conn.execute("""
                 SELECT
                     COALESCE(SUM(input_tokens), 0),
@@ -168,7 +170,7 @@ async def handle_usage_tools(request: web.Request) -> web.Response:
     try:
         days = _usage_days(request)
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        with dbconn(DB_PATH) as conn:
+        with dbconn(db_path(TenantContext.default_local())) as conn:
             rows = conn.execute(
                 """
                 WITH calls AS (
@@ -213,7 +215,7 @@ async def handle_usage_layers(request: web.Request) -> web.Response:
         limit = int(request.query.get("limit", "50"))
         offset = int(request.query.get("offset", "0"))
 
-        with dbconn(DB_PATH) as conn:
+        with dbconn(db_path(TenantContext.default_local())) as conn:
             if level == "core":
                 # query only end_turn (core exchange)
                 rows = conn.execute(

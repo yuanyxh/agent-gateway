@@ -731,7 +731,9 @@
           "tool_output_db",
           "upstream"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "tenant_id"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -858,7 +860,10 @@
           "tool_name",
           "tool_names"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "tenant_id",
+          "trace_id"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },

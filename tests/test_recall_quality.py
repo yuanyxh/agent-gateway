@@ -20,6 +20,7 @@ from agent_gateway.core import (  # noqa: E402
     embedder as server_embed,
     runtime_state as server_state,
 )
+from agent_gateway.core.settings import NotesSettings  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
@@ -61,7 +62,10 @@ class NotesCoverageTest(unittest.TestCase):
                 "RSS 治理 日报 规则 改进", encoding="utf-8"
             )
             Path(root, "partial.md").write_text("RSS 日报", encoding="utf-8")
-            with mock.patch.object(recall_arms, "NOTES_DIR", root):
+            notes = NotesSettings(
+                notes_dir=root, exclude_dirs=frozenset(), extensions=(".md",)
+            )
+            with mock.patch.object(recall_arms, "_notes", return_value=notes):
                 arm = recall_arms.NotesArm(min_coverage=FLOORS["notes_coverage"])
                 result = arm.retrieve(Query(text="RSS 治理 日报 规则 改进"), limit=5)
 
@@ -300,7 +304,15 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(server_state, "get_hot_memory", return_value=hot),
                 mock.patch.object(server_state, "get_qdrant", return_value=None),
                 mock.patch.object(server_embed, "embed_query", return_value=None),
-                mock.patch.object(recall_arms, "NOTES_DIR", root),
+                mock.patch.object(
+                    recall_arms,
+                    "_notes",
+                    return_value=NotesSettings(
+                        notes_dir=root,
+                        exclude_dirs=frozenset(),
+                        extensions=(".md",),
+                    ),
+                ),
                 mock.patch.object(
                     server_recall_tools, "expand_episodes", return_value=related or []
                 ),

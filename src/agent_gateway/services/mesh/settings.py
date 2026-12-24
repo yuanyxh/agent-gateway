@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_gateway.core import config, paths, storage
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.services.mesh.transport import Peer
 
 
@@ -43,27 +44,37 @@ def _peers(raw: object) -> list[Peer]:
     return peers
 
 
-def load(mcp_enabled: bool) -> MeshSettings | None:
+def load(
+    mcp_enabled: bool, context: TenantContext | None = None
+) -> MeshSettings | None:
     """Return settings when the mesh should run; `None` disables every route."""
     if not mcp_enabled:
         return None
-    if not _as_bool(config.raw("server.mesh.enabled", None), True):
+    resolved = context if context is not None else current_tenant_context()
+
+    def _raw(path: str, default: object) -> object:
+        if context is not None:
+            return config.raw(path, default, context=context)  # type: ignore[arg-type]
+        return config.raw(path, default)  # type: ignore[arg-type]
+
+    if not _as_bool(_raw("server.mesh.enabled", None), True):
         return None
-    gateway_id = str(config.raw("server.mesh.gatewayId", "") or "")
+    gateway_id = str(_raw("server.mesh.gatewayId", "") or "")
     if not gateway_id:
         gateway_id = f"gw-{socket.gethostname().split('.')[0] or 'local'}"
-    raw_dir = str(config.raw("server.mesh.dataDir", "") or "").strip()
-    data_dir = (
-        Path(raw_dir).expanduser()
-        if raw_dir
-        else paths.gateway_home() / storage.MESH_DIR
-    )
-    token = str(config.raw("server.mesh.token", "") or "")
-    raw_ttl = config.raw("server.mesh.heartbeatTtlSeconds", 120) or 120
+    raw_dir = str(_raw("server.mesh.dataDir", "") or "").strip()
+    if raw_dir:
+        data_dir = Path(raw_dir).expanduser()
+    elif resolved is not None:
+        data_dir = Path(resolved.root) / storage.MESH_DIR
+    else:
+        data_dir = paths.gateway_home() / storage.MESH_DIR
+    token = str(_raw("server.mesh.token", "") or "")
+    raw_ttl = _raw("server.mesh.heartbeatTtlSeconds", 120) or 120
     if not isinstance(raw_ttl, (int, float, str)):
         raise TypeError(f"unsupported heartbeatTtlSeconds: {type(raw_ttl).__name__}")
     ttl = int(raw_ttl)
-    peers = _peers(config.raw("server.mesh.peers", None))
+    peers = _peers(_raw("server.mesh.peers", None))
     return MeshSettings(
         enabled=True,
         gateway_id=gateway_id,

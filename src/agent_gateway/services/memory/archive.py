@@ -25,26 +25,42 @@ from qdrant_client.models import (
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.settings import (
     ARCHIVED_AT_FIELD,
-    ARCHIVE_DAYS,
-    ARCHIVE_INTERVAL_HOURS,
-    COLD_COLLECTION,
     COLD_SOURCE_MEMORY_IDS_FIELD,
     COLD_STALE_FIELD,
-    DEFAULT_HEAT_SCORE,
-    DEFAULT_USER_ID,
-    HEAT_DECAY_PER_DAY,
     PROCESSED_FIELD,
     PROCESSED_RETIRED_MASK,
     STATUS_ARCHIVED,
     STATUS_FIELD,
+    MemoryTuning,
+    StorageLayout,
 )
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import link as memory_link
+from agent_gateway.services.memory import projection as memory_projection
+from agent_gateway.services.memory import write_sync
 from agent_gateway.services.memory import retention
 from agent_gateway.services.memory import schedule_status
 from agent_gateway.services.memory import store as memory_store
 
 logger = setup_logging("server")
+
+
+def _resolve_context(context: TenantContext | None = None) -> TenantContext:
+    return context if context is not None else TenantContext.default_local()
+
+
+def _layout(context: TenantContext | None = None) -> StorageLayout:
+    return StorageLayout.from_config(_resolve_context(context))
+
+
+def _tuning(context: TenantContext | None = None) -> MemoryTuning:
+    return MemoryTuning.from_config(_resolve_context(context))
+
+
+def _user_id(context: TenantContext | None = None) -> str:
+    return _resolve_context(context).user_id
+
 
 ARCHIVE_COLLECTION_SUFFIX = "_archive"
 RELOCATE_BATCH_SIZE = 100
@@ -148,7 +164,9 @@ def _retrieve_points(
     )
 
 
-def get_archived_payload(hot: Any, memory_id: str) -> dict[str, Any] | None:
+def get_archived_payload(
+    hot: Any, memory_id: str, *, raise_on_error: bool = False
+) -> dict[str, Any] | None:
     client, _, archive_name = _hot_store(hot)
     if not client or not archive_name or not memory_id:
         return None
@@ -163,6 +181,8 @@ def get_archived_payload(hot: Any, memory_id: str) -> dict[str, Any] | None:
         )
     except Exception as e:
         logger.warning(f"Archive read failed for {memory_id}: {e}")
+        if raise_on_error:
+            raise
         return None
     if not points:
         return None
@@ -516,9 +536,11 @@ def _mark_cold_stale_for(
     *,
     require_all_sources: bool = False,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> int:
     if not memory_ids or qdrant is None:
         return 0
+    cold_collection = _layout(context).cold_collection
     try:
         selector = Filter(
             must=[
@@ -532,7 +554,7 @@ def _mark_cold_stale_for(
         offset: Any = None
         while True:
             batch, offset = qdrant.scroll(
-                collection_name=COLD_COLLECTION,
+                collection_name=cold_collection,
                 scroll_filter=selector,
                 limit=1000,
                 offset=offset,
@@ -574,7 +596,7 @@ def _mark_cold_stale_for(
             ]
         if marked:
             qdrant.set_payload(
-                collection_name=COLD_COLLECTION,
+                collection_name=cold_collection,
                 payload={COLD_STALE_FIELD: True},
                 points=marked,
             )
@@ -612,10 +634,14 @@ def run_archive_sync_impl(
     *,
     db_path: str | None = None,
     meta: dict[str, Any] | None = None,
+    context: TenantContext | None = None,
 ) -> tuple[int, int, int]:
     now = now or datetime.now()
     now_iso = now.isoformat()
-    cold_cutoff = (now - timedelta(days=ARCHIVE_DAYS)).isoformat()
+    tuning = _tuning(context)
+    layout = _layout(context)
+    cold_collection = layout.cold_collection
+    cold_cutoff = (now - timedelta(days=tuning.archive_days)).isoformat()
     archived_hot, archived_count, decayed_count = 0, 0, 0
     archived_ids: list[str] = []
     hot_failed = 0
@@ -624,10 +650,17 @@ def run_archive_sync_impl(
     hot_truncated = False
     hot_remaining: int | None = None
     hot_offset = None
+    hot_intents: dict[str, write_sync.WriteIntent] = {}
+    sync: Any = None
+    if hot_memory or qdrant:
+        try:
+            sync = write_sync.sync_store(context)
+        except Exception as e:  # noqa: BLE001 - primary writes skip when outbox is down
+            logger.warning(f"[projection] outbox unavailable for archive: {e}")
     if hot_memory:
         try:
             vs = hot_memory.vector_store
-            qfilter = vs._create_filter({"user_id": DEFAULT_USER_ID})
+            qfilter = vs._create_filter({"user_id": _user_id(context)})
             while True:
                 scroll_result = vs.client.scroll(
                     collection_name=vs.collection_name,
@@ -668,6 +701,25 @@ def run_archive_sync_impl(
                     patch = _archive_payload(
                         payload, flags | PROCESSED_RETIRED_MASK, now_iso
                     )
+                    if sync is None:
+                        hot_failed += 1
+                        logger.warning(
+                            f"Hot archive skipped, outbox unavailable: {point.id}"
+                        )
+                        continue
+                    try:
+                        intent = write_sync.begin(
+                            context,
+                            "hot",
+                            str(point.id),
+                            "archive",
+                            payload={"node_id": str(point.id), **patch},
+                            store=sync,
+                        )
+                    except Exception as e:  # noqa: BLE001 - intent failure rejects write
+                        hot_failed += 1
+                        logger.warning(f"Hot archive intent failed for {point.id}: {e}")
+                        continue
                     try:
                         vs.client.set_payload(
                             collection_name=vs.collection_name,
@@ -676,7 +728,9 @@ def run_archive_sync_impl(
                         )
                         archived_hot += 1
                         archived_ids.append(str(point.id))
+                        hot_intents[str(point.id)] = intent
                     except Exception as e:
+                        write_sync.fail(intent, e)
                         hot_failed += 1
                         logger.warning(
                             f"Hot archive set_payload failed for {point.id}: {e}"
@@ -689,9 +743,20 @@ def run_archive_sync_impl(
             hot_remaining = None
             logger.warning(f"Hot cleanup failed: {e}")
         if archived_ids:
-            memory_link.record_hot_status(
-                archived_ids, STATUS_ARCHIVED, db_path=db_path
-            )
+            try:
+                archive_kwargs: dict[str, Any] = {"db_path": db_path}
+                if context is not None:
+                    archive_kwargs["context"] = context
+                memory_link.record_hot_status(
+                    archived_ids, STATUS_ARCHIVED, **archive_kwargs
+                )
+            except Exception as e:  # noqa: BLE001 - keep outbox for retry
+                logger.warning(f"[projection] archive projection deferred: {e}")
+                for archived_id in archived_ids:
+                    write_sync.fail(hot_intents[archived_id], e)
+            else:
+                for archived_id in archived_ids:
+                    write_sync.ack(hot_intents[archived_id])
             try:
                 memory_entities.reconcile_superseded_memories(
                     archived_ids,
@@ -709,18 +774,20 @@ def run_archive_sync_impl(
                 qdrant,
                 require_all_sources=True,
                 db_path=db_path,
+                context=context,
             )
         relocated = relocate_archived_points(hot_memory)
         if meta is not None:
             meta["relocated"] = relocated["relocated"]
             meta["relocate_failed"] = relocated["failed"]
     archived_cold_points: list[str] = []
+    cold_intents: dict[str, write_sync.WriteIntent] = {}
     if qdrant:
         try:
             scroll_limit, scroll_offset, cold_processed = 1000, None, 0
             while True:
                 batch, scroll_offset = qdrant.scroll(
-                    collection_name=COLD_COLLECTION,
+                    collection_name=cold_collection,
                     with_payload=True,
                     with_vectors=False,
                     limit=scroll_limit,
@@ -732,34 +799,54 @@ def run_archive_sync_impl(
                     cold_processed += 1
                     payload = point.payload or {}
                     last_access = payload.get("last_accessed_at", "")
-                    heat_score = payload.get("heat_score", DEFAULT_HEAT_SCORE)
+                    heat_score = payload.get("heat_score", tuning.default_heat_score)
                     stale_and_old = payload.get(COLD_STALE_FIELD) and (
                         not last_access or last_access < cold_cutoff
                     )
                     if not payload.get("archived") and (
                         (last_access and last_access < cold_cutoff) or stale_and_old
                     ):
+                        if sync is None:
+                            continue
+                        try:
+                            cold_intent = write_sync.begin(
+                                context,
+                                "cold",
+                                str(point.id),
+                                "archive",
+                                payload={**payload, "archived": True},
+                                store=sync,
+                            )
+                        except Exception as e:  # noqa: BLE001 - reject primary
+                            logger.warning(
+                                f"Cold archive intent failed for {point.id}: {e}"
+                            )
+                            cold_intent = None
+                        if cold_intent is None:
+                            continue
                         try:
                             qdrant.set_payload(
-                                collection_name=COLD_COLLECTION,
+                                collection_name=cold_collection,
                                 payload={"archived": True},
                                 points=[point.id],
                             )
                             archived_count += 1
                             archived_cold_points.append(str(point.id))
-                        except Exception:
-                            pass
+                            cold_intents[str(point.id)] = cold_intent
+                        except Exception as e:
+                            write_sync.fail(cold_intent, e)
                     if last_access and not payload.get("archived"):
                         try:
                             last_dt = datetime.fromisoformat(last_access)
                             days_since = (now - last_dt).days
                             if days_since > 0:
                                 new_heat = max(
-                                    0.1, heat_score - HEAT_DECAY_PER_DAY * days_since
+                                    0.1,
+                                    heat_score - tuning.heat_decay_per_day * days_since,
                                 )
                                 if abs(new_heat - heat_score) > 0.001:
                                     qdrant.set_payload(
-                                        collection_name=COLD_COLLECTION,
+                                        collection_name=cold_collection,
                                         payload={"heat_score": new_heat},
                                         points=[point.id],
                                     )
@@ -773,15 +860,27 @@ def run_archive_sync_impl(
     if archived_cold_points:
         archived_nodes: list[str] = []
         for point_id in archived_cold_points:
+            cold_intent = cold_intents.get(point_id)
             try:
                 node = memory_store.find_node_by_point_id(point_id, db_path=db_path)
                 if node and node.get("node_id"):
-                    memory_store.set_status(
-                        node["node_id"], STATUS_ARCHIVED, db_path=db_path
-                    )
-                    archived_nodes.append(str(node["node_id"]))
+                    node_id = str(node["node_id"])
+                    memory_store.set_status(node_id, STATUS_ARCHIVED, db_path=db_path)
+                    archived_nodes.append(node_id)
+                    if cold_intent is not None:
+                        record = memory_projection.project_status(
+                            context,
+                            "cold",
+                            node_id,
+                            STATUS_ARCHIVED,
+                            generation=cold_intent.generation,
+                        )
+                        memory_projection.apply_record(context, record, db_path=db_path)
+                        write_sync.ack(cold_intent)
             except Exception as e:
                 logger.warning(f"Cold archive node status failed for {point_id}: {e}")
+                if cold_intent is not None:
+                    write_sync.fail(cold_intent, e)
         if archived_nodes:
             try:
                 memory_entities.reconcile_superseded_memories(
@@ -817,21 +916,21 @@ async def run_archive_sync(
     qdrant: Any,
     ensure_hot_memory: Callable[[], Awaitable[object]],
     now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> tuple[int, int, int]:
-    # Same reason as recall: `run_archive_sync_impl` only checks `if hot_memory` and does
-    # not initialize it. If there is no hot-layer call for more than one archive period
-    # (24h), archiving spins idly and only reports hot_archived=0. It must be invoked on the
-    # event loop (impl runs in the executor), hence it is placed here.
     await ensure_hot_memory()
-    return await asyncio.to_thread(run_archive_sync_impl, hot_memory, qdrant, now)
+    return await asyncio.to_thread(
+        run_archive_sync_impl, hot_memory, qdrant, now, context=context
+    )
 
 
 async def archive_scheduler(
     get_state: Callable[[], tuple[Any, Any]],
     ensure_hot_memory: Callable[[], Awaitable[object]],
+    context: TenantContext | None = None,
 ) -> None:
-    interval = ARCHIVE_INTERVAL_HOURS * 3600
-    if ARCHIVE_INTERVAL_HOURS <= 0:
+    interval = _tuning(context).archive_interval_hours * 3600
+    if interval <= 0:
         schedule_status.configure("archive", enabled=False, interval_seconds=0)
         schedule_status.finish(
             "archive", "disabled", result={"reason": "interval_disabled"}
@@ -850,7 +949,10 @@ async def archive_scheduler(
         logger.info("=== Archive check started ===")
         try:
             archived_hot, archived_count, decayed_count = await asyncio.wait_for(
-                run_archive_sync(hot_memory, qdrant, ensure_hot_memory), timeout=300
+                run_archive_sync(
+                    hot_memory, qdrant, ensure_hot_memory, context=context
+                ),
+                timeout=300,
             )
             result = {
                 "hot_archived": archived_hot,

@@ -7,19 +7,17 @@ import hashlib
 import json
 from typing import Any
 
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.proxy.proxy_normalize import _result_text as result_text
 from agent_gateway.services.proxy.proxy_protocol import strip_injected_rules
 
 
-from agent_gateway.services.proxy.usage_constants import CLIENT_TEXT, logger
-from agent_gateway.services.proxy.usage_resolver import _TAG_RE
+from agent_gateway.services.proxy.usage_constants import client_text, logger
+from agent_gateway.services.proxy.usage_resolver import strip_client_tags
 
 
-def _extract_user_text(content: object) -> str:
-    """Extract plain text from message content, skipping registered client-injected tags.
-
-    Compatible with the Anthropic (content list of blocks) and OpenAI (content string) formats.
-    """
+def _extract_user_text(content: object, context: TenantContext | None = None) -> str:
+    """Extract plain text from message content, skipping registered tags."""
     if content is None:
         return ""
     if isinstance(content, list):
@@ -29,25 +27,9 @@ def _extract_user_text(content: object) -> str:
             if isinstance(b, dict) and b.get("type") == "text"
         ]
         content = " ".join(text_parts) if text_parts else ""
-    # Strip the injected rule block first, **then** clean tags: the rule block precedes
-    # the real user input, and running tag cleanup first could let the angle brackets in
-    # the rule body eat `---rule_end` as well, causing the strip function to fail to find
-    # the end marker and discard the real user input after the block.
     content_str = strip_injected_rules(str(content))
-    # Strip only registered tags (both open and close tags); keep the remaining text as-is
-    return _TAG_RE.sub("", content_str).strip()
+    return strip_client_tags(content_str, context).strip()
 
-
-#: Continuation-prompt prefixes (each client has its own value) — their body is the
-#: previous turn's summary, not user input, so both the session identifier and user-input
-#: extraction must skip them. See CLIENT_TEXT for the source.
-CONTINUATION_PREFIXES = CLIENT_TEXT.continuation_prefixes
-
-#: Compression-summary prefixes — the continuation request body after context compression
-#: begins with it, and it is likewise the previous turn's summary rather than user input,
-#: so it is skipped along with the continuation prompt (both input_preview and
-#: actual_user_input read these two constants).
-SUMMARY_PREFIXES = CLIENT_TEXT.summary_prefixes
 
 #: The threshold (chars) for a "large user message" that misses the registered text. A user
 #: message exceeding this length that is neither a continuation prompt nor a summary prefix
@@ -92,17 +74,11 @@ SESSION_SYSTEM_LIMIT = 4096
 SESSION_FIRST_USER_LIMIT = 2048
 
 
-def compute_session_key(body: dict[str, Any]) -> str:
-    """Request body → session identifier (first 12 hex chars of SHA256).
-
-    Semantics: same system + tools + first user instruction = same session. Used to
-    aggregate session-level total token consumption and measure "whether filtering really
-    saves money" — saving tokens once does not equal a lower total task cost (truncation
-    makes the model re-read files and increases turns, so the total cost may rise).
-
-    This function is implemented independently and relies on no upper-layer policy —
-    aggregating sessions is purely about recording, unrelated to the forwarding layer.
-    """
+def compute_session_key(
+    body: dict[str, Any], *, context: TenantContext | None = None
+) -> str:
+    """Request body → session identifier (first 12 hex chars of SHA256)."""
+    client = client_text(context)
     parts: list[str] = []
 
     # system: **both protocols must be read**, not just the top-level field.
@@ -142,8 +118,8 @@ def compute_session_key(body: dict[str, Any]) -> str:
     for msg in body.get("messages", []):
         if not isinstance(msg, dict) or msg.get("role") != "user":
             continue
-        text = _extract_user_text(msg.get("content", ""))
-        if text.startswith(CONTINUATION_PREFIXES):
+        text = _extract_user_text(msg.get("content", ""), context)
+        if text.startswith(client.continuation_prefixes):
             continue
         if text:
             parts.append(text[:SESSION_FIRST_USER_LIMIT])
@@ -156,8 +132,11 @@ def compute_session_key(body: dict[str, Any]) -> str:
     return h.hexdigest()[:12]
 
 
-def extract_request_context(body: dict[str, Any]) -> dict[str, Any]:
+def extract_request_context(
+    body: dict[str, Any], *, context: TenantContext | None = None
+) -> dict[str, Any]:
     """Extract context information from the Claude Code request body."""
+    client = client_text(context)
     ctx: dict[str, Any] = {
         "request_type": "conversation",
         "context_summary": "",
@@ -189,39 +168,32 @@ def extract_request_context(body: dict[str, Any]) -> dict[str, Any]:
     # Extract the last user message as context_summary
     for msg in reversed(messages):
         if msg.get("role") == "user":
-            content_str = _extract_user_text(msg.get("content", ""))
+            content_str = _extract_user_text(msg.get("content", ""), context)
             ctx["context_summary"] = content_str[:100]
             break
 
-    # input_preview: concatenate the first 200 chars of all user messages, skipping continuation prompts
+    # input_preview: concatenate the first 200 chars of all user messages.
     user_texts = []
     for msg in messages:
         if msg.get("role") == "user":
-            content_str = _extract_user_text(msg.get("content", ""))
-            # skip continuation prompts
-            if content_str.startswith(CONTINUATION_PREFIXES):
+            content_str = _extract_user_text(msg.get("content", ""), context)
+            if content_str.startswith(client.continuation_prefixes):
                 continue
-            # skip pure summary content
-            if content_str.strip().startswith(SUMMARY_PREFIXES):
+            if content_str.strip().startswith(client.summary_prefixes):
                 continue
-            # a long message that misses the registered text → register a sample (discover unregistered client injections)
             _observe_unregistered_blob(content_str)
             if content_str.strip():
                 user_texts.append(content_str[:200])
     ctx["input_preview"] = " | ".join(user_texts)
 
-    # actual_user_input: extract the user's actual input, skipping continuation prompts and system-reminder
     actual_parts = []
     for msg in messages:
         if msg.get("role") == "user":
-            content_str = _extract_user_text(msg.get("content", ""))
-            # skip the continuation prompt (its body is the previous turn's summary, not user input)
-            if content_str.startswith(CONTINUATION_PREFIXES):
+            content_str = _extract_user_text(msg.get("content", ""), context)
+            if content_str.startswith(client.continuation_prefixes):
                 continue
-            # skip pure summary content
-            if content_str.strip().startswith(SUMMARY_PREFIXES):
+            if content_str.strip().startswith(client.summary_prefixes):
                 continue
-            # a long message that misses the registered text → register a sample (discover unregistered client injections)
             _observe_unregistered_blob(content_str)
             if content_str.strip():
                 actual_parts.append(content_str[:500])

@@ -13,11 +13,9 @@ from agent_gateway.cli.summarize_contract import summarize_contract
 from agent_gateway.core import conventions, l10n, prompt_catalog
 from agent_gateway.core import models as model_mod
 from agent_gateway.core import storage
-from agent_gateway.core.embedder import (
-    EMBEDDER_DIMS,
-    EMBEDDER_SPEC,
-    resolve_embedder_dims,
-)
+from agent_gateway.core.embedder import resolve_embedder_dims
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.models import (
     DEFAULT_MODEL_ID,
     LEGACY_TAG,
@@ -46,6 +44,10 @@ from agent_gateway.services.summarize import storage as sum_storage
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS_DIR = ROOT / "contracts"
 PROMPTS = ROOT / "src" / "agent_gateway" / "prompts"
+
+
+def _embedder_layout() -> StorageLayout:
+    return StorageLayout.from_config(TenantContext.default_local())
 
 
 class MemoryContractTest(unittest.TestCase):
@@ -88,9 +90,12 @@ class MemoryContractTest(unittest.TestCase):
             payload["collections"]["identities"]["default"]["hot_root"],
             index_name("mem0", model_tag(DEFAULT_MODEL_ID)),
         )
-        self.assertEqual(payload["embedder"]["configured"]["dims"], int(EMBEDDER_DIMS))
+        layout = _embedder_layout()
         self.assertEqual(
-            payload["embedder"]["configured"]["identity"], EMBEDDER_SPEC.identity
+            payload["embedder"]["configured"]["dims"], int(layout.embedder_dims)
+        )
+        self.assertEqual(
+            payload["embedder"]["configured"]["identity"], layout.embedder_spec.identity
         )
         catalog = {item["model"]: item for item in payload["embedder"]["known_models"]}
         self.assertIn(DEFAULT_MODEL_ID, catalog)
@@ -204,7 +209,8 @@ class MemoryContractTest(unittest.TestCase):
         )
         self.assertEqual(payload["embedder"]["default"]["model"], DEFAULT_MODEL_ID)
         self.assertEqual(
-            payload["embedder"]["default"]["identity"], EMBEDDER_SPEC.identity
+            payload["embedder"]["default"]["identity"],
+            _embedder_layout().embedder_spec.identity,
         )
         self.assertTrue(payload["embedder"]["known_models"])
         self.assertIn("identity_rule", payload["embedder"])
@@ -364,7 +370,7 @@ class SummarizeContractTest(unittest.TestCase):
         )
         self.assertEqual(
             payload["config"]["llm_fields"]["temperature"],
-            sum_constants.AGGREGATE_LLM_TEMPERATURE,
+            sum_constants.aggregate_llm_temperature(),
         )
         self.assertIn("cold_sync_pending", payload["ledgers"]["cold_sync"]["tables"])
         self.assertIn(
@@ -489,7 +495,7 @@ class PromptAndRuntimeContractTest(unittest.TestCase):
 
     def test_runtime_and_conventions_p8_fields(self) -> None:
         runtime = runtime_contract()
-        mcp = runtime["services"]["mcp"]
+        mcp = runtime["services"]["gatewayEdge"]
         self.assertEqual(
             mcp["health_response_expected"],
             {"status": "ok", "service": "demo-mcp"},
@@ -499,7 +505,8 @@ class PromptAndRuntimeContractTest(unittest.TestCase):
             ["Application startup complete", "Uvicorn running on"],
         )
         self.assertEqual(
-            runtime["health"]["endpoints"]["mcp"]["expected_service"], "demo-mcp"
+            runtime["health"]["endpoints"]["gatewayEdge"]["expected_service"],
+            "demo-mcp",
         )
         self.assertEqual(
             runtime["fixed_identifiers"]["mesh_gateway_name"], "agent-gateway"

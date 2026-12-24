@@ -17,7 +17,22 @@ import asyncio  # noqa: E402
 
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
-from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
+from agent_gateway.core.models import model_spec  # noqa: E402
+from agent_gateway.core.settings import StorageLayout  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
+
+DEFAULT_USER_ID = TenantContext.default_local().user_id
+EMBEDDER_SPEC = StorageLayout.from_config(TenantContext.default_local()).embedder_spec
+TEST_LAYOUT = StorageLayout(
+    qdrant_path="/tmp/anchor-test",
+    mem0_qdrant_path="/tmp/anchor-test/mem0",
+    model_tag="test",
+    cold_collection="test",
+    embedder_model="test-model",
+    embedder_spec=model_spec("test-model", 4),
+    embedder_dims=4,
+    fastembed_cache_dir="/tmp/anchor-cache",
+)
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
@@ -448,7 +463,7 @@ class RelevanceSelectionTest(unittest.TestCase):
         ]
         meta: dict[str, Any] = {}
         with (
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", 4),
+            mock.patch.object(fact_relevance, "_layout", return_value=TEST_LAYOUT),
             mock.patch.object(fact_relevance.rerank, "get_reranker", return_value=None),
             mock.patch.object(
                 server_embed, "embed_texts", return_value=vectors
@@ -493,10 +508,9 @@ class RelevanceSelectionTest(unittest.TestCase):
         db = os.path.join(tmp.name, "graph.sqlite")
         with store.connect(db):
             pass
-        identity = str(server_embed.EMBEDDER_SPEC.identity)
+        identity = str(EMBEDDER_SPEC.identity)
         vector = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
         with (
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", 4),
             mock.patch.object(
                 server_embed, "embed_texts", return_value=[vector]
             ) as embed,

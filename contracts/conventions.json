@@ -114,6 +114,29 @@
           "http_status": 401
         }
       },
+      "ipc": {
+        "ipc_cancelled": {
+          "http_status": 499
+        },
+        "ipc_payload_too_large": {
+          "http_status": 413
+        },
+        "ipc_protocol_error": {
+          "http_status": 400
+        },
+        "ipc_timeout": {
+          "http_status": 504
+        },
+        "overloaded": {
+          "http_status": 503
+        },
+        "tenant_invalid": {
+          "http_status": 400
+        },
+        "worker_unavailable": {
+          "http_status": 503
+        }
+      },
       "quality": {
         "circuit_open": {
           "http_status": 200

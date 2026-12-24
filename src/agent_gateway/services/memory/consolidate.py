@@ -16,28 +16,17 @@ import json
 import random
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import config, prompt_loader
-from agent_gateway.core.config import (
-    memory_brain_pair_mode,
-    memory_brain_sparse_floor,
-    memory_max_summaries,
-    memory_max_summaries_per_episode,
-    memory_neuron_build_enabled,
-    memory_neuron_enabled,
-    memory_neuron_llm_pairs,
-    memory_neuron_orphan_llm_pairs,
-    memory_neuron_orphan_sweep,
-    memory_neuron_review_concurrency,
-    memory_neuron_maintenance_enabled,
-    memory_protect_importance,
-)
 from agent_gateway.core import storage
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import is_public
+from agent_gateway.core.settings import MemoryTuning, StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import (
     anchor_rejudge,
@@ -54,30 +43,80 @@ from agent_gateway.services.retrieval.gate.thresholds import floors_for
 
 logger = setup_logging("server")
 
-#: Work budgets for one run.
-RELATION_PAIR_SAMPLE = int(
-    config.yaml_value("memory.consolidate.relationPairSample", 200)
-)
-#: Contradiction judging is one LLM call per pair, so the weekly pass stops after
-#: this many judged pairs even when more sit inside the band.
-CONTRADICTION_JUDGE_BUDGET = int(
-    config.yaml_value("memory.consolidate.contradictionJudgeBudget", 20)
-)
-CONTRADICTION_CONCURRENCY = int(
-    config.yaml_value("memory.consolidate.contradictionConcurrency", 3)
-)
-LOAD_BATCH = int(config.yaml_value("memory.consolidate.loadBatch", 200))
-NODE_SCAN_LIMIT = int(config.yaml_value("memory.consolidate.nodeScanLimit", 5000))
-CLUSTER_SIZE_CAP = int(config.yaml_value("memory.consolidate.clusterSizeCap", 5))
-COMPRESS_MIN_MEMBERS = int(
-    config.yaml_value("memory.consolidate.compressMinMembers", 2)
-)
+
+@dataclass(frozen=True)
+class ConsolidateTuning:
+    relation_pair_sample: int
+    contradiction_judge_budget: int
+    contradiction_concurrency: int
+    load_batch: int
+    node_scan_limit: int
+    cluster_size_cap: int
+    compress_min_members: int
+    summary_level_max: int
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> ConsolidateTuning:
+        return cls(
+            relation_pair_sample=int(
+                config.yaml_value(
+                    "memory.consolidate.relationPairSample", 200, context=context
+                )
+            ),
+            contradiction_judge_budget=int(
+                config.yaml_value(
+                    "memory.consolidate.contradictionJudgeBudget", 20, context=context
+                )
+            ),
+            contradiction_concurrency=int(
+                config.yaml_value(
+                    "memory.consolidate.contradictionConcurrency", 3, context=context
+                )
+            ),
+            load_batch=int(
+                config.yaml_value("memory.consolidate.loadBatch", 200, context=context)
+            ),
+            node_scan_limit=int(
+                config.yaml_value(
+                    "memory.consolidate.nodeScanLimit", 5000, context=context
+                )
+            ),
+            cluster_size_cap=int(
+                config.yaml_value(
+                    "memory.consolidate.clusterSizeCap", 5, context=context
+                )
+            ),
+            compress_min_members=int(
+                config.yaml_value(
+                    "memory.consolidate.compressMinMembers", 2, context=context
+                )
+            ),
+            summary_level_max=int(
+                config.yaml_value(
+                    "memory.consolidate.summaryLevelMax",
+                    SUMMARY_LEVEL_MAX,
+                    context=context,
+                )
+            ),
+        )
+
+
+def _ctx(context: TenantContext | None) -> TenantContext:
+    return context if context is not None else TenantContext.default_local()
+
+
+def _tuning(context: TenantContext | None) -> ConsolidateTuning:
+    return ConsolidateTuning.from_config(_ctx(context))
+
+
+def _memory_tuning(context: TenantContext | None) -> MemoryTuning:
+    return MemoryTuning.from_config(_ctx(context))
+
 
 CONSOLIDATION_TAG = "consolidated"
 GENERATED_BY = "consolidation"
 SUMMARY_LEVEL_FIELD = "level"
-#: Depth ceiling so repeated folding cannot erase the details below it.
-SUMMARY_LEVEL_MAX = int(config.yaml_value("memory.consolidate.summaryLevelMax", 3))
+SUMMARY_LEVEL_MAX = 3
 
 
 def _dense(raw: Any) -> Any:
@@ -93,13 +132,14 @@ def _cosine(a: Any, b: Any) -> float:
     return float(dot / (na * nb)) if na > 1e-10 and nb > 1e-10 else 0.0
 
 
-def _similarity_floor() -> float:
-    from agent_gateway.core.embedder import EMBEDDER_SPEC
+def _similarity_floor(context: TenantContext | None = None) -> float:
+    layout = StorageLayout.from_config(_ctx(context))
+    return floors_for(layout.embedder_spec.tag)["expanded"]
 
-    return floors_for(EMBEDDER_SPEC.tag)["expanded"]
 
-
-def _hot_rows(node_ids: list[str]) -> dict[str, dict[str, Any]]:
+def _hot_rows(
+    node_ids: list[str], context: TenantContext | None = None
+) -> dict[str, dict[str, Any]]:
     """Vectors and payloads for hot nodes, loaded in batches."""
     from agent_gateway.core import runtime_state
 
@@ -107,9 +147,10 @@ def _hot_rows(node_ids: list[str]) -> dict[str, dict[str, Any]]:
     hot = runtime.get_hot_memory()
     if hot is None or not node_ids:
         return {}
+    batch_size = max(1, _tuning(context).load_batch)
     out: dict[str, dict[str, Any]] = {}
-    for start in range(0, len(node_ids), LOAD_BATCH):
-        batch = node_ids[start : start + LOAD_BATCH]
+    for start in range(0, len(node_ids), batch_size):
+        batch = node_ids[start : start + batch_size]
         try:
             points = hot.vector_store.client.retrieve(
                 collection_name=hot.vector_store.collection_name,
@@ -128,23 +169,28 @@ def _hot_rows(node_ids: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def active_hot(db_path: str | None = None) -> list[dict[str, Any]]:
-    return store.list_nodes(
-        layer="hot", status="active", limit=NODE_SCAN_LIMIT, db_path=db_path
-    )
+def active_hot(
+    db_path: str | None = None, context: TenantContext | None = None
+) -> list[dict[str, Any]]:
+    limit = _tuning(context).node_scan_limit
+    return store.list_nodes(layer="hot", status="active", limit=limit, db_path=db_path)
 
 
-def score_relevance(db_path: str | None = None, now: datetime | None = None) -> int:
+def score_relevance(
+    db_path: str | None = None,
+    now: datetime | None = None,
+    context: TenantContext | None = None,
+) -> int:
     """Store the quality score on each node so later passes can read it cheaply."""
     now = now or datetime.now()
-    nodes = active_hot(db_path)
-    rows = _hot_rows([node["node_id"] for node in nodes])
+    nodes = active_hot(db_path, context)
+    rows = _hot_rows([node["node_id"] for node in nodes], context)
     updates = []
     for node in nodes:
         entry = rows.get(node["node_id"])
         if entry is None:
             continue
-        score = retention.quality_score(entry["payload"], now)
+        score = retention.quality_score(entry["payload"], now, context)
         updates.append(
             (node["node_id"], {"relevance": score, "scored_at": now.isoformat()})
         )
@@ -154,7 +200,11 @@ def score_relevance(db_path: str | None = None, now: datetime | None = None) -> 
     return len(updates)
 
 
-def _components(pairs: list[tuple[str, str, float]], cap: int) -> list[list[str]]:
+def _components(
+    pairs: list[tuple[str, str, float]],
+    cap: int,
+    min_members: int = 2,
+) -> list[list[str]]:
     parent: dict[str, str] = {}
 
     def find(item: str) -> str:
@@ -170,9 +220,7 @@ def _components(pairs: list[tuple[str, str, float]], cap: int) -> list[list[str]
     for item in parent:
         groups.setdefault(find(item), []).append(item)
     return [
-        members
-        for members in groups.values()
-        if COMPRESS_MIN_MEMBERS <= len(members) <= cap
+        members for members in groups.values() if min_members <= len(members) <= cap
     ]
 
 
@@ -180,13 +228,20 @@ def sample_relations(
     *,
     db_path: str | None = None,
     now: datetime | None = None,
-    sample_size: int = RELATION_PAIR_SAMPLE,
+    sample_size: int | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     """Random pair sampling; the seed is the day so a rerun walks the same pairs."""
     now = now or datetime.now()
+    tuning = _tuning(context)
+    resolved_sample = (
+        tuning.relation_pair_sample if sample_size is None else sample_size
+    )
     # Shared summaries are public, so scoped memories never enter the sample.
-    nodes = [node for node in active_hot(db_path) if is_public(node.get("metadata"))]
-    rows = _hot_rows([node["node_id"] for node in nodes])
+    nodes = [
+        node for node in active_hot(db_path, context) if is_public(node.get("metadata"))
+    ]
+    rows = _hot_rows([node["node_id"] for node in nodes], context)
     # Consolidation output is excluded: the candidate set must stay the same across
     # reruns, or each new summary reshuffles the sample and invents new clusters.
     node_ids = [
@@ -196,9 +251,9 @@ def sample_relations(
     ]
     if len(node_ids) < 2:
         return {"pairs": [], "edges": 0, "clusters": [], "rows": rows}
-    floor = _similarity_floor()
+    floor = _similarity_floor(context)
     rng = random.Random(now.date().toordinal())
-    budget = min(sample_size, len(node_ids) * (len(node_ids) - 1) // 2)
+    budget = min(resolved_sample, len(node_ids) * (len(node_ids) - 1) // 2)
     seen: set[tuple[str, str]] = set()
     pairs: list[tuple[str, str, float]] = []
     for _ in range(max(budget * 5, budget)):
@@ -220,7 +275,9 @@ def sample_relations(
     return {
         "pairs": pairs,
         "edges": written,
-        "clusters": _components(pairs, CLUSTER_SIZE_CAP),
+        "clusters": _components(
+            pairs, tuning.cluster_size_cap, tuning.compress_min_members
+        ),
         "rows": rows,
     }
 
@@ -269,6 +326,7 @@ async def compress_clusters(
     *,
     now: datetime | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> int:
     """Summarize each cluster into one memory linked back to its members."""
     if not clusters or not llm_client.is_configured():
@@ -276,6 +334,7 @@ async def compress_clusters(
     from agent_gateway.services.memory.hot import _write_memory
 
     now = now or datetime.now()
+    min_members = _tuning(context).compress_min_members
     written = 0
     skipped = {"generated": 0, "too_few": 0, "already": 0, "empty": 0, "write": 0}
     for members in clusters:
@@ -285,7 +344,7 @@ async def compress_clusters(
             continue
         members = _uncovered_members(members, db_path)
         facts, _ = _cluster_facts(members, rows)
-        if len(facts) < COMPRESS_MIN_MEMBERS:
+        if len(facts) < min_members:
             skipped["already"] += 1
             continue
         prompt = prompt_loader.prompt(
@@ -317,6 +376,7 @@ async def compress_clusters(
             },
             now.isoformat(),
             db_path=db_path,
+            context=context,
         )
         memory_id = result.get("memory_id")
         if not memory_id:
@@ -334,10 +394,11 @@ async def compress_clusters(
     return written
 
 
-def _summary_nodes(db_path: str | None) -> list[dict[str, Any]]:
-    nodes = store.list_nodes(
-        layer="hot", status="active", limit=NODE_SCAN_LIMIT, db_path=db_path
-    )
+def _summary_nodes(
+    db_path: str | None, context: TenantContext | None = None
+) -> list[dict[str, Any]]:
+    limit = _tuning(context).node_scan_limit
+    nodes = store.list_nodes(layer="hot", status="active", limit=limit, db_path=db_path)
     return [
         node
         for node in nodes
@@ -361,23 +422,18 @@ def _over_budget(items: list[dict[str, Any]], cap: int | None) -> list[dict[str,
 
 def _merge_groups(
     summaries: list[dict[str, Any]],
+    context: TenantContext | None = None,
 ) -> list[list[dict[str, Any]]]:
-    """One fold group per over-budget bucket; the global budget folds on its own.
-
-    Nodes at `SUMMARY_LEVEL_MAX` still occupy a budget slot but are never folded
-    again: the ceiling protects the detail underneath, so a bucket that is over
-    budget only because of ceiling nodes stays over budget. Protected nodes are
-    dropped by the caller and leave the same kind of gap. Summaries written by
-    this run are counted from the next one, so a wide overflow can take a few
-    days to settle.
-    """
+    """One fold group per over-budget bucket; the global budget folds on its own."""
+    ctx = _ctx(context)
+    level_max = _tuning(ctx).summary_level_max
 
     def foldable(victims: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [n for n in victims if _summary_level(n) < SUMMARY_LEVEL_MAX]
+        return [n for n in victims if _summary_level(n) < level_max]
 
     groups: list[list[dict[str, Any]]] = []
     taken: set[str] = set()
-    per_episode = memory_max_summaries_per_episode()
+    per_episode = config.memory_max_summaries_per_episode(ctx)
     if per_episode:
         buckets: dict[str, list[dict[str, Any]]] = {}
         for node in summaries:
@@ -390,7 +446,7 @@ def _merge_groups(
             groups.append(victims)
             taken.update(node["node_id"] for node in victims)
     rest = [node for node in summaries if node["node_id"] not in taken]
-    victims = foldable(_over_budget(rest, memory_max_summaries()))
+    victims = foldable(_over_budget(rest, config.memory_max_summaries(ctx)))
     if len(victims) >= 2:
         groups.append(victims)
     return groups
@@ -410,33 +466,40 @@ def _node_importance_source(node: dict[str, Any]) -> str:
 
 
 async def merge_summaries(
-    *, db_path: str | None = None, now: datetime | None = None
+    *,
+    db_path: str | None = None,
+    now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> int:
-    """Fold over-budget summaries into higher-level ones, one per bucket.
-
-    Disabled unless a budget is configured. Folded summaries are archived, never
-    deleted, and stay reachable through derived_from edges.
-    """
-    if not (memory_max_summaries() or memory_max_summaries_per_episode()):
+    """Fold over-budget summaries into higher-level ones, one per bucket."""
+    ctx = _ctx(context)
+    if not (
+        config.memory_max_summaries(ctx) or config.memory_max_summaries_per_episode(ctx)
+    ):
         return 0
     if not llm_client.is_configured():
         return 0
-    protect_at = memory_protect_importance()
+    protect_at = config.memory_protect_importance(ctx)
     merged = 0
-    for group in _merge_groups(_summary_nodes(db_path)):
+    for group in _merge_groups(_summary_nodes(db_path, ctx), ctx):
         kept = [node for node in group if not _is_protected(node, protect_at)]
-        merged += await _merge_group(kept, db_path=db_path, now=now)
+        merged += await _merge_group(kept, db_path=db_path, now=now, context=ctx)
     return merged
 
 
 async def _merge_group(
-    nodes: list[dict[str, Any]], *, db_path: str | None, now: datetime | None
+    nodes: list[dict[str, Any]],
+    *,
+    db_path: str | None,
+    now: datetime | None,
+    context: TenantContext | None = None,
 ) -> int:
     from agent_gateway.services.memory import hot as server_memory
 
     if len(nodes) < 2:
         return 0
-    rows = _hot_rows([node["node_id"] for node in nodes])
+    level_max = _tuning(context).summary_level_max
+    rows = _hot_rows([node["node_id"] for node in nodes], context)
     covered = [
         (node, str(rows[node["node_id"]]["payload"].get("data") or "").strip())
         for node in nodes
@@ -448,7 +511,7 @@ async def _merge_group(
             f"[consolidate] merge skipped: {len(covered)} of {len(nodes)} summaries readable"
         )
         return 0
-    level = min(max(_summary_level(node) for node, _ in covered) + 1, SUMMARY_LEVEL_MAX)
+    level = min(max(_summary_level(node) for node, _ in covered) + 1, level_max)
     episodes = {
         str((node.get("metadata") or {}).get("episode_id") or "").strip()
         for node, _ in covered
@@ -487,6 +550,7 @@ async def _merge_group(
         },
         (now or datetime.now()).isoformat(),
         db_path=db_path,
+        context=context,
     )
     memory_id = result.get("memory_id")
     if not memory_id:
@@ -506,7 +570,11 @@ async def _merge_group(
         logger.warning(f"[consolidate] derived_from edges failed: {e}")
     try:
         archived = server_memory.set_memory_status(
-            victims, "archived", db_path=db_path, cold_stale_all_sources=True
+            victims,
+            "archived",
+            db_path=db_path,
+            cold_stale_all_sources=True,
+            context=context,
         )
     except Exception as e:  # noqa: BLE001 - keep the next run recoverable
         logger.warning(f"[consolidate] merge archive failed for {len(victims)}: {e}")
@@ -525,34 +593,45 @@ async def run_daily(
     *,
     now: datetime | None = None,
     db_path: str | None = None,
-    sample_size: int = RELATION_PAIR_SAMPLE,
+    sample_size: int | None = None,
     since: str = "",
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
-    scored = await asyncio.to_thread(score_relevance, db_path=db_path, now=now)
+    ctx = _ctx(context)
+    tuning = _tuning(ctx)
+    resolved_sample = (
+        tuning.relation_pair_sample if sample_size is None else sample_size
+    )
+    scored = await asyncio.to_thread(
+        score_relevance, db_path=db_path, now=now, context=ctx
+    )
     migrated: dict[str, Any] = {}
     repaired: dict[str, Any] = {}
-    if memory_neuron_enabled():
+    if config.memory_neuron_enabled(ctx):
         migrated = await asyncio.to_thread(
-            network_build.migrate_network, db_path=db_path, apply=True, now=now
+            network_build.migrate_network,
+            db_path=db_path,
+            apply=True,
+            now=now,
+            context=ctx,
         )
-        if memory_neuron_maintenance_enabled():
-            # Orphans are created between maintenance runs by reinforcement of
-            # recalled ids the graph never mirrored; cleanup must not wait a week.
+        if config.memory_neuron_maintenance_enabled(ctx):
             migrated["reconciled"] = await asyncio.to_thread(
-                network_build.reconcile_network, db_path=db_path
+                network_build.reconcile_network, db_path=db_path, context=ctx
             )
             migrated["decay"] = await asyncio.to_thread(
-                strength.apply_decay, now=now, db_path=db_path
+                strength.apply_decay, now=now, db_path=db_path, context=ctx
             )
-        if memory_neuron_build_enabled():
+        if config.memory_neuron_build_enabled(ctx):
             built = await network_build.build_synapse_candidates(
                 db_path=db_path,
                 since=since,
-                llm_limit=memory_neuron_llm_pairs(),
-                concurrency=memory_neuron_review_concurrency(),
-                pair_mode=memory_brain_pair_mode(),
-                sparse_floor=memory_brain_sparse_floor(),
+                llm_limit=config.memory_neuron_llm_pairs(ctx),
+                concurrency=config.memory_neuron_review_concurrency(ctx),
+                pair_mode=config.memory_brain_pair_mode(ctx),
+                sparse_floor=config.memory_brain_sparse_floor(ctx),
+                context=ctx,
             )
             if built.get("llm_skipped"):
                 logger.warning(
@@ -564,6 +643,7 @@ async def run_daily(
                     network_build.write_synapses,
                     built["decisions"],
                     db_path=db_path,
+                    context=ctx,
                 ),
                 "calls": built["calls"],
                 "budget_exhausted": built["budget_exhausted"],
@@ -572,22 +652,34 @@ async def run_daily(
             }
             repaired["bridges"] = await asyncio.to_thread(
                 network_build.write_bridges,
-                await asyncio.to_thread(network_build.bridge_components, db_path),
+                await asyncio.to_thread(
+                    network_build.bridge_components, db_path, context=ctx
+                ),
                 db_path=db_path,
             )
             repaired["orphans"] = await _sweep_orphans(
-                db_path=db_path, pair_mode=memory_brain_pair_mode()
+                db_path=db_path,
+                pair_mode=config.memory_brain_pair_mode(ctx),
+                context=ctx,
             )
     sampled = await asyncio.to_thread(
-        sample_relations, db_path=db_path, now=now, sample_size=sample_size
+        sample_relations,
+        db_path=db_path,
+        now=now,
+        sample_size=resolved_sample,
+        context=ctx,
     )
     compressed = await compress_clusters(
-        sampled["clusters"], sampled["rows"], now=now, db_path=db_path
+        sampled["clusters"],
+        sampled["rows"],
+        now=now,
+        db_path=db_path,
+        context=ctx,
     )
-    merged = await merge_summaries(db_path=db_path, now=now)
+    merged = await merge_summaries(db_path=db_path, now=now, context=ctx)
     replay_trace = schedule_status.start("replay")
     try:
-        replayed = await replay.run_replay(db_path=db_path, now=now)
+        replayed = await replay.run_replay(db_path=db_path, now=now, context=ctx)
     except Exception as exc:
         schedule_status.finish("replay", "error", error=str(exc), trace_id=replay_trace)
         raise
@@ -616,12 +708,15 @@ async def run_daily(
     }
 
 
-async def _sweep_orphans(*, db_path: str | None, pair_mode: str) -> dict[str, Any]:
+async def _sweep_orphans(
+    *, db_path: str | None, pair_mode: str, context: TenantContext | None = None
+) -> dict[str, Any]:
     """Backfill edges for isolated neurons with a small review budget."""
-    limit = memory_neuron_orphan_sweep()
+    ctx = _ctx(context)
+    limit = config.memory_neuron_orphan_sweep(ctx)
     if limit <= 0:
         return {"skipped": "disabled"}
-    llm_pairs = memory_neuron_orphan_llm_pairs()
+    llm_pairs = config.memory_neuron_orphan_llm_pairs(ctx)
     if llm_pairs <= 0:
         return {"skipped": "llm_budget_disabled"}
     if not llm_client.is_configured():
@@ -640,12 +735,16 @@ async def _sweep_orphans(*, db_path: str | None, pair_mode: str) -> dict[str, An
         seed_neurons=orphans,
         seed_only=True,
         llm_limit=llm_pairs,
-        concurrency=memory_neuron_review_concurrency(),
+        concurrency=config.memory_neuron_review_concurrency(ctx),
         pair_mode=pair_mode,
-        sparse_floor=memory_brain_sparse_floor(),
+        sparse_floor=config.memory_brain_sparse_floor(ctx),
+        context=ctx,
     )
     written = await asyncio.to_thread(
-        network_build.write_synapses, built["decisions"], db_path=db_path
+        network_build.write_synapses,
+        built["decisions"],
+        db_path=db_path,
+        context=ctx,
     )
     return {
         "orphans": len(orphans),
@@ -663,28 +762,27 @@ async def detect_contradictions(
     *,
     db_path: str | None = None,
     now: datetime | None = None,
-    sample_size: int = CONTRADICTION_JUDGE_BUDGET,
+    sample_size: int | None = None,
     dry_run: bool = False,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    """Band pre-screen, then the existing LLM judge.
-
-    Candidates come from per-node neighbour lookups (O(n * k)); the exact matrix
-    stays as a fallback for stores that cannot answer them.
-    """
+    """Band pre-screen, then the existing LLM judge."""
     from agent_gateway.services.memory import hot as server_memory
-    from agent_gateway.core.settings import (
-        CONTRADICTION_SIMILARITY_MAX,
-        CONTRADICTION_SIMILARITY_MIN,
-    )
 
     if not llm_client.is_configured():
         logger.info(
             "[consolidate] weekly contradiction pass skipped: llm not configured"
         )
         return {"pairs": 0, "disputes": 0}
-    nodes = active_hot(db_path)
-    rows = _hot_rows([node["node_id"] for node in nodes])
-    protect_at = memory_protect_importance()
+    ctx = _ctx(context)
+    tuning = _tuning(ctx)
+    memory_tuning = _memory_tuning(ctx)
+    resolved_sample = (
+        tuning.contradiction_judge_budget if sample_size is None else sample_size
+    )
+    nodes = active_hot(db_path, ctx)
+    rows = _hot_rows([node["node_id"] for node in nodes], ctx)
+    protect_at = memory_tuning.memory_protect_importance
     node_ids = [
         node_id
         for node_id, entry in rows.items()
@@ -694,9 +792,9 @@ async def detect_contradictions(
     candidates = await _candidate_pairs(
         node_ids,
         rows,
-        CONTRADICTION_SIMILARITY_MIN,
-        CONTRADICTION_SIMILARITY_MAX,
-        sample_size,
+        memory_tuning.contradiction_similarity_min,
+        memory_tuning.contradiction_similarity_max,
+        resolved_sample,
     )
     confirmed, skipped = 0, 0
     review: list[dict[str, Any]] = []
@@ -707,7 +805,7 @@ async def detect_contradictions(
             continue
         pending.append((left, right))
 
-    semaphore = asyncio.Semaphore(CONTRADICTION_CONCURRENCY)
+    semaphore = asyncio.Semaphore(tuning.contradiction_concurrency)
 
     async def judge(left: str, right: str) -> dict[str, Any] | None:
         async with semaphore:
@@ -719,6 +817,7 @@ async def detect_contradictions(
                         "content": str(rows[right]["payload"].get("data") or ""),
                     }
                 ],
+                ctx,
             )
 
     judged = await asyncio.gather(
@@ -747,9 +846,9 @@ async def detect_contradictions(
             metadata={"reason": str(result.get("reason") or "")},
             db_path=db_path,
         )
-        server_memory._supersede_older(left, right, db_path=db_path)
-        await asyncio.to_thread(strength.apply_ltd, left, db_path=db_path)
-        await asyncio.to_thread(strength.apply_ltd, right, db_path=db_path)
+        server_memory._supersede_older(left, right, db_path=db_path, context=ctx)
+        await asyncio.to_thread(strength.apply_ltd, left, db_path=db_path, context=ctx)
+        await asyncio.to_thread(strength.apply_ltd, right, db_path=db_path, context=ctx)
         confirmed += 1
     logger.info(
         f"[consolidate] contradictions: nodes={len(node_ids)} "
@@ -877,7 +976,11 @@ def _band_pairs(
     return pairs[:limit]
 
 
-def forget_expired(db_path: str | None = None, now: datetime | None = None) -> int:
+def forget_expired(
+    db_path: str | None = None,
+    now: datetime | None = None,
+    context: TenantContext | None = None,
+) -> int:
     """Run the archive pass; it archives by quality window and never deletes."""
     from agent_gateway.services.memory.archive import run_archive_sync_impl
     from agent_gateway.core import runtime_state
@@ -885,7 +988,10 @@ def forget_expired(db_path: str | None = None, now: datetime | None = None) -> i
     runtime: Any = runtime_state
     try:
         archived_hot, _, _ = run_archive_sync_impl(
-            runtime.get_hot_memory(), runtime.get_qdrant(), now
+            runtime.get_hot_memory(),
+            runtime.get_qdrant(),
+            now,
+            context=context,
         )
         return archived_hot
     except Exception as e:  # noqa: BLE001
@@ -897,31 +1003,60 @@ async def run_weekly(
     *,
     now: datetime | None = None,
     db_path: str | None = None,
-    sample_size: int = CONTRADICTION_JUDGE_BUDGET,
+    sample_size: int | None = None,
     dry_run: bool = False,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
+    ctx = _ctx(context)
+    tuning = _tuning(ctx)
+    resolved_sample = (
+        tuning.contradiction_judge_budget if sample_size is None else sample_size
+    )
     disputes = await detect_contradictions(
-        db_path=db_path, now=now, sample_size=sample_size, dry_run=dry_run
+        db_path=db_path,
+        now=now,
+        sample_size=resolved_sample,
+        dry_run=dry_run,
+        context=ctx,
     )
     archived = (
         0
         if dry_run
-        else await asyncio.to_thread(forget_expired, db_path=db_path, now=now)
+        else await asyncio.to_thread(
+            forget_expired, db_path=db_path, now=now, context=ctx
+        )
     )
     network_result: dict[str, Any] = {}
-    if memory_neuron_enabled() and memory_neuron_maintenance_enabled():
+    if config.memory_neuron_enabled(ctx) and config.memory_neuron_maintenance_enabled(
+        ctx
+    ):
         tiers = await asyncio.to_thread(
-            lifecycle.classify_tiers, now=now, db_path=db_path, dry_run=dry_run
+            lifecycle.classify_tiers,
+            now=now,
+            db_path=db_path,
+            dry_run=dry_run,
+            context=ctx,
         )
         unbound = await asyncio.to_thread(
-            strength.unbind_weak, now=now, db_path=db_path, dry_run=dry_run
+            strength.unbind_weak,
+            now=now,
+            db_path=db_path,
+            dry_run=dry_run,
+            context=ctx,
         )
         purged = await asyncio.to_thread(
-            lifecycle.purge_expired, now=now, db_path=db_path, dry_run=dry_run
+            lifecycle.purge_expired,
+            now=now,
+            db_path=db_path,
+            dry_run=dry_run,
+            context=ctx,
         )
         capped = await asyncio.to_thread(
-            network_build.enforce_degree_cap, db_path=db_path, dry_run=dry_run
+            network_build.enforce_degree_cap,
+            db_path=db_path,
+            dry_run=dry_run,
+            context=ctx,
         )
         network_result = {
             "tiers": tiers,
@@ -966,6 +1101,7 @@ async def consolidation_scheduler(
     weekly_seconds: int = 7 * 24 * 3600,
     interval_seconds: int = 3600,
     start_delay: int = 900,
+    context: TenantContext | None = None,
 ) -> None:
     """Wall-clock driver: daily work every day, weekly work every week."""
     schedule_status.configure(
@@ -1001,7 +1137,7 @@ async def consolidation_scheduler(
                     else ""
                 )
                 try:
-                    result = await run_daily(since=since)
+                    result = await run_daily(since=since, context=context)
                 except Exception as exc:
                     schedule_status.finish(
                         "consolidation", "error", error=str(exc), trace_id=trace_id
@@ -1022,7 +1158,7 @@ async def consolidation_scheduler(
                 started = time.monotonic()
                 trace_id = schedule_status.start("consolidation")
                 try:
-                    result = await run_weekly()
+                    result = await run_weekly(context=context)
                 except Exception as exc:
                     schedule_status.finish(
                         "consolidation", "error", error=str(exc), trace_id=trace_id

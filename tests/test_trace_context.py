@@ -15,7 +15,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from mcp.types import TextContent
 
 from agent_gateway.core import trace_context
-from agent_gateway.services.mcp import server
+from agent_gateway.services.edge import routes as edge_routes
 from agent_gateway.services.proxy import token_proxy, usage_db
 from agent_gateway.services.retrieval import trace as retrieval_trace
 
@@ -66,9 +66,10 @@ class DispatchTraceTest(unittest.IsolatedAsyncioTestCase):
             seen["trace"] = trace_context.current()
             return []
 
-        with mock.patch.dict(server.HANDLERS, {"probe": probe}):
-            with self.assertLogs(server.logger, level="INFO") as logs:
-                await server._dispatch_tool("probe", {})
+        dispatcher = edge_routes.EdgeToolDispatcher(None)
+        with mock.patch.object(dispatcher, "_impl", return_value=probe):
+            with self.assertLogs(edge_routes.logger, level="INFO") as logs:
+                await dispatcher.dispatch("probe", {})
 
         self.assertTrue(seen["trace"].startswith("rt_"))
         self.assertIn(f"trace_id={seen['trace']}", "\n".join(logs.output))
@@ -79,7 +80,10 @@ class ProxyUsageTraceTest(unittest.TestCase):
     def test_gateway_log_records_trace_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "usage.sqlite")
-            with mock.patch.object(usage_db, "DB_PATH", db_path):
+            with (
+                mock.patch.object(usage_db, "db_dir", return_value=tmp),
+                mock.patch.object(usage_db, "db_path", return_value=db_path),
+            ):
                 usage_db.init_db()
                 token = trace_context.bind("rt_proxy")
                 try:
@@ -103,7 +107,10 @@ class MiddlewareTraceHeaderTest(unittest.IsolatedAsyncioTestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             db_path = os.path.join(tmp, "usage.sqlite")
-            with mock.patch.object(usage_db, "DB_PATH", db_path):
+            with (
+                mock.patch.object(usage_db, "db_dir", return_value=tmp),
+                mock.patch.object(usage_db, "db_path", return_value=db_path),
+            ):
                 usage_db.init_db()
                 app = token_proxy.create_app()
                 app.router.add_route("GET", "/boom", boom)

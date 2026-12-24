@@ -10,7 +10,7 @@ from pathlib import Path
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.services.mcp import server  # noqa: E402
+from agent_gateway.services.edge import routes as server  # noqa: E402
 
 
 class ProgressFutureTest(unittest.TestCase):

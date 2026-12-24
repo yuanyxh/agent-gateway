@@ -3,26 +3,66 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from agent_gateway.core.config import cfg_float
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.time_utils import parse_iso_utc
 from agent_gateway.services.memory import network, store
 
-DECAY_BASE = cfg_float("memory.forgetting.decayBase", 0.9)
-GAIN = cfg_float("memory.forgetting.gain", 0.8)
-MIN_STABILITY = cfg_float("memory.forgetting.minStability", 1.0)
-MAX_STABILITY = cfg_float("memory.forgetting.maxStability", 3650.0)
-DEFAULT_STABILITY = cfg_float("memory.forgetting.defaultStability", 30.0)
-DEFAULT_DIFFICULTY = cfg_float("memory.forgetting.defaultDifficulty", 5.0)
-INITIAL_STABILITY_BASE = cfg_float("memory.forgetting.initialBase", 3.0)
-INITIAL_STABILITY_SPAN = cfg_float("memory.forgetting.initialSpan", 12.0)
+
+@dataclass(frozen=True)
+class ForgettingTuning:
+    decay_base: float
+    gain: float
+    min_stability: float
+    max_stability: float
+    default_stability: float
+    default_difficulty: float
+    initial_stability_base: float
+    initial_stability_span: float
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> ForgettingTuning:
+        return cls(
+            decay_base=cfg_float("memory.forgetting.decayBase", 0.9, context=context),
+            gain=cfg_float("memory.forgetting.gain", 0.8, context=context),
+            min_stability=cfg_float(
+                "memory.forgetting.minStability", 1.0, context=context
+            ),
+            max_stability=cfg_float(
+                "memory.forgetting.maxStability", 3650.0, context=context
+            ),
+            default_stability=cfg_float(
+                "memory.forgetting.defaultStability", 30.0, context=context
+            ),
+            default_difficulty=cfg_float(
+                "memory.forgetting.defaultDifficulty", 5.0, context=context
+            ),
+            initial_stability_base=cfg_float(
+                "memory.forgetting.initialBase", 3.0, context=context
+            ),
+            initial_stability_span=cfg_float(
+                "memory.forgetting.initialSpan", 12.0, context=context
+            ),
+        )
 
 
-def retrievability(stability: float, elapsed_days: float) -> float:
-    stability = max(MIN_STABILITY, float(stability or DEFAULT_STABILITY))
+def _tuning(context: TenantContext | None) -> ForgettingTuning:
+    ctx = context if context is not None else TenantContext.default_local()
+    return ForgettingTuning.from_config(ctx)
+
+
+def retrievability(
+    stability: float,
+    elapsed_days: float,
+    context: TenantContext | None = None,
+) -> float:
+    tuning = _tuning(context)
+    stability = max(tuning.min_stability, float(stability or tuning.default_stability))
     elapsed = max(0.0, float(elapsed_days))
-    return math.exp(math.log(DECAY_BASE) * elapsed / stability)
+    return math.exp(math.log(tuning.decay_base) * elapsed / stability)
 
 
 def next_stability(
@@ -30,19 +70,25 @@ def next_stability(
     difficulty: float,
     retrievable: float,
     *,
-    gain: float = GAIN,
+    gain: float | None = None,
+    context: TenantContext | None = None,
 ) -> float:
-    base = max(MIN_STABILITY, float(stability or DEFAULT_STABILITY))
-    ease = 1.0 - min(1.0, max(0.0, float(difficulty or DEFAULT_DIFFICULTY)) / 10.0)
-    grown = base * (1.0 + gain * (1.0 - retrievable) * (0.5 + 0.5 * ease))
-    return min(MAX_STABILITY, max(MIN_STABILITY, grown))
+    tuning = _tuning(context)
+    resolved_gain = tuning.gain if gain is None else gain
+    base = max(tuning.min_stability, float(stability or tuning.default_stability))
+    ease = 1.0 - min(
+        1.0, max(0.0, float(difficulty or tuning.default_difficulty)) / 10.0
+    )
+    grown = base * (1.0 + resolved_gain * (1.0 - retrievable) * (0.5 + 0.5 * ease))
+    return min(tuning.max_stability, max(tuning.min_stability, grown))
 
 
-def initial_stability(importance: int) -> float:
+def initial_stability(importance: int, context: TenantContext | None = None) -> float:
+    tuning = _tuning(context)
     return min(
-        MAX_STABILITY,
-        INITIAL_STABILITY_BASE
-        + INITIAL_STABILITY_SPAN * max(0, min(10, int(importance))) / 10.0,
+        tuning.max_stability,
+        tuning.initial_stability_base
+        + tuning.initial_stability_span * max(0, min(10, int(importance))) / 10.0,
     )
 
 
@@ -59,9 +105,13 @@ def days_between(start: object, now: datetime) -> float:
 
 
 def apply_decay_v3(
-    *, now: datetime | None = None, db_path: str | None = None
+    *,
+    now: datetime | None = None,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, int | float]:
     now = as_utc(now) if now else datetime.now(timezone.utc)
+    tuning = _tuning(context)
     last = network.get_meta("last_decay_at", db_path=db_path)
     if not last:
         network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
@@ -75,7 +125,9 @@ def apply_decay_v3(
         ).fetchall()
         updates = []
         for node_id, strength, stability in rows:
-            factor = retrievability(stability or DEFAULT_STABILITY, days)
+            factor = retrievability(
+                stability or tuning.default_stability, days, context
+            )
             updates.append((max(0.0, float(strength) * factor), node_id))
         if updates:
             connection.executemany(

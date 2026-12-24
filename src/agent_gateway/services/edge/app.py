@@ -1,0 +1,341 @@
+"""gateway-edge ASGI application: tenant resolution, routing and security."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+from typing import Any
+
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from agent_gateway.core import config as gateway_config
+from agent_gateway.core.conventions import error_envelope
+from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import (
+    LocalTenantResolver,
+    RequestContext,
+    TenantContext,
+    TenantError,
+    TenantResolver,
+    bind_tenant_context,
+)
+from agent_gateway.services.edge import routes as edge_routes
+from agent_gateway.services.edge.mesh_runtime import MeshRuntime
+from agent_gateway.services.edge.worker_client import MemoryWorkerClient
+from agent_gateway.services.rest.routes import (
+    REST_ROUTES,
+    build_memory_rest_routes,
+    health_route,
+    runtime_metrics_route,
+    runtime_status_route,
+)
+
+logger = setup_logging("server")
+
+TENANT_ID_HEADER = "x-tenant-id"
+USER_ID_HEADER = "x-user-id"
+TENANT_ROOT_HEADER = "x-tenant-root"
+
+
+def _header(scope: Scope, name: str) -> str | None:
+    headers = scope.get("headers") or []
+    for key, value in headers:
+        if key.decode("latin-1").lower() == name:
+            text = value.decode("latin-1").strip()
+            return str(text)
+    return None
+
+
+def _request_context(scope: Scope) -> RequestContext:
+    return RequestContext(
+        tenant_id=_header(scope, TENANT_ID_HEADER) or None,
+        user_id=_header(scope, USER_ID_HEADER),
+        root=_header(scope, TENANT_ROOT_HEADER) or None,
+        request_id=_header(scope, "x-request-id") or "",
+        trace_id=_header(scope, "x-trace-id") or "",
+    )
+
+
+class EdgeApplication:
+    """Resolves tenant per request and dispatches to secured tenant apps."""
+
+    def __init__(
+        self,
+        main_app: ASGIApp,
+        *,
+        memory_client: Any | None = None,
+        scheduler_client: Any | None = None,
+        resolver: TenantResolver | None = None,
+        mesh_runtime: MeshRuntime | None = None,
+        bind_host: str | None = None,
+        port: int | None = None,
+        enforce_security: bool = False,
+        allowed_hosts: list[str] | None = None,
+        allowed_origins: list[str] | None = None,
+    ) -> None:
+        self.main_app = main_app
+        self.memory_client = memory_client or MemoryWorkerClient()
+        self.scheduler_client = scheduler_client
+        self.resolver: TenantResolver = resolver or LocalTenantResolver()
+        self.mesh_runtime = mesh_runtime or MeshRuntime()
+        self.bind_host = bind_host
+        self.port = port
+        self.enforce_security = enforce_security
+        self.static_allowed_hosts = allowed_hosts
+        self.static_allowed_origins = allowed_origins
+        self._secured_apps: dict[tuple[Any, ...], ASGIApp] = {}
+        self._mesh_apps: dict[tuple[Any, ...], ASGIApp] = {}
+        self._security: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _bind_host(self, context: TenantContext) -> str:
+        if self.bind_host is not None:
+            return self.bind_host
+        return str(
+            gateway_config.raw("server.mcp.bind", "127.0.0.1", context=context)
+            or "127.0.0.1"
+        )
+
+    def _port(self, context: TenantContext) -> int:
+        if self.port is not None:
+            return int(self.port)
+        import os
+
+        raw = os.environ.get("MCP_PORT") or str(
+            gateway_config.raw("server.mcp.port", 9001, context=context) or 9001
+        )
+        try:
+            return int(raw)
+        except ValueError:
+            return 9001
+
+    def security_for(self, context: TenantContext) -> dict[str, Any]:
+        key = (context.tenant_id, context.root)
+        cached = self._security.get(key)
+        if cached is not None:
+            return cached
+        security = edge_routes.tenant_security(
+            context, self._bind_host(context), self._port(context)
+        )
+        if self.static_allowed_hosts is not None:
+            security["allowed_hosts"] = list(self.static_allowed_hosts)
+        if self.static_allowed_origins is not None:
+            security["allowed_origins"] = list(self.static_allowed_origins)
+        self._security[key] = security
+        return security
+
+    def _secured_main(self, context: TenantContext) -> ASGIApp:
+        security = self.security_for(context)
+        key = (
+            context.tenant_id,
+            security["token"],
+            tuple(security["allowed_hosts"]),
+            tuple(security["allowed_origins"]),
+        )
+        app = self._secured_apps.get(key)
+        if app is None:
+            if self.enforce_security:
+                app = edge_routes.security_wrapper(
+                    self.main_app,
+                    security["token"],
+                    security["allowed_hosts"],
+                    security["allowed_origins"],
+                )
+            else:
+                app = self.main_app
+            self._secured_apps[key] = app
+        return app
+
+    def _mesh_app(self, context: TenantContext) -> ASGIApp | None:
+        entry = self.mesh_runtime.entry(context)
+        if entry is None:
+            return None
+        security = self.security_for(context)
+        key = (
+            context.tenant_id,
+            context.root,
+            security["token"],
+            entry.settings.gateway_id,
+            str(entry.settings.data_dir),
+            security["advertised"],
+            tuple(security["allowed_hosts"]),
+            tuple(security["allowed_origins"]),
+        )
+        app = self._mesh_apps.get(key)
+        if app is None:
+            built = edge_routes.mesh_route_app(
+                self.mesh_runtime,
+                context,
+                self._bind_host(context),
+                self._port(context),
+            )
+            if built is None:
+                return None
+            app = built
+            self._mesh_apps[key] = app
+        return app
+
+    async def _resolve(self, scope: Scope) -> TenantContext:
+        request = _request_context(scope)
+        context = await asyncio.to_thread(self.resolver.resolve, request)
+        explicit_identity = any(
+            value not in (None, "")
+            for value in (
+                _header(scope, TENANT_ID_HEADER),
+                _header(scope, TENANT_ROOT_HEADER),
+                _header(scope, USER_ID_HEADER),
+            )
+        )
+        if explicit_identity:
+            token = str(self.security_for(context).get("token") or "")
+            provided = _header(scope, "authorization") or ""
+            expected = f"Bearer {token}" if token else ""
+            if not token or not hmac.compare_digest(provided, expected):
+                raise TenantError(
+                    "tenant header requires a matching bearer token",
+                    code="unauthorized",
+                )
+        return context
+
+    async def _send_error(
+        self, scope: Scope, receive: Receive, send: Send, code: str, detail: str
+    ) -> None:
+        status = 404 if code == "mesh_disabled" else 400
+        response = JSONResponse(error_envelope(code, detail=detail), status_code=status)
+        await response(scope, receive, send)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        kind = scope.get("type")
+        if kind == "lifespan":
+            await self.main_app(scope, receive, send)
+            return
+        try:
+            context = await self._resolve(scope)
+        except TenantError as exc:
+            if kind in ("http", "websocket"):
+                status = 401 if exc.code == "unauthorized" else 400
+                detail = str(exc) if exc.code == "tenant_invalid" else ""
+                response = JSONResponse(
+                    error_envelope(exc.code, detail=detail), status_code=status
+                )
+                await response(scope, receive, send)
+                return
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("tenant resolution failed: %s", type(exc).__name__)
+            if kind in ("http", "websocket"):
+                response = JSONResponse(
+                    error_envelope("tenant_invalid"), status_code=400
+                )
+                await response(scope, receive, send)
+                return
+            raise
+        with bind_tenant_context(context), self.mesh_runtime.bind(context):
+            state = scope.setdefault("state", {})
+            if isinstance(state, dict):
+                state["tenant"] = context
+            path = str(scope.get("path") or "")
+            if edge_routes.is_mesh_path(path):
+                mesh_app = self._mesh_app(context)
+                if mesh_app is None:
+                    if kind == "http":
+                        await self._send_error(
+                            scope, receive, send, "mesh_disabled", ""
+                        )
+                        return
+                    raise RuntimeError("mesh disabled")
+                await mesh_app(scope, receive, send)
+                return
+            await self._secured_main(context)(scope, receive, send)
+
+    async def close(self) -> None:
+        self.mesh_runtime.close()
+        self._secured_apps.clear()
+        self._mesh_apps.clear()
+        close = getattr(self.memory_client, "close", None)
+        if close is not None:
+            await close()
+        if self.scheduler_client is not None:
+            close_scheduler = getattr(self.scheduler_client, "close", None)
+            if close_scheduler is not None:
+                await close_scheduler()
+
+
+def _mcp_routes(
+    memory_client: Any, scheduler_client: Any | None, rest_app: Starlette | None
+) -> Starlette:
+    mcp = edge_routes.create_mcp_server(memory_client)
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    app = mcp.streamable_http_app(
+        streamable_http_path="/",
+        json_response=False,
+        stateless_http=True,
+        transport_security=security,
+        host="127.0.0.1",
+    )
+    existing = list(app.router.routes)
+    root = next(
+        route for route in existing if isinstance(route, Route) and route.path == "/"
+    )
+    prefix: list[Any] = [
+        health_route(memory_client, scheduler_client),
+        runtime_status_route(memory_client, scheduler_client),
+        runtime_metrics_route(memory_client, scheduler_client),
+        *REST_ROUTES,
+        *build_memory_rest_routes(),
+    ]
+    if rest_app is not None:
+        prefix = [*rest_app.routes, *prefix]
+    app.router.routes = [*prefix, *existing, Route("/mcp", endpoint=root.endpoint)]
+    app.state.memory_client = memory_client
+    app.state.scheduler_client = scheduler_client
+    return app
+
+
+def build_asgi(
+    rest_app: Starlette | None = None,
+    *,
+    memory_client: Any | None = None,
+    scheduler_client: Any | None = None,
+    resolver: TenantResolver | None = None,
+    mesh_runtime: MeshRuntime | None = None,
+    bind_host: str | None = None,
+    port: int | None = None,
+    enforce_security: bool = False,
+    allow_remote: bool = False,
+    allowed_hosts: list[str] | None = None,
+    allowed_origins: list[str] | None = None,
+) -> EdgeApplication:
+    del allow_remote
+    client = memory_client or MemoryWorkerClient()
+    main_app = _mcp_routes(client, scheduler_client, rest_app)
+    return EdgeApplication(
+        main_app,
+        memory_client=client,
+        scheduler_client=scheduler_client,
+        resolver=resolver,
+        mesh_runtime=mesh_runtime,
+        bind_host=bind_host,
+        port=port,
+        enforce_security=enforce_security,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
+build_edge_app = build_asgi
+
+
+def build_mcp_server(memory_client: Any | None = None) -> Any:
+    """Build the edge MCP server without assembling HTTP routes (tests/contracts)."""
+    return edge_routes.create_mcp_server(memory_client or MemoryWorkerClient())
+
+
+def tenant_contexts_from_env() -> list[TenantContext]:
+    """Optional multi-tenant edge deployment list from tenant env."""
+    from agent_gateway.core.tenant import tenant_contexts_from_env as _load
+
+    return _load()

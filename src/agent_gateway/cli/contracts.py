@@ -67,7 +67,9 @@ _ENV_CALLS = {
 #: Modules the host launches by name. Keys are the host-facing stable names
 #: (`GatewayEntry` in the macOS host); renaming one is a contract change.
 ENTRIES: dict[str, str] = {
-    "server": "agent_gateway.services.mcp.server",
+    "gatewayEdge": "agent_gateway.services.edge.server",
+    "memoryWorker": "agent_gateway.services.memory.worker",
+    "schedulerWorker": "agent_gateway.services.scheduler.worker",
     "tokenProxy": "agent_gateway.services.proxy.token_proxy",
     "summarize": "agent_gateway.services.summarize.summarize",
     "graphIndexer": "agent_gateway.services.graph.indexer",
@@ -228,15 +230,28 @@ def data_contract() -> dict[str, Any]:
                     "root_env": "QDRANT_PATH",
                     "root_config_key": "memory.qdrantPath",
                     "root_default": "<GATEWAY_HOME>/data/qdrant",
+                    "remote_root_env": "QDRANT_URL",
+                    "remote_root_config_key": "memory.qdrantUrl",
                     "client": "QdrantClient(path=QDRANT_PATH)",
+                    "remote_client": "QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)",
                     "collections": [
                         {
                             "id": "knowledge_base",
                             "naming": "index_name('knowledge_base', tag)",
+                            "remote_naming": (
+                                "index_name('knowledge_base', tag) + '_' + namespace"
+                            ),
                             "legacy_tag_name": "knowledge_base",
                             "tagged_template": "knowledge_base_<tag>",
+                            "remote_template": (
+                                "knowledge_base_<tag>_t_<slug>_<sha256[:8]>"
+                            ),
                             "default_name": "knowledge_base",
-                            "patterns": ["knowledge_base", "knowledge_base_<tag>"],
+                            "patterns": [
+                                "knowledge_base",
+                                "knowledge_base_<tag>",
+                                "knowledge_base_<tag>_t_<slug>_<sha256[:8]>",
+                            ],
                         }
                     ],
                 },
@@ -246,13 +261,23 @@ def data_contract() -> dict[str, Any]:
                     "root_derivation": "<QDRANT_PATH>/<index_name('mem0', tag)>",
                     "legacy_root": "<QDRANT_PATH>/mem0",
                     "tagged_root_template": "<QDRANT_PATH>/mem0_<tag>",
+                    "remote_root_env": "QDRANT_URL",
+                    "remote_root_config_key": "memory.qdrantUrl",
                     "client": "QdrantClient(path=MEM0_QDRANT_PATH)",
+                    "remote_client": "QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)",
                     "collections": [
                         {
                             "id": "mem0",
                             "name": "mem0",
                             "naming": "mem0 (fixed hot collection)",
-                            "patterns": ["mem0"],
+                            "remote_naming": (
+                                "index_name('mem0', tag) + '_' + namespace"
+                            ),
+                            "remote_template": "mem0_<tag>_t_<slug>_<sha256[:8]>",
+                            "patterns": [
+                                "mem0",
+                                "mem0_<tag>_t_<slug>_<sha256[:8]>",
+                            ],
                         },
                         {
                             "id": "mem0_archive",
@@ -261,10 +286,33 @@ def data_contract() -> dict[str, Any]:
                             "default_name": "mem0_archive",
                             "naming": "archive_collection_name(hot) = hot.collection_name + '_archive'",
                             "same_root_as_hot": True,
-                            "patterns": ["mem0_archive"],
+                            "patterns": [
+                                "mem0_archive",
+                                "mem0_<tag>_t_<slug>_<sha256[:8]>_archive",
+                            ],
                         },
                     ],
                 },
+            },
+            "shared_service": {
+                "modes": ["local", "remote"],
+                "enabled_by": {
+                    "url_config_key": "memory.qdrantUrl",
+                    "api_key_config_key": "memory.qdrantApiKey",
+                    "url_env": "QDRANT_URL",
+                    "api_key_env": "QDRANT_API_KEY",
+                },
+                "namespace_rule": (
+                    "t_<slug(tenant_id)[:24]>_<sha256(tenant_id + NUL + root)[:8]>"
+                ),
+                "cold_collection_pattern": (
+                    "index_name('knowledge_base', tag) + '_' + namespace"
+                ),
+                "hot_collection_pattern": ("index_name('mem0', tag) + '_' + namespace"),
+                "archive_collection_pattern": "<hot>_archive",
+                "snapshot_scope": "current tenant cold/hot collections only",
+                "restore_validation": "reject collections outside current tenant",
+                "local_lock_applies": False,
             },
             "collection_identities": {
                 "legacy": {
@@ -289,7 +337,13 @@ def data_contract() -> dict[str, Any]:
                     "archive": "mem0_archive",
                 },
             },
-            "observed_patterns": ["knowledge_base*", "mem0*", "mem0_archive"],
+            "observed_patterns": [
+                "knowledge_base*",
+                "mem0*",
+                "mem0_archive",
+                "knowledge_base_*_t_*",
+                "mem0_*_t_*",
+            ],
             "local_lock": {
                 "file": "<qdrant_root>/.lock",
                 "exclusive_per_root": True,

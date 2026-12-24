@@ -14,8 +14,9 @@ import os
 import time
 from typing import Any
 
-from agent_gateway.core.config import notes_dir
+from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import TenantContext
 
 # The single authoritative implementation of "how to read the Anthropic system
 # field" lives in the normalization layer and is reused here, avoiding deriving the
@@ -30,8 +31,7 @@ from agent_gateway.services.proxy.proxy_normalize import (
 # Configuration (identical to token_proxy.py before the split)
 # ---------------------------------------------------------------------------
 
-NOTES_DIR = notes_dir()
-SYSTEM_PROMPTS_FILE = os.path.join(NOTES_DIR, "MCP", "System_Prompts.md")
+SYSTEM_PROMPTS_FILE: str | None = None
 
 logger = setup_logging("token_proxy", json_format=True)
 
@@ -785,6 +785,8 @@ _sys_prompt_content: str | None = None
 
 _sys_prompt_mtime: float = 0
 
+_sys_prompt_path: str = ""
+
 
 def _is_real_user_input(content: object) -> bool:
     """True when the message carries user text rather than only tool results."""
@@ -834,24 +836,28 @@ def _insert_rule_block(msg: dict[str, Any], block: str) -> None:
     content.insert(last_tool_result + 1, {"type": "text", "text": block})
 
 
-def _inject_system_prompt(body: dict[str, Any]) -> tuple[bytes | None, int]:
-    """Inject the full rule block into **every** real user input.
+def _inject_system_prompt(
+    body: dict[str, Any], context: TenantContext | None = None
+) -> tuple[bytes | None, int]:
+    """Inject the full rule block into **every** real user input."""
+    global _sys_prompt_content, _sys_prompt_mtime, _sys_prompt_path
 
-    Every message gets the same block, so no turn is covered only by a reminder and
-    historical messages stay byte-identical across requests. Returns (body_bytes,
-    injected count).
-    """
-    global _sys_prompt_content, _sys_prompt_mtime
-
+    prompt_path = SYSTEM_PROMPTS_FILE or os.path.join(
+        config.notes_dir(context), "MCP", "System_Prompts.md"
+    )
+    if prompt_path != _sys_prompt_path:
+        _sys_prompt_content = None
+        _sys_prompt_mtime = 0
+        _sys_prompt_path = prompt_path
     try:
-        current_mtime = os.path.getmtime(SYSTEM_PROMPTS_FILE)
+        current_mtime = os.path.getmtime(prompt_path)
     except OSError:
         _sys_prompt_content = None
         return None, 0
 
     if current_mtime != _sys_prompt_mtime:
         try:
-            with open(SYSTEM_PROMPTS_FILE, "r", encoding="utf-8") as f:
+            with open(prompt_path, "r", encoding="utf-8") as f:
                 content = f.read().strip()
             _sys_prompt_content = content if content else None
             _sys_prompt_mtime = current_mtime

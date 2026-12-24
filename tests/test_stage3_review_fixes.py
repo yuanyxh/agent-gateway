@@ -30,14 +30,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core import settings as core_settings  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.core.models import (  # noqa: E402
     configured_model_id,
     index_name,
     model_tag,
 )
-from agent_gateway.services.mcp import server as mcp_server  # noqa: E402
+from agent_gateway.services.edge.app import build_asgi as edge_build_asgi  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
-from agent_gateway.services.mcp import server_app, server_rest_api  # noqa: E402
+from agent_gateway.services.edge import routes as server_app  # noqa: E402
+from agent_gateway.services.memory import runtime as memory_runtime  # noqa: E402
 from agent_gateway.services.memory import archive as memory_archive  # noqa: E402
 from agent_gateway.services.memory import entities as memory_entities  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
@@ -65,6 +67,8 @@ from agent_gateway.services.summarize import (  # noqa: E402
     summarize as summarize_main,
     writer as summarize_writer,
 )
+from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
+from agent_gateway.services.summarize import summary_llm as sum_llm  # noqa: E402
 
 
 class _Encoder:
@@ -91,7 +95,9 @@ class WriterSafetyTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "Extracts"
         self.root.mkdir()
-        self.patch = mock.patch.object(summarize_writer, "EXTRACTS_DIR", self.root)
+        self.patch = mock.patch.object(
+            sum_constants, "extracts_dir", return_value=self.root
+        )
         self.patch.start()
 
     def tearDown(self) -> None:
@@ -110,7 +116,9 @@ class WriterSafetyTests(unittest.TestCase):
             " ",
         ):
             self.assertEqual(summarize_writer._sanitize_new_dir(bad), "", bad)
-        with mock.patch.object(summarize_writer, "SUMMARY_EXCLUDE_DIRS", {"skip"}):
+        with mock.patch.object(
+            sum_constants, "summary_exclude_dirs", return_value={"skip"}
+        ):
             self.assertEqual(summarize_writer._sanitize_new_dir("skip"), "")
         self.assertEqual(summarize_writer._sanitize_new_dir("安全目录"), "安全目录")
 
@@ -186,15 +194,8 @@ class RebuildSafetyTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.encoder: Any = _Encoder()
-        self.spec = SimpleNamespace(
-            encode_doc=lambda text: f"doc:{text}",
-            encode_query=lambda text: f"query:{text}",
-        )
-        self.spec_patch = mock.patch.object(rebuild, "EMBEDDER_SPEC", self.spec)
-        self.spec_patch.start()
 
     def tearDown(self) -> None:
-        self.spec_patch.stop()
         self._tmp.cleanup()
 
     def _client(self, name: str = "cold") -> QdrantClient:
@@ -253,7 +254,7 @@ class RebuildSafetyTests(unittest.TestCase):
 
     def test_run_supports_single_index_in_place_rebuild(self) -> None:
         client = self._client("run_cold")
-        saved = dict(rebuild._STATE)
+        saved = rebuild.status()
         try:
             tag = model_tag("same/model")
             target = index_name("knowledge_base", tag)
@@ -308,7 +309,7 @@ class RebuildSafetyTests(unittest.TestCase):
                 client, "source", "target", self.encoder, lambda *a: None
             )
             self.assertEqual(result["written"], 1)
-            self.assertEqual(self.encoder.inputs, ["doc:hello"])
+            self.assertEqual(self.encoder.inputs, ["hello"])
             points, _ = client.scroll("target")
             assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "hello")
@@ -421,7 +422,7 @@ class RebuildSafetyTests(unittest.TestCase):
                 target_path=str(target_root),
             )
             self.assertEqual(result["written"], 1)
-            self.assertEqual(self.encoder.inputs, ["doc:hello"])
+            self.assertEqual(self.encoder.inputs, ["hello"])
             points, _ = target.scroll("mem0")
             assert points[0].payload is not None
             self.assertEqual(points[0].payload["data"], "hello")
@@ -740,7 +741,7 @@ class RemoteSecurityTests(unittest.TestCase):
     def test_remote_mcp_rejects_untrusted_host_and_origin(self) -> None:
         hosts = ["127.0.0.1:9001", "gw.example:9001"]
         origins = ["http://127.0.0.1:9001", "http://gw.example:9001"]
-        asgi_app = mcp_server.build_asgi(
+        asgi_app = edge_build_asgi(
             Starlette(),
             allow_remote=True,
             allowed_hosts=hosts,
@@ -821,8 +822,10 @@ class StoreConsistencyTests(unittest.TestCase):
                 return post(url, json, FakeHTTP.calls)
 
         with (
-            mock.patch.object(summarize_storage, "COLD_SYNC_DB", db),
-            mock.patch.object(summarize_storage, "GATEWAY_HOME_DIR", self.root),
+            mock.patch.object(sum_constants, "cold_sync_db", return_value=db),
+            mock.patch.object(
+                sum_constants, "gateway_home_dir", return_value=self.root
+            ),
             mock.patch.object(summarize_storage, "_HTTP", FakeHTTP()),
             mock.patch.object(
                 summarize_storage,
@@ -906,15 +909,19 @@ class StoreConsistencyTests(unittest.TestCase):
             write_result: Callable[..., dict[str, Any]],
         ) -> mock.Mock:
             with (
-                mock.patch.object(summarize_main, "AI_API_KEY", "k"),
+                mock.patch.object(sum_llm, "configured_api_key", return_value="k"),
                 mock.patch.object(
                     summarize_main, "_acquire_single_instance", return_value=True
                 ),
                 mock.patch.object(
                     summarize_main, "_throttle_ai_run", return_value=True
                 ),
-                mock.patch.object(summarize_main, "EXTRACTS_DIR", tmp_extracts),
-                mock.patch.object(summarize_main, "NOTES_DIR", self.root / "notes"),
+                mock.patch.object(
+                    sum_constants, "extracts_dir", return_value=tmp_extracts
+                ),
+                mock.patch.object(
+                    sum_constants, "notes_dir_path", return_value=self.root / "notes"
+                ),
                 mock.patch.object(
                     summarize_main, "scan_notes_structure", return_value=""
                 ),
@@ -1135,6 +1142,7 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
             None,
             require_all_sources=True,
             db_path=str(self.root / "g.sqlite"),
+            context=None,
         )
         patches = [
             c.kwargs["payload"] for c in vector_store.client.set_payload.call_args_list
@@ -1197,7 +1205,7 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
         marked = memory_archive._mark_cold_stale_for(["m1"], qdrant)
         self.assertEqual(marked, 1)
         qdrant.set_payload.assert_called_once_with(
-            collection_name=core_settings.COLD_COLLECTION,
+            collection_name=memory_archive._layout(None).cold_collection,
             payload={core_settings.COLD_STALE_FIELD: True},
             points=["c1"],
         )
@@ -1327,16 +1335,28 @@ class EmbedderPrefixTests(unittest.TestCase):
         fake = mock.Mock()
         fake.encode_doc.side_effect = lambda text: f"doc:{text}"
         fake.encode_query.side_effect = lambda text: f"query:{text}"
+        base = core_settings.StorageLayout.from_config(TenantContext.default_local())
+        layout = core_settings.StorageLayout(
+            qdrant_path=base.qdrant_path,
+            mem0_qdrant_path=base.mem0_qdrant_path,
+            model_tag=base.model_tag,
+            cold_collection=base.cold_collection,
+            embedder_model="test-model",
+            embedder_spec=fake,
+            embedder_dims=2,
+            fastembed_cache_dir=base.fastembed_cache_dir,
+        )
         _FakeEmbedding.batches = []
         with (
-            mock.patch.object(server_embed, "EMBEDDER_SPEC", fake),
-            mock.patch.object(server_embed, "_QUERY_CACHE_SIZE", 0),
+            mock.patch.object(
+                core_settings.StorageLayout, "from_config", return_value=layout
+            ),
             mock.patch.object(server_embed, "embedder_session", _session_factory()),
         ):
             self.assertIsNotNone(server_embed.embed_doc("alpha"))
             self.assertIsNotNone(server_embed.embed_query("beta"))
             server_embed.embed_texts(["gamma"])
-            pooled = server_embed.PooledEmbedder(2)
+            pooled = server_embed.PooledEmbedder(2, layout)
             list(pooled.embed(["delta"], action="add"))
             list(pooled.embed(["epsilon"], action="search"))
             list(pooled.embed(["zeta"], action="query"))
@@ -1395,7 +1415,8 @@ class EmbedderPrefixTests(unittest.TestCase):
             ),
         ):
             out = autocalibrate._hot_search("probe")
-        embed_query.assert_called_once_with("probe")
+        embed_query.assert_called_once()
+        self.assertEqual(embed_query.call_args.args[0], "probe")
         self.assertEqual(out, [("p1", 0.8)])
         self.assertEqual(store.search.call_args.kwargs["vectors"], vec.tolist())
 
@@ -1412,11 +1433,11 @@ class _FakeEmbedding:
             yield np.zeros(2, dtype=np.float32)
 
 
-def _session_factory() -> Callable[[], AbstractContextManager[_FakeEmbedding]]:
+def _session_factory() -> Callable[..., AbstractContextManager[_FakeEmbedding]]:
     from contextlib import contextmanager
 
     @contextmanager
-    def _session() -> Iterator[_FakeEmbedding]:
+    def _session(*_args: Any, **_kwargs: Any) -> Iterator[_FakeEmbedding]:
         yield _FakeEmbedding()
 
     return _session
@@ -1428,7 +1449,7 @@ class LockCleanupTests(unittest.TestCase):
             root = Path(tmp)
             lock = root / ".lock"
             lock.write_text("pid: 999", encoding="utf-8")
-            cleaned = server_rest_api._cleanup_qdrant_locks([str(root)])
+            cleaned = memory_runtime.cleanup_qdrant_locks([str(root)])
             self.assertEqual(len(cleaned), 1)
             self.assertEqual(cleaned[0]["previous"], "pid: 999")
             self.assertFalse(lock.exists())
@@ -1444,7 +1465,7 @@ class LockCleanupTests(unittest.TestCase):
                 side_effect=portalocker.exceptions.LockException("busy"),
             ):
                 with self.assertRaises(RuntimeError):
-                    server_rest_api._cleanup_qdrant_locks([str(root)])
+                    memory_runtime.cleanup_qdrant_locks([str(root)])
             self.assertEqual(lock.read_text(encoding="utf-8"), "live")
 
 

@@ -11,7 +11,8 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.core.settings import MEM0_QDRANT_PATH  # noqa: E402
+from agent_gateway.core.settings import StorageLayout  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import hot as server_memory  # noqa: E402
 
 
@@ -33,4 +34,7 @@ class HotInitDiagnosticsTest(unittest.TestCase):
             ok = server_memory._init_hot_memory()
 
         self.assertFalse(ok)
-        self.assertIn(MEM0_QDRANT_PATH, error.call_args.args[0])
+        expected = StorageLayout.from_config(
+            TenantContext.default_local()
+        ).mem0_qdrant_path
+        self.assertIn(expected, error.call_args.args[0])

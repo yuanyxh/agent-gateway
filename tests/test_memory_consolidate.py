@@ -13,7 +13,7 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_gateway.core import prompt_loader  # noqa: E402
+from agent_gateway.core import config, prompt_loader  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     consolidate,
@@ -355,11 +355,11 @@ class DailyTest(_Base):
             "llm_skipped": False,
         }
         with (
+            mock.patch.object(config, "memory_neuron_orphan_sweep", return_value=50),
             mock.patch.object(
-                consolidate, "memory_neuron_orphan_sweep", return_value=50
-            ),
-            mock.patch.object(
-                consolidate, "memory_neuron_orphan_llm_pairs", return_value=40
+                config,
+                "memory_neuron_orphan_llm_pairs",
+                return_value=40,
             ),
             mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(
@@ -391,9 +391,9 @@ class MergeBudgetTest(unittest.TestCase):
         per_episode: int | None,
     ) -> list[list[str]]:
         with (
-            mock.patch.object(consolidate, "memory_max_summaries", return_value=total),
+            mock.patch.object(config, "memory_max_summaries", return_value=total),
             mock.patch.object(
-                consolidate,
+                config,
                 "memory_max_summaries_per_episode",
                 return_value=per_episode,
             ),
@@ -643,14 +643,16 @@ class MergeRunTest(unittest.TestCase):
         nodes: list[dict[str, Any]] | None = None,
     ) -> list[Any]:
         stack = [
-            mock.patch.object(consolidate, "memory_max_summaries", return_value=total),
+            mock.patch.object(config, "memory_max_summaries", return_value=total),
             mock.patch.object(
-                consolidate,
+                config,
                 "memory_max_summaries_per_episode",
                 return_value=per_episode,
             ),
             mock.patch.object(
-                consolidate, "memory_protect_importance", return_value=None
+                config,
+                "memory_protect_importance",
+                return_value=None,
             ),
             mock.patch.object(consolidate, "_summary_nodes", return_value=nodes or []),
             mock.patch.object(consolidate, "_hot_rows", return_value=rows or {}),
@@ -869,9 +871,7 @@ class OrphanSweepTest(_Base):
         self.assertEqual(result, {"skipped": "llm_unavailable"})
 
     def test_skips_when_disabled(self) -> None:
-        with mock.patch.object(
-            consolidate, "memory_neuron_orphan_sweep", return_value=0
-        ):
+        with mock.patch.object(config, "memory_neuron_orphan_sweep", return_value=0):
             result = asyncio.run(
                 consolidate._sweep_orphans(db_path=self.db, pair_mode="v3")
             )

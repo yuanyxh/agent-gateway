@@ -12,6 +12,7 @@ from typing import Any
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import replay, store  # noqa: E402
 
 
@@ -36,7 +37,8 @@ class InferenceTests(unittest.TestCase):
         )
         self.assertEqual(action, "inserted")
         row = self.rows()[0]
-        self.assertAlmostEqual(row[1], replay.INFER_WEIGHT)
+        settings = replay.ReplaySettings.from_config(TenantContext.default_local())
+        self.assertAlmostEqual(row[1], settings.infer_weight)
         self.assertEqual(row[2], 1)
         metadata = json.loads(row[4])
         self.assertEqual(metadata["run_id"], "rp_1")
@@ -57,7 +59,8 @@ class InferenceTests(unittest.TestCase):
         )
         row = self.rows()[0]
         self.assertEqual(row[2], 0)
-        self.assertAlmostEqual(row[1], replay.INFER_ACCEPT_WEIGHT)
+        settings = replay.ReplaySettings.from_config(TenantContext.default_local())
+        self.assertAlmostEqual(row[1], settings.infer_accept_weight)
 
     def test_reject_archives_edge(self) -> None:
         replay.write_inference("a", "b", run_id="rp_1", db_path=self.db, now=self.now)

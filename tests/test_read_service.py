@@ -7,7 +7,7 @@ from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
-from agent_gateway.services.mcp import server
+from agent_gateway.services.edge import routes as server
 from agent_gateway.services.read import read_service
 from agent_gateway.services.retrieval import trace as retrieval_trace
 

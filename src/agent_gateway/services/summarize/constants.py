@@ -1,4 +1,4 @@
-"""Constants and thresholds for the summarize pipeline."""
+"""Runtime configuration accessors and pure constants for summarize."""
 
 import os
 import re
@@ -9,86 +9,142 @@ from agent_gateway.core.config import (
     cfg_float,
     cfg_int,
     data_dir,
-    notes_dir,
+    llm_timeout,
     note_exclude_dirs,
     note_extensions,
+    notes_dir,
 )
 from agent_gateway.core.l10n import all_templates
 from agent_gateway.core.log_utils import setup_logging as _log_setup
-from agent_gateway.services.summarize.summary_llm import (
-    SUMMARY_LLM_TIMEOUT,
-)
 
 logger = _log_setup("summarize")
 
-NOTES_DIR = Path(notes_dir())
 
-# Empty string = injected by the Swift layer via an environment variable; when not injected, related features are disabled
-MEMORY_SERVER_URL = os.environ.get("MEMORY_SERVER_URL", "")
+def notes_dir_path() -> Path:
+    return Path(notes_dir())
 
-#: Directories skipped when reading the notes tree. Empty = skip nothing; the
-#: list is fully user-configured (`mcp.noteExcludeDirs`). Put "Extracts" there
-#: if summaries must not rescan their own output.
-SUMMARY_EXCLUDE_DIRS = note_exclude_dirs()
 
-#: Extensions listed in the notes-tree prompt. Empty config = markdown only.
-SUMMARY_NOTE_EXTENSIONS = note_extensions((".md",))
+def extracts_dir() -> Path:
+    return notes_dir_path() / "Extracts"
 
-SUMMARY_MEMORY_DAYS = cfg_int("summary.memoryDays", 3)
 
-SUMMARY_MEMORY_LIMIT = cfg_int("summary.memoryLimit", 200)
+def gateway_home_dir() -> Path:
+    return Path(data_dir())
 
-EXTRACTS_DIR = NOTES_DIR / "Extracts"
 
-SUMMARY_MIN_CONTENT_LEN = cfg_int("summary.minContentLen", 150)
+def lock_file() -> Path:
+    return gateway_home_dir() / storage.SUMMARIZE_LOCK_FILE
 
-SUMMARY_GIT_TIMEOUT = cfg_int("summary.gitTimeout", 30)
 
-AGGREGATE_BATCH_THRESHOLD = cfg_int("summary.aggregateBatchThreshold", 60)
+def last_run_file() -> Path:
+    return gateway_home_dir() / storage.SUMMARIZE_LAST_RUN_FILE
 
-AGGREGATE_BATCH_SIZE = cfg_int("summary.aggregateBatchSize", 60)
 
-AGGREGATE_LLM_TEMPERATURE = cfg_float("summary.aggregateLlmTemperature", 0.2)
+def cold_sync_db() -> Path:
+    return gateway_home_dir() / storage.COLD_SYNC_DB_FILE
 
-#: LLM timeout for batch aggregation. Same source (config `ai.llmTimeout`) -- the
-#: aggregate output is longer (max_tokens relaxed to 16384), but it hits the same
-#: upstream timeout, so it shares the value with single summary instead of each
-#: writing its own.
-AGGREGATE_LLM_TIMEOUT = SUMMARY_LLM_TIMEOUT
 
-AGGREGATE_MAX_ROUNDS = cfg_int("summary.aggregateMaxRounds", 3)
+def memory_server_url() -> str:
+    return os.environ.get("MEMORY_SERVER_URL", "")
 
-SUMMARY_KEYWORD_MAX_TOKENS = cfg_int("summary.keywordMaxTokens", 8192)
 
-SUMMARY_JUDGE_MAX_TOKENS = cfg_int("summary.judgeMaxTokens", 8192)
+def summary_exclude_dirs() -> set[str]:
+    return note_exclude_dirs()
 
-SUMMARY_GEN_MAX_TOKENS = cfg_int("summary.genMaxTokens", 16384)
 
-SUMMARY_SEARCH_LIMIT = cfg_int("summary.searchLimit", 5)
+def summary_note_extensions() -> tuple[str, ...]:
+    return note_extensions((".md",))
 
-SEARCH_MIN_TOKEN_LEN = cfg_int("summary.searchMinTokenLen", 2)
 
-SUMMARY_KEYWORD_COUNT = cfg_int("summary.keywordCount", 8)
+def summary_memory_days() -> int:
+    return cfg_int("summary.memoryDays", 3)
 
-SUMMARY_MERGE_LOOKBACK_CHARS = cfg_int("summary.mergeLookbackChars", 8000)
 
-SUMMARY_FACTS_MAX_CHARS = cfg_int("summary.factsMaxChars", 20000)
+def summary_memory_limit() -> int:
+    return cfg_int("summary.memoryLimit", 200)
 
-SUMMARY_RULE_SUMMARY_MAX_CHARS = cfg_int("summary.ruleSummaryMaxChars", 2000)
 
-SUMMARY_DUP_SIM_THRESHOLD = cfg_float("summary.dupSimThreshold", 0.7)
+def summary_min_content_len() -> int:
+    return cfg_int("summary.minContentLen", 150)
 
-SUMMARY_TOPIC_JACCARD = cfg_float("summary.topicJaccard", 0.05)
 
-SUMMARY_FRAGMENT_LINE_MIN = cfg_int("summary.fragmentLineMin", 10)
+def summary_git_timeout() -> int:
+    return cfg_int("summary.gitTimeout", 30)
+
+
+def aggregate_batch_threshold() -> int:
+    return cfg_int("summary.aggregateBatchThreshold", 60)
+
+
+def aggregate_batch_size() -> int:
+    return cfg_int("summary.aggregateBatchSize", 60)
+
+
+def aggregate_llm_temperature() -> float:
+    return cfg_float("summary.aggregateLlmTemperature", 0.2)
+
+
+def aggregate_llm_timeout() -> float:
+    return llm_timeout()
+
+
+def aggregate_max_rounds() -> int:
+    return cfg_int("summary.aggregateMaxRounds", 3)
+
+
+def summary_keyword_max_tokens() -> int:
+    return cfg_int("summary.keywordMaxTokens", 8192)
+
+
+def summary_judge_max_tokens() -> int:
+    return cfg_int("summary.judgeMaxTokens", 8192)
+
+
+def summary_gen_max_tokens() -> int:
+    return cfg_int("summary.genMaxTokens", 16384)
+
+
+def summary_search_limit() -> int:
+    return cfg_int("summary.searchLimit", 5)
+
+
+def search_min_token_len() -> int:
+    return cfg_int("summary.searchMinTokenLen", 2)
+
+
+def summary_keyword_count() -> int:
+    return cfg_int("summary.keywordCount", 8)
+
+
+def summary_merge_lookback_chars() -> int:
+    return cfg_int("summary.mergeLookbackChars", 8000)
+
+
+def summary_facts_max_chars() -> int:
+    return cfg_int("summary.factsMaxChars", 20000)
+
+
+def summary_rule_summary_max_chars() -> int:
+    return cfg_int("summary.ruleSummaryMaxChars", 2000)
+
+
+def summary_dup_sim_threshold() -> float:
+    return cfg_float("summary.dupSimThreshold", 0.7)
+
+
+def summary_topic_jaccard() -> float:
+    return cfg_float("summary.topicJaccard", 0.05)
+
+
+def summary_fragment_line_min() -> int:
+    return cfg_int("summary.fragmentLineMin", 10)
+
+
+def summary_llm_timeout() -> float:
+    return llm_timeout()
 
 
 def _marker_set(key: str) -> tuple[str, ...]:
-    """Union of a newline-separated marker list across languages.
-
-    Detection must work for content generated under either language (and for memories
-    written before the language changed), so every language's markers are accepted.
-    """
     markers: list[str] = []
     for template in all_templates(key).values():
         markers.extend(line.strip() for line in template.splitlines() if line.strip())
@@ -97,17 +153,30 @@ def _marker_set(key: str) -> tuple[str, ...]:
 
 SUMMARY_PLACEHOLDER_PATTERNS = _marker_set("mcp.summary.placeholder_markers")
 
-MEMORY_QUALITY_MIN_LEN = cfg_int("summary.memoryQuality.minLen", 15)
 
-MEMORY_QUALITY_RESIDUAL_MIN = cfg_int("summary.memoryQuality.residualMin", 12)
+def memory_quality_min_len() -> int:
+    return cfg_int("summary.memoryQuality.minLen", 15)
 
-MEMORY_QUALITY_HALF_MAX = cfg_int("summary.memoryQuality.halfMax", 60)
 
-MEMORY_QUALITY_CN_SHORT_MAX = cfg_int("summary.memoryQuality.cnShortMax", 50)
+def memory_quality_residual_min() -> int:
+    return cfg_int("summary.memoryQuality.residualMin", 12)
 
-MEMORY_QUALITY_REVIEW_VOTES = cfg_int("summary.memoryQuality.reviewVotes", 3)
 
-MEMORY_QUALITY_LLM_THREADS = cfg_int("summary.memoryQuality.llmThreads", 4)
+def memory_quality_half_max() -> int:
+    return cfg_int("summary.memoryQuality.halfMax", 60)
+
+
+def memory_quality_cn_short_max() -> int:
+    return cfg_int("summary.memoryQuality.cnShortMax", 50)
+
+
+def memory_quality_review_votes() -> int:
+    return cfg_int("summary.memoryQuality.reviewVotes", 3)
+
+
+def memory_quality_llm_threads() -> int:
+    return cfg_int("summary.memoryQuality.llmThreads", 4)
+
 
 QUALITY_TRUNC_PLACEHOLDERS = _marker_set("mcp.summary.truncation_markers")
 
@@ -121,13 +190,4 @@ _QUALITY_HALF_TRUNC = re.compile(r"(?:\.{3,}$|…$|：$|->\s*$)")
 
 _QUALITY_QUOTE_PAIRS = [("“", "”"), ("「", "」"), ("『", "』"), ("'", "'"), ('"', '"')]
 
-
-GATEWAY_HOME_DIR = Path(data_dir())
-
-LOCK_FILE = GATEWAY_HOME_DIR / storage.SUMMARIZE_LOCK_FILE
-
-LAST_RUN_FILE = GATEWAY_HOME_DIR / storage.SUMMARIZE_LAST_RUN_FILE
-
 MIN_RUN_INTERVAL = 6 * 3600
-
-COLD_SYNC_DB = GATEWAY_HOME_DIR / storage.COLD_SYNC_DB_FILE

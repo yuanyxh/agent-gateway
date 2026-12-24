@@ -8,22 +8,23 @@ from datetime import datetime, timedelta, timezone
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.db import conn as dbconn
+from agent_gateway.core.tenant import TenantContext
 
 
 from agent_gateway.services.proxy.usage_constants import (
     API_USAGE_RETENTION_DAYS,
-    DB_DIR,
-    DB_PATH,
+    db_dir,
+    db_path,
     GATEWAY_LOG_RETENTION_DAYS,
     GATEWAY_LOG_SIZE_THRESHOLD,
-    TOOL_OUTPUT_DB_PATH,
+    tool_output_db_path,
     TOOL_OUTPUT_RETENTION_DAYS,
 )
 
 
-def init_db() -> None:
-    os.makedirs(DB_DIR, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+def init_db(context: TenantContext | None = None) -> None:
+    os.makedirs(db_dir(context), exist_ok=True)
+    conn = sqlite3.connect(db_path(context))
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS api_usage (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,7 +54,9 @@ def init_db() -> None:
             route_tier TEXT,
             route_reason TEXT,
             profile_hash TEXT,
-            trace_id TEXT
+            trace_id TEXT,
+            tenant_id TEXT,
+            user_id TEXT
         );
         CREATE TABLE IF NOT EXISTS usage_field_cache (
             provider TEXT NOT NULL,
@@ -81,7 +84,9 @@ def init_db() -> None:
             error_message TEXT,
             upstream TEXT,
             latency_ms INTEGER,
-            trace_id TEXT
+            trace_id TEXT,
+            tenant_id TEXT,
+            user_id TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_gateway_log_timestamp ON gateway_log(timestamp);
         CREATE INDEX IF NOT EXISTS idx_api_usage_timestamp ON api_usage(timestamp);
@@ -136,8 +141,11 @@ def init_db() -> None:
     if "trace_id" not in columns:
         conn.execute("ALTER TABLE api_usage ADD COLUMN trace_id TEXT")
         conn.commit()
+    for tenant_column in ("tenant_id", "user_id"):
+        if tenant_column not in columns:
+            conn.execute(f"ALTER TABLE api_usage ADD COLUMN {tenant_column} TEXT")
+            conn.commit()
 
-    # 上游地址：失败时定位是哪个 provider，不把 query 与凭据写进日志。
     gateway_columns = [
         row[1] for row in conn.execute("PRAGMA table_info(gateway_log)").fetchall()
     ]
@@ -147,6 +155,10 @@ def init_db() -> None:
     if "trace_id" not in gateway_columns:
         conn.execute("ALTER TABLE gateway_log ADD COLUMN trace_id TEXT")
         conn.commit()
+    for tenant_column in ("tenant_id", "user_id"):
+        if tenant_column not in gateway_columns:
+            conn.execute(f"ALTER TABLE gateway_log ADD COLUMN {tenant_column} TEXT")
+            conn.commit()
 
     # Migration: remove three deprecated fields (session_id/project_path/estimated_cost_usd)
     # First DROP the indexes referencing the columns, then DROP COLUMN (SQLite constraint)
@@ -179,17 +191,10 @@ def init_db() -> None:
     conn.close()
 
 
-def init_tool_output_db() -> None:
-    """Initialize the independent tool_output_log DB (5-day retention).
-
-    Column notes:
-    - output_text_raw: raw output (the true value before proxy filtering), used for delta analysis
-    - output_text: the content the proxy actually sent (equals raw when there is no filtering;
-      diverges once filtering is live)
-    - session_key: a hash of system+tools+first_user, aggregating total token consumption within one session
-    """
-    os.makedirs(DB_DIR, exist_ok=True)
-    conn = sqlite3.connect(TOOL_OUTPUT_DB_PATH)
+def init_tool_output_db(context: TenantContext | None = None) -> None:
+    """Initialize the independent tool_output_log DB (5-day retention)."""
+    os.makedirs(db_dir(context), exist_ok=True)
+    conn = sqlite3.connect(tool_output_db_path(context))
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS tool_output_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -205,7 +210,9 @@ def init_tool_output_db() -> None:
             stop_reason TEXT,
             model TEXT,
             route_tier TEXT,
-            session_key TEXT
+            session_key TEXT,
+            tenant_id TEXT,
+            user_id TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_tool_output_timestamp ON tool_output_log(timestamp);
         CREATE INDEX IF NOT EXISTS idx_tool_output_tool_name ON tool_output_log(tool_name);
@@ -215,7 +222,7 @@ def init_tool_output_db() -> None:
     existing = {
         row[1] for row in conn.execute("PRAGMA table_info(tool_output_log)").fetchall()
     }
-    for col in ("output_text_raw", "session_key"):
+    for col in ("output_text_raw", "session_key", "tenant_id", "user_id"):
         if col not in existing:
             conn.execute(f"ALTER TABLE tool_output_log ADD COLUMN {col} TEXT")
 
@@ -264,17 +271,20 @@ def record_gateway_log(
     error_message: str | None,
     latency_ms: int,
     upstream: str | None = None,
+    context: TenantContext | None = None,
 ) -> None:
-    """Write the gateway log: non-2xx responses + oversized request bodies. Retained 90 days; expired data is deleted every 200 writes."""
+    """Write the gateway log for non-2xx responses and oversized requests."""
     global _gateway_log_write_count
     if status_code < 400 and (content_length or 0) < GATEWAY_LOG_SIZE_THRESHOLD:
         return
+    ctx = context if context is not None else TenantContext.default_local()
     try:
-        with dbconn(DB_PATH) as c:
+        with dbconn(db_path(ctx)) as c:
             c.execute(
                 "INSERT INTO gateway_log (timestamp, method, path, content_length, status_code, "
-                "error_type, error_message, upstream, latency_ms, trace_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "error_type, error_message, upstream, latency_ms, trace_id, "
+                "tenant_id, user_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     datetime.now(timezone.utc).isoformat(),
                     method,
@@ -286,6 +296,8 @@ def record_gateway_log(
                     upstream,
                     latency_ms,
                     trace_context.current() or None,
+                    ctx.tenant_id,
+                    ctx.user_id,
                 ),
             )
             _gateway_log_write_count += 1
@@ -296,5 +308,4 @@ def record_gateway_log(
                 ).isoformat()
                 c.execute("DELETE FROM gateway_log WHERE timestamp < ?", (cutoff,))
     except Exception:
-        # A gateway-log failure does not affect the main flow
         pass

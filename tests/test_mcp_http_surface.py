@@ -9,12 +9,13 @@ import httpx2
 import unittest
 
 from starlette.applications import Starlette
+from starlette.types import ASGIApp
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from agent_gateway.services.mcp import server
+from agent_gateway.services.edge import app as edge_app
 
 INITIALIZE = {
     "jsonrpc": "2.0",
@@ -46,12 +47,12 @@ def _payload(response: httpx2.Response) -> dict[str, Any]:
     return _as_object(response.json())
 
 
-def _app() -> Starlette:
+def _app() -> ASGIApp:
     async def api_ping(request: Request) -> JSONResponse:
         return JSONResponse({"ok": True})
 
     rest = Starlette(routes=[Route("/api/ping", api_ping, methods=["GET"])])
-    return server.build_asgi(rest)
+    return edge_app.build_asgi(rest)
 
 
 class McpHttpSurfaceTest(unittest.TestCase):

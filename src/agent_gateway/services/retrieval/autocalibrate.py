@@ -21,6 +21,8 @@ from datetime import datetime
 from typing import Any, Callable
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.retrieval.gate import calibrate as knobs
 from agent_gateway.services.retrieval.gate.thresholds import (
     FLOOR_KEYS,
@@ -111,17 +113,21 @@ def _scored_pairs(items: list[Any]) -> list[tuple[str, float]]:
     return [(str(item.id), float(item.score)) for item in items]
 
 
-def _hot_samples() -> list[tuple[str, str]]:
-    """Every active hot record for the default user, read page by page."""
-    from agent_gateway.core import runtime_state as server_state
-    from agent_gateway.core.settings import DEFAULT_USER_ID
+def _ctx(context: TenantContext | None) -> TenantContext:
+    return context if context is not None else TenantContext.default_local()
 
+
+def _hot_samples(context: TenantContext | None = None) -> list[tuple[str, str]]:
+    """Every active hot record for the tenant user, read page by page."""
+    from agent_gateway.core import runtime_state as server_state
+
+    user_id = _ctx(context).user_id
     get_hot: Callable[[], Any] = server_state.get_hot_memory
     memory = get_hot()
     if memory is None:
         return []
     store = memory.vector_store
-    filters = {"user_id": DEFAULT_USER_ID}
+    filters = {"user_id": user_id}
     try:
         query_filter = store._create_filter(filters)
     except Exception as e:  # noqa: BLE001 - fall back to filtering in Python
@@ -133,27 +139,24 @@ def _hot_samples() -> list[tuple[str, str]]:
         text_key="data",
         label="hot",
         query_filter=query_filter,
-        required_user_id=DEFAULT_USER_ID if query_filter is None else None,
+        required_user_id=user_id if query_filter is None else None,
     )
 
 
-def _hot_search(probe: str) -> list[tuple[str, float]]:
-    """Semantic score of every candidate for `probe`; read-only.
-
-    Calls the vector store directly instead of `mem0.search`: only the cosine
-    score matters here, and the BM25/entity stages cost several hundred
-    milliseconds per probe. It also never touches the handlers' access counters
-    or heat fields.
-    """
+def _hot_search(
+    probe: str, context: TenantContext | None = None
+) -> list[tuple[str, float]]:
+    """Semantic score of every candidate for `probe`; read-only."""
     from agent_gateway.core import embedder as server_embed
     from agent_gateway.core import runtime_state as server_state
-    from agent_gateway.core.settings import DEFAULT_USER_ID
 
+    user_id = _ctx(context).user_id
+    layout = StorageLayout.from_config(_ctx(context))
     get_hot: Callable[[], Any] = server_state.get_hot_memory
     memory = get_hot()
     if memory is None:
         return []
-    vector = server_embed.embed_query(probe)
+    vector = server_embed.embed_query(probe, layout)
     if vector is None:
         return []
     try:
@@ -161,7 +164,7 @@ def _hot_search(probe: str) -> list[tuple[str, float]]:
             query=probe,
             vectors=vector.tolist(),
             top_k=SEARCH_LIMIT,
-            filters={"user_id": DEFAULT_USER_ID},
+            filters={"user_id": user_id},
         )
     except Exception as e:  # noqa: BLE001 - one failed probe must not stop calibration
         logger.warning(f"[calibrate] hot probe failed: {e}")
@@ -169,32 +172,39 @@ def _hot_search(probe: str) -> list[tuple[str, float]]:
     return _scored_pairs(hits)
 
 
-def _cold_samples() -> list[tuple[str, str]]:
+def _cold_samples(context: TenantContext | None = None) -> list[tuple[str, str]]:
     """Every cold record, read page by page."""
     from agent_gateway.core import runtime_state as server_state
-    from agent_gateway.core.settings import COLD_COLLECTION
 
+    layout = StorageLayout.from_config(_ctx(context))
     get_client: Callable[[], Any] = server_state.get_qdrant
     client = get_client()
     if client is None:
         return []
-    return _scan_samples(client, COLD_COLLECTION, text_key="content", label="cold")
+    return _scan_samples(
+        client,
+        layout.cold_collection,
+        text_key="content",
+        label="cold",
+    )
 
 
-def _cold_search(probe: str) -> list[tuple[str, float]]:
+def _cold_search(
+    probe: str, context: TenantContext | None = None
+) -> list[tuple[str, float]]:
     from agent_gateway.core import (
         embedder as server_embed,
         runtime_state as server_state,
     )
-    from agent_gateway.core.settings import COLD_COLLECTION
 
+    layout = StorageLayout.from_config(_ctx(context))
     get_client: Callable[[], Any] = server_state.get_qdrant
     client = get_client()
-    vector = server_embed.embed_query(probe)
+    vector = server_embed.embed_query(probe, layout)
     if client is None or vector is None:
         return []
     resp = client.query_points(
-        collection_name=COLD_COLLECTION,
+        collection_name=layout.cold_collection,
         query=vector.tolist(),
         limit=SEARCH_LIMIT,
         with_payload=False,
@@ -202,14 +212,18 @@ def _cold_search(probe: str) -> list[tuple[str, float]]:
     return _scored_pairs(resp.points)
 
 
-def _token_budget(samples: list[tuple[str, str]]) -> dict[str, Any]:
+def _token_budget(
+    samples: list[tuple[str, str]],
+    context: TenantContext | None = None,
+) -> dict[str, Any]:
     """How many probes the active tokenizer truncates, against a named limit."""
     from agent_gateway.core import embedder as server_embed
 
-    budget = int(server_embed.EMBEDDER_SPEC.max_tokens)
+    layout = StorageLayout.from_config(_ctx(context))
+    budget = int(layout.embedder_spec.max_tokens)
     counts: list[int] = []
     for _, text in samples:
-        count = server_embed.count_tokens(text)
+        count = server_embed.count_tokens(text, layout)
         if count is not None:
             counts.append(count)
     if not counts:
@@ -295,29 +309,34 @@ def _degenerate_result() -> dict[str, Any]:
     }
 
 
-def measure() -> dict[str, Any]:
+def measure(context: TenantContext | None = None) -> dict[str, Any]:
     """Floor candidates for both layers plus the probe counts they came from."""
-    hot_all = _hot_samples()
-    cold_all = _cold_samples()
+    hot_all = _hot_samples(context)
+    cold_all = _cold_samples(context)
     hot_samples = sample_probes(hot_all)
     cold_samples = sample_probes(cold_all)
     if len(hot_samples) < len(hot_all):
         logger.info(f"[calibrate] hot sampled {len(hot_samples)}/{len(hot_all)}")
     if len(cold_samples) < len(cold_all):
         logger.info(f"[calibrate] cold sampled {len(cold_samples)}/{len(cold_all)}")
-    hot_skip = _degenerate(hot_samples, _hot_search)
-    cold_skip = _degenerate(cold_samples, _cold_search)
+
+    def hot_search(probe: str) -> list[tuple[str, float]]:
+        return _hot_search(probe, context)
+
+    def cold_search(probe: str) -> list[tuple[str, float]]:
+        return _cold_search(probe, context)
+
+    hot_skip = _degenerate(hot_samples, hot_search)
+    cold_skip = _degenerate(cold_samples, cold_search)
     if hot_skip:
         logger.warning("[calibrate] hot self-scores are identity; floors skipped")
     if cold_skip:
         logger.warning("[calibrate] cold self-scores are identity; floors skipped")
-    hot = (
-        _degenerate_result() if hot_skip else _measure(hot_samples, _hot_search, "hot")
-    )
+    hot = _degenerate_result() if hot_skip else _measure(hot_samples, hot_search, "hot")
     cold = (
         _degenerate_result()
         if cold_skip
-        else _measure(cold_samples, _cold_search, "cold")
+        else _measure(cold_samples, cold_search, "cold")
     )
     return {
         "hot": hot["floor"],
@@ -334,13 +353,17 @@ def measure() -> dict[str, Any]:
             "cold": {k: v for k, v in cold.items() if k != "floor"},
         },
         "budget": {
-            "hot": _token_budget(hot_samples),
-            "cold": _token_budget(cold_samples),
+            "hot": _token_budget(hot_samples, context),
+            "cold": _token_budget(cold_samples, context),
         },
     }
 
 
-def write(tag: str, measured: dict[str, Any]) -> dict[str, float] | None:
+def write(
+    tag: str,
+    measured: dict[str, Any],
+    context: TenantContext | None = None,
+) -> dict[str, float] | None:
     """Merge measured floors into the override file; None when a layer lacked data."""
     hot = measured.get("hot")
     cold = measured.get("cold")
@@ -362,7 +385,7 @@ def write(tag: str, measured: dict[str, Any]) -> dict[str, float] | None:
         "notes_semantic": round(float(cold) * NOTES_SEMANTIC_RATIO, 3),
     }
     entry = {key: floors[key] for key in FLOOR_KEYS}
-    path = override_path()
+    path = override_path(context)
     data: dict[str, Any] = {}
     if path.is_file():
         try:
@@ -402,11 +425,11 @@ def write(tag: str, measured: dict[str, Any]) -> dict[str, float] | None:
     return entry
 
 
-def run(tag: str) -> dict[str, Any]:
+def run(tag: str, context: TenantContext | None = None) -> dict[str, Any]:
     """Measure and persist floors for `tag`; safe to call more than once."""
     started = time.perf_counter()
-    measured = measure()
-    written = write(tag, measured)
+    measured = measure(context)
+    written = write(tag, measured, context)
     elapsed = int((time.perf_counter() - started) * 1000)
     if written is None:
         logger.warning(

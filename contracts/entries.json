@@ -2,7 +2,9 @@
   "package": "agent-gateway",
   "contract_version": 1,
   "entries": {
-    "server": "agent_gateway.services.mcp.server",
+    "gatewayEdge": "agent_gateway.services.edge.server",
+    "memoryWorker": "agent_gateway.services.memory.worker",
+    "schedulerWorker": "agent_gateway.services.scheduler.worker",
     "tokenProxy": "agent_gateway.services.proxy.token_proxy",
     "summarize": "agent_gateway.services.summarize.summarize",
     "graphIndexer": "agent_gateway.services.graph.indexer",

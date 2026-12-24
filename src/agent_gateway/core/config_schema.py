@@ -1122,6 +1122,18 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         description="empty derives <GATEWAY_HOME>/data/qdrant; env QDRANT_PATH overrides",
     )
     str_key(
+        "memory.qdrantUrl",
+        "",
+        owner=OWNER_SHARED,
+        description="Qdrant service URL; empty uses local path, env QDRANT_URL overrides",
+    )
+    str_key(
+        "memory.qdrantApiKey",
+        "",
+        owner=OWNER_SHARED,
+        description="Qdrant service API key; env QDRANT_API_KEY overrides",
+    )
+    str_key(
         "memory.embedder.cacheDir",
         "<GATEWAY_CACHE>/fastembed",
         owner=OWNER_SHARED,

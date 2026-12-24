@@ -62,6 +62,11 @@ from pathlib import Path
 
 from agent_gateway.core.config import data_dir
 from agent_gateway.core.l10n import BASELINE_LANG, resolved_language
+from agent_gateway.core.tenant import (
+    LOCAL_TENANT_ID,
+    TenantContext,
+    current_tenant_context,
+)
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.prompt_template import (
     PromptLoadError,
@@ -79,7 +84,7 @@ FALLBACK_LANG = BASELINE_LANG
 #: Characters allowed in a feature name (used for filename concatenation, guards against directory traversal)
 _FEATURE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
-_cache: dict[str, PromptTemplate] = {}
+_cache: dict[tuple[str, str, str], PromptTemplate] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -91,9 +96,16 @@ def _builtin_root() -> Path:
     return Path(str(files("agent_gateway") / "prompts"))
 
 
-def _override_root() -> Path | None:
-    """User override root directory under `GATEWAY_HOME`; never None."""
-    base = data_dir()
+def _scope(context: TenantContext | None = None) -> tuple[str, str]:
+    ctx = context if context is not None else current_tenant_context()
+    if ctx is not None:
+        return ctx.tenant_id, ctx.root
+    return LOCAL_TENANT_ID, data_dir() or ""
+
+
+def _override_root(context: TenantContext | None = None) -> Path | None:
+    """User override root directory under the tenant root; never None."""
+    base = data_dir(context)
     return Path(base) / "prompts" if base else None
 
 
@@ -111,7 +123,9 @@ def _parse_file(path: Path, feature: str) -> PromptTemplate:
     return parse_template(path.read_text(encoding="utf-8"), feature, path)
 
 
-def _candidate_paths(feature: str) -> list[tuple[Path, str | None]]:
+def _candidate_paths(
+    feature: str, context: TenantContext | None = None
+) -> list[tuple[Path, str | None]]:
     """Return candidate files by priority: (path, lang); a lang of `None` means **language-independent**.
 
     User overrides (`_override_root()`) are not split by language: the person writing the prompt has
@@ -125,30 +139,39 @@ def _candidate_paths(feature: str) -> list[tuple[Path, str | None]]:
         langs.append(FALLBACK_LANG)
 
     paths: list[tuple[Path, str | None]] = []
-    override = _override_root()
+    override = _override_root(context)
     if override is not None:
         paths.append((override / f"{feature}.md", None))
     paths.extend((_builtin_root() / lang / f"{feature}.md", lang) for lang in langs)
     return paths
 
 
-def clear_cache() -> int:
-    """Drop cached templates so edited override files take effect; returns evicted count."""
-    count = len(_cache)
-    _cache.clear()
-    return count
+def clear_cache(
+    context: TenantContext | None = None, *, tenant_id: str | None = None
+) -> int:
+    """Drop cached templates; a tenant/context clears only its entries."""
+    if context is None and tenant_id is None:
+        count = len(_cache)
+        _cache.clear()
+        return count
+    scope_tenant = context.tenant_id if context is not None else tenant_id
+    keys = [key for key in _cache if key[0] == scope_tenant]
+    for key in keys:
+        _cache.pop(key, None)
+    return len(keys)
 
 
-def template(feature: str) -> PromptTemplate:
-    """Get a template by priority (cached in-process)."""
-    cached = _cache.get(feature)
+def template(feature: str, *, context: TenantContext | None = None) -> PromptTemplate:
+    """Get a template by priority (cached per tenant in-process)."""
+    key = (*_scope(context), feature)
+    cached = _cache.get(key)
     if cached is not None:
         return cached
     if not _FEATURE_RE.match(feature):
         raise PromptLoadError(f"invalid feature name: {feature!r}")
 
     errors: list[str] = []
-    for path, lang in _candidate_paths(feature):
+    for path, lang in _candidate_paths(feature, context):
         if not path.is_file():
             continue
         try:
@@ -174,7 +197,7 @@ def template(feature: str) -> PromptTemplate:
             logger.warning(
                 f"{feature}: language {current_lang()!r} has no such template, falling back to {FALLBACK_LANG!r} ({path})"
             )
-        _cache[feature] = tpl
+        _cache[key] = tpl
         return tpl
 
     raise PromptLoadError(

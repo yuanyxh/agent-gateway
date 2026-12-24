@@ -30,8 +30,8 @@ from agent_gateway.services.memory import (  # noqa: E402
     entities,
     store,
 )
-from agent_gateway.services.mcp import server_rest_api  # noqa: E402
-from starlette.requests import Request  # noqa: E402
+from agent_gateway.services.memory.service import MemoryService  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 
 
 @contextlib.contextmanager
@@ -424,11 +424,12 @@ class AnchorQueryBudgetTests(unittest.IsolatedAsyncioTestCase):
             ),
             mock.patch.object(anchor_summary_store, "db_summary_stats", new=blocking),
         ):
-            task = asyncio.create_task(
-                server_rest_api.api_memory_anchor_summaries(
-                    cast(Request, mock.MagicMock())
-                )
+            service = MemoryService(
+                TenantContext.default_local(),
+                cast(Any, mock.MagicMock()),
+                runtime,
             )
+            task = asyncio.create_task(service.memory_anchor_summaries())
             deadline = time.monotonic() + 1.0
             while not started.is_set() and time.monotonic() < deadline:
                 await asyncio.sleep(0.005)
@@ -438,7 +439,7 @@ class AnchorQueryBudgetTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(task.done())
             release.set()
             response = await asyncio.wait_for(task, timeout=1.0)
-        payload = json.loads(bytes(response.body))
+        payload = response.body
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["db"], db_stats)
 

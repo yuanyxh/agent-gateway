@@ -21,12 +21,12 @@ from agent_gateway.core.conventions import (
     TOOL_STATUS_NO_MATCH,
     TOOL_STATUS_OK,
 )
-from agent_gateway.core.tool_defaults import arg_default
+from agent_gateway.core.graph_defaults import (
+    IMPACT_DEFAULT_DEPTH,
+    IMPACT_DEFAULT_LIMIT,
+    LOOKUP_DEFAULT_LIMIT,
+)
 from agent_gateway.services.graph.constants import EXTENSIONS, TYPE_KINDS
-
-LOOKUP_DEFAULT_LIMIT = arg_default("project_lookup", "limit")
-IMPACT_DEFAULT_LIMIT = arg_default("project_impact", "limit")
-IMPACT_DEFAULT_DEPTH = arg_default("project_impact", "depth")
 
 DIRECTIONS = ("callers", "callees", "both")
 MAX_LIMIT = 500

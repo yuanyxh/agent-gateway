@@ -9,10 +9,17 @@ from datetime import datetime
 import numpy as np
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import anchor_facts, store
 
 logger = setup_logging("server")
 EMBED_BATCH = 100
+
+
+def _layout(context: TenantContext | None = None) -> StorageLayout:
+    ctx = context if context is not None else TenantContext.default_local()
+    return StorageLayout.from_config(ctx)
 
 
 def _now() -> str:
@@ -71,17 +78,27 @@ def _store_embedding(
 
 
 def refresh_anchor_embedding(
-    entity_id: str, *, db_path: str | None = None, now: str | None = None
+    entity_id: str,
+    *,
+    db_path: str | None = None,
+    now: str | None = None,
+    context: TenantContext | None = None,
 ) -> bool:
     try:
-        return _refresh_anchor_embedding(entity_id, db_path=db_path, now=now)
+        return _refresh_anchor_embedding(
+            entity_id, db_path=db_path, now=now, context=context
+        )
     except Exception as e:  # noqa: BLE001 - embedding refresh is best-effort
         logger.warning(f"[anchors] embedding refresh failed for {entity_id}: {e}")
         return False
 
 
 def _refresh_anchor_embedding(
-    entity_id: str, *, db_path: str | None = None, now: str | None = None
+    entity_id: str,
+    *,
+    db_path: str | None = None,
+    now: str | None = None,
+    context: TenantContext | None = None,
 ) -> bool:
     now = now or _now()
     with store.connect(db_path) as connection:
@@ -94,14 +111,15 @@ def _refresh_anchor_embedding(
         ).fetchone()
     if exists is None or not text.strip():
         return False
+    layout = _layout(context)
     try:
         from agent_gateway.core import embedder as server_embed
 
-        vectors = server_embed.embed_texts([text])
+        vectors = server_embed.embed_texts([text], layout)
         if not vectors:
             return False
         vector = np.asarray(vectors[0], dtype=np.float32)
-        model = server_embed.EMBEDDER_MODEL
+        model = layout.embedder_model
     except Exception as e:  # noqa: BLE001 - vector backfill must degrade
         logger.warning(f"[anchors] embedding failed for {entity_id}: {e}")
         return False
@@ -110,12 +128,17 @@ def _refresh_anchor_embedding(
     return True
 
 
-def _maybe_refresh_embedding(entity_id: str, *, db_path: str | None = None) -> None:
+def _maybe_refresh_embedding(
+    entity_id: str,
+    *,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
+) -> None:
     try:
         from agent_gateway.core import embedder as server_embed
 
-        if server_embed.embedder_loaded():
-            refresh_anchor_embedding(entity_id, db_path=db_path)
+        if server_embed.embedder_loaded(_layout(context)):
+            refresh_anchor_embedding(entity_id, db_path=db_path, context=context)
     except Exception as e:  # noqa: BLE001 - embedding is best-effort
         logger.warning(f"[anchors] embedding refresh skipped for {entity_id}: {e}")
 
@@ -126,6 +149,7 @@ def backfill_anchor_embeddings(
     limit: int = 0,
     db_path: str | None = None,
     batch_size: int = 0,
+    context: TenantContext | None = None,
 ) -> dict[str, int]:
     created = _now()
     size = int(batch_size) if int(batch_size) > 0 else EMBED_BATCH
@@ -136,9 +160,8 @@ def backfill_anchor_embeddings(
             "WHERE a.status='active' ORDER BY a.priority DESC, a.entity_id ASC"
         ).fetchall()
     try:
-        from agent_gateway.core import embedder as server_embed
-
-        model = server_embed.EMBEDDER_MODEL
+        layout = _layout(context)
+        model = layout.embedder_model
     except Exception as e:  # noqa: BLE001 - missing embedder degrades
         logger.warning(f"[anchors] embedding backfill unavailable: {e}")
         return {"updated": 0, "skipped": len(rows), "failed": 0}
@@ -166,7 +189,7 @@ def backfill_anchor_embeddings(
         try:
             from agent_gateway.core import embedder as server_embed
 
-            vectors = server_embed.embed_texts(texts)
+            vectors = server_embed.embed_texts(texts, layout)
         except Exception as e:  # noqa: BLE001 - batch failure must not stop next batch
             logger.warning(f"[anchors] embedding batch failed: {e}")
             vectors = []
@@ -176,7 +199,7 @@ def backfill_anchor_embeddings(
         with store.connect(db_path) as connection:
             for (entity_id, _name), vector in zip(batch, vectors):
                 vec = np.asarray(vector, dtype=np.float32)
-                if vec.shape[0] != server_embed.EMBEDDER_DIMS:
+                if vec.shape[0] != layout.embedder_dims:
                     failed += 1
                     continue
                 _store_embedding(connection, entity_id, vec, model, created)

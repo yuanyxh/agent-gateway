@@ -3,7 +3,7 @@
   "contract_version": 1,
   "conventions_file": "conventions.json",
   "schema_version": 1,
-  "memory_schema_version": 10,
+  "memory_schema_version": 11,
   "lifecycle": {
     "statuses": [
       "active",
@@ -141,7 +141,9 @@
     "cold": {
       "root": "QDRANT_PATH",
       "root_default": "<GATEWAY_HOME>/data/qdrant",
+      "remote_root": "QDRANT_URL",
       "collection_naming": "index_name('knowledge_base', tag)",
+      "remote_collection_naming": "index_name('knowledge_base', tag) + '_' + namespace",
       "legacy_name": "knowledge_base",
       "tagged_name": "knowledge_base_<tag>",
       "current_name": "knowledge_base",
@@ -160,11 +162,47 @@
       "root_derivation": "<QDRANT_PATH>/<index_name('mem0', tag)>",
       "legacy_root": "<QDRANT_PATH>/mem0",
       "tagged_root": "<QDRANT_PATH>/mem0_<tag>",
+      "remote_root": "QDRANT_URL",
+      "remote_collection_naming": "index_name('mem0', tag) + '_' + namespace",
       "current_root_name": "mem0",
       "collection_name": "mem0",
       "archive_collection_suffix": "_archive",
       "archive_collection_name": "<hot>_archive",
       "current_archive_collection": "mem0_archive"
+    },
+    "shared_service": {
+      "modes": [
+        "local",
+        "remote"
+      ],
+      "selection": "memory.qdrantUrl / QDRANT_URL non-empty selects remote mode",
+      "enabled_by": {
+        "url": {
+          "path": "memory.qdrantUrl",
+          "type": "string",
+          "default": "",
+          "owner": "shared",
+          "env": "QDRANT_URL"
+        },
+        "api_key": {
+          "path": "memory.qdrantApiKey",
+          "type": "string",
+          "default": "",
+          "owner": "shared",
+          "env": "QDRANT_API_KEY"
+        }
+      },
+      "env": {
+        "url": "QDRANT_URL",
+        "api_key": "QDRANT_API_KEY"
+      },
+      "client": "QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)",
+      "namespace_rule": "t_<slug(tenant_id)[:24]>_<sha256(tenant_id + NUL + root)[:8]>",
+      "cold_collection_template": "index_name('knowledge_base', tag) + '_' + namespace",
+      "hot_collection_template": "index_name('mem0', tag) + '_' + namespace",
+      "archive_collection_template": "<hot>_archive",
+      "snapshot_scope": "current tenant cold/hot collections only",
+      "rebuild_scope": "current tenant collections only"
     },
     "identities": {
       "legacy_tag": "minilm384",
@@ -173,14 +211,16 @@
         "cold_collection": "knowledge_base",
         "hot_root": "mem0",
         "hot_collection": "mem0",
-        "archive_collection": "mem0_archive"
+        "archive_collection": "mem0_archive",
+        "shared_namespace_suffix": "_t_<slug>_<sha256(tenant_id NUL root)[:8]>"
       },
       "default": {
         "tag": "minilm384",
         "cold_collection": "knowledge_base",
         "hot_root": "mem0",
         "hot_collection": "mem0",
-        "archive_collection": "mem0_archive"
+        "archive_collection": "mem0_archive",
+        "shared_namespace_suffix": "_t_<slug>_<sha256(tenant_id NUL root)[:8]>"
       }
     },
     "archive_relocation": {
@@ -364,11 +404,27 @@
         "owner": "shared",
         "env": "QDRANT_PATH"
       },
+      "qdrant_url": {
+        "path": "memory.qdrantUrl",
+        "type": "string",
+        "default": "",
+        "owner": "shared",
+        "env": "QDRANT_URL"
+      },
+      "qdrant_api_key": {
+        "path": "memory.qdrantApiKey",
+        "type": "string",
+        "default": "",
+        "owner": "shared",
+        "env": "QDRANT_API_KEY"
+      },
       "env": {
         "model": "EMBEDDER_MODEL",
         "cache_dir": "FASTEMBED_CACHE_PATH",
         "idle_unload_seconds": "EMBEDDER_IDLE_UNLOAD_SECONDS",
-        "qdrant_path": "QDRANT_PATH"
+        "qdrant_path": "QDRANT_PATH",
+        "qdrant_url": "QDRANT_URL",
+        "qdrant_api_key": "QDRANT_API_KEY"
       }
     }
   },
@@ -854,7 +910,7 @@
         "note": "host Setup can validate/restore before starting the MCP service"
       }
     },
-    "schema_version_of_sqlite": 10
+    "schema_version_of_sqlite": 11
   },
   "schedules": {
     "endpoint": "/api/memory/schedules",

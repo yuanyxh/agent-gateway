@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from agent_gateway.core.config_defaults import RETRIEVAL_DEFAULTS
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.retrieval import trace as trace_mod
 from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.fusion.score import RRFFusion
@@ -31,9 +32,13 @@ Reranker = Callable[[Query, list[RetrievedItem]], list[RetrievedItem]]
 CANDIDATE_PRIORITY = {"below_floor": 0, "filter_miss": 1}
 
 
-def _rerank_rescue_stopwords() -> frozenset[str]:
+def _rerank_rescue_stopwords(
+    context: TenantContext | None = None,
+) -> frozenset[str]:
     return frozenset(
-        tuning.list_value("pipeline.rerankRescue.stopwords", _DEFAULT_STOPWORDS)
+        tuning.list_value(
+            "pipeline.rerankRescue.stopwords", _DEFAULT_STOPWORDS, context=context
+        )
     )
 
 
@@ -92,8 +97,10 @@ class Pipeline:
         reranker: Reranker | None = None,
         semantic_fusion: Any = None,
         layered: bool = False,
+        context: TenantContext | None = None,
     ):
         self.name = name
+        self._context = context
         self.arms = arms
         self.fusion = fusion
         self.gate = gate
@@ -150,7 +157,13 @@ class Pipeline:
         # must reach the arm or fusion can never fill that limit. A constraint
         # narrows after retrieval, so the window widens to keep matches reachable.
         factor = 4 if query.filters else 1
-        arm_limit = max(tuning.int_value("pipeline.perArmLimit", 10), limit) * factor
+        arm_limit = (
+            max(
+                tuning.int_value("pipeline.perArmLimit", 10, context=self._context),
+                limit,
+            )
+            * factor
+        )
         collected: list[ArmResult] = []
         seen: set[str] = set()
         for stage in self.stages:
@@ -211,7 +224,9 @@ class Pipeline:
                     ),
                 )
             )
-            if len(variants) >= tuning.int_value("pipeline.termVariants", 3):
+            if len(variants) >= tuning.int_value(
+                "pipeline.termVariants", 3, context=self._context
+            ):
                 break
         return variants
 
@@ -346,7 +361,7 @@ class Pipeline:
                 if self.layered:
                     ranked_ids = {item.id for item in ranked}
                     text = query.root_text or query.text
-                    stopwords = _rerank_rescue_stopwords()
+                    stopwords = _rerank_rescue_stopwords(self._context)
                     needles = [
                         term for term in split_terms(text) if term not in stopwords
                     ]
@@ -354,10 +369,14 @@ class Pipeline:
                         1.0 if len(needles) <= 2 else (len(needles) - 1) / len(needles)
                     )
                     rescue_enabled = tuning.bool_value(
-                        "pipeline.rerankRescue.enabled", True
+                        "pipeline.rerankRescue.enabled",
+                        True,
+                        context=self._context,
                     )
                     rescue_max_tokens = tuning.int_value(
-                        "pipeline.rerankRescue.maxTokens", 3
+                        "pipeline.rerankRescue.maxTokens",
+                        3,
+                        context=self._context,
                     )
                     rescued: list[RetrievedItem] = []
                     for item in merged:
@@ -704,11 +723,15 @@ class Pipeline:
 
     def _prefer(self, query: Query, items: list[RetrievedItem]) -> list[RetrievedItem]:
         """Reorder rows a caller's preferred values point at; scores stay intact."""
-        if not query.boost or not tuning.bool_value("pipeline.boost.enabled", True):
+        if not query.boost or not tuning.bool_value(
+            "pipeline.boost.enabled", True, context=self._context
+        ):
             return items
         wanted = {key: self._allowed(value) for key, value in query.boost.items()}
-        step = tuning.float_value("pipeline.boost.step", 0.10)
-        max_fields = tuning.int_value("pipeline.boost.maxFields", 3)
+        step = tuning.float_value("pipeline.boost.step", 0.10, context=self._context)
+        max_fields = tuning.int_value(
+            "pipeline.boost.maxFields", 3, context=self._context
+        )
         # Re-sorting must keep the order fusion established, so reuse its rank
         # key; a plain score sort would discard recency/access/quality weights.
         rank_key = getattr(self.fusion, "rank_key", None)

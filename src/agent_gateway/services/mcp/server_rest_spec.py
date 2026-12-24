@@ -1,32 +1,15 @@
-"""Memory and retrieval REST route paths and methods for the MCP server."""
+"""Compatibility re-export of REST route specs."""
 
-from __future__ import annotations
-
-from typing import TypedDict
-
-
-class RestRouteSpec(TypedDict):
-    path: str
-    methods: tuple[str, ...]
-
-
-SERVER_REST_ROUTE_SPECS: tuple[RestRouteSpec, ...] = (
-    {"path": "/api/memory/add_knowledge", "methods": ("POST",)},
-    {"path": "/api/memories/recent", "methods": ("GET",)},
-    {"path": "/api/memories/processed", "methods": ("POST",)},
-    {"path": "/api/memories/status", "methods": ("POST",)},
-    {"path": "/api/memories/archive", "methods": ("GET", "POST")},
-    {"path": "/api/memory/schedules", "methods": ("GET",)},
-    {"path": "/api/memory/anchor-summaries", "methods": ("GET",)},
-    {"path": "/api/memory/snapshot/export", "methods": ("POST",)},
-    {"path": "/api/memory/snapshot/restore", "methods": ("POST",)},
-    {"path": "/api/consolidation/run", "methods": ("POST",)},
-    {"path": "/api/retrieval/stats", "methods": ("GET",)},
-    {"path": "/api/retrieval/rebuild", "methods": ("POST",)},
-    {"path": "/api/retrieval/rebuild/status", "methods": ("GET",)},
-    {"path": "/api/retrieval/diagnose", "methods": ("POST",)},
-    {"path": "/api/retrieval/calibrate", "methods": ("POST",)},
+from agent_gateway.services.rest.spec import (
+    MCP_HEALTH_ROUTE,
+    MCP_TRANSPORT_PATHS,
+    SERVER_REST_ROUTE_SPECS,
+    RestRouteSpec,
 )
 
-MCP_HEALTH_ROUTE: RestRouteSpec = {"path": "/health", "methods": ("GET",)}
-MCP_TRANSPORT_PATHS: tuple[str, ...] = ("/", "/mcp")
+__all__ = [
+    "MCP_HEALTH_ROUTE",
+    "MCP_TRANSPORT_PATHS",
+    "SERVER_REST_ROUTE_SPECS",
+    "RestRouteSpec",
+]

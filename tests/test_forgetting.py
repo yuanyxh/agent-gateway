@@ -13,6 +13,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import config  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import forgetting, network, strength, store  # noqa: E402
 
 
@@ -96,7 +97,8 @@ class DecayTests(unittest.TestCase):
         with mock.patch.object(config, "memory_brain_forgetting", return_value=False):
             result = strength.apply_decay(now=self.now, db_path=self.db)
         self.assertEqual(result["memory_rows"], 2)
-        expected = math.exp(-math.log(2) * 10 / strength.STRENGTH_HALF_LIFE_DAYS)
+        tuning = strength.StrengthTuning.from_config(TenantContext.default_local())
+        expected = math.exp(-math.log(2) * 10 / tuning.strength_half_life_days)
         self.assertAlmostEqual(self.strengths()["short"], expected, places=3)
 
     def test_recall_grows_stability(self) -> None:

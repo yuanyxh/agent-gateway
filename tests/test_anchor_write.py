@@ -11,7 +11,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 import asyncio  # noqa: E402
 
 from agent_gateway.core import config  # noqa: E402
-from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import anchors  # noqa: E402
 from agent_gateway.services.memory import anchor_facts
 from agent_gateway.services.memory import hot as server_memory  # noqa: E402
@@ -49,7 +49,7 @@ class AnchorWriteTest(unittest.TestCase):
         store_batch, store_facts, ensure, promote = self._run(result)
         self.assertEqual(store_batch.call_count, 1)
         self.assertEqual(store_facts.call_count, 1)
-        ensure.assert_called_once_with(DEFAULT_USER_ID)
+        ensure.assert_called_once_with(TenantContext.default_local().user_id)
         promote.assert_called_once()
         ids = promote.call_args[0][0]
         self.assertEqual(

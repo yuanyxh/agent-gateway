@@ -6,6 +6,7 @@ import json
 import time
 from typing import Any
 
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import network_build, store
 
 BATCH_ANCHORS = 200
@@ -69,10 +70,13 @@ def anchor_ids(
     return ids
 
 
-async def run(args: argparse.Namespace) -> dict[str, Any]:
+async def run(
+    args: argparse.Namespace, context: TenantContext | None = None
+) -> dict[str, Any]:
     from agent_gateway.services.mcp import server_memory
 
-    if not await server_memory.ensure_hot_memory():
+    context = context if context is not None else TenantContext.default_local()
+    if not await server_memory.ensure_hot_memory(context=context):
         print(
             json.dumps(
                 {"warning": "hot memory unavailable; falling back to stored centroids"}
@@ -108,6 +112,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             pair_mode=args.pair_mode,
             sparse_floor=args.sparse_floor,
             persist_centroids=not args.dry_run,
+            context=context,
         )
         written = 0
         if not args.dry_run:
@@ -132,7 +137,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         print(json.dumps(item, ensure_ascii=False), flush=True)
     bridges = 0
     if not args.dry_run and args.pair_mode == "v3" and not args.skip_bridges:
-        proposed = network_build.bridge_components(args.db)
+        proposed = network_build.bridge_components(args.db, context=context)
         bridges = network_build.write_bridges(proposed, db_path=args.db)
     processed_anchors = sum(len(batch) for batch in batches)
     remaining_anchors = len(anchors) - processed_anchors
@@ -173,7 +178,7 @@ def main() -> int:
     parser.add_argument("--run-tag", default="")
     parser.add_argument("--skip-bridges", action="store_true")
     args = parser.parse_args()
-    summary = asyncio.run(run(args))
+    summary = asyncio.run(run(args, TenantContext.default_local()))
     print(json.dumps({"summary": summary}, ensure_ascii=False), flush=True)
     return 0
 

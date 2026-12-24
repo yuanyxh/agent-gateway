@@ -18,9 +18,13 @@ MESH_DIR = "mesh"
 SUMMARIZE_LAST_RUN_FILE = "summarize_last_run"
 SUMMARIZE_LOCK_FILE = "summarize.lock"
 RUNTIME_DIR = "runtime"
+RUN_DIR = "run"
 MEMORY_SNAPSHOT_DIR = "snapshots/memory"
-MEMORY_SCHEMA_VERSION = 10
+MEMORY_SYNC_DB = "data/memory_sync.sqlite"
+SCHEDULER_STATE_DB = "data/scheduler_state.sqlite"
+MEMORY_SCHEMA_VERSION = 11
 DATA_CONTRACT_SCHEMA_VERSION = 1
+
 
 MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
     {
@@ -97,6 +101,13 @@ MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
         "description": "cached LLM summaries per anchor",
         "backup": "pre-v10",
     },
+    {
+        "version": 11,
+        "kind": "index",
+        "indexes": ["idx_nodes_episode"],
+        "description": "expression index for episode projection edge lookup",
+        "backup": "pre-v11",
+    },
 )
 
 #: Files/directories under GATEWAY_HOME that carry user data the host must back up/migrate.
@@ -106,6 +117,18 @@ DATA_FILES: tuple[dict[str, object], ...] = (
         "name": CONSOLIDATION_STATE_FILE,
         "owner": "memory",
         "kind": "json",
+        "archive": True,
+    },
+    {
+        "name": MEMORY_SYNC_DB,
+        "owner": "memory",
+        "kind": "sqlite",
+        "archive": True,
+    },
+    {
+        "name": SCHEDULER_STATE_DB,
+        "owner": "scheduler",
+        "kind": "sqlite",
         "archive": True,
     },
     {
@@ -141,13 +164,31 @@ DATA_FILES: tuple[dict[str, object], ...] = (
         "kind": "lock",
         "archive": False,
     },
-    {"name": "runtime/mcp.json", "owner": "runtime", "kind": "state", "archive": False},
     {
         "name": "runtime/proxy.json",
         "owner": "runtime",
         "kind": "state",
         "archive": False,
     },
+    {
+        "name": "runtime/gateway-edge.json",
+        "owner": "runtime",
+        "kind": "state",
+        "archive": False,
+    },
+    {
+        "name": "runtime/memory-worker.json",
+        "owner": "runtime",
+        "kind": "state",
+        "archive": False,
+    },
+    {
+        "name": "runtime/scheduler-worker.json",
+        "owner": "runtime",
+        "kind": "state",
+        "archive": False,
+    },
+    {"name": RUN_DIR, "owner": "runtime", "kind": "dir", "archive": False},
     {
         "name": MEMORY_SNAPSHOT_DIR,
         "owner": "memory",

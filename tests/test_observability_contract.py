@@ -611,14 +611,15 @@ class ServerEventCaptureTest(unittest.IsolatedAsyncioTestCase):
     async def test_tool_call_event(self) -> None:
         from mcp.types import TextContent
 
-        from agent_gateway.services.mcp import server
+        from agent_gateway.services.edge import routes as edge_routes
 
         async def probe(_args: dict[str, Any]) -> list[TextContent]:
             return []
 
-        with mock.patch.dict(server.HANDLERS, {"obs_probe": probe}):
-            with _capture(server.logger) as records:
-                await server._dispatch_tool("obs_probe", {})
+        dispatcher = edge_routes.EdgeToolDispatcher(None)
+        with mock.patch.object(dispatcher, "_impl", return_value=probe):
+            with _capture(edge_routes.logger) as records:
+                await dispatcher.dispatch("obs_probe", {})
         lines = [
             record.getMessage()
             for record in records
@@ -896,11 +897,19 @@ class ProxyEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 "models": ["m"],
             }
         ]
+        from dataclasses import replace
+
+        from agent_gateway.services.proxy.proxy_config import ProxyConfig
+
+        cfg = replace(
+            ProxyConfig.from_config(),
+            upstream_url="",
+            providers_json=json.dumps(providers),
+            providers=tuple(providers),
+        )
         with (
-            mock.patch.object(proxy_state, "PROVIDERS", providers),
-            mock.patch.object(proxy_config, "PROVIDERS", providers),
-            mock.patch.object(proxy_state, "UPSTREAM_URL", ""),
-            mock.patch.object(proxy_config, "UPSTREAM_URL", ""),
+            mock.patch.object(proxy_state, "get_proxy_config", return_value=cfg),
+            mock.patch.object(proxy_config, "get_proxy_config", return_value=cfg),
             mock.patch.object(proxy_state, "_logged_first_body", False),
             mock.patch.object(proxy_state, "resolve_request_policy", return_value=None),
             _capture(proxy_config.logger) as records,
@@ -1070,9 +1079,10 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
     def test_summarize_error_log(self) -> None:
         from agent_gateway.services.summarize import summary_llm
 
+        self.assertEqual(summary_llm.error_log_path().name, "pipeline_error_log.jsonl")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "errors.jsonl"
-            with mock.patch.object(summary_llm, "ERROR_LOG", path):
+            with mock.patch.object(summary_llm, "error_log_path", return_value=path):
                 summary_llm.write_error_log("synthetic failure", code="WRITE")
                 with self.assertRaises(ValueError):
                     summary_llm.write_error_log("synthetic", code="NOT_REGISTERED")
@@ -1084,7 +1094,7 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
         self.assertIn(row["code"], SUMMARIZE_ERROR_CODES)
 
     def test_retrieval_trace_web_and_pipeline_payloads(self) -> None:
-        from agent_gateway.services.mcp import server
+        from agent_gateway.services.edge import routes as server
         from agent_gateway.services.retrieval import trace as retrieval_trace
         from agent_gateway.services.retrieval.pipeline import Pipeline
 
@@ -1165,12 +1175,11 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
 
     def test_retrieval_stats_api_hides_controlled_fields(self) -> None:
         from collections import deque
+        from types import SimpleNamespace
 
-        from agent_gateway.services.mcp import server_rest_api
+        from agent_gateway.core.tenant import TenantContext
+        from agent_gateway.services.memory.service import MemoryService
         from agent_gateway.services.retrieval import trace as retrieval_trace
-
-        class _Request:
-            query_params: dict[str, str] = {"limit": "5"}
 
         row = {
             "trace_id": "rt_20261223_120000_abcdef",
@@ -1189,10 +1198,11 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
             mock.patch.object(retrieval_trace, "_ring", deque(maxlen=5)),
         ):
             retrieval_trace.record(dict(row))
-            response = asyncio.run(
-                server_rest_api.api_retrieval_stats(cast(Any, _Request()))
+            service = MemoryService(
+                TenantContext.default_local(), cast(Any, SimpleNamespace())
             )
-        payload = json.loads(bytes(response.body))
+            response = asyncio.run(service.retrieval_stats(5))
+        payload = response.body
         self.assertIn("stats", payload)
         recent = payload["recent"]
         self.assertEqual(len(recent), 1)
@@ -1326,14 +1336,10 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             proxy_client.load_client_text("{")
             proxy_client.load_client_text("{}")
             proxy_provider.api_format_of({"name": "p", "api_format": "bad"})
-            with mock.patch.object(proxy_config, "PROVIDERS_JSON", "{"):
-                proxy_config._load_providers()
-            with mock.patch.object(
-                proxy_config,
-                "PROVIDERS_JSON",
-                json.dumps([{"name": "p", "url": "http://localhost"}]),
-            ):
-                proxy_config._load_providers()
+            proxy_config._load_providers("{")
+            proxy_config._load_providers(
+                json.dumps([{"name": "p", "url": "http://localhost"}])
+            )
         self._assert_events(
             records,
             {
@@ -1355,6 +1361,15 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             proxy_rewrite,
         )
 
+        from dataclasses import replace
+
+        from agent_gateway.services.proxy.proxy_config import ProxyConfig
+
+        cfg = replace(
+            ProxyConfig.from_config(),
+            tool_output_dedup_enabled=False,
+            response_note_enabled=False,
+        )
         state = SimpleNamespace(
             request_body={"messages": [{"role": "user", "content": "hi"}]},
             api_format="anthropic",
@@ -1362,6 +1377,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             skip_rewrites=False,
             note_parts=[],
             body_bytes=b"{}",
+            proxy_config=cfg,
         )
         with _capture(logging.getLogger("token_proxy")) as records:
             proxy_models._models_schema_for(
@@ -1373,8 +1389,6 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                     "filter_tool_outputs",
                     return_value={"saved_bytes": 10, "minified": 1},
                 ),
-                mock.patch.object(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", False),
-                mock.patch.object(proxy_rewrite, "RESPONSE_NOTE_ENABLED", False),
             ):
                 proxy_rewrite._apply_rewrites(cast(Any, state))
             with tempfile.TemporaryDirectory() as tmp:
@@ -1447,10 +1461,19 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             "api_format": "anthropic",
             "models": ["test-model"],
         }
+        from dataclasses import replace
+
+        from agent_gateway.services.proxy.proxy_config import ProxyConfig
+
+        cfg = replace(
+            ProxyConfig.from_config(),
+            upstream_url="",
+            providers_json=json.dumps([provider]),
+            providers=(provider,),
+        )
         with (
-            mock.patch.object(proxy_state, "PROVIDERS", [provider]),
-            mock.patch.object(proxy_config, "PROVIDERS", [provider]),
-            mock.patch.object(proxy_state, "UPSTREAM_URL", ""),
+            mock.patch.object(proxy_state, "get_proxy_config", return_value=cfg),
+            mock.patch.object(proxy_config, "get_proxy_config", return_value=cfg),
             mock.patch.object(proxy_state, "_logged_first_body", False),
             mock.patch.object(
                 proxy_state,
@@ -1493,18 +1516,34 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["X-Trace-Id"], "rt_20261223_120000_abcdef")
         self._assert_events(records, {"gateway_slow_request"})
 
+        from dataclasses import replace
+
+        from agent_gateway.services.proxy.proxy_config import ProxyConfig
+
+        empty_cfg = replace(
+            ProxyConfig.from_config(),
+            upstream_url="",
+            providers_json="",
+            providers=(),
+        )
         with (
-            mock.patch.object(token_proxy, "UPSTREAM_URL", ""),
-            mock.patch.object(token_proxy, "PROVIDERS", []),
+            mock.patch.object(token_proxy, "get_proxy_config", return_value=empty_cfg),
             _capture(logging.getLogger("token_proxy")) as records,
         ):
             with self.assertRaises(SystemExit):
                 token_proxy.main()
         self._assert_events(records, {"startup_failed"})
 
+        running_cfg = replace(
+            empty_cfg,
+            upstream_url="http://upstream",
+            providers_json=json.dumps([{"name": "p"}]),
+            providers=({"name": "p"},),
+        )
         with (
-            mock.patch.object(token_proxy, "UPSTREAM_URL", "http://upstream"),
-            mock.patch.object(token_proxy, "PROVIDERS", [{"name": "p"}]),
+            mock.patch.object(
+                token_proxy, "get_proxy_config", return_value=running_cfg
+            ),
             mock.patch.object(token_proxy, "init_db"),
             mock.patch.object(token_proxy, "init_tool_output_db"),
             mock.patch.object(token_proxy, "create_app", return_value=object()),
@@ -1574,8 +1613,10 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             "cache_read_path": "",
             "cache_write_path": "",
         }
+        from agent_gateway.core.tenant import TenantContext
+
         refreshed = usage_resolver.UsageFieldResolver()
-        refreshed._cache[("default", "m")] = stale
+        refreshed._cache[("default", "m", TenantContext.default_local().root)] = stale
         with (
             mock.patch.object(refreshed, "_save_to_db"),
             mock.patch.object(
@@ -1668,7 +1709,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 return None
 
         class _Sink:
-            def __init__(self, _parts: list[str], _lang: str) -> None:
+            def __init__(self, _parts: list[str], _lang: str, *_args: Any) -> None:
                 self.message_starts = 2
 
             def feed(self, chunk: bytes) -> bytes:
@@ -1683,8 +1724,15 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             query_string = ""
             headers: dict[str, str] = {}
 
-        def _state() -> Any:
+        from dataclasses import replace
+
+        from agent_gateway.services.proxy.proxy_config import ProxyConfig
+
+        def _state(*, response_note: bool = False) -> Any:
             request = _Request()
+            cfg = replace(
+                ProxyConfig.from_config(), response_note_enabled=response_note
+            )
             return SimpleNamespace(
                 request=request,
                 path="v1/messages",
@@ -1707,6 +1755,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 route_tier="fake",
                 route_reason="model_match",
                 route_detail="requested=test-model",
+                proxy_config=cfg,
                 policy=None,
             )
 
@@ -1717,11 +1766,10 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 "web",
                 SimpleNamespace(StreamResponse=_FailingResponse),
             ),
-            mock.patch.object(proxy_rewrite, "RESPONSE_NOTE_ENABLED", False),
             mock.patch.object(proxy_rewrite, "record_usage", new=mock.AsyncMock()),
             _capture(logging.getLogger("token_proxy")) as records,
         ):
-            await proxy_rewrite._forward(_state())
+            await proxy_rewrite._forward(_state(response_note=False))
         self._assert_events(records, {"stream_interrupted", "write_eof_failed"})
 
         with (
@@ -1731,12 +1779,11 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 "web",
                 SimpleNamespace(StreamResponse=_SafeResponse),
             ),
-            mock.patch.object(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True),
             mock.patch.object(proxy_rewrite, "SSENoteInjector", _Sink),
             mock.patch.object(proxy_rewrite, "record_usage", new=mock.AsyncMock()),
             _capture(logging.getLogger("token_proxy")) as records,
         ):
-            await proxy_rewrite._forward(_state())
+            await proxy_rewrite._forward(_state(response_note=True))
         self._assert_events(records, {"stream_multiple_message_start"})
 
 

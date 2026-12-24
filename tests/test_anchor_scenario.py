@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -16,9 +17,12 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 
 import numpy as np  # noqa: E402
 
+from agent_gateway.core import embedder as server_embed  # noqa: E402
+from agent_gateway.core import models  # noqa: E402
+from agent_gateway.core.settings import StorageLayout  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import anchors, entities, store  # noqa: E402
 from agent_gateway.services.memory import anchor_recall  # noqa: E402
-from agent_gateway.core import embedder as server_embed  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
@@ -129,7 +133,7 @@ def _vectors(texts: list[str]) -> list[np.ndarray]:
     return vectors
 
 
-def _fake_embed(texts: list[str]) -> list[np.ndarray]:
+def _fake_embed(texts: list[str], _layout: object = None) -> list[np.ndarray]:
     return _vectors(texts)
 
 
@@ -138,9 +142,15 @@ class AnchorScenarioTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "memory_graph.sqlite")
         _seed_legacy(self.db)
+        base = StorageLayout.from_config(TenantContext.default_local())
+        layout = replace(
+            base,
+            embedder_model="test-model",
+            embedder_spec=models.model_spec("test-model", 2),
+            embedder_dims=2,
+        )
         self._patches: list[mock._patch[Any]] = [
-            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", 2),
+            mock.patch.object(StorageLayout, "from_config", return_value=layout),
             mock.patch.object(server_embed, "embed_texts", side_effect=_fake_embed),
             mock.patch.object(server_embed, "embedder_loaded", return_value=False),
         ]

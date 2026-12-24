@@ -10,7 +10,15 @@ from agent_gateway.core.observability import Event
 from agent_gateway.core import trace_context
 from agent_gateway.core.conventions import TRACE_ID_HEADER, is_valid_trace_id
 from agent_gateway.llm import client as llm_client  # noqa: F401 - 测试注入点
-from agent_gateway.services.proxy.usage_constants import DB_PATH, TOOL_OUTPUT_DB_PATH
+from agent_gateway.core.tenant import (
+    TenantContext,
+    bind_tenant_context,
+    tenant_from_env,
+)
+from agent_gateway.services.proxy.usage_constants import (
+    db_path,
+    tool_output_db_path,
+)
 from agent_gateway.services.proxy.usage_db import (
     init_db,
     init_tool_output_db,
@@ -21,10 +29,8 @@ from agent_gateway.services.proxy.usage_db import (
 from agent_gateway.services.proxy.proxy_routes_spec import PROXY_ROUTE_SPECS
 from agent_gateway.services.proxy.proxy_config import (
     GATEWAY_ERROR_KEY,
-    PORT,
-    PROVIDERS,
-    UPSTREAM_URL,
     _close_session,
+    get_proxy_config,
     logger,
 )
 from agent_gateway.services.proxy.proxy_models import (
@@ -51,7 +57,18 @@ async def gateway_log_middleware(
     request: web.Request,
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
 ) -> web.StreamResponse:
-    """Wrap all routes: catch exceptions (including aiohttp 413 over-limit) and record the gateway log, without changing the original behavior."""
+    app = getattr(request, "app", None)
+    context = app.get("tenant") if app is not None and hasattr(app, "get") else None
+    if isinstance(context, TenantContext):
+        with bind_tenant_context(context):
+            return await _gateway_logged(request, handler)
+    return await _gateway_logged(request, handler)
+
+
+async def _gateway_logged(
+    request: web.Request,
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+) -> web.StreamResponse:
     start = time.monotonic()
     incoming = request.headers.get(TRACE_ID_HEADER)
     trace_id = trace_context.new_id()
@@ -115,13 +132,14 @@ async def gateway_log_middleware(
     return resp
 
 
-def create_app() -> web.Application:
+def create_app(context: TenantContext | None = None) -> web.Application:
     # aiohttp's default client_max_size is only 1MB; once a Claude Code request body
     # (including CLAUDE.md/skills/MCP tool definitions) exceeds it, it directly returns
     # 413 "Maximum request body size exceeded" and never reaches the upstream.
     # Set 64MB for headroom, with the client's 32MB check as a fallback; the proxy is no
     # longer the bottleneck.
     app = web.Application(client_max_size=64 * 1024 * 1024)
+    app["tenant"] = context or TenantContext.default_local()
     app.middlewares.append(gateway_log_middleware)
     # The upstream pool is process-wide, so it is closed once here, not per request.
     app.on_cleanup.append(_close_session)
@@ -138,7 +156,24 @@ def create_app() -> web.Application:
 
 
 def main() -> None:
-    if not UPSTREAM_URL and not PROVIDERS:
+    try:
+        context = tenant_from_env()
+    except Exception as exc:  # noqa: BLE001 - invalid tenant exits with code 2
+        logger.error(
+            json.dumps(
+                {
+                    "msg": Event.STARTUP_FAILED,
+                    "error": str(exc),
+                }
+            )
+        )
+        sys.exit(2)
+    import os
+
+    os.environ["GATEWAY_LOG_ROLE"] = "token-proxy"
+    os.environ["GATEWAY_TENANT_ID"] = context.tenant_id
+    cfg = get_proxy_config(context)
+    if not cfg.upstream_url and not cfg.providers:
         logger.error(
             json.dumps(
                 {
@@ -149,23 +184,24 @@ def main() -> None:
         )
         sys.exit(1)
 
-    init_db()
-    init_tool_output_db()
+    init_db(context)
+    init_tool_output_db(context)
     logger.info(
         json.dumps(
             {
                 "msg": Event.STARTUP,
-                "port": PORT,
-                "upstream": UPSTREAM_URL,
-                "providers": [p.get("name", "") for p in PROVIDERS],
-                "db": DB_PATH,
-                "tool_output_db": TOOL_OUTPUT_DB_PATH,
+                "port": cfg.port,
+                "upstream": cfg.upstream_url,
+                "providers": [p.get("name", "") for p in cfg.providers],
+                "db": db_path(context),
+                "tool_output_db": tool_output_db_path(context),
+                "tenant_id": context.tenant_id,
             }
         )
     )
 
-    app = create_app()
-    web.run_app(app, host="127.0.0.1", port=PORT, print=None)
+    app = create_app(context)
+    web.run_app(app, host="127.0.0.1", port=cfg.port, print=None)
 
 
 if __name__ == "__main__":

@@ -1,33 +1,168 @@
-"""Unified SQLite connection utility.
-
-Consolidates the scattered `sqlite3.connect(...)` boilerplate of
-token_proxy / proxy_usage / server into
-`with conn(db_path) as c:` — auto-commit + rollback on exception +
-always close, avoiding connection leaks and duplicated boilerplate.
-"""
+"""Unified SQLite connection utilities for gateway state stores."""
 
 from __future__ import annotations
 
+import logging
+import os
+import shutil
 import sqlite3
-from collections.abc import Generator
+import time
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+DURABLE_BUSY_TIMEOUT_MS = 5000
+OPEN_ATTEMPTS = 5
+_CORRUPT_CODES = {
+    getattr(sqlite3, "SQLITE_CORRUPT", 11),
+    getattr(sqlite3, "SQLITE_NOTADB", 26),
+}
+_CORRUPT_MARKERS = (
+    "file is not a database",
+    "database disk image is malformed",
+    "malformed database schema",
+    "database corruption",
+)
+
+logger = logging.getLogger(__name__)
 
 
 @contextmanager
 def conn(
     db_path: str, *, timeout: float = 5.0
 ) -> Generator[sqlite3.Connection, None, None]:
-    """SQLite connection context manager.
-
-    Commits on normal exit, rolls back on exception, and always closes
-    the connection.
-
-    Usage::
-
-        with conn(DB_PATH) as c:
-            c.execute("INSERT INTO t (a) VALUES (?)", (1,))
-    """
+    """SQLite connection context manager with commit/rollback and close."""
     connection = sqlite3.connect(db_path, timeout=timeout)
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def trash_dir(explicit: str | Path | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path(os.path.expanduser("~")) / ".Trash"
+
+
+def _unique(path: Path) -> Path:
+    if not path.exists():
+        return path
+    index = 1
+    while True:
+        candidate = path.with_name(f"{path.name}-{index}")
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def archive_corrupt_sqlite(
+    path: str | Path,
+    *,
+    tenant_id: str,
+    trash_root: str | Path | None = None,
+) -> list[str]:
+    """Move a corrupt database and its WAL sidecars into the trash."""
+    source = Path(path).expanduser()
+    if not source.exists():
+        return []
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    target_dir = trash_dir(trash_root)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    moved: list[str] = []
+    targets = [
+        (source, ""),
+        (Path(f"{source}-wal"), "-wal"),
+        (Path(f"{source}-shm"), "-shm"),
+    ]
+    for item, suffix in targets:
+        if not item.exists():
+            continue
+        name = f"{item.name}.{tenant_id}.corrupt-{stamp}{suffix}"
+        destination = _unique(target_dir / name)
+        shutil.move(str(item), str(destination))
+        moved.append(str(destination))
+    return moved
+
+
+def _configure(connection: sqlite3.Connection, schema: str | None) -> None:
+    connection.execute(f"PRAGMA busy_timeout={DURABLE_BUSY_TIMEOUT_MS}")
+    connection.execute("PRAGMA journal_mode=WAL")
+    if schema:
+        connection.executescript(schema)
+    connection.commit()
+
+
+def _is_corruption(exc: sqlite3.DatabaseError) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int) and (code & 0xFF) in _CORRUPT_CODES:
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in _CORRUPT_MARKERS)
+
+
+def _is_transient_lock(exc: sqlite3.OperationalError) -> bool:
+    message = str(exc).lower()
+    return "locked" in message or "busy" in message
+
+
+@contextmanager
+def durable_connection(
+    path: str,
+    *,
+    tenant_id: str,
+    schema: str | None = None,
+    trash_root: str | Path | None = None,
+    timeout: float = 5.0,
+) -> Iterator[sqlite3.Connection]:
+    """Open a WAL SQLite store, trashing only a genuinely corrupt file."""
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    connection: sqlite3.Connection | None = None
+    archived = False
+    for attempt in range(OPEN_ATTEMPTS):
+        try:
+            connection = sqlite3.connect(str(target), timeout=timeout)
+            _configure(connection, schema)
+            break
+        except sqlite3.OperationalError as exc:
+            if connection is not None:
+                connection.close()
+                connection = None
+            if _is_transient_lock(exc) and attempt < OPEN_ATTEMPTS - 1:
+                time.sleep(min(0.1 * (2**attempt), 1.0))
+                continue
+            logger.warning(
+                "sqlite open failed",
+                extra={
+                    "event": "sqlite.open_failed",
+                    "tenant_id": tenant_id,
+                    "error_code": getattr(exc, "sqlite_errorcode", None),
+                    "transient": _is_transient_lock(exc),
+                },
+            )
+            raise
+        except sqlite3.DatabaseError as exc:
+            if connection is not None:
+                connection.close()
+                connection = None
+            if _is_corruption(exc) and not archived:
+                archived = True
+                archive_corrupt_sqlite(
+                    target, tenant_id=tenant_id, trash_root=trash_root
+                )
+                continue
+            raise
+        except Exception:
+            if connection is not None:
+                connection.close()
+            raise
+    assert connection is not None
     try:
         yield connection
         connection.commit()

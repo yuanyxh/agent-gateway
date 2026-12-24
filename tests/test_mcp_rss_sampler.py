@@ -6,7 +6,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 import asyncio
 import unittest
 
-from agent_gateway.services.mcp import server_app
+from agent_gateway.services.runtime import scheduler_runtime as server_app
 
 
 class RssSamplerTest(unittest.TestCase):

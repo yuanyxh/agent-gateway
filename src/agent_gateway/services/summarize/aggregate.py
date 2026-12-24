@@ -12,14 +12,7 @@ from agent_gateway.services.summarize.summary_llm import (
     write_error_log,
 )
 
-from agent_gateway.services.summarize.constants import (
-    AGGREGATE_BATCH_SIZE,
-    AGGREGATE_BATCH_THRESHOLD,
-    AGGREGATE_LLM_TEMPERATURE,
-    AGGREGATE_LLM_TIMEOUT,
-    AGGREGATE_MAX_ROUNDS,
-    SUMMARY_FACTS_MAX_CHARS,
-)
+from agent_gateway.services.summarize import constants as sum_constants
 from agent_gateway.services.summarize.memory import _build_facts_text_v2
 from agent_gateway.services.summarize.textutil import budget_text
 
@@ -48,8 +41,8 @@ def _aggregate_round(
     ):  # retry once on failure (the LLM occasionally outputs incomplete/non-JSON)
         raw = _llm_chat(
             prompt,
-            temperature=AGGREGATE_LLM_TEMPERATURE,
-            timeout=AGGREGATE_LLM_TIMEOUT,
+            temperature=sum_constants.aggregate_llm_temperature(),
+            timeout=sum_constants.aggregate_llm_timeout(),
             max_tokens=16384,
             disable_thinking=True,
         )
@@ -103,9 +96,9 @@ def _run_aggregate_v2(
     continues (non-fatal).
     """
     batches: list[list[dict[str, Any]]] = []
-    if len(memories) > AGGREGATE_BATCH_THRESHOLD:
-        for i in range(0, len(memories), AGGREGATE_BATCH_SIZE):
-            batches.append(memories[i : i + AGGREGATE_BATCH_SIZE])
+    if len(memories) > sum_constants.aggregate_batch_threshold():
+        for i in range(0, len(memories), sum_constants.aggregate_batch_size()):
+            batches.append(memories[i : i + sum_constants.aggregate_batch_size()])
     else:
         batches = [memories]
 
@@ -136,7 +129,7 @@ def _run_aggregate_v2(
 
     # Recursive merge: converges when the group count stops decreasing; at most AGGREGATE_MAX_ROUNDS rounds
     rounds = 0
-    for rnd in range(1, AGGREGATE_MAX_ROUNDS + 1):
+    for rnd in range(1, sum_constants.aggregate_max_rounds() + 1):
         prev_len = len(groups)
         round_groups, _raw = _aggregate_round(
             _groups_to_facts(groups), t("mcp.summary.round_label", round=rnd)
@@ -162,7 +155,7 @@ def _merge_cross_batch_groups(
 ) -> list[dict[str, Any]]:
     """Second cross-batch merge: converge groups with the same/similar topic into one (called when batch-aggregating)."""
     entries = "\n".join(
-        f"- [{i}] {g.get('topic', '')}：{budget_text(str(g.get('facts', '')), SUMMARY_FACTS_MAX_CHARS, 'cross-batch facts')}"
+        f"- [{i}] {g.get('topic', '')}：{budget_text(str(g.get('facts', '')), sum_constants.summary_facts_max_chars(), 'cross-batch facts')}"
         for i, g in enumerate(groups)
     )
     prompt = prompt_loader.prompt(
@@ -171,8 +164,8 @@ def _merge_cross_batch_groups(
     )
     raw = _llm_chat(
         prompt,
-        temperature=AGGREGATE_LLM_TEMPERATURE,
-        timeout=AGGREGATE_LLM_TIMEOUT,
+        temperature=sum_constants.aggregate_llm_temperature(),
+        timeout=sum_constants.aggregate_llm_timeout(),
         max_tokens=16384,
         disable_thinking=True,
         retry=llm_client.BACKGROUND_RETRY,

@@ -12,12 +12,6 @@ from agent_gateway.services.summarize.summary_llm import (
 )
 
 from agent_gateway.services.summarize.constants import (
-    MEMORY_QUALITY_CN_SHORT_MAX,
-    MEMORY_QUALITY_HALF_MAX,
-    MEMORY_QUALITY_LLM_THREADS,
-    MEMORY_QUALITY_MIN_LEN,
-    MEMORY_QUALITY_RESIDUAL_MIN,
-    MEMORY_QUALITY_REVIEW_VOTES,
     QUALITY_NONTRUNC_PLACEHOLDERS,
     QUALITY_PLACEHOLDER_SUBS,
     QUALITY_TRUNC_PLACEHOLDERS,
@@ -25,6 +19,7 @@ from agent_gateway.services.summarize.constants import (
     _QUALITY_HALF_TRUNC,
     _QUALITY_QUOTE_PAIRS,
 )
+from agent_gateway.services.summarize import constants as sum_constants
 
 
 logger = _log_setup("summarize")
@@ -62,7 +57,7 @@ def _has_cjk(text: str) -> bool:
 def _quality_is_cn_short_snapshot(t: str) -> bool:
     """Short CJK clause without sentence punctuation: defer to LLM review, never hard drop."""
     c = "".join(t.split())
-    if len(c) >= MEMORY_QUALITY_CN_SHORT_MAX:
+    if len(c) >= sum_constants.memory_quality_cn_short_max():
         return False
     if not _has_cjk(t):
         return False
@@ -79,11 +74,17 @@ def _quality_rule_judge(text: str) -> tuple[str, str]:
     """
     t = text.strip()
     compact = "".join(t.split())
-    if len(compact) < MEMORY_QUALITY_MIN_LEN:
-        return "drop", f"too short ({len(compact)}<{MEMORY_QUALITY_MIN_LEN})"
+    if len(compact) < sum_constants.memory_quality_min_len():
+        return (
+            "drop",
+            f"too short ({len(compact)}<{sum_constants.memory_quality_min_len()})",
+        )
     if _QUALITY_EMPTY_TITLE.match(t):
         return "drop", "empty-value title (no content after the title)"
-    if _QUALITY_HALF_TRUNC.search(t) and len(compact) < MEMORY_QUALITY_HALF_MAX:
+    if (
+        _QUALITY_HALF_TRUNC.search(t)
+        and len(compact) < sum_constants.memory_quality_half_max()
+    ):
         return "drop", "half-word truncation"
     outside = _quality_strip_quoted(t)
     outside_compact = "".join(outside.split()).lower()
@@ -105,10 +106,10 @@ def _quality_rule_judge(text: str) -> tuple[str, str]:
                 "placeholder word in non-CJK text (residual metric not applicable)",
             )
         rc = _quality_residual_chars(t)
-        if rc < MEMORY_QUALITY_RESIDUAL_MIN:
+        if rc < sum_constants.memory_quality_residual_min():
             return (
                 "drop",
-                f"placeholder word with insufficient residual information ({rc}<{MEMORY_QUALITY_RESIDUAL_MIN})",
+                f"placeholder word with insufficient residual information ({rc}<{sum_constants.memory_quality_residual_min()})",
             )
         return (
             "keep",
@@ -132,7 +133,7 @@ def _quality_llm_judge_once(text: str) -> str:
         temperature=0,
         max_tokens=200,
         system_prompt=prompt_loader.prompt(
-            "quality_judge", min_len=str(MEMORY_QUALITY_MIN_LEN)
+            "quality_judge", min_len=str(sum_constants.memory_quality_min_len())
         ),
         retry=llm_client.BACKGROUND_RETRY,
     )
@@ -157,12 +158,15 @@ def _quality_llm_review(
     def vote(m: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         text = str(m.get("memory") or m.get("content") or "")
         votes = [
-            _quality_llm_judge_once(text) for _ in range(MEMORY_QUALITY_REVIEW_VOTES)
+            _quality_llm_judge_once(text)
+            for _ in range(sum_constants.memory_quality_review_votes())
         ]
         valid = [v for v in votes if v in ("keep", "drop")]
-        return m, valid.count("drop") == MEMORY_QUALITY_REVIEW_VOTES
+        return m, valid.count("drop") == sum_constants.memory_quality_review_votes()
 
-    with ThreadPoolExecutor(max_workers=MEMORY_QUALITY_LLM_THREADS) as ex:
+    with ThreadPoolExecutor(
+        max_workers=sum_constants.memory_quality_llm_threads()
+    ) as ex:
         results = list(ex.map(vote, reviews))
     kept = [m for m, is_drop in results if not is_drop]
     dropped = [m for m, is_drop in results if is_drop]

@@ -2,6 +2,12 @@
   "package": "agent-gateway",
   "contract_version": 1,
   "conventions_file": "conventions.json",
+  "tenant": {
+    "default_tenant_id": "local",
+    "id_env": "GATEWAY_TENANT_ID",
+    "root_env": "GATEWAY_TENANT_ROOT",
+    "user_env": "GATEWAY_USER_ID"
+  },
   "paths": {
     "gateway_home": {
       "env": "GATEWAY_HOME",
@@ -18,12 +24,12 @@
     "runtime_dir": "<GATEWAY_HOME>/runtime"
   },
   "services": {
-    "mcp": {
-      "name": "mcp",
-      "module": "agent_gateway.services.mcp.server",
-      "bootstrap": "python -c \"import sys; from agent_gateway.services.mcp.server import main; sys.exit(main())\"",
-      "state_file": "runtime/mcp.json",
-      "state_path_under_home": "runtime/mcp.json",
+    "gatewayEdge": {
+      "name": "gateway-edge",
+      "module": "agent_gateway.services.edge.server",
+      "bootstrap": "python -c \"import sys; from agent_gateway.services.edge.server import main; sys.exit(main())\"",
+      "state_file": "runtime/gateway-edge.json",
+      "state_path_under_home": "runtime/gateway-edge.json",
       "port": {
         "config_key": "server.mcp.port",
         "launcher_base_port": 9001,
@@ -42,6 +48,8 @@
       "health_response_fields": {
         "status": "ok",
         "service": "string",
+        "ready": "boolean",
+        "components": "object",
         "memory_network": "object|{error:string}",
         "quality": "object|{error:string}"
       },
@@ -56,7 +64,56 @@
         ],
         "match": "stderr line contains any value",
         "contract_note": "uvicorn standard log output; host startup detection convention, not emitted by gateway code"
-      }
+      },
+      "stop_timeout_seconds": 5.0
+    },
+    "memoryWorker": {
+      "name": "memory-worker",
+      "module": "agent_gateway.services.memory.worker",
+      "bootstrap": "python -c \"import sys; from agent_gateway.services.memory.worker import main; sys.exit(main())\"",
+      "state_file": "runtime/memory-worker.json",
+      "state_path_under_home": "runtime/memory-worker.json",
+      "transport": "uds",
+      "socket": {
+        "path_template": "<tenant_root>/run/memory-worker.sock",
+        "relative_path": "run/memory-worker.sock",
+        "lock_path": "run/memory-worker.lock",
+        "dir_permissions": "0700",
+        "socket_permissions": "0600"
+      },
+      "health_method": "health",
+      "status_method": "status",
+      "ready_signals": {
+        "values": [
+          "memory_worker_ready"
+        ],
+        "match": "stderr line contains any value"
+      },
+      "stop_timeout_seconds": 5.0
+    },
+    "schedulerWorker": {
+      "name": "scheduler-worker",
+      "module": "agent_gateway.services.scheduler.worker",
+      "bootstrap": "python -c \"import sys; from agent_gateway.services.scheduler.worker import main; sys.exit(main())\"",
+      "state_file": "runtime/scheduler-worker.json",
+      "state_path_under_home": "runtime/scheduler-worker.json",
+      "transport": "uds",
+      "socket": {
+        "path_template": "<tenant_root>/run/scheduler-worker.sock",
+        "relative_path": "run/scheduler-worker.sock",
+        "lock_path": "run/scheduler-worker.lock",
+        "dir_permissions": "0700",
+        "socket_permissions": "0600"
+      },
+      "health_method": "health",
+      "status_method": "status",
+      "ready_signals": {
+        "values": [
+          "scheduler_worker_ready"
+        ],
+        "match": "stderr line contains any value"
+      },
+      "stop_timeout_seconds": 5.0
     },
     "proxy": {
       "name": "proxy",
@@ -90,11 +147,15 @@
     "dir": "runtime",
     "path_template": "<GATEWAY_HOME>/runtime/{service}.json",
     "files": {
-      "mcp": "runtime/mcp.json",
+      "gateway-edge": "runtime/gateway-edge.json",
+      "memory-worker": "runtime/memory-worker.json",
+      "scheduler-worker": "runtime/scheduler-worker.json",
       "proxy": "runtime/proxy.json"
     },
     "service_names": [
-      "mcp",
+      "gateway-edge",
+      "memory-worker",
+      "scheduler-worker",
       "proxy"
     ],
     "fields": {
@@ -102,13 +163,15 @@
         "type": "string",
         "required": true,
         "values": [
-          "mcp",
+          "gateway-edge",
+          "memory-worker",
+          "scheduler-worker",
           "proxy"
         ]
       },
       "port": {
         "type": "integer",
-        "required": true,
+        "required": false,
         "min": 1
       },
       "pid": {
@@ -149,6 +212,13 @@
   },
   "fixed_identifiers": {
     "mcp_service": "demo-mcp",
+    "gateway_edge_service": "gateway-edge",
+    "role_services": {
+      "gatewayEdge": "gateway-edge",
+      "memoryWorker": "memory-worker",
+      "schedulerWorker": "scheduler-worker",
+      "proxy": "proxy"
+    },
     "mesh_gateway_name": "agent-gateway",
     "mesh_gateway_capabilities": [
       "mesh"
@@ -172,7 +242,7 @@
       "transport_error": "unhealthy"
     },
     "endpoints": {
-      "mcp": {
+      "gatewayEdge": {
         "path": "/health",
         "methods": [
           "GET"
@@ -180,6 +250,8 @@
         "fields": [
           "status",
           "service",
+          "ready",
+          "components",
           "memory_network",
           "quality"
         ],

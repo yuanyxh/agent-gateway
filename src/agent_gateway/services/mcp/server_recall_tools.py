@@ -11,15 +11,15 @@ from mcp.types import TextContent
 
 from agent_gateway.core import config
 from agent_gateway.core.config import memory_neuron_eval_freeze, rank_signal_weights
-from agent_gateway.core.embedder import EMBEDDER_SPEC
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import visible_to
 from agent_gateway.core.runtime_state import get_hot_memory
 from agent_gateway.core.settings import (
-    DEFAULT_USER_ID,
     STATUS_DELETED,
     STATUS_SUPERSEDED,
+    StorageLayout,
 )
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.mcp import server_memory
 from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_CATCH_UP_LIMIT,
@@ -166,7 +166,9 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
         meta: dict[str, Any] = {}
         skipped = False
         try:
-            memory_anchors.ensure_default_anchors(DEFAULT_USER_ID)
+            context = TenantContext.default_local()
+            user_id = context.user_id
+            memory_anchors.ensure_default_anchors(user_id, context=context)
             anchor_limit = config.memory_anchors_recall_max_chars()
             anchor_budget = (
                 min(anchor_limit, max_chars // 4) if max_chars > 0 else anchor_limit
@@ -175,7 +177,7 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
                 anchor_text = " ".join(part for part in (text, semantic) if part)
                 payload, _ = memory_anchor_recall.recall_anchors(
                     anchor_text,
-                    user_id=DEFAULT_USER_ID,
+                    user_id=user_id,
                     limit=config.memory_anchors_recall_max_anchors(),
                     max_related=config.memory_anchors_recall_max_related(),
                     max_chars=anchor_budget,
@@ -390,10 +392,13 @@ def _build_recall_pipeline(
     cold_enabled: bool = True,
     include_archived: bool = False,
     include_superseded: bool = False,
+    context: TenantContext | None = None,
 ) -> Pipeline:
     # Floors are measured for the active embedder; a constant calibrated on one
     # model silently discards another model's hits.
-    floors = floors_for(EMBEDDER_SPEC.tag)
+    resolved = context if context is not None else TenantContext.default_local()
+    layout = StorageLayout.from_config(resolved)
+    floors = floors_for(layout.embedder_spec.tag, resolved)
     arms: list[Any] = []
     # Hot and cold are one tier: both score against the same embedding, so their
     # hits are comparable and must compete on score. Splitting them let a short
@@ -406,6 +411,7 @@ def _build_recall_pipeline(
                 min_score=floors["hot"],
                 include_archived=include_archived,
                 include_superseded=include_superseded,
+                context=resolved,
             )
         )
     if cold_enabled:
@@ -426,32 +432,43 @@ def _build_recall_pipeline(
                 include_archived=include_archived,
                 include_superseded=include_superseded,
                 layers=layers,
+                context=resolved,
             )
         )
     arms.extend(memory_arms)
     stages: list[Stage] = []
     if memory_arms:
         stages.append(Stage(name="memory", arms=memory_arms))
-    if config.memory_brain_semantic():
-        semantic_arm = SemanticArm()
+    if config.memory_brain_semantic(resolved):
+        semantic_arm = SemanticArm(context=resolved)
         arms.append(semantic_arm)
         stages.append(Stage(name="semantic", arms=[semantic_arm]))
     notes_arm = NotesArm(
         min_coverage=floors["notes_coverage"],
         min_semantic=floors["notes_semantic"],
+        context=resolved,
     )
     arms.append(notes_arm)
     # Notes stay a last resort: entered only when the memory tier found nothing.
     stages.append(Stage(name="notes", arms=[notes_arm], only_if_empty=True))
+    weights = rank_signal_weights(resolved)
     return Pipeline(
         name="recall",
         arms=arms,
-        fusion=SignalWeightedFusion(**rank_signal_weights()),
+        fusion=SignalWeightedFusion(
+            recency=weights["recency"],
+            access=weights["access"],
+            quality=weights["quality"],
+            context=resolved,
+        ),
         gate=LayerPresenceGate(),
         reranker=get_reranker() if _recall_rerank_enabled() else None,
-        expander=expand_episodes,
+        expander=lambda query, items, filters: expand_episodes(
+            query, items, filters, context=resolved
+        ),
         stages=stages,
         layered=True,
+        context=resolved,
     )
 
 
@@ -506,9 +523,8 @@ async def _handle_catch_up(arguments: dict[str, Any]) -> list[TextContent]:
     if max_chars < 0:
         max_chars = DEFAULT_CATCH_UP_MAX_CHARS
     try:
-        data = get_hot_memory().get_all(
-            filters={"user_id": DEFAULT_USER_ID}, top_k=5000
-        )
+        user_id = TenantContext.default_local().user_id
+        data = get_hot_memory().get_all(filters={"user_id": user_id}, top_k=5000)
         if isinstance(data, dict):
             data = data.get("results", [])
     except Exception as e:

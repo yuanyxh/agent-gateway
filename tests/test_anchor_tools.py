@@ -22,7 +22,7 @@ async def _resolve(awaitable: Awaitable[_T]) -> _T:
 import asyncio  # noqa: E402
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
-from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
@@ -94,7 +94,7 @@ class AnchorToolTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
-        self.user_id = DEFAULT_USER_ID
+        self.user_id = TenantContext.default_local().user_id
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)

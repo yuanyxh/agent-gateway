@@ -10,11 +10,14 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from agent_gateway.services.memory.retention import (
-    ACCESS_COUNT_CAP,
-    RECENCY_WINDOW_DAYS,
-)
+from agent_gateway.core.tenant import TenantContext
+from agent_gateway.services.memory.retention import RetentionSettings
 from agent_gateway.services.retrieval.types import ArmResult, RetrievedItem
+
+
+def _retention(context: TenantContext | None = None) -> RetentionSettings:
+    ctx = context if context is not None else TenantContext.default_local()
+    return RetentionSettings.from_config(ctx)
 
 
 def heat_key(item: RetrievedItem, heat_max: float, base: float, weight: float) -> float:
@@ -64,19 +67,24 @@ class SignalWeightedFusion:
         recency: float = 0.0,
         access: float = 0.0,
         quality: float = 0.0,
+        context: TenantContext | None = None,
     ):
         self._recency = recency
         self._access = access
         self._quality = quality
+        self._context = context
 
     def rank_key(self, item: RetrievedItem) -> float:
         extra = item.extra or {}
+        settings = _retention(self._context)
         boost = 1.0
         if self._recency:
-            boost += self._recency * _recency_value(extra.get("last_accessed_at"))
+            boost += self._recency * _recency_value(
+                extra.get("last_accessed_at"), settings.recency_window_days
+            )
         if self._access:
             count = float(extra.get("access_count") or 0)
-            boost += self._access * min(count / ACCESS_COUNT_CAP, 1.0)
+            boost += self._access * min(count / max(1, settings.access_count_cap), 1.0)
         if self._quality:
             boost += self._quality * float(extra.get("relevance") or 0.0)
         return float(item.score) * boost
@@ -91,14 +99,17 @@ class SignalWeightedFusion:
         return sorted(merged.values(), key=self.rank_key, reverse=True)[:limit]
 
 
-def _recency_value(value: object, window_days: int = RECENCY_WINDOW_DAYS) -> float:
+def _recency_value(value: object, window_days: int | None = None) -> float:
     if not value:
         return 0.0
     try:
         days = max(0.0, (datetime.now() - datetime.fromisoformat(str(value))).days)
     except (TypeError, ValueError):
         return 0.0
-    return max(0.0, 1.0 - days / window_days)
+    window = (
+        window_days if window_days is not None else _retention().recency_window_days
+    )
+    return max(0.0, 1.0 - days / max(1, window))
 
 
 class MaxScoreFusion:

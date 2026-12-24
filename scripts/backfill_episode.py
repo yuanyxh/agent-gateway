@@ -28,14 +28,10 @@ from numpy.typing import NDArray
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
 
-from agent_gateway.core.settings import (
-    DEDUPE_EXACT_SIMILARITY,
-    EPISODE_INHERIT_SIMILARITY,
-    EPISODE_MAX_GROUP_SIZE,
-)
+from agent_gateway.core.settings import MemoryTuning
+from agent_gateway.core.tenant import TenantContext
 
 COLLECTION = "mem0"
-DEDUPE_SIMILARITY = DEDUPE_EXACT_SIMILARITY
 BATCH_SIZE = 200
 
 
@@ -48,10 +44,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--revert", metavar="MANIFEST")
     args = parser.parse_args()
+    tuning = MemoryTuning.from_config(TenantContext.default_local())
     if args.threshold is None:
-        args.threshold = EPISODE_INHERIT_SIMILARITY
+        args.threshold = tuning.episode_inherit_similarity
     if args.cap is None:
-        args.cap = EPISODE_MAX_GROUP_SIZE
+        args.cap = tuning.episode_max_group_size
+    args.dedupe_similarity = tuning.dedupe_exact_similarity
     if not args.revert and not args.manifest:
         parser.error("--manifest is required unless --revert is used")
     return args
@@ -111,9 +109,16 @@ def build_records(points: list[models.Record]) -> list[dict[str, Any]]:
 
 
 def assign_groups(
-    records: list[dict[str, Any]], threshold: float, cap: int
+    records: list[dict[str, Any]],
+    threshold: float,
+    cap: int,
+    dedupe_similarity: float | None = None,
 ) -> tuple[NDArray[np.int_], NDArray[np.bool_], Counter[int]]:
     """Replay the write path. Duplicate rows share a group but do not fill the cap."""
+    if dedupe_similarity is None:
+        dedupe_similarity = MemoryTuning.from_config(
+            TenantContext.default_local()
+        ).dedupe_exact_similarity
     n = len(records)
     vecs = np.stack([r["vec"] for r in records]) if n else np.zeros((0, 1))
     group = np.full(n, -1, dtype=int)
@@ -132,7 +137,7 @@ def assign_groups(
         idx = idx[np.argsort(-sims[idx])]
         best, score = int(idx[0]), float(sims[idx[0]])
         target = int(group[best])
-        if score >= DEDUPE_SIMILARITY:
+        if score >= dedupe_similarity:
             group[i] = target
         elif score >= threshold and sizes[target] < cap:
             group[i], counted[i] = target, True
@@ -219,7 +224,12 @@ def main() -> int:
             print(json.dumps({"reverted": total, "dry_run": args.dry_run}))
             return 0
         records = build_records(load_points(client))
-        group, counted, sizes = assign_groups(records, args.threshold, args.cap)
+        group, counted, sizes = assign_groups(
+            records,
+            args.threshold,
+            args.cap,
+            dedupe_similarity=args.dedupe_similarity,
+        )
         write_groups(client, records, group, args.dry_run, args.manifest)
         stats = summarize(records, counted, sizes)
         stats.update({"dry_run": args.dry_run, "manifest": args.manifest})

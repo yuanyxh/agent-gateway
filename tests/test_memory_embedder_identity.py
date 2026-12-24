@@ -5,8 +5,11 @@ import unittest
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
-from agent_gateway.core.embedder import EMBEDDER_SPEC  # noqa: E402
+from agent_gateway.core.settings import StorageLayout  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import network, network_build, store  # noqa: E402
+
+EMBEDDER_SPEC = StorageLayout.from_config(TenantContext.default_local()).embedder_spec
 
 
 def _insert_centroid(db: str, dims: int) -> None:

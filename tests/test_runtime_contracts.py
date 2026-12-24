@@ -121,9 +121,10 @@ class _ServicePort(TypedDict):
     launcher_base_port: int
 
 
-class _Service(TypedDict):
+class _Service(TypedDict, total=False):
     port: _ServicePort
     health_path: str
+    transport: str
 
 
 class _RuntimeState(TypedDict):
@@ -406,7 +407,13 @@ class RuntimeContractTest(unittest.TestCase):
         self.assertEqual(
             set(contract["fields"]), {"service", "port", "pid", "startedAt"}
         )
-        self.assertEqual(contract["files"]["mcp"], "runtime/mcp.json")
+        self.assertEqual(contract["files"]["gateway-edge"], "runtime/gateway-edge.json")
+        self.assertEqual(
+            contract["files"]["memory-worker"], "runtime/memory-worker.json"
+        )
+        self.assertEqual(
+            contract["files"]["scheduler-worker"], "runtime/scheduler-worker.json"
+        )
         self.assertEqual(contract["files"]["proxy"], "runtime/proxy.json")
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict(os.environ, {"GATEWAY_HOME": tmp}, clear=False):
@@ -433,16 +440,18 @@ class RuntimeContractTest(unittest.TestCase):
 
     def test_service_ports_and_config_keys_match(self) -> None:
         services = self.payload["services"]
-        for name in ("mcp", "proxy"):
+        for name in ("gatewayEdge", "proxy"):
             port = services[name]["port"]
             entry = config_schema.CONFIG_KEYS[port["config_key"]]
             self.assertEqual(entry["default"], port["launcher_base_port"])
         from agent_gateway.cli import minod
 
-        self.assertEqual(minod.SERVICE_PORTS["mcp"], ("server.mcp.port", 9001))
+        self.assertEqual(minod.SERVICE_PORTS["gateway-edge"], ("server.mcp.port", 9001))
         self.assertEqual(minod.SERVICE_PORTS["proxy"], ("server.proxy.port", 8613))
-        self.assertEqual(services["mcp"]["health_path"], "/health")
+        self.assertEqual(services["gatewayEdge"]["health_path"], "/health")
         self.assertEqual(services["proxy"]["health_path"], "/health")
+        self.assertEqual(services["memoryWorker"]["transport"], "uds")
+        self.assertEqual(services["schedulerWorker"]["transport"], "uds")
 
     def test_health_contract_matches_conventions(self) -> None:
         health = self.payload["health"]

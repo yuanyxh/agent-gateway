@@ -24,7 +24,8 @@ from starlette.testclient import TestClient
 
 from agent_gateway.core import settings as core_settings
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag
-from agent_gateway.services.mcp import server_app, server_rest_api
+from agent_gateway.services.edge import routes as server_app
+from agent_gateway.services.memory import runtime as memory_runtime
 from agent_gateway.services.memory import archive as memory_archive
 from agent_gateway.services.memory import entities
 from agent_gateway.services.memory import store as memory_store
@@ -36,6 +37,8 @@ from agent_gateway.services.retrieval import rebuild
 from agent_gateway.services.summarize import refine as summarize_refine
 from agent_gateway.services.summarize import storage as summarize_storage
 from agent_gateway.services.summarize import summarize as summarize_main
+from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
+from agent_gateway.services.summarize import summary_llm as sum_llm  # noqa: E402
 
 ALT_MODEL_ID = "jinaai/jina-embeddings-v2-base-zh"  # overfit-allow: 测试异模型重建路径
 
@@ -85,26 +88,25 @@ def _payload_contents(points: Iterable[Any]) -> list[Any]:
 
 def _reset_rebuild_state() -> None:
     rebuild._set(
-        running=False, target="", model="", done=0, total=0, error="", stage=""
+        running=False,
+        target="",
+        model="",
+        done=0,
+        total=0,
+        error="",
+        stage="",
+        results=[],
     )
-    rebuild._STATE.pop("results", None)
 
 
 class AliasRestartAndRebuildTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.spec = SimpleNamespace(
-            encode_doc=lambda text: f"doc:{text}",
-            encode_query=lambda text: f"query:{text}",
-        )
-        self.spec_patch = mock.patch.object(rebuild, "EMBEDDER_SPEC", self.spec)
-        self.spec_patch.start()
-        self.state = dict(rebuild._STATE)
+        self.state = rebuild.status()
 
     def tearDown(self) -> None:
         rebuild._set(**self.state)
-        self.spec_patch.stop()
         self._tmp.cleanup()
 
     def test_rebuild_alias_survives_restart_and_cold_hot_usable(self) -> None:
@@ -135,8 +137,12 @@ class AliasRestartAndRebuildTests(unittest.TestCase):
 
         cold_restart = QdrantClient(path=str(cold_dir))
         try:
-            with mock.patch.object(server_rest_api, "EMBEDDER_DIMS", 2):
-                self.assertTrue(server_rest_api._prepare_cold_layer(cold_restart))
+            layout: Any = SimpleNamespace(
+                cold_collection=memory_archive._layout(None).cold_collection,
+                embedder_dims=2,
+            )
+            ready, _error = memory_runtime.prepare_cold_layer(cold_restart, layout)
+            self.assertTrue(ready)
             points, _ = cold_restart.scroll("knowledge_base")
             assert points[0].payload is not None
             self.assertEqual(points[0].payload["content"], "old")
@@ -302,8 +308,10 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             extracts = Path(tmp) / "Extracts"
             with (
-                mock.patch.object(summarize_main, "AI_API_KEY", "test-key"),
-                mock.patch.object(summarize_main, "EXTRACTS_DIR", extracts),
+                mock.patch.object(
+                    sum_llm, "configured_api_key", return_value="test-key"
+                ),
+                mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
                 mock.patch.object(
                     summarize_main, "_acquire_single_instance", return_value=True
                 ),
@@ -366,7 +374,9 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
     def test_kw_fail_retries_while_kw_empty_is_terminal(self) -> None:
         def common_patches() -> tuple[AbstractContextManager[Any], ...]:
             return (
-                mock.patch.object(summarize_refine, "EXTRACTS_DIR", Path("/tmp")),
+                mock.patch.object(
+                    sum_constants, "extracts_dir", return_value=Path("/tmp")
+                ),
                 mock.patch.object(
                     summarize_refine, "_existing_extract_tops", return_value=set()
                 ),
@@ -435,7 +445,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
             "content": "作" * 200,
         }
         with (
-            mock.patch.object(summarize_refine, "EXTRACTS_DIR", Path("/tmp")),
+            mock.patch.object(sum_constants, "extracts_dir", return_value=Path("/tmp")),
             mock.patch.object(
                 summarize_refine, "_existing_extract_tops", return_value=set()
             ),
@@ -476,8 +486,10 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "cold_sync.sqlite"
             with (
-                mock.patch.object(summarize_storage, "COLD_SYNC_DB", db),
-                mock.patch.object(summarize_storage, "GATEWAY_HOME_DIR", Path(tmp)),
+                mock.patch.object(sum_constants, "cold_sync_db", return_value=db),
+                mock.patch.object(
+                    sum_constants, "gateway_home_dir", return_value=Path(tmp)
+                ),
             ):
                 summarize_storage.record_cold_sync_pending(
                     "summary-a", "notes/a.md", "Extracts", source_memory_ids=[]
@@ -493,8 +505,10 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "cold_sync.sqlite"
             with (
-                mock.patch.object(summarize_storage, "COLD_SYNC_DB", db),
-                mock.patch.object(summarize_storage, "GATEWAY_HOME_DIR", Path(tmp)),
+                mock.patch.object(sum_constants, "cold_sync_db", return_value=db),
+                mock.patch.object(
+                    sum_constants, "gateway_home_dir", return_value=Path(tmp)
+                ),
                 mock.patch.object(
                     summarize_storage, "write_to_cold_layer", return_value=False
                 ),
@@ -647,7 +661,7 @@ class ColdStaleTests(unittest.TestCase):
         )
         self.assertEqual(marked, 1)
         qdrant.set_payload.assert_called_once_with(
-            collection_name=core_settings.COLD_COLLECTION,
+            collection_name=memory_archive._layout(None).cold_collection,
             payload={core_settings.COLD_STALE_FIELD: True},
             points=["c1"],
         )
