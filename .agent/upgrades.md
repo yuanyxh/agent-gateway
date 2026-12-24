@@ -1,10 +1,18 @@
 # 依赖升级
 
-最近扫描：2026-12-21
+最近扫描：2026-12-24
 命令：`pip list --outdated --format=json`、`pip-audit`、`pip check`
 范围：开发 `.venv` 直接依赖、运行时与传递依赖（对照 utility `Sources/Gateway/constraints.txt`）
 
 ## 候选项
+
+### 本轮已执行（2026-12-24，开发 `.venv` dev-only 批次）
+
+| 批次 | 包 | 版本变化 | 结果 |
+| --- | --- | --- | --- |
+| 批 1 | annotated-doc / cloudpickle / pip / pyparsing / ruff | 0.0.5→0.0.7 / 3.1.2→3.1.3 / 26.3→26.3.1 / 3.3.3→3.3.4 / 0.17.3→0.17.8 | 补丁批；已执行；1687 tests OK |
+| 批 2 | CacheControl / cyclonedx-python-lib / markdown-it-py / narwhals / platformdirs / scikit-learn / typer | 0.14.4→0.15.0 / 11.12.0→11.14.0 / 4.2.0→4.4.0 / 2.28.0→2.31.0 / 4.14.5→4.16.0 / 1.9.1→1.10.0 / 0.27.3→0.29.5 | 次要批；已执行；1687 tests OK |
+| 批 2 | mpmath | 1.3.0→1.4.1 回退 1.3.0 | 阻断：sympy 1.14.0 要求 `mpmath<1.4`，维持 1.3.0 并转 backlog |
 
 ### 本轮已执行（2026-12-21，开发 `.venv`）
 
@@ -139,6 +147,8 @@
 | 2026-12-21 | 主版本/上限阻断项（追加授权） | 逐项升级 huggingface_hub 2.8.0、posthog 8.19.1、cryptography 51.0.1、sse-starlette 4.0.1、flatbuffers 26.12.11、tree-sitter 0.27.0（同步 pyproject `>=0.27,<0.28`）；protobuf 6.33.6 与 tokenizers 0.23.3 维持并记录上游阻断，jusText 3.0.2 为孤儿保持不动 | mesh 任务 0de8fd4c2a374f8b80bd880a280bc3d2；每项全量验证与专项冒烟通过，无失败回滚 |
 | 2026-12-21 | 孤儿包 jusText 3.0.2 | 用户指示「jusText 没用就移除」；确认无引用后将包与 dist-info 整体移入 `~/.Trash/justext-removal-20261221-094843/`，未用 pip uninstall | mesh 任务 93a112f9c3184edfad9d4842166d26c5；移除后 pip check/import 失败/trafilatura/unittest 1332 OK/ruff/overfitting/隔离 check/contracts diff 全部通过 |
 | 2026-12-21 | spaCy 依赖持久化 | 将 `memory` extra 的 `mem0ai` 改为 `mem0ai[nlp]>=2.2,<3.0`，由上游 extra 约束稳定引入 `spacy>=3.7.0`；更新 `requirements.lock` 与打包依赖回归测试，不额外锁死 spaCy 版本 | mesh 任务 017d788110de4ca586cc863763f954d3；生产已手动安装 spacy/en_core_web_sm，重建 venv 需由 pyproject 稳定带入 |
+
+| 2026-12-24 | 开发环境 dev-only 依赖 | 批 1 升级 annotated-doc 0.0.7、cloudpickle 3.1.3、pip 26.3.1、pyparsing 3.3.4、ruff 0.17.8；批 2 升级 CacheControl 0.15.0、cyclonedx-python-lib 11.14.0、markdown-it-py 4.4.0、narwhals 2.31.0、platformdirs 4.16.0、scikit-learn 1.10.0、typer 0.29.5；mpmath 1.4.1 被 sympy 1.14.0（`mpmath<1.4`）阻断回退 1.3.0；重生成 `requirements.lock`；未触碰生产 venv/constraints | 全量 1687 tests OK（skipped=1）、ruff format/check、mypy 416 files、pip check、overfitting 550 files 0、契约/schema/verify-instantiation 通过；回滚点 `/tmp/gw-dev-deps-rollback-20261224-1135.txt`；pip-audit 新发现 pillow 13.0.0 CVE-2026-137940 无修复版本已登记 backlog |
 
 ## 规则
 
