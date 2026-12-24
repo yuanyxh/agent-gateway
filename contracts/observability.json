@@ -37,6 +37,7 @@
         "classifier_thinking_disabled",
         "classifier_verdict_repaired",
         "classifier_verdict_unrepairable",
+        "classifier_response_retry",
         "client_accel_json_invalid",
         "client_accel_not_object",
         "client_config_missing",
@@ -380,7 +381,27 @@
           "reason"
         ],
         "optional_fields": [
-          "stop_reason"
+          "stop_reason",
+          "text_len",
+          "has_thinking",
+          "severity_values",
+          "has_category",
+          "block_count",
+          "content_types"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_response_retry": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "reason"
+        ],
+        "optional_fields": [
+          "stop_reason",
+          "text_len"
         ],
         "controlled_fields": [],
         "internal_trace": false

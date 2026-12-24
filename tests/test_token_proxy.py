@@ -447,13 +447,13 @@ class NoteTests(ProxyTestBase):
 
     async def test_non_stream_classifier_verdict_gets_no_note(self) -> None:
         setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
-        self.upstream.enqueue_json(
-            {
-                "model": "upstream-model",
-                "content": [{"type": "text", "text": "allow"}],
-                "usage": {"input_tokens": 2, "output_tokens": 1},
-            }
-        )
+        unlabelled = {
+            "model": "upstream-model",
+            "content": [{"type": "text", "text": "allow"}],
+            "usage": {"input_tokens": 2, "output_tokens": 1},
+        }
+        self.upstream.enqueue_json(unlabelled)
+        self.upstream.enqueue_json(unlabelled)
 
         text = await self._call(
             [
@@ -465,6 +465,7 @@ class NoteTests(ProxyTestBase):
 
         self.assertEqual(json.loads(text)["content"][0]["text"], "allow")
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
+        self.assertEqual(len(self.upstream.requests), 2)
 
     async def test_assistant_note_echo_is_stripped_before_upstream(self) -> None:
         setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
@@ -502,6 +503,19 @@ class NoteTests(ProxyTestBase):
 
 class RetryTests(ProxyTestBase):
     provider_format = "openai"
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self._orig_retry = (
+            llm_client.DEFAULT_RETRY_503_MAX,
+            llm_client.DEFAULT_RETRY_503_DELAY,
+        )
+
+    async def asyncTearDown(self) -> None:
+        llm_client.DEFAULT_RETRY_503_MAX, llm_client.DEFAULT_RETRY_503_DELAY = (
+            self._orig_retry
+        )
+        await super().asyncTearDown()
 
     async def test_503_is_retried(self) -> None:
         llm_client.DEFAULT_RETRY_503_MAX = 1
@@ -731,6 +745,129 @@ class ClassifierInjectionTests(ProxyTestBase):
         self.assertEqual(body["content"][0]["text"], "<severity>12</severity>")
         self.assertEqual(body["stop_reason"], "end_turn")
 
+    async def _post_classifier(self) -> Any:
+        return await self.proxy.post(
+            "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
+            json={
+                "model": "test-sonnet-5",
+                "max_tokens": 64,
+                "stream": False,
+                "messages": [
+                    {"role": "user", "content": "<transcript>verify</transcript>"},
+                    {"role": "assistant", "content": "safe"},
+                ],
+            },
+        )
+
+    async def test_empty_classifier_verdict_retries_upstream_once(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "test-flash",
+                "content": [{"type": "text", "text": ""}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+        )
+        self.upstream.enqueue_json(self._enqueue_response())
+        resp = await self._post_classifier()
+        self.assertEqual(resp.status, 200)
+        body = await resp.json()
+        self.assertEqual(body["content"][0]["text"], "<severity>5</severity>")
+        self.assertEqual(len(self.upstream.requests), 2)
+
+    async def test_unlabelled_verdict_retries_at_most_once(self) -> None:
+        unlabelled = {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "test-flash",
+            "content": [{"type": "text", "text": "allow"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }
+        self.upstream.enqueue_json(unlabelled)
+        self.upstream.enqueue_json(unlabelled)
+        resp = await self._post_classifier()
+        self.assertEqual(resp.status, 200)
+        body = await resp.json()
+        self.assertEqual(body["content"][0]["text"], "allow")
+        self.assertEqual(len(self.upstream.requests), 2)
+
+    async def test_response_retry_keeps_full_transient_budget(self) -> None:
+        with (
+            mock.patch.object(llm_client, "DEFAULT_RETRY_503_MAX", 1),
+            mock.patch.object(llm_client, "DEFAULT_RETRY_503_DELAY", 0),
+        ):
+            self.upstream.enqueue_empty(503)
+            self.upstream.enqueue_json(
+                {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "test-flash",
+                    "content": [{"type": "text", "text": ""}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                }
+            )
+            self.upstream.enqueue_json(self._enqueue_response())
+            resp = await self._post_classifier()
+        self.assertEqual(resp.status, 200)
+        body = await resp.json()
+        self.assertEqual(body["content"][0]["text"], "<severity>5</severity>")
+        self.assertEqual(len(self.upstream.requests), 3)
+
+    async def test_error_response_is_not_retried(self) -> None:
+        self.upstream.enqueue_json({"error": {"message": "bad request"}}, status=400)
+        resp = await self._post_classifier()
+        self.assertEqual(resp.status, 400)
+        self.assertEqual(len(self.upstream.requests), 1)
+
+    async def test_non_stream_output_preview_is_recorded(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "test-flash",
+                "content": [{"type": "text", "text": "preview-sentinel-text"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 64,
+                "stream": False,
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": "hello"},
+                    {"role": "user", "content": "again"},
+                ],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        deadline = asyncio.get_running_loop().time() + 2
+        preview = None
+        while asyncio.get_running_loop().time() < deadline:
+            with sqlite3.connect(usage_constants.DB_PATH) as conn:
+                row = conn.execute(
+                    "SELECT output_preview FROM api_usage "
+                    "WHERE output_preview = ? ORDER BY id DESC LIMIT 1",
+                    ("preview-sentinel-text",),
+                ).fetchone()
+            if row:
+                preview = row[0]
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual(preview, "preview-sentinel-text")
+
     async def test_unlisted_client_keeps_rewrites(self) -> None:
         setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", True)
         self.upstream.enqueue_json(self._enqueue_response())
@@ -831,6 +968,29 @@ class ClassifierInjectionTests(ProxyTestBase):
         sent = self.upstream.requests[0]["body"]
         self.assertEqual(sent["model"], "test-model")
         self.assertNotIn("RULE-BODY", json.dumps(sent, ensure_ascii=False))
+
+
+class OutputPreviewExtractionTests(unittest.TestCase):
+    def test_anthropic_non_stream_json(self) -> None:
+        raw = json.dumps(
+            {"content": [{"type": "text", "text": "hello <severity>5</severity>"}]}
+        ).encode()
+        self.assertEqual(
+            proxy_protocol._extract_output_from_sse(raw, "anthropic"),
+            "hello <severity>5</severity>",
+        )
+
+    def test_openai_non_stream_json(self) -> None:
+        raw = json.dumps({"choices": [{"message": {"content": "hello"}}]}).encode()
+        self.assertEqual(
+            proxy_protocol._extract_output_from_sse(raw, "openai"), "hello"
+        )
+
+    def test_sse_stream_still_extracts(self) -> None:
+        raw = b'data: {"delta": {"text": "hi"}}\n\n'
+        self.assertEqual(
+            proxy_protocol._extract_output_from_sse(raw, "anthropic"), "hi"
+        )
 
 
 class RequestProfileUnitTests(unittest.TestCase):

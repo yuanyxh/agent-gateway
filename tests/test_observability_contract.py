@@ -117,7 +117,7 @@ class ObservabilityStructureTest(unittest.TestCase):
             ],
         )
         proxy = contract["events"]["token_proxy"]
-        self.assertEqual(len(proxy), 43)
+        self.assertEqual(len(proxy), 44)
         self.assertEqual(len(contract["events"]["swift_debug_llm"]), 3)
         self.assertEqual(
             set(contract["events"]["server"]),

@@ -94,6 +94,7 @@ class Event(StrEnum):
     CLASSIFIER_THINKING_DISABLED = "classifier_thinking_disabled"
     CLASSIFIER_VERDICT_REPAIRED = "classifier_verdict_repaired"
     CLASSIFIER_VERDICT_UNREPAIRABLE = "classifier_verdict_unrepairable"
+    CLASSIFIER_RESPONSE_RETRY = "classifier_response_retry"
     CLIENT_ACCEL_JSON_INVALID = "client_accel_json_invalid"
     CLIENT_ACCEL_NOT_OBJECT = "client_accel_not_object"
     CLIENT_CONFIG_MISSING = "client_config_missing"
@@ -612,7 +613,26 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "reason"],
-            optional_fields=["stop_reason"],
+            optional_fields=[
+                "stop_reason",
+                "text_len",
+                "has_thinking",
+                "severity_values",
+                "has_category",
+                "block_count",
+                "content_types",
+            ],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_response_retry",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=["msg", "reason"],
+            optional_fields=["stop_reason", "text_len"],
             controlled_fields=[],
         )
     )
@@ -1337,6 +1357,7 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "classifier_thinking_disabled",
             "classifier_verdict_repaired",
             "classifier_verdict_unrepairable",
+            "classifier_response_retry",
             "client_accel_json_invalid",
             "client_accel_not_object",
             "client_config_missing",

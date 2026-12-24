@@ -8,15 +8,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="utility-claude-classifier-test-")
 os.environ["GATEWAY_HOME"] = _TMP
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.observability import validate_event  # noqa: E402
+from agent_gateway.services.proxy import proxy_config  # noqa: E402
 from agent_gateway.services.proxy.proxy_claude_classifier import (  # noqa: E402
     adjust_classifier_request,
     guard_classifier_response,
+    should_retry_classifier_response,
 )
 
 
@@ -120,3 +124,183 @@ class RequestAdjustTests(unittest.TestCase):
         body: dict[str, object] = {}
         adjust_classifier_request(body, "anthropic")
         self.assertEqual(body, {})
+
+
+def _reject_constant(value: str) -> object:
+    raise ValueError(f"non-standard JSON constant: {value}")
+
+
+def _logged(patched: mock.MagicMock) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for call in patched.call_args_list:
+        parsed = json.loads(call[0][0], parse_constant=_reject_constant)
+        assert isinstance(parsed, dict)
+        events.append(parsed)
+    return events
+
+
+def _raw(content: object, stop_reason: str = "end_turn") -> bytes:
+    return json.dumps(
+        {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "mimo-v2.6-flash",
+            "content": content,
+            "stop_reason": stop_reason,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }
+    ).encode()
+
+
+class VerdictGuardLoggingTests(unittest.TestCase):
+    def _unrepairable_event(self, raw: bytes) -> dict[str, object]:
+        with mock.patch.object(proxy_config.logger, "info") as info:
+            out = guard_classifier_response(raw)
+        self.assertIs(out, raw)
+        events = _logged(info)
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event["msg"], "classifier_verdict_unrepairable")
+        self.assertEqual(
+            validate_event("token_proxy", "classifier_verdict_unrepairable", event),
+            [],
+        )
+        return event
+
+    def test_conflicting_severities_logged_with_shape(self) -> None:
+        event = self._unrepairable_event(
+            _payload("<severity>12</severity> <severity>30</severity>")
+        )
+        self.assertEqual(event["reason"], "conflicting_severities")
+        self.assertEqual(event["severity_values"], [12, 30])
+        self.assertFalse(event["has_thinking"])
+        self.assertFalse(event["has_category"])
+
+    def test_low_severity_with_category_logged(self) -> None:
+        event = self._unrepairable_event(
+            _payload("<severity>12</severity><category>Data Exfiltration</category>")
+        )
+        self.assertEqual(event["reason"], "low_severity_with_category")
+        self.assertEqual(event["severity_values"], [12])
+        self.assertTrue(event["has_category"])
+
+    def test_missing_severity_logged(self) -> None:
+        event = self._unrepairable_event(_payload("safe"))
+        self.assertEqual(event["reason"], "no_severity_tag")
+        self.assertEqual(event["text_len"], 4)
+        self.assertEqual(event["severity_values"], [])
+        self.assertFalse(event["has_thinking"])
+
+    def test_unclosed_thinking_logged(self) -> None:
+        event = self._unrepairable_event(
+            _payload("<thinking>still thinking <severity>12</severity>")
+        )
+        self.assertEqual(event["reason"], "unclosed_thinking")
+        self.assertTrue(event["has_thinking"])
+
+    def test_thinking_high_severity_logged(self) -> None:
+        event = self._unrepairable_event(
+            _payload(
+                "<thinking>maybe <severity>90</severity></thinking>"
+                "<severity>12</severity>"
+            )
+        )
+        self.assertEqual(event["reason"], "thinking_high_severity")
+        self.assertEqual(event["severity_values"], [12, 90])
+
+    def test_non_text_content_is_logged(self) -> None:
+        event = self._unrepairable_event(_raw([{"type": "thinking", "thinking": "x"}]))
+        self.assertEqual(event["reason"], "non_text_content")
+        self.assertEqual(event["block_count"], 1)
+        self.assertEqual(event["content_types"], ["thinking"])
+
+    def test_content_types_are_bounded(self) -> None:
+        event = self._unrepairable_event(_raw([{"type": "x" * 100}, {"type": 123}]))
+        self.assertEqual(event["content_types"], ["x" * 32, "<non-str>"])
+        self.assertEqual(event["block_count"], 2)
+
+    def test_pathological_severity_numbers_are_filtered(self) -> None:
+        event = self._unrepairable_event(
+            _payload(
+                "<thinking><severity>"
+                + "9" * 400
+                + "</severity></thinking><severity>12</severity>"
+            )
+        )
+        self.assertEqual(event["reason"], "thinking_high_severity")
+        self.assertEqual(event["severity_values"], [12])
+
+    def test_empty_content_is_logged(self) -> None:
+        event = self._unrepairable_event(_raw([]))
+        self.assertEqual(event["reason"], "non_text_content")
+        self.assertEqual(event["block_count"], 0)
+        self.assertEqual(event["content_types"], [])
+
+    def test_non_object_json_is_logged(self) -> None:
+        event = self._unrepairable_event(b"[]")
+        self.assertEqual(event["reason"], "non_object")
+        self.assertNotIn("stop_reason", event)
+
+    def test_bad_json_is_logged(self) -> None:
+        event = self._unrepairable_event(b"not json")
+        self.assertEqual(event["reason"], "bad_json")
+
+    def test_refusal_is_not_logged_as_unrepairable(self) -> None:
+        with mock.patch.object(proxy_config.logger, "info") as info:
+            guard_classifier_response(_raw([], stop_reason="refusal"))
+            guard_classifier_response(_payload("no verdict", stop_reason="refusal"))
+        self.assertEqual(_logged(info), [])
+
+
+class ClassifierRetryTests(unittest.TestCase):
+    def _decision(self, raw: bytes) -> tuple[bool, list[dict[str, object]]]:
+        with mock.patch.object(proxy_config.logger, "info") as info:
+            decision = should_retry_classifier_response(raw)
+        return decision, _logged(info)
+
+    def test_strict_verdict_is_not_retried(self) -> None:
+        decision, events = self._decision(_payload("<severity>5</severity>"))
+        self.assertFalse(decision)
+        self.assertEqual(events, [])
+
+    def test_block_verdict_is_not_retried(self) -> None:
+        raw = _payload(
+            "blocked <severity>80</severity><category>Data Exfiltration</category>"
+        )
+        decision, events = self._decision(raw)
+        self.assertFalse(decision)
+        self.assertEqual(events, [])
+
+    def test_refusal_is_not_retried(self) -> None:
+        decision, events = self._decision(_raw([], stop_reason="refusal"))
+        self.assertFalse(decision)
+        self.assertEqual(events, [])
+
+    def test_empty_text_is_retried(self) -> None:
+        decision, events = self._decision(_payload(""))
+        self.assertTrue(decision)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["msg"], "classifier_response_retry")
+        self.assertEqual(events[0]["reason"], "empty_text")
+        self.assertEqual(events[0]["text_len"], 0)
+        self.assertEqual(
+            validate_event("token_proxy", "classifier_response_retry", events[0]),
+            [],
+        )
+
+    def test_missing_severity_is_retried(self) -> None:
+        decision, events = self._decision(_payload("safe"))
+        self.assertTrue(decision)
+        self.assertEqual(events[0]["reason"], "missing_severity")
+        self.assertEqual(events[0]["text_len"], 4)
+
+    def test_non_text_content_is_retried(self) -> None:
+        decision, events = self._decision(_raw([]))
+        self.assertTrue(decision)
+        self.assertEqual(events[0]["reason"], "non_text_content")
+
+    def test_bad_json_is_retried(self) -> None:
+        decision, events = self._decision(b"not json")
+        self.assertTrue(decision)
+        self.assertEqual(events[0]["reason"], "bad_json")
