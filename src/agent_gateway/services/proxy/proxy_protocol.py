@@ -971,9 +971,37 @@ def _extract_usage_from_sse(
 
 
 def _extract_output_from_sse(sse_data: bytes, api_format: str = "anthropic") -> str:
-    """Extract the output text content from the SSE stream (first 2000 chars)."""
-    output_text = []
-    for line in sse_data.decode("utf-8", errors="replace").split("\n"):
+    """Extract output text from an SSE stream or a non-streaming JSON body."""
+    text = sse_data.decode("utf-8", errors="replace")
+    lines = text.split("\n")
+    output_text: list[str] = []
+    if not any(line.startswith("data: ") for line in lines):
+        try:
+            body = json.loads(text)
+        except json.JSONDecodeError:
+            return ""
+        if isinstance(body, dict):
+            if api_format == "anthropic":
+                content = body.get("content", [])
+                if isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict) and block.get("type") == "text":
+                            block_text = block.get("text")
+                            if isinstance(block_text, str):
+                                output_text.append(block_text)
+            else:
+                choices = body.get("choices", [])
+                if isinstance(choices, list) and choices:
+                    first = choices[0]
+                    message = first.get("message") if isinstance(first, dict) else None
+                    content = (
+                        message.get("content") if isinstance(message, dict) else None
+                    )
+                    if isinstance(content, str):
+                        output_text.append(content)
+        full_text = "".join(output_text)
+        return full_text[:2000] if full_text else ""
+    for line in lines:
         if not line.startswith("data: "):
             continue
         data_str = line[6:].strip()

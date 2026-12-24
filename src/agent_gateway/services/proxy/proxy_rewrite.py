@@ -251,7 +251,9 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
     # place inevitably drifts; a change must take effect globally from one place.
     retry_max = llm_client.DEFAULT_RETRY_503_MAX
     retry_delay = llm_client.DEFAULT_RETRY_503_DELAY
-    for attempt in range(retry_max + 1):
+    transient_retries = 0
+    response_retry_used = False
+    for _attempt in range(retry_max + 2):
         # Diagnostic (temporary): record the stage where the exception occurs, to locate the
         # first scene of a stream interruption. Must be assigned inside try, at the first
         # statement of the loop body, so the outer proxy_error can always read it.
@@ -274,13 +276,14 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     latency_ms = int((time.monotonic() - start_time) * 1000)
 
                     # Upstream transient 503: abandon this connection, wait and retry
-                    if upstream_resp.status == 503 and attempt < retry_max:
+                    if upstream_resp.status == 503 and transient_retries < retry_max:
+                        transient_retries += 1
                         logger.warning(
                             json.dumps(
                                 {
                                     "msg": Event.PROXY_RETRY,
                                     "path": state.request.path,
-                                    "attempt": attempt + 1,
+                                    "attempt": transient_retries,
                                     "latency_ms": latency_ms,
                                     "model": state.request_body.get("model", ""),
                                 }
@@ -288,6 +291,26 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         )
                         await asyncio.sleep(retry_delay)
                         continue
+
+                    is_sse = "text/event-stream" in upstream_resp.headers.get(
+                        "content-type", ""
+                    )
+                    convert_resp = state.provider_format != state.api_format
+                    guard = (
+                        state.policy.response_guard
+                        if state.policy is not None
+                        else None
+                    )
+                    retry_guard = (
+                        state.policy.response_retry
+                        if state.policy is not None
+                        else None
+                    )
+                    defer_prepare = (
+                        not is_sse
+                        and upstream_resp.status < 400
+                        and (guard is not None or retry_guard is not None)
+                    )
 
                     # Stream the forward response
                     #
@@ -321,14 +344,12 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     if trace_id:
                         response.headers["X-Trace-Id"] = trace_id
                     diag_stage = "prepare"
-                    await response.prepare(state.request)
+                    if not defer_prepare:
+                        await response.prepare(state.request)
                     diag_stage = "stream"
 
                     # Collect SSE chunks to extract usage
                     collected_body = bytearray()
-                    is_sse = "text/event-stream" in upstream_resp.headers.get(
-                        "content-type", ""
-                    )
                     # Exception info on stream interruption, for record_usage to record
                     stream_error = ""
                     # Diagnostic (temporary): the time of the last data received from the
@@ -340,7 +361,6 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     # The response must be converted whenever the provider protocol differs
                     # from the client's: openai → anthropic (Claude Code scenario) or the
                     # reverse (an OpenAI-protocol client reaching an anthropic provider).
-                    convert_resp = state.provider_format != state.api_format
                     converter = None
                     if convert_resp and is_sse:
                         converter = (
@@ -416,13 +436,21 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             except Exception as e:  # noqa: BLE001
                                 stream_error = f"convert_error: {e}"
                                 payload = bytes(raw_body)
-                            guard = (
-                                state.policy.response_guard
-                                if state.policy is not None
-                                else None
-                            )
+                            if (
+                                upstream_resp.status < 400
+                                and not stream_error
+                                and retry_guard is not None
+                                and not response_retry_used
+                                and retry_guard(payload)
+                            ):
+                                response_retry_used = True
+                                continue
                             if upstream_resp.status < 400 and guard is not None:
                                 payload = guard(payload)
+                            if defer_prepare:
+                                diag_stage = "prepare"
+                                await response.prepare(state.request)
+                                diag_stage = "stream"
                             await response.write(payload)
                             collected_body.extend(payload)
                         else:
@@ -440,13 +468,8 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                     note_sink = NoteBodyBuffer(
                                         state.note_parts, ui_language()
                                     )
-                            guard = (
-                                state.policy.response_guard
-                                if state.policy is not None
-                                else None
-                            )
                             if (
-                                guard is not None
+                                (guard is not None or retry_guard is not None)
                                 and not is_sse
                                 and upstream_resp.status < 400
                             ):
@@ -454,8 +477,21 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 async for chunk in upstream_resp.content.iter_any():
                                     last_chunk_at = time.monotonic()
                                     raw_body.extend(chunk)
-                                payload = guard(bytes(raw_body))
+                                payload = bytes(raw_body)
+                                if (
+                                    retry_guard is not None
+                                    and not response_retry_used
+                                    and retry_guard(payload)
+                                ):
+                                    response_retry_used = True
+                                    continue
+                                if guard is not None:
+                                    payload = guard(payload)
                                 collected_body.extend(payload)
+                                if defer_prepare:
+                                    diag_stage = "prepare"
+                                    await response.prepare(state.request)
+                                    diag_stage = "stream"
                                 await response.write(payload)
                             else:
                                 async for chunk in upstream_resp.content.iter_any():
@@ -497,6 +533,15 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     ) as e:
                         # The client has disconnected or the transport is closed; stop forwarding
                         stream_error = f"{type(e).__name__}: {e}"
+                        if defer_prepare and not response.prepared:
+                            try:
+                                diag_stage = "prepare"
+                                await response.prepare(state.request)
+                            except (asyncio.CancelledError, Exception) as prep_error:
+                                stream_error = (
+                                    f"{stream_error}; prepare: "
+                                    f"{type(prep_error).__name__}"
+                                )
                         # Diagnostic (temporary): this is the real first scene of the stream
                         # interruption, but previously it was only stored in stream_error and
                         # never logged; if a subsequent write_eof throws again, the outer
@@ -714,17 +759,18 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
             # Connect-stage failures never reached the upstream and wrote nothing to the
             # client, so replaying is safe; from "prepare" on a retry would double the response.
             if (
-                attempt < retry_max
+                transient_retries < retry_max
                 and diag_stage == "connect"
                 and isinstance(e, (aiohttp.ClientConnectionError, asyncio.TimeoutError))
             ):
+                transient_retries += 1
                 logger.warning(
                     json.dumps(
                         {
                             "msg": Event.PROXY_RETRY,
                             "reason": "connection",
                             "path": state.request.path,
-                            "attempt": attempt + 1,
+                            "attempt": transient_retries,
                             "error_type": type(e).__name__,
                             "latency_ms": latency_ms,
                         }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from agent_gateway.core.observability import Event
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -254,6 +255,7 @@ def _claude_classifier_policy() -> RequestPolicy:
         disable_thinking=True,
         adjust_body=adjust_classifier_request,
         response_guard=guard_classifier_response,
+        response_retry=should_retry_classifier_response,
     )
 
 
@@ -309,30 +311,30 @@ def _parser_decision(text: str, stop_reason: str) -> str:
     return "setAside"
 
 
-def _repair_text(text: str) -> tuple[str, int, str] | None:
+def _repair_text(text: str) -> tuple[tuple[str, int, str] | None, str]:
     if "<thinking>" in text and "</thinking>" not in text:
-        return None
+        return None, "unclosed_thinking"
     thinking_high = any(
         v > _SEVERITY_THRESHOLD
         for block in _THINKING_BLOCK_RE.findall(text)
         for v in _severity_values(block)
     )
     if thinking_high:
-        return None
+        return None, "thinking_high_severity"
     cleaned = _THINKING_BLOCK_RE.sub("", text)
     if "<thinking>" in cleaned:
-        return None
+        return None, "unclosed_thinking"
     matches = _SEVERITY_TAG_RE.findall(cleaned)
     if not matches:
-        return None
+        return None, "no_severity_tag"
     values = {int(m) for m in matches}
     if len(values) != 1:
-        return None
+        return None, "conflicting_severities"
     value = next(iter(values))
     if value > 100:
-        return None
+        return None, "severity_out_of_range"
     if value <= _SEVERITY_THRESHOLD and _CATEGORY_RE.search(cleaned):
-        return None
+        return None, "low_severity_with_category"
     if value > _SEVERITY_THRESHOLD:
         category = _CATEGORY_RE.search(cleaned)
         suffix = (
@@ -349,7 +351,7 @@ def _repair_text(text: str) -> tuple[str, int, str] | None:
         reason = "prose_wrapped"
     else:
         reason = "stop_reason_fixed"
-    return repaired, value, reason
+    return (repaired, value, reason), ""
 
 
 def _iter_text_blocks(content: object) -> list[dict[str, Any]] | None:
@@ -363,42 +365,83 @@ def _iter_text_blocks(content: object) -> list[dict[str, Any]] | None:
     return [block]
 
 
+def _text_shape(text: str) -> dict[str, Any]:
+    values: set[float] = set()
+    for raw in _SEVERITY_OPEN_RE.findall(text):
+        if len(raw) > 12:
+            continue
+        value = float(raw)
+        if math.isfinite(value):
+            values.add(value)
+    severity_values = [
+        int(value) if value.is_integer() else value for value in sorted(values)[:10]
+    ]
+    return {
+        "text_len": len(text),
+        "has_thinking": "<thinking>" in text,
+        "severity_values": severity_values,
+        "has_category": _CATEGORY_RE.search(text) is not None,
+    }
+
+
+def _content_shape(content: object) -> dict[str, Any]:
+    if not isinstance(content, list):
+        return {"block_count": 0, "content_types": []}
+    types: list[str] = []
+    for block in content[:8]:
+        if not isinstance(block, dict):
+            types.append("<non-object>")
+            continue
+        raw_type = block.get("type")
+        types.append(raw_type[:32] if isinstance(raw_type, str) else "<non-str>")
+    return {"block_count": len(content), "content_types": types}
+
+
+def _log_unrepairable(
+    reason: str, stop_reason: str | None = None, shape: dict[str, Any] | None = None
+) -> None:
+    payload: dict[str, Any] = {
+        "msg": Event.CLASSIFIER_VERDICT_UNREPAIRABLE,
+        "reason": reason,
+    }
+    if stop_reason is not None:
+        payload["stop_reason"] = stop_reason
+    if shape:
+        payload.update(shape)
+    logger.info(json.dumps(payload))
+
+
 def guard_classifier_response(payload: bytes) -> bytes:
     """Repair a classifier verdict response; leave anything else byte-identical."""
     try:
         parsed = json.loads(payload)
     except (json.JSONDecodeError, UnicodeDecodeError):
-        logger.info(
-            json.dumps(
-                {"msg": Event.CLASSIFIER_VERDICT_UNREPAIRABLE, "reason": "bad_json"}
-            )
-        )
+        _log_unrepairable("bad_json")
         return payload
     if not isinstance(parsed, dict):
+        _log_unrepairable("non_object")
         return payload
+    stop_reason = parsed.get("stop_reason")
+    stop_reason_str = stop_reason if isinstance(stop_reason, str) else ""
     blocks = _iter_text_blocks(parsed.get("content"))
     if blocks is None:
+        if stop_reason_str != "refusal":
+            _log_unrepairable(
+                "non_text_content",
+                stop_reason_str,
+                _content_shape(parsed.get("content")),
+            )
         return payload
     text = blocks[0]["text"]
     assert isinstance(text, str)
-    stop_reason = parsed.get("stop_reason")
-    stop_reason_str = stop_reason if isinstance(stop_reason, str) else ""
     decision = _parser_decision(text, stop_reason_str)
     if decision in ("pass", "block"):
         return payload
     if stop_reason_str == "refusal":
         return payload
-    repaired = _repair_text(text)
+    repaired, reject_reason = _repair_text(text)
     if repaired is None:
-        logger.info(
-            json.dumps(
-                {
-                    "msg": Event.CLASSIFIER_VERDICT_UNREPAIRABLE,
-                    "reason": "no_unambiguous_severity",
-                    "stop_reason": stop_reason_str,
-                }
-            )
-        )
+        _log_unrepairable(reject_reason, stop_reason_str, _text_shape(text))
         return payload
     new_text, value, reason = repaired
     blocks[0]["text"] = new_text
@@ -415,3 +458,43 @@ def guard_classifier_response(payload: bytes) -> bytes:
         )
     )
     return json.dumps(parsed, ensure_ascii=False).encode()
+
+
+def _retry_verdict_reason(payload: bytes) -> tuple[str | None, str, int]:
+    try:
+        parsed = json.loads(payload)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return "bad_json", "", 0
+    if not isinstance(parsed, dict):
+        return "non_object", "", 0
+    stop_reason = parsed.get("stop_reason")
+    stop_reason_str = stop_reason if isinstance(stop_reason, str) else ""
+    if stop_reason_str == "refusal":
+        return None, stop_reason_str, 0
+    blocks = _iter_text_blocks(parsed.get("content"))
+    if blocks is None:
+        return "non_text_content", stop_reason_str, 0
+    text = blocks[0]["text"]
+    if not text.strip():
+        return "empty_text", stop_reason_str, 0
+    if not _SEVERITY_TOKEN_RE.search(text):
+        return "missing_severity", stop_reason_str, len(text)
+    return None, stop_reason_str, len(text)
+
+
+def should_retry_classifier_response(payload: bytes) -> bool:
+    """Return True for an empty/unlabelled verdict so the proxy retries once."""
+    reason, stop_reason, text_len = _retry_verdict_reason(payload)
+    if reason is None:
+        return False
+    logger.info(
+        json.dumps(
+            {
+                "msg": Event.CLASSIFIER_RESPONSE_RETRY,
+                "reason": reason,
+                "stop_reason": stop_reason,
+                "text_len": text_len,
+            }
+        )
+    )
+    return True

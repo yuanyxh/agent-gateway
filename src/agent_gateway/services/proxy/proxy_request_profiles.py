@@ -15,6 +15,7 @@ logger = setup_logging("token_proxy", json_format=True)
 
 _BodyAdjuster = Callable[[dict[str, Any], str], None]
 _ResponseGuard = Callable[[bytes], bytes]
+_ResponseRetry = Callable[[bytes], bool]
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class RequestPolicy:
     disable_thinking: bool = False
     adjust_body: _BodyAdjuster | None = None
     response_guard: _ResponseGuard | None = None
+    response_retry: _ResponseRetry | None = None
 
 
 @dataclass(frozen=True)
