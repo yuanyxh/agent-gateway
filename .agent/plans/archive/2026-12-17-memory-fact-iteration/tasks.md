@@ -42,7 +42,7 @@
 - [ ] `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` 全量通过
 - [ ] `ruff check src tests scripts` 与 `ruff format --check src tests scripts` 通过
 - [ ] 回填脚本 dry-run 只读、真实模式生成 `VACUUM INTO` 备份；`--reclassify --anchor 用户 --limit 400` 摘要通过
-- [ ] 临时 HOME 隔离端到端场景通过，证据写入 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/`
+- [ ] 临时 HOME 隔离端到端场景通过，证据写入 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/archive/2026-12-17-memory-fact-iteration/evidence/`
 
 ## T1 抽取与矛盾输入改用原始正文
 
@@ -489,7 +489,7 @@
 
 **文件**
 
-- 无代码修改；证据写入：`/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/prod-fact-backfill.md`
+- 无代码修改；证据写入：`/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/archive/2026-12-17-memory-fact-iteration/evidence/prod-fact-backfill.md`
 
 **接口**
 
@@ -534,7 +534,7 @@
 **验收**
 
 - [ ] 全量 `unittest` 通过；`ruff check` 与 `ruff format --check` 通过；`agent-gateway --export-contracts` 后无 diff；utility `env.json` 与 5 组提示词副本 `cmp` 一致
-- [ ] 临时 HOME 隔离环境跑通端到端场景并写证据 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/l3-scenario.md`
+- [ ] 临时 HOME 隔离环境跑通端到端场景并写证据 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/archive/2026-12-17-memory-fact-iteration/evidence/l3-scenario.md`
 - [ ] utility 仓无 Swift 配置改动，`git status` 仅含计划列出的文档与契约文件
 
 **验证**

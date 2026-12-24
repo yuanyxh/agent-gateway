@@ -5,7 +5,7 @@
 **架构：** 跨锚点只读关联展开在 `anchors.py` 内沿显式 fact 边做有界 BFS（最多 3 跳、仅经 active 锚点，无 LLM、不写库）；摘要由 `anchor_summary.py` 调用 `llm_client` 与双语 `anchor_summary` 提示词增量生成（delta 事实送 LLM 合并、失效要点本地清理，仅无旧摘要/旧摘要不可解析时全量），按 `facts_hash`/模型/提示词哈希缓存到 schema v10 `anchor_summaries` 表；刷新为触发式（写入侧事实变更入队 + 访问侧缺失/stale 兜底入队，后台单 worker 队列消费），并提供响应字段、结构化日志与状态 HTTP/CLI 观测。
 **技术栈：** Python ≥3.12、SQLite WAL、mcp 2.3.0、现有 `llm_client` 与 `prompt_loader`；无新增第三方依赖。
 **计划状态：** 已批准（用户 2026-12-23 确认「开始」）
-**依据：** 用户 2026-12-23 两轮决策（第一轮：只读关联展开、LLM 离线摘要+缓存、`anchor_get`/`anchor_list` 暴露、不注入 recall、不做管理界面；第二轮：改为触发式刷新且写入触发 + 访问兜底、三跳关联、增量重算、摘要独立分组、增加可观测性）；`agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/plan.md:68`；`anchors.py:878-1137,1430-1467`；`entities.py:41-49,598-744,1035-1057`；`anchor_rejudge.py:411-525`；`store.py:184-254,588-603`；`backup.py:93-103`；`contracts/prompts.json`、`contracts/tools.json`、`contracts/api.json`。
+**依据：** 用户 2026-12-23 两轮决策（第一轮：只读关联展开、LLM 离线摘要+缓存、`anchor_get`/`anchor_list` 暴露、不注入 recall、不做管理界面；第二轮：改为触发式刷新且写入触发 + 访问兜底、三跳关联、增量重算、摘要独立分组、增加可观测性）；`agent-gateway/.agent/plans/archive/2026-12-17-memory-fact-iteration/plan.md:68`；`anchors.py:878-1137,1430-1467`；`entities.py:41-49,598-744,1035-1057`；`anchor_rejudge.py:411-525`；`store.py:184-254,588-603`；`backup.py:93-103`；`contracts/prompts.json`、`contracts/tools.json`、`contracts/api.json`。
 
 ## 修订记录
 

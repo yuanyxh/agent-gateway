@@ -191,7 +191,7 @@ flowchart TD
 - [ ] `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` 全量通过
 - [ ] `ruff check src tests scripts` 与 `ruff format --check src tests scripts` 通过
 - [ ] 回填脚本 dry-run 只读；真实模式生成 `VACUUM INTO` 备份；`--anchor 用户 --limit 400` 分类试跑摘要通过
-- [ ] 临时 HOME 隔离环境端到端场景通过，证据写入 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/2026-12-17-memory-fact-iteration/evidence/`
+- [ ] 临时 HOME 隔离环境端到端场景通过，证据写入 `/Users/demo-user/Documents/demo-workspace/projects/agent-gateway/.agent/plans/archive/2026-12-17-memory-fact-iteration/evidence/`
 
 ## 未覆盖输入类
 
