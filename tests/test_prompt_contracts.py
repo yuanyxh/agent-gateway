@@ -102,6 +102,30 @@ class PromptContractsTest(unittest.TestCase):
                 self.assertNotIn(legacy, schema)
 
 
+class PromptGroupSpecValidationTest(unittest.TestCase):
+    def test_rejects_invalid_or_duplicate_specs(self) -> None:
+        from unittest import mock
+
+        from agent_gateway.core import prompt_catalog
+        from agent_gateway.core.prompt_template import PromptLoadError
+
+        cases = (
+            ({"id": "translation", "order": 10, "runtime": "bogus"},),
+            (
+                {"id": "translation", "order": 10, "runtime": "swift"},
+                {"id": "translation", "order": 20, "runtime": "swift"},
+            ),
+            (
+                {"id": "a", "order": 10, "runtime": "swift"},
+                {"id": "b", "order": 10, "runtime": "gateway"},
+            ),
+        )
+        for specs in cases:
+            with mock.patch.object(prompt_catalog, "PROMPT_GROUP_SPECS", specs):
+                with self.assertRaises(PromptLoadError):
+                    prompt_catalog.collect_prompts()
+
+
 class PromptCatalogContractTest(unittest.TestCase):
     def test_catalog_covers_every_prompt_file(self) -> None:
         from agent_gateway.core import prompt_catalog
@@ -113,6 +137,18 @@ class PromptCatalogContractTest(unittest.TestCase):
         self.assertTrue(keys)
         groups = {entry["group"] for entry in entries}
         self.assertTrue(groups <= set(prompt_catalog.PROMPT_GROUPS))
+        specs = prompt_catalog.PROMPT_GROUP_SPECS
+        self.assertEqual(groups, {spec["id"] for spec in specs})
+        self.assertEqual(
+            [spec["id"] for spec in specs], list(prompt_catalog.PROMPT_GROUPS)
+        )
+        self.assertEqual({spec["runtime"] for spec in specs}, {"swift", "gateway"})
+        self.assertEqual(
+            [spec["order"] for spec in specs],
+            sorted(spec["order"] for spec in specs),
+        )
+        payload = prompt_catalog.prompts_contract()
+        self.assertEqual(payload["group_metadata"], [dict(spec) for spec in specs])
         self.assertEqual(
             next(e for e in entries if e["key"] == "rss_digest")["group"], "rss"
         )

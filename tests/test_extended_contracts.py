@@ -453,6 +453,18 @@ class PromptAndRuntimeContractTest(unittest.TestCase):
             raw = (PROMPTS / item["language"] / f"{item['key']}.md").read_bytes()
             self.assertEqual(item["sha256"], hashlib.sha256(raw).hexdigest())
         self.assertEqual(set(payload["groups"]), set(prompt_catalog.PROMPT_GROUPS))
+        self.assertEqual(
+            payload["group_metadata"],
+            [dict(spec) for spec in prompt_catalog.PROMPT_GROUP_SPECS],
+        )
+        self.assertEqual(
+            [item["id"] for item in payload["group_metadata"]],
+            list(prompt_catalog.PROMPT_GROUPS),
+        )
+        self.assertEqual(
+            [item["order"] for item in payload["group_metadata"]],
+            sorted(item["order"] for item in payload["group_metadata"]),
+        )
         self.assertEqual(payload["baseline_language"], prompt_catalog.BASELINE_LANG)
         self.assertTrue(payload["loader"]["override_root"]["language_independent"])
         self.assertIn(

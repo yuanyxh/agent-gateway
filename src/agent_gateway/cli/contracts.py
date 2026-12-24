@@ -364,6 +364,7 @@ def prompts_contract() -> dict[str, Any]:
         "conventions_file": "conventions.json",
         "baseline_language": prompt_catalog.BASELINE_LANG,
         "groups": groups,
+        "group_metadata": payload["group_metadata"],
         "prompts": entries,
         "files": files,
         "loader": {
