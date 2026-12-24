@@ -7,7 +7,6 @@
 | todo-20261103-002 | 复验 502 字段 | P3；stale | 自 2026-11-03 起无 4xx/5xx 样本，无法复验；需要时重新采样后再启动 |
 | todo-20261103-003 | 检索运行时与嵌入器卸载的长跑/并发回放 | P2；blocked | 阻塞原因：需长跑/并发回放环境；短时测试已 5/5 通过 |
 | todo-20261103-004 | 安装 pip-audit 并执行首次漏洞扫描 | P2；open | 已装入 dev extras 且全环境审计 0 已知漏洞；CI 暂无 audit 步骤 |
-| todo-20261103-005 | 评估依赖锁定文件策略 | P2；open | 画像声明 `stack.lockfile: none` |
 | todo-20261103-006 | 按部署目标与 UI 出现再生长 ship/deploy/ui | P3；open | 当前 `deploy_target: none`、`has_ui: false` |
 | todo-20261221-003 | 下批升级仅开发环境传递依赖/工具链（annotated-doc、CacheControl、cloudpickle、cyclonedx-python-lib、markdown-it-py、mpmath、narwhals、pip、platformdirs、pyparsing、ruff、scikit-learn、typer） | P3；open | 不在生产 constraints 扫描范围，2026-12-21 未改 |
 | todo-20261221-004 | 跟踪 protobuf 7.x / tokenizers 1.0.0 上游约束解除后评估升级 | P3；blocked | mem0ai 2.2.1 要求 `protobuf<7.0.0,>=5.29.6`；fastembed 0.10.0 要求 `tokenizers>=0.20,<1.0` |
@@ -26,6 +25,7 @@
 
 | 编号 | 事项 | 结果 | 日期 |
 | --- | --- | --- | --- |
+| todo-20261103-005 | 评估依赖锁定文件策略 | 已完成：2026-12-21 基座升级已生成并跟踪 `requirements.lock`，画像声明 `stack.lockfile: requirements.lock`，校验 warning 清零 | 2026-12-24 |
 | todo-20261103-000 | 基座从 1.0.0 升级到 1.4.0 | 完成 | 2026-11-03 |
 | todo-20261103-001 | 按主题提交工作区改动 | 完成（8 个 commit，未推送） | 2026-11-03 |
 | todo-20261103-007 | 决定 `claude-sonnet-5` 摘要请求的处理 | 用户判定无需处理：Claude 客户端后台请求，回退符合预期 | 2026-12-18 |
