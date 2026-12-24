@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.services.proxy.proxy_normalize import parse_client_json
 
 logger = setup_logging("token_proxy", json_format=True)
 
@@ -106,17 +107,12 @@ def load_client_text(raw: str) -> ClientText:
     """Parse MODEL_PROXY_CLIENT_TEXT; on invalid JSON fall back to the built-in default tables."""
     if not raw:
         return ClientText()
-    try:
-        parsed: object = json.loads(raw)
-    except json.JSONDecodeError:
-        logger.warning(
-            json.dumps(
-                {
-                    "msg": Event.CLIENT_TEXT_JSON_INVALID,
-                    "effect": "fall back to built-in defaults",
-                }
-            )
-        )
+    ok, parsed = parse_client_json(
+        raw,
+        invalid_event=Event.CLIENT_TEXT_JSON_INVALID,
+        warn=logger.warning,
+    )
+    if not ok:
         return ClientText()
     return ClientText.from_mapping(parsed)
 

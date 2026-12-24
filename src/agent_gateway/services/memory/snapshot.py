@@ -453,6 +453,9 @@ COLLECTION_REQUIRED_FIELDS = (
     "status",
 )
 SHARD_REQUIRED_FIELDS = ("file", "point_count", "payload_count", "sha256")
+TOP_SHARD_REQUIRED_FIELDS = ("store", "collection", *SHARD_REQUIRED_FIELDS)
+EMBEDDER_IDENTITY_FIELDS = ("model", "tag", "dims", "identity")
+VECTOR_CONFIG_KINDS = ("dense", "named", "none")
 
 
 def _is_nonneg_int(value: Any) -> bool:
@@ -574,7 +577,7 @@ def _check_manifest_structure(manifest: Mapping[str, JsonValue]) -> None:
             raise SnapshotError(
                 ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid top shard entry"
             )
-        for field_name in ("store", "collection", *SHARD_REQUIRED_FIELDS):
+        for field_name in TOP_SHARD_REQUIRED_FIELDS:
             if field_name not in shard:
                 raise SnapshotError(
                     ERROR_SNAPSHOT_INVALID_MANIFEST,
@@ -1520,7 +1523,7 @@ def validate_snapshot(source_dir: str) -> dict[str, JsonValue]:
     saved_embedder = manifest.get("embedder")
     if not isinstance(saved_embedder, dict):
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "embedder missing")
-    for field_name in ("model", "tag", "dims", "identity"):
+    for field_name in EMBEDDER_IDENTITY_FIELDS:
         if saved_embedder.get(field_name) != embedder.get(field_name):
             raise SnapshotError(
                 ERROR_SNAPSHOT_EMBEDDER_MISMATCH,

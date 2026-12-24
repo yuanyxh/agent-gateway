@@ -5,28 +5,18 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 
-from agent_gateway.core import config
+from agent_gateway.core.config import cfg_float
+from agent_gateway.core.time_utils import parse_iso_utc
 from agent_gateway.services.memory import network, store
 
-
-def _cfg_float(path: str, default: float) -> float:
-    raw = config.raw(path, default)
-    if isinstance(raw, (int, float, str)):
-        try:
-            return float(raw)
-        except (TypeError, ValueError):
-            return default
-    return default
-
-
-DECAY_BASE = _cfg_float("memory.forgetting.decayBase", 0.9)
-GAIN = _cfg_float("memory.forgetting.gain", 0.8)
-MIN_STABILITY = _cfg_float("memory.forgetting.minStability", 1.0)
-MAX_STABILITY = _cfg_float("memory.forgetting.maxStability", 3650.0)
-DEFAULT_STABILITY = _cfg_float("memory.forgetting.defaultStability", 30.0)
-DEFAULT_DIFFICULTY = _cfg_float("memory.forgetting.defaultDifficulty", 5.0)
-INITIAL_STABILITY_BASE = _cfg_float("memory.forgetting.initialBase", 3.0)
-INITIAL_STABILITY_SPAN = _cfg_float("memory.forgetting.initialSpan", 12.0)
+DECAY_BASE = cfg_float("memory.forgetting.decayBase", 0.9)
+GAIN = cfg_float("memory.forgetting.gain", 0.8)
+MIN_STABILITY = cfg_float("memory.forgetting.minStability", 1.0)
+MAX_STABILITY = cfg_float("memory.forgetting.maxStability", 3650.0)
+DEFAULT_STABILITY = cfg_float("memory.forgetting.defaultStability", 30.0)
+DEFAULT_DIFFICULTY = cfg_float("memory.forgetting.defaultDifficulty", 5.0)
+INITIAL_STABILITY_BASE = cfg_float("memory.forgetting.initialBase", 3.0)
+INITIAL_STABILITY_SPAN = cfg_float("memory.forgetting.initialSpan", 12.0)
 
 
 def retrievability(stability: float, elapsed_days: float) -> float:
@@ -56,25 +46,16 @@ def initial_stability(importance: int) -> float:
     )
 
 
-def _parse(value: object) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
-    try:
-        return datetime.fromisoformat(str(value))
-    except (TypeError, ValueError):
-        return None
-
-
 def as_utc(value: datetime) -> datetime:
     """Naive values are local wall time (legacy writes); both forms become UTC."""
     return value.astimezone(timezone.utc)
 
 
 def days_between(start: object, now: datetime) -> float:
-    parsed = _parse(start)
+    parsed = parse_iso_utc(start)
     if parsed is None:
         return 0.0
-    return max(0.0, (as_utc(now) - as_utc(parsed)).total_seconds() / 86400)
+    return max(0.0, (as_utc(now) - parsed).total_seconds() / 86400)
 
 
 def apply_decay_v3(

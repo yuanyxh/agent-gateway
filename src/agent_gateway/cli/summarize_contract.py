@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core.config_schema import CONFIG_KEYS as _CONFIG_KEYS
+from agent_gateway.core.config_schema import config_ref
 
 from agent_gateway.core import storage
 from agent_gateway.core.observability import SUMMARIZE_ERROR_CODES
@@ -46,21 +47,6 @@ REFINE_STATS_FIELDS = [
     "failed_groups",
     "retryable_groups",
 ]
-
-
-def _config_ref(path: str) -> dict[str, Any]:
-    from agent_gateway.core.config_schema import CONFIG_KEYS
-
-    entry = CONFIG_KEYS.get(path)
-    if entry is None:
-        return {"path": path}
-    return {
-        "path": path,
-        "type": entry["type"],
-        "default": entry["default"],
-        "owner": entry["owner"],
-        "env": entry["env"],
-    }
 
 
 def summarize_contract() -> dict[str, Any]:
@@ -297,7 +283,13 @@ def summarize_contract() -> dict[str, Any]:
         },
         "config": {
             "prefix": "summary.",
-            "keys": {path: _config_ref(path) for path in config_paths},
+            "keys": {
+                path: config_ref(
+                    path,
+                    fields=("path", "type", "default", "owner", "env"),
+                )
+                for path in config_paths
+            },
             "http_timeout_seconds": SUMMARY_API_TIMEOUT,
             "llm_fields": {
                 "temperature": constants.AGGREGATE_LLM_TEMPERATURE,

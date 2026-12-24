@@ -14,13 +14,14 @@ from typing import TypedDict
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.numbers import clamp_numeric_float, clamp_numeric_int
 from agent_gateway.core.observability import Event
 from agent_gateway.core.types import JsonValue
 from agent_gateway.core.prompt_loader import template as prompt_template
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.quality import config as quality_config
 from agent_gateway.services.quality.engines import resolve_engines
-from agent_gateway.services.quality.store import QualityStore
+from agent_gateway.services.quality.store import QualityStore, status_of
 from agent_gateway.services.quality.types import (
     ERROR_CIRCUIT_OPEN,
     ERROR_DEADLINE_EXCEEDED,
@@ -198,7 +199,7 @@ def _emit(
                 "msg": Event.QUALITY_SCORE,
                 "trace_id": result.get("trace_id"),
                 "profile": profile,
-                "status": _log_status(result),
+                "status": status_of(result),
                 "ok": bool(result.get("ok")),
                 "score": result.get("score"),
                 "category": result.get("category") or "",
@@ -215,41 +216,16 @@ def _emit(
     return result
 
 
-def _log_status(result: dict[str, object]) -> str:
-    if result.get("cached"):
-        return "cached"
-    if not result.get("ok"):
-        return "error"
-    if result.get("engine") == "rules":
-        return "short_circuit"
-    if result.get("degraded"):
-        return "degraded"
-    return "ok"
-
-
 def _clamp_int(value: object, default: int, low: int, high: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return default
-    return max(low, min(high, int(value)))
+    return clamp_numeric_int(value, default, low, high)
 
 
 def _clamp_float(value: object, default: float, low: float, high: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return default
-    return max(low, min(high, float(value)))
+    return clamp_numeric_float(value, default, low, high)
 
 
 def _filter_types(value: list[str] | tuple[str, ...] | None) -> tuple[str, ...]:
-    if not isinstance(value, (list, tuple)):
-        return ()
-    out: list[str] = []
-    for item in value:
-        if not isinstance(item, str):
-            continue
-        text = " ".join(item.split())
-        if text and text not in out:
-            out.append(text)
-    return tuple(out)
+    return quality_config.normalize_filter_types(value)
 
 
 def _prompt_fingerprint(feature: str) -> str:

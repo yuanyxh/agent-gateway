@@ -126,18 +126,40 @@ def _ensure_archive_collection(
     )
 
 
+def _retrieve_points(
+    client: Any,
+    collection_name: str,
+    ids: list[str],
+    *,
+    with_payload: bool,
+    with_vectors: bool,
+    check_exists: bool = False,
+) -> list[Any]:
+    if check_exists and not client.collection_exists(collection_name):
+        return []
+    return list(
+        client.retrieve(
+            collection_name=collection_name,
+            ids=ids,
+            with_payload=with_payload,
+            with_vectors=with_vectors,
+        )
+        or []
+    )
+
+
 def get_archived_payload(hot: Any, memory_id: str) -> dict[str, Any] | None:
     client, _, archive_name = _hot_store(hot)
     if not client or not archive_name or not memory_id:
         return None
     try:
-        if not client.collection_exists(archive_name):
-            return None
-        points = client.retrieve(
-            collection_name=archive_name,
-            ids=[memory_id],
+        points = _retrieve_points(
+            client,
+            archive_name,
+            [memory_id],
             with_payload=True,
             with_vectors=False,
+            check_exists=True,
         )
     except Exception as e:
         logger.warning(f"Archive read failed for {memory_id}: {e}")
@@ -182,13 +204,105 @@ def _merged_payload(
 
 
 def _retrieve_archive_record(client: Any, archive_name: str, memory_id: str) -> Any:
-    points = client.retrieve(
-        collection_name=archive_name,
-        ids=[memory_id],
+    points = _retrieve_points(
+        client,
+        archive_name,
+        [memory_id],
         with_payload=True,
         with_vectors=True,
     )
     return points[0] if points else None
+
+
+def _transfer_points(
+    client: Any,
+    source: str,
+    destination: str,
+    *,
+    scroll_filter: Filter | None = None,
+    skip_existing_destination: bool = False,
+    require_archived: bool = False,
+    scan_error: str,
+    item_error: str,
+    delete_error: str,
+    verify_error: str,
+) -> tuple[int, int]:
+    moved = 0
+    failed = 0
+    offset = None
+    while True:
+        try:
+            scroll_kwargs: dict[str, Any] = {}
+            if scroll_filter is not None:
+                scroll_kwargs["scroll_filter"] = scroll_filter
+            points, next_offset = client.scroll(
+                collection_name=source,
+                limit=RELOCATE_BATCH_SIZE,
+                offset=offset,
+                with_payload=True,
+                with_vectors=True,
+                **scroll_kwargs,
+            )
+        except Exception as e:
+            logger.warning(f"{scan_error}: {e}")
+            return moved, failed + 1
+        if not points:
+            break
+        moved_ids = []
+        for point in points:
+            payload = dict(point.payload or {})
+            if require_archived and not _is_archived_payload(payload):
+                continue
+            try:
+                existing = (
+                    _retrieve_points(
+                        client,
+                        destination,
+                        [point.id],
+                        with_payload=False,
+                        with_vectors=False,
+                    )
+                    if skip_existing_destination
+                    else []
+                )
+                if not existing:
+                    client.upsert(
+                        collection_name=destination,
+                        points=[
+                            PointStruct(
+                                id=point.id, vector=point.vector, payload=payload
+                            )
+                        ],
+                    )
+                    transferred = _retrieve_points(
+                        client,
+                        destination,
+                        [point.id],
+                        with_payload=True,
+                        with_vectors=False,
+                    )
+                    if not transferred or _payload_signature(
+                        transferred[0].payload
+                    ) != _payload_signature(payload):
+                        raise RuntimeError(verify_error)
+                moved_ids.append(point.id)
+            except Exception as e:
+                failed += 1
+                logger.warning(f"{item_error} {point.id}: {e}")
+        if moved_ids:
+            try:
+                client.delete(
+                    collection_name=source,
+                    points_selector=PointIdsList(points=moved_ids),
+                )
+                moved += len(moved_ids)
+            except Exception as e:
+                failed += len(moved_ids)
+                logger.warning(f"{delete_error}: {e}")
+        if next_offset is None:
+            break
+        offset = next_offset
+    return moved, failed
 
 
 def relocate_archived_points(hot: Any) -> dict[str, int]:
@@ -203,62 +317,19 @@ def relocate_archived_points(hot: Any) -> dict[str, int]:
         logger.warning(f"Archive collection setup failed: {e}")
         stats["failed"] += 1
         return stats
-    offset = None
-    while True:
-        try:
-            points, next_offset = client.scroll(
-                collection_name=hot_name,
-                scroll_filter=_archived_filter(),
-                limit=RELOCATE_BATCH_SIZE,
-                offset=offset,
-                with_payload=True,
-                with_vectors=True,
-            )
-        except Exception as e:
-            logger.warning(f"Archive hot scan failed: {e}")
-            stats["failed"] += 1
-            break
-        if not points:
-            break
-        moved_ids = []
-        for point in points:
-            payload = dict(point.payload or {})
-            if not _is_archived_payload(payload):
-                continue
-            try:
-                client.upsert(
-                    collection_name=archive_name,
-                    points=[
-                        PointStruct(id=point.id, vector=point.vector, payload=payload)
-                    ],
-                )
-                archived = client.retrieve(
-                    collection_name=archive_name,
-                    ids=[point.id],
-                    with_payload=True,
-                    with_vectors=False,
-                )
-                if not archived or _payload_signature(
-                    archived[0].payload
-                ) != _payload_signature(payload):
-                    raise RuntimeError("archive copy verification failed")
-                moved_ids.append(point.id)
-            except Exception as e:
-                stats["failed"] += 1
-                logger.warning(f"Archive relocate failed for {point.id}: {e}")
-        if moved_ids:
-            try:
-                client.delete(
-                    collection_name=hot_name,
-                    points_selector=PointIdsList(points=moved_ids),
-                )
-                stats["relocated"] += len(moved_ids)
-            except Exception as e:
-                stats["failed"] += len(moved_ids)
-                logger.warning(f"Archive hot delete failed: {e}")
-        if next_offset is None:
-            break
-        offset = next_offset
+    relocated, failed = _transfer_points(
+        client,
+        hot_name,
+        archive_name,
+        scroll_filter=_archived_filter(),
+        require_archived=True,
+        scan_error="Archive hot scan failed",
+        item_error="Archive relocate failed for",
+        delete_error="Archive hot delete failed",
+        verify_error="archive copy verification failed",
+    )
+    stats["relocated"] += relocated
+    stats["failed"] += failed
     if stats["relocated"] or stats["failed"]:
         logger.info(
             f"Archive relocation: relocated={stats['relocated']} "
@@ -332,13 +403,13 @@ def delete_archived_point(hot: Any, memory_id: str) -> bool:
     if not client or not archive_name or not memory_id:
         return False
     try:
-        if not client.collection_exists(archive_name):
-            return False
-        points = client.retrieve(
-            collection_name=archive_name,
-            ids=[memory_id],
+        points = _retrieve_points(
+            client,
+            archive_name,
+            [memory_id],
             with_payload=False,
             with_vectors=False,
+            check_exists=True,
         )
         if not points:
             return False
@@ -361,15 +432,15 @@ def drop_archived_points(hot: Any, memory_ids: list[str]) -> int:
     if not client or not archive_name:
         return 0
     try:
-        if not client.collection_exists(archive_name):
-            return 0
-        points = client.retrieve(
-            collection_name=archive_name,
-            ids=ids,
+        points = _retrieve_points(
+            client,
+            archive_name,
+            ids,
             with_payload=False,
             with_vectors=False,
+            check_exists=True,
         )
-        found = [point.id for point in points or []]
+        found = [point.id for point in points]
         if not found:
             return 0
         client.delete(
@@ -396,70 +467,18 @@ def rollback_relocated(hot: Any) -> dict[str, int]:
         stats["failed"] += 1
         exists = False
     if exists:
-        offset = None
-        while True:
-            try:
-                points, next_offset = client.scroll(
-                    collection_name=archive_name,
-                    limit=RELOCATE_BATCH_SIZE,
-                    offset=offset,
-                    with_payload=True,
-                    with_vectors=True,
-                )
-            except Exception as e:
-                logger.warning(f"Archive rollback scan failed: {e}")
-                stats["failed"] += 1
-                break
-            if not points:
-                break
-            restored_ids = []
-            for point in points:
-                payload = dict(point.payload or {})
-                try:
-                    existing = client.retrieve(
-                        collection_name=hot_name,
-                        ids=[point.id],
-                        with_payload=False,
-                        with_vectors=False,
-                    )
-                    if not existing:
-                        client.upsert(
-                            collection_name=hot_name,
-                            points=[
-                                PointStruct(
-                                    id=point.id,
-                                    vector=point.vector,
-                                    payload=payload,
-                                )
-                            ],
-                        )
-                        restored = client.retrieve(
-                            collection_name=hot_name,
-                            ids=[point.id],
-                            with_payload=True,
-                            with_vectors=False,
-                        )
-                        if not restored or _payload_signature(
-                            restored[0].payload
-                        ) != _payload_signature(payload):
-                            raise RuntimeError("rollback verification failed")
-                    restored_ids.append(point.id)
-                except Exception as e:
-                    stats["failed"] += 1
-                    logger.warning(f"Archive rollback failed for {point.id}: {e}")
-            if restored_ids:
-                try:
-                    client.delete(
-                        collection_name=archive_name,
-                        points_selector=PointIdsList(points=restored_ids),
-                    )
-                    stats["restored"] += len(restored_ids)
-                except Exception as e:
-                    stats["failed"] += len(restored_ids)
-                    logger.warning(f"Archive rollback delete failed: {e}")
-            if next_offset is None:
-                break
-            offset = next_offset
+        restored, failed = _transfer_points(
+            client,
+            archive_name,
+            hot_name,
+            skip_existing_destination=True,
+            scan_error="Archive rollback scan failed",
+            item_error="Archive rollback failed for",
+            delete_error="Archive rollback delete failed",
+            verify_error="rollback verification failed",
+        )
+        stats["restored"] += restored
+        stats["failed"] += failed
     return stats
 
 

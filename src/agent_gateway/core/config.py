@@ -29,9 +29,11 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections.abc import Callable
 from typing import overload
 
 from agent_gateway.core import config_loader, paths
+from agent_gateway.core.numbers import coerce_float, coerce_int
 from agent_gateway.core.types import JsonValue
 
 # Empty string = injected by the Swift layer via env var; when not injected, the related feature is disabled
@@ -166,6 +168,14 @@ def get(key: str, default: str = "") -> str:
 def raw(path: str, default: JsonValue | None = None) -> JsonValue | None:
     """Raw YAML value at a dotted path; the only config_loader entry for services."""
     return config_loader.value(path, default)
+
+
+def cfg_int(path: str, default: int) -> int:
+    return coerce_int(raw(path, default), default)
+
+
+def cfg_float(path: str, default: float) -> float:
+    return coerce_float(raw(path, default), default)
 
 
 @overload
@@ -405,21 +415,28 @@ def _json_list_value(value: JsonValue | None) -> list[JsonValue]:
 
 
 def _coerce_int(value: JsonValue | None, default: int = 0) -> int:
-    if value is None:
-        return default
-    if isinstance(value, (bool, int)):
-        return int(value)
-    if isinstance(value, float):
-        try:
-            return int(value)
-        except (ValueError, OverflowError):
-            return default
-    if isinstance(value, str):
-        try:
-            return int(value.strip())
-        except ValueError:
-            return default
-    return default
+    return coerce_int(value, default)
+
+
+def _env_or_json_text(env_name: str, build: Callable[[], object]) -> str:
+    raw_value = _env_nonempty(env_name)
+    if raw_value is not None:
+        return raw_value.strip()
+    payload = build()
+    return json.dumps(payload, ensure_ascii=False) if payload else ""
+
+
+def _env_int_or_none(env_name: str, *, positive: bool = False) -> int | None:
+    raw_value = get(env_name, "").strip()
+    if not raw_value:
+        return None
+    try:
+        value = int(raw_value)
+    except ValueError:
+        return None
+    if positive and value <= 0:
+        return None
+    return value
 
 
 def _fallback_list(node: dict[str, JsonValue], *keys: str) -> list[JsonValue]:
@@ -451,11 +468,9 @@ def _providers_payload() -> list[dict[str, JsonValue]]:
 
 
 def proxy_providers_text() -> str:
-    raw = _env_nonempty("MODEL_PROXY_PROVIDERS")
-    if raw is not None:
-        return raw.strip()
-    payload = _providers_payload()
-    return json.dumps(payload, ensure_ascii=False) if payload else ""
+    return _env_or_json_text(
+        "MODEL_PROXY_PROVIDERS", lambda: _providers_payload() or None
+    )
 
 
 def proxies_payload() -> list[dict[str, JsonValue]]:
@@ -510,11 +525,7 @@ def _client_accel_payload() -> dict[str, JsonValue] | None:
 
 
 def proxy_client_accel_text() -> str:
-    raw = _env_nonempty("MODEL_PROXY_CLIENT_ACCEL")
-    if raw is not None:
-        return raw.strip()
-    payload = _client_accel_payload()
-    return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
+    return _env_or_json_text("MODEL_PROXY_CLIENT_ACCEL", _client_accel_payload)
 
 
 def _client_text_payload() -> dict[str, JsonValue] | None:
@@ -530,11 +541,7 @@ def _client_text_payload() -> dict[str, JsonValue] | None:
 
 
 def proxy_client_text_text() -> str:
-    raw = _env_nonempty("MODEL_PROXY_CLIENT_TEXT")
-    if raw is not None:
-        return raw.strip()
-    payload = _client_text_payload()
-    return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
+    return _env_or_json_text("MODEL_PROXY_CLIENT_TEXT", _client_text_payload)
 
 
 def _output_filter_payload() -> dict[str, JsonValue] | None:
@@ -572,11 +579,7 @@ def _output_filter_payload() -> dict[str, JsonValue] | None:
 
 
 def proxy_output_filter_text() -> str:
-    raw = _env_nonempty("MODEL_PROXY_OUTPUT_FILTER")
-    if raw is not None:
-        return raw.strip()
-    payload = _output_filter_payload()
-    return json.dumps(payload, ensure_ascii=False) if payload is not None else ""
+    return _env_or_json_text("MODEL_PROXY_OUTPUT_FILTER", _output_filter_payload)
 
 
 def proxy_tool_output_dedup() -> bool:
@@ -611,41 +614,22 @@ def memory_protect_importance() -> int | None:
     Zero disables the threshold; returning it as-is would protect every memory,
     because every importance is >= 0.
     """
-    raw = get("MEMORY_PROTECT_IMPORTANCE", "").strip()
-    try:
-        value = int(raw) if raw else 0
-    except ValueError:
-        return None
-    return value if value > 0 else None
+    return _env_int_or_none("MEMORY_PROTECT_IMPORTANCE", positive=True)
 
 
 def memory_max_content_chars() -> int | None:
     """Soft write limit for one fact; empty means no limit."""
-    raw = get("MEMORY_MAX_CONTENT_CHARS", "").strip()
-    try:
-        return int(raw) if raw else None
-    except ValueError:
-        return None
+    return _env_int_or_none("MEMORY_MAX_CONTENT_CHARS")
 
 
 def memory_max_summaries() -> int | None:
     """Global cap on active consolidation summaries; empty or zero disables merging."""
-    raw = get("MEMORY_MAX_SUMMARIES", "").strip()
-    try:
-        value = int(raw) if raw else 0
-    except ValueError:
-        return None
-    return value if value > 0 else None
+    return _env_int_or_none("MEMORY_MAX_SUMMARIES", positive=True)
 
 
 def memory_max_summaries_per_episode() -> int | None:
     """Per-episode cap on active consolidation summaries."""
-    raw = get("MEMORY_MAX_SUMMARIES_PER_EPISODE", "").strip()
-    try:
-        value = int(raw) if raw else 0
-    except ValueError:
-        return None
-    return value if value > 0 else None
+    return _env_int_or_none("MEMORY_MAX_SUMMARIES_PER_EPISODE", positive=True)
 
 
 def _flag(raw: str, default: bool) -> bool:

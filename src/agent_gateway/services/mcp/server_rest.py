@@ -22,6 +22,7 @@ from agent_gateway.core.conventions import (
     error_envelope,
     success_envelope,
 )
+from agent_gateway.core.numbers import optional_float, optional_int
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_READ_MAX_CHARS,
@@ -29,6 +30,7 @@ from agent_gateway.services.mcp.server_tool_schema import (
 )
 from agent_gateway.services.mcp.server_utils import int_arg
 from agent_gateway.services.quality import service as quality_service
+from agent_gateway.services.quality.config import normalize_filter_types
 from agent_gateway.services.read.read_service import normalize_max_chars, read_url
 from agent_gateway.services.summarize import text as summarize_service
 
@@ -101,17 +103,11 @@ async def api_llm_chat(request: Request) -> JSONResponse:
 
 
 def _optional_int(body: dict[str, Any], key: str) -> int | None:
-    value = body.get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value)
+    return optional_int(body.get(key))
 
 
 def _optional_float(body: dict[str, Any], key: str) -> float | None:
-    value = body.get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
+    return optional_float(body.get(key))
 
 
 async def _json_body(request: Request) -> dict[str, Any] | None:
@@ -136,10 +132,7 @@ def quality_score_args(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _filter_types(body: dict[str, Any]) -> list[str]:
-    raw = body.get("filter_types")
-    if not isinstance(raw, list):
-        return []
-    return [str(item) for item in raw if isinstance(item, str) and item.strip()]
+    return list(normalize_filter_types(body.get("filter_types")))
 
 
 async def api_quality_score(request: Request) -> JSONResponse:

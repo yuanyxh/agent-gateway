@@ -770,27 +770,31 @@ def _cold_points(nodes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _expand_hot(
+def _expand_episode_layer(
     items: list[RetrievedItem],
     query_vec: np.ndarray | None,
-    min_score: float | None = None,
-    reader_agent: str = "unknown",
+    min_score: float,
+    *,
+    layer: str,
+    client: Any,
+    collection: str,
+    accept: Callable[[dict[str, Any]], bool],
+    content_key: str,
+    extra_fields: Callable[[dict[str, Any], str], dict[str, Any]],
+    warning: str,
 ) -> list[RetrievedItem]:
-    if min_score is None:
-        min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
-    seeds = [i for i in items if i.layer == "hot" and i.extra.get("episode_id")][
+    seeds = [i for i in items if i.layer == layer and i.extra.get("episode_id")][
         :EPISODE_EXPAND_TOP_N
     ]
-    hot_memory = _hot_memory()
-    if not seeds or hot_memory is None:
+    if not seeds or client is None:
         return []
     known = {i.id for i in items}
     out: list[RetrievedItem] = []
     for seed in seeds:
         episode_id = str(seed.extra.get("episode_id") or "")
         try:
-            points, _ = hot_memory.vector_store.client.scroll(
-                collection_name=hot_memory.vector_store.collection_name,
+            points, _ = client.scroll(
+                collection_name=collection,
                 scroll_filter=Filter(
                     must=[
                         FieldCondition(
@@ -803,16 +807,14 @@ def _expand_hot(
                 with_vectors=query_vec is not None,
             )
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"Episode expansion failed: {e}")
+            logger.warning(f"{warning}: {e}")
             continue
         candidates = []
         for point in points:
             payload = point.payload or {}
             if point.id in known or payload.get("archived"):
                 continue
-            if not visible_to(payload, reader_agent):
-                continue
-            if memory_status(payload) != STATUS_ACTIVE:
+            if not accept(payload):
                 continue
             vector = dense_vector(getattr(point, "vector", None))
             score = (
@@ -826,6 +828,7 @@ def _expand_hot(
         candidates.sort(key=lambda c: -c[0])
         for candidate_score, point, payload in candidates[:EPISODE_EXPAND_PER_GROUP]:
             known.add(point.id)
+            content = payload.get(content_key, "")
             out.append(
                 RetrievedItem(
                     id=str(point.id),
@@ -834,18 +837,50 @@ def _expand_hot(
                         min(seed.score * EPISODE_EXPAND_DECAY, candidate_score)
                     ),
                     score_kind="dense",
-                    content=payload.get("data", ""),
-                    layer="hot",
+                    content=content,
+                    layer=layer,
                     match_kind="expanded",
                     extra={
-                        **row_dimensions(payload, str(payload.get("data") or "")),
-                        "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
-                        "episode_id": episode_id,
-                        "expanded": True,
+                        **row_dimensions(payload, str(content or "")),
+                        **extra_fields(payload, episode_id),
                     },
                 )
             )
     return out
+
+
+def _expand_hot(
+    items: list[RetrievedItem],
+    query_vec: np.ndarray | None,
+    min_score: float | None = None,
+    reader_agent: str = "unknown",
+) -> list[RetrievedItem]:
+    if min_score is None:
+        min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
+    hot_memory = _hot_memory()
+    client = hot_memory.vector_store.client if hot_memory is not None else None
+    collection = (
+        hot_memory.vector_store.collection_name if hot_memory is not None else ""
+    )
+    return _expand_episode_layer(
+        items,
+        query_vec,
+        min_score,
+        layer="hot",
+        client=client,
+        collection=collection,
+        accept=lambda payload: (
+            visible_to(payload, reader_agent)
+            and memory_status(payload) == STATUS_ACTIVE
+        ),
+        content_key="data",
+        extra_fields=lambda payload, episode_id: {
+            "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+            "episode_id": episode_id,
+            "expanded": True,
+        },
+        warning="Episode expansion failed",
+    )
 
 
 def _expand_cold(
@@ -855,71 +890,21 @@ def _expand_cold(
 ) -> list[RetrievedItem]:
     if min_score is None:
         min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
-    seeds = [i for i in items if i.layer == "cold" and i.extra.get("episode_id")][
-        :EPISODE_EXPAND_TOP_N
-    ]
-    client = _qdrant_client()
-    if not seeds or client is None:
-        return []
-    known = {i.id for i in items}
-    out: list[RetrievedItem] = []
-    for seed in seeds:
-        episode_id = str(seed.extra.get("episode_id") or "")
-        try:
-            points, _ = client.scroll(
-                collection_name=COLD_COLLECTION,
-                scroll_filter=Filter(
-                    must=[
-                        FieldCondition(
-                            key=EPISODE_FIELD, match=MatchValue(value=episode_id)
-                        )
-                    ]
-                ),
-                limit=EPISODE_EXPAND_PER_GROUP + len(known),
-                with_payload=True,
-                with_vectors=query_vec is not None,
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"Cold episode expansion failed: {e}")
-            continue
-        candidates = []
-        for point in points:
-            payload = point.payload or {}
-            if point.id in known or payload.get("archived"):
-                continue
-            if payload.get(COLD_STALE_FIELD):
-                continue
-            vector = dense_vector(getattr(point, "vector", None))
-            score = (
-                cosine(query_vec, vector)
-                if query_vec is not None and vector
-                else float(seed.score)
-            )
-            if score < min_score:
-                continue
-            candidates.append((score, point, payload))
-        candidates.sort(key=lambda c: -c[0])
-        for candidate_score, point, payload in candidates[:EPISODE_EXPAND_PER_GROUP]:
-            known.add(point.id)
-            out.append(
-                RetrievedItem(
-                    id=str(point.id),
-                    kind="memory",
-                    score=float(
-                        min(seed.score * EPISODE_EXPAND_DECAY, candidate_score)
-                    ),
-                    score_kind="dense",
-                    content=payload.get("content", ""),
-                    layer="cold",
-                    match_kind="expanded",
-                    extra={
-                        **row_dimensions(payload, str(payload.get("content") or "")),
-                        "source_file": payload.get("source_file", ""),
-                        "created_at": payload.get("created_at", ""),
-                        "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
-                        "episode_id": episode_id,
-                        "expanded": True,
-                    },
-                )
-            )
-    return out
+    return _expand_episode_layer(
+        items,
+        query_vec,
+        min_score,
+        layer="cold",
+        client=_qdrant_client(),
+        collection=COLD_COLLECTION,
+        accept=lambda payload: not payload.get(COLD_STALE_FIELD),
+        content_key="content",
+        extra_fields=lambda payload, episode_id: {
+            "source_file": payload.get("source_file", ""),
+            "created_at": payload.get("created_at", ""),
+            "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+            "episode_id": episode_id,
+            "expanded": True,
+        },
+        warning="Cold episode expansion failed",
+    )

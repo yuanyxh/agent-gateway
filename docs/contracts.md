@@ -12,8 +12,9 @@
   - `core/storage.py`：`DATA_FILES`、`MEMORY_SCHEMA_VERSION`、`MEMORY_SCHEMA_MIGRATIONS`、`MEMORY_SNAPSHOT_DIR`；配置文件名复用 `CONFIG_FILE_NAME`。
   - `core/config_schema.py`：全部配置键、owner、env 映射与默认值；默认值常量集中在 `core/config_defaults.py`，由 schema 与运行时共用；`core/config_loader.py` 直接使用 `CONFIG_FILE_NAME` / `CONFIG_FILE_ENV`。
   - `services/mcp/server_rest_spec.py`、`services/mesh/api.py`、`services/proxy/proxy_routes_spec.py`：HTTP 路由规格。
-  - `services/memory/snapshot.py`：快照 schema、分片与 CLI 常量（以 `memory_contract.py` 导出到 `memory.json` / `data.json` / `api.json`）。
+  - `services/memory/snapshot.py`：快照 schema、分片、校验字段清单与 CLI 常量（以 `memory_contract.py` 导出到 `memory.json` / `data.json` / `api.json`）。
   - `core/prompt_catalog.py` 与 `src/agent_gateway/prompts/`：提示词清单、分组与文件指纹。
+  - `core/llm_contract.py`：LLM 失败分类、重试常量、HTTP 状态分类与系统提示词折叠模板（以 `prompts.json` 的 `llm` 段导出）。
 - 源码中的配置文件名与环境变量名不得再散落独立字面量；测试夹具与说明文档可保留示例值。新增共享名称时先落到 `core/conventions.py`，再由实现与契约构建器引用。
 
 ## 契约清单与 manifest 顺序
@@ -26,7 +27,7 @@
 | 2 | `entries` | `entries.json` | `cli/contracts.py` 的 `ENTRIES` |
 | 3 | `graph` | `graph.json` | `services/graph/constants.py` |
 | 4 | `data` | `data.json` | `core/storage.py` 与 `cli/memory_contract.py` |
-| 5 | `prompts` | `prompts.json` | `core/prompt_catalog.py`、`prompt_loader.py`、`llm/client.py` |
+| 5 | `prompts` | `prompts.json` | `core/prompt_catalog.py`、`prompt_loader.py`、`llm/client.py`、`core/llm_contract.py` |
 | 6 | `conventions` | `conventions.json` | `core/conventions.py` |
 | 7 | `config` | `config.json` | `core/config_schema.py` 与 `core/config.py` |
 | 8 | `api` | `api.json` | `cli/api_contract.py`、REST/mesh/proxy 路由规格 |
@@ -91,7 +92,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts
 | 新增或删除宿主入口 | `cli/contracts.py` 的 `ENTRIES` 与目标模块同步 `main()`；确保入口可由 `sys.exit(main())` 返回退出码 | 重导 `entries.json`；`test_contracts_sync.py` 与入口契约检查 |
 | 修改记忆锚点判定或自动重判 | `services/memory/anchor_validation.py` 三态（显式 false/0 → 0，完整通过 → 1，缺失/None gate、空理由、缺来源、未得出结论 → NULL）；`services/memory/anchor_rejudge.py` 有界常量、重试元数据与 `consolidate.py` 小时 tick；启动/召回告警提示自动重判而非手动回填 | README 双语、`CLAUDE.md`、`memory.json`/`config.json` 相关导出检查；`--check-contracts`；锚点与自动重判回归 |
 | 修改召回性能路径或热层元数据写入 | 保持召回阈值、融合权重与排序语义不变；热层元数据统一经 `_update_metadata` 直写 Qdrant `set_payload`（过滤身份键、UTC `updated_at`），无 `vector_store` 返回 False，不回退 mem0 `update`；查询嵌入缓存、重排线程、锚点与扩展并行 | README 双语、`CLAUDE.md`；`--check-contracts` 与全量门禁；L3 对比 trace 与 handler 隐藏耗时 |
-| 修改 LLM 传输策略或失败分类 | `llm/client.py` 的 `FailureKind`、`RetryPolicy`（总尝试 ≤2、仅后台 `BACKGROUND_RETRY`）、`llm.timeout` + 分阶段 `httpx.Timeout` 与结构化日志；`server_rest.py` 的 `background`/`kind` 字段；Swift `OpenAIClient` 与 `LLMCallPolicy` 同步同名分类与策略 | 重导 `api.json`/`prompts.json`/`config.json`/`env.json` 并同步 utility `Sources/Gateway/`；LLM 稳定性与 server_rest 回归；README 双语、`CLAUDE.md` 与 utility `llm-and-prompts.md` 同步 |
+| 修改 LLM 传输策略或失败分类 | `core/llm_contract.py` 的失败分类/重试/HTTP 状态分类/提示词折叠模板；`llm/client.py` 的 `FailureKind`、`RetryPolicy`（总尝试 ≤2、仅后台 `BACKGROUND_RETRY`）、`llm.timeout` + 分阶段 `httpx.Timeout` 与结构化日志；`server_rest.py` 的 `background`/`kind` 字段；Swift `OpenAIClient` 与 `LLMCallPolicy` 同步同名分类与策略 | 重导 `api.json`/`prompts.json`/`config.json`/`env.json` 并同步 utility `Sources/Gateway/`；LLM 稳定性与 server_rest 回归；README 双语、`CLAUDE.md` 与 utility `llm-and-prompts.md` 同步 |
 | 修改质量评分响应校验或失败日志 | `services/quality/engines.py` 的 `invalid_response` 分支日志固定字段（`reason`、`attempt/attempts`、安全细节，不含正文/原始响应）；重试、返回与错误码保持不变 | `quality.json`/`contracts` 检查（如字段变化）、README 双语与 `CLAUDE.md`；质量引擎与日志防泄漏测试 |
 | 修改类型边界或动态访问门禁 | 共享 `core/types.py` 的 `JsonValue`/`BoundaryError`/`require_*` 与边界解析；`pyproject.toml` mypy `strict` 配置；utility `ConfigValue`/Codable DTO 与 `scripts/dynamic-access-allowlist.txt` | 两仓全量门禁（`.venv/bin/mypy`、`check-dynamic-access.py`）、`CLAUDE.md`/`AGENTS.md` 同步；不新增 `cast(Any)`/`type: ignore`/动态访问 |
 | 调整打包 extras 或依赖 | `pyproject.toml` 的 extras（`memory` 使用 `mem0ai[nlp]>=2.2,<3.0` 带入 spaCy）、`requirements.lock` 与 `tests/test_packaging_deps.py`；不另发 `requirements.txt` | 重新冻结锁文件、wheel METADATA 检查、`pip check`、完整门禁与 README 双语/`CLAUDE.md` 同步 |

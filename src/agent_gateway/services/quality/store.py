@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypeVar
@@ -230,7 +230,7 @@ class QualityStore:
                     str(result.get("trace_id", "")),
                     profile,
                     str(result.get("engine", "")),
-                    _status(result),
+                    status_of(result),
                     1 if result.get("ok") else 0,
                     1 if result.get("degraded") else 0,
                     result.get("score"),
@@ -387,7 +387,7 @@ class QualityStore:
                 self._conn = None
 
 
-def _status(result: dict[str, Any]) -> str:
+def status_of(result: Mapping[str, object]) -> str:
     if result.get("cached"):
         return "cached"
     if not result.get("ok"):

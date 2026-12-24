@@ -201,12 +201,14 @@ def _parse_reasons(parsed: Mapping[str, JsonValue]) -> list[str] | None:
     return reasons
 
 
-def _parse_category(parsed: Mapping[str, JsonValue]) -> str | None:
-    raw = parsed.get("category")
+def _parse_choice(
+    parsed: Mapping[str, JsonValue], key: str, allowed: tuple[str, ...] | list[str]
+) -> str | None:
+    raw = parsed.get(key)
     if not isinstance(raw, str):
         return None
     value = raw.strip().lower()
-    return value if value in CONTENT_CATEGORIES else "other"
+    return value if value in allowed else "other"
 
 
 def _parse_deduction(parsed: Mapping[str, JsonValue]) -> str | None:
@@ -219,14 +221,6 @@ def _parse_deduction(parsed: Mapping[str, JsonValue]) -> str | None:
 def _parse_kind(parsed: Mapping[str, JsonValue]) -> str:
     raw = parsed.get("kind")
     return "digest" if str(raw or "").strip().lower() == "digest" else "article"
-
-
-def _parse_form(parsed: Mapping[str, JsonValue]) -> str | None:
-    raw = parsed.get("form")
-    if not isinstance(raw, str):
-        return None
-    value = raw.strip().lower()
-    return value if value in CONTENT_FORMS else "other"
 
 
 def _parse_gates(parsed: Mapping[str, JsonValue]) -> dict[str, bool] | None:
@@ -357,9 +351,9 @@ class ParsedQuality:
         dimensions = _parse_dimensions(parsed, profile)
         reasons = _parse_reasons(parsed)
         deduction = _parse_deduction(parsed)
-        category = _parse_category(parsed)
+        category = _parse_choice(parsed, "category", CONTENT_CATEGORIES)
         kind = _parse_kind(parsed)
-        form = _parse_form(parsed)
+        form = _parse_choice(parsed, "form", CONTENT_FORMS)
         gates = _parse_gates(parsed)
         evidence = _parse_evidence(parsed)
         types = _parse_type_checks(parsed, filter_types, content)

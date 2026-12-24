@@ -180,6 +180,19 @@ def apply_fact(
     return updated
 
 
+def _record_verdicts(
+    verdicts: dict[str, dict[str, Any]],
+    chunk: list[dict[str, Any]],
+    raw: str,
+) -> bool:
+    ids = {str(item["id"]) for item in chunk}
+    parsed = parse_verdicts(raw, ids)
+    if parsed is None:
+        return False
+    verdicts.update(parsed)
+    return True
+
+
 def validate_sync(
     items: list[dict[str, Any]], *, label: str = "Anchor validation failed"
 ) -> dict[str, dict[str, Any]] | None:
@@ -201,12 +214,8 @@ def validate_sync(
             continue
         if raw is None:
             continue
-        ids = {str(item["id"]) for item in chunk}
-        parsed = parse_verdicts(raw, ids)
-        if parsed is None:
-            continue
-        succeeded = True
-        verdicts.update(parsed)
+        if _record_verdicts(verdicts, chunk, raw):
+            succeeded = True
     return verdicts if succeeded else None
 
 
@@ -246,12 +255,8 @@ async def validate_async(
             continue
         if raw is None:
             continue
-        ids = {str(item["id"]) for item in chunk}
-        parsed = parse_verdicts(raw, ids)
-        if parsed is None:
-            continue
-        succeeded = True
-        verdicts.update(parsed)
+        if _record_verdicts(verdicts, chunk, raw):
+            succeeded = True
     return verdicts if succeeded else None
 
 

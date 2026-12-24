@@ -949,6 +949,23 @@
       "truncated",
       "unknown"
     ],
+    "status_classification": {
+      "auth": [
+        401,
+        403
+      ],
+      "quota": [
+        402
+      ],
+      "rate_limit": [
+        429
+      ],
+      "server": {
+        "min": 500,
+        "max": 599
+      },
+      "default": "http_client"
+    },
     "logs": {
       "events": [
         "llm_call_ok",

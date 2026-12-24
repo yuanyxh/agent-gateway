@@ -111,21 +111,48 @@ def _decode_synapse(row: Any) -> dict[str, Any]:
     return link
 
 
-def upsert_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
+_NEURON_INSERT_COLUMNS = (
+    "(neuron_id, episode_id, title, summary, centroid, member_count, "
+    "tier, status, heat, importance, created_at, updated_at, metadata)"
+)
+_NEURON_INSERT_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+
+
+def _neuron_params(neuron: dict[str, Any]) -> tuple[Any, ...] | None:
     neuron_id = str(neuron.get("neuron_id") or "").strip()
     if not neuron_id:
-        return False
+        return None
     now = datetime.now().isoformat()
     centroid = neuron.get("centroid")
     if isinstance(centroid, (list, tuple)):
         centroid = encode_centroid(centroid)
+    return (
+        neuron_id,
+        str(neuron.get("episode_id") or "").strip() or None,
+        str(neuron.get("title") or ""),
+        str(neuron.get("summary") or ""),
+        centroid,
+        int(neuron.get("member_count") or 0),
+        str(neuron.get("tier") or "active"),
+        str(neuron.get("status") or "active"),
+        float(neuron.get("heat") or 0.0),
+        float(neuron.get("importance") or 0.0),
+        str(neuron.get("created_at") or now),
+        now,
+        _payload(neuron.get("metadata")),
+    )
+
+
+def upsert_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
+    params = _neuron_params(neuron)
+    if params is None:
+        return False
     with store.connect(db_path) as connection:
         connection.execute(
-            """
+            f"""
             INSERT INTO neurons
-              (neuron_id, episode_id, title, summary, centroid, member_count,
-               tier, status, heat, importance, created_at, updated_at, metadata)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              {_NEURON_INSERT_COLUMNS}
+            VALUES {_NEURON_INSERT_VALUES}
             ON CONFLICT(neuron_id) DO UPDATE SET
               episode_id=excluded.episode_id,
               title=excluded.title,
@@ -139,21 +166,7 @@ def upsert_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
               updated_at=excluded.updated_at,
               metadata=excluded.metadata
             """,
-            (
-                neuron_id,
-                str(neuron.get("episode_id") or "").strip() or None,
-                str(neuron.get("title") or ""),
-                str(neuron.get("summary") or ""),
-                centroid,
-                int(neuron.get("member_count") or 0),
-                str(neuron.get("tier") or "active"),
-                str(neuron.get("status") or "active"),
-                float(neuron.get("heat") or 0.0),
-                float(neuron.get("importance") or 0.0),
-                str(neuron.get("created_at") or now),
-                now,
-                _payload(neuron.get("metadata")),
-            ),
+            params,
         )
     return True
 
@@ -189,36 +202,17 @@ def neuron_sparse(
 
 
 def ensure_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
-    neuron_id = str(neuron.get("neuron_id") or "").strip()
-    if not neuron_id:
+    params = _neuron_params(neuron)
+    if params is None:
         return False
-    now = datetime.now().isoformat()
-    centroid = neuron.get("centroid")
-    if isinstance(centroid, (list, tuple)):
-        centroid = encode_centroid(centroid)
     with store.connect(db_path) as connection:
         cursor = connection.execute(
-            """
+            f"""
             INSERT OR IGNORE INTO neurons
-              (neuron_id, episode_id, title, summary, centroid, member_count,
-               tier, status, heat, importance, created_at, updated_at, metadata)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              {_NEURON_INSERT_COLUMNS}
+            VALUES {_NEURON_INSERT_VALUES}
             """,
-            (
-                neuron_id,
-                str(neuron.get("episode_id") or "").strip() or None,
-                str(neuron.get("title") or ""),
-                str(neuron.get("summary") or ""),
-                centroid,
-                int(neuron.get("member_count") or 0),
-                str(neuron.get("tier") or "active"),
-                str(neuron.get("status") or "active"),
-                float(neuron.get("heat") or 0.0),
-                float(neuron.get("importance") or 0.0),
-                str(neuron.get("created_at") or now),
-                now,
-                _payload(neuron.get("metadata")),
-            ),
+            params,
         )
     return cursor.rowcount > 0
 

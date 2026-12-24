@@ -17,6 +17,13 @@ from agent_gateway.core.conventions import (
     TRACE_ID_PATTERN,
     TRACE_ID_PREFIX,
 )
+from agent_gateway.core.llm_contract import (
+    LLM_FAILURE_KINDS as LLM_FAILURE_KINDS,
+    RETRYABLE_KINDS,
+    SWIFT_LLM_FAILURE_KINDS as SWIFT_LLM_FAILURE_KINDS,
+)
+
+LLM_RETRYABLE_KINDS: tuple[str, ...] = RETRYABLE_KINDS
 
 
 @dataclass(frozen=True)
@@ -183,59 +190,6 @@ TABLE_FIELDS: dict[str, tuple[str, ...]] = {
         "trace_id",
     ),
 }
-
-LLM_FAILURE_KINDS: tuple[str, ...] = (
-    "unconfigured",
-    "timeout_read",
-    "timeout_connect",
-    "timeout_write",
-    "timeout_pool",
-    "connection",
-    "protocol",
-    "http_auth",
-    "http_quota",
-    "http_rate_limit",
-    "http_client",
-    "http_server",
-    "invalid_response",
-    "no_choices",
-    "no_content",
-    "empty",
-    "truncated",
-    "unknown",
-)
-
-LLM_RETRYABLE_KINDS: tuple[str, ...] = (
-    "timeout_read",
-    "timeout_connect",
-    "timeout_write",
-    "timeout_pool",
-    "connection",
-    "protocol",
-    "http_rate_limit",
-    "http_server",
-)
-
-SWIFT_LLM_FAILURE_KINDS: tuple[str, ...] = (
-    "unconfigured",
-    "timeout_read",
-    "timeout_connect",
-    "timeout_write",
-    "timeout_pool",
-    "connection",
-    "protocol",
-    "cancelled",
-    "http_auth",
-    "http_quota",
-    "http_rate_limit",
-    "http_client",
-    "http_server",
-    "invalid_response",
-    "empty",
-    "invalid_url",
-    "encode_failed",
-    "unknown",
-)
 
 SUMMARIZE_ERROR_CODES: tuple[str, ...] = (
     "AGGREGATE_JSON",

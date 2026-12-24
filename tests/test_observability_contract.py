@@ -504,6 +504,18 @@ class StaticEmitterContractTest(unittest.TestCase):
                     event_name = self._event_name(kw.value)
                     if event_name is not None:
                         found.setdefault(channel, set()).add(event_name)
+        if rel.startswith("services/proxy/") and name == "parse_client_json":
+            for kw in node.keywords:
+                if kw.arg == "invalid_event":
+                    event_name = self._event_name(kw.value)
+                    if event_name is not None:
+                        self._check_spec(
+                            channel,
+                            event_name,
+                            {"msg", "effect"},
+                            rel,
+                            found,
+                        )
 
     def test_output_filter_dynamic_fields_match_contract(self) -> None:
         path = (

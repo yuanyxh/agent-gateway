@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core import storage
+from agent_gateway.core.config_schema import config_ref
 from agent_gateway.core.observability import TABLE_FIELDS
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
@@ -129,23 +130,6 @@ _ROUTE_META: dict[str, dict[str, Any]] = {
         "rewrite": True,
     },
 }
-
-
-def _config_ref(path: str) -> dict[str, Any]:
-    from agent_gateway.core.config_schema import CONFIG_KEYS
-
-    entry = CONFIG_KEYS.get(path)
-    if entry is None:
-        return {"path": path}
-    return {
-        "path": path,
-        "type": entry["type"],
-        "default": entry["default"],
-        "owner": entry["owner"],
-        "env": entry["env"],
-        "env_serialization": entry["env_serialization"],
-        "yaml_fallback": entry["yaml_fallback"],
-    }
 
 
 def proxy_contract() -> dict[str, Any]:
@@ -348,7 +332,18 @@ def proxy_contract() -> dict[str, Any]:
                 "fields": ["name", "url", "api_format", "api_key", "models"],
             },
             "config_keys": {
-                path: _config_ref(path)
+                path: config_ref(
+                    path,
+                    fields=(
+                        "path",
+                        "type",
+                        "default",
+                        "owner",
+                        "env",
+                        "env_serialization",
+                        "yaml_fallback",
+                    ),
+                )
                 for path in (
                     "server.proxy.url",
                     "server.proxy.providers",

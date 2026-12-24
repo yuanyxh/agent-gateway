@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from agent_gateway.core.l10n import t
+from agent_gateway.services.proxy.proxy_normalize import content_text, set_content_text
 
 API_OPENAI = "openai"
 
@@ -52,31 +53,7 @@ def _mark(lang: str, n: int) -> str:
 
 
 def _get_text(container: dict[str, Any]) -> str | None:
-    """Get the container text: both the Anthropic tool_result block and the OpenAI tool message use content."""
-    content = container.get("content")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [
-            b.get("text", "")
-            for b in content
-            if isinstance(b, dict) and b.get("type") == "text"
-        ]
-        return "\n".join(parts) if parts else None
-    return None
-
-
-def _set_text(container: dict[str, Any], text: str) -> None:
-    """Replace text in place, preserving the shell and pairing fields
-    (tool_use_id/tool_call_id must not be touched).
-
-    The only difference from the same-named function in proxy_skill_dedup is that this
-    one does not check the block type, because OpenAI tool messages have no type field.
-    """
-    if isinstance(container.get("content"), str):
-        container["content"] = text
-    else:
-        container["content"] = [{"type": "text", "text": text}]
+    return content_text(container.get("content"), separator="\n")
 
 
 def _anthropic_items(
@@ -291,7 +268,7 @@ def filter_tool_outputs(
             truncated += 1
         if text == original:
             continue
-        _set_text(container, text)
+        set_content_text(container, text)
         saved += len(original.encode()) - len(text.encode())
 
     if not saved and not unlisted:

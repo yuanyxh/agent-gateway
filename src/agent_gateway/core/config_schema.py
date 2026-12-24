@@ -1323,15 +1323,11 @@ def _add_search_keys(keys: dict[str, ConfigKeySpec]) -> None:
 CONFIG_KEYS: dict[str, ConfigKeySpec] = _build_keys()
 
 _HELPER_READERS = {
-    "_cfg_int",
-    "_cfg_float",
-    "_raw_cfg_int",
-    "_raw_cfg_float",
     "_markers",
     "_mapping",
     "_listing",
 }
-_DIRECT_FUNCS = {"raw", "get", "yaml_value", "value"}
+_DIRECT_FUNCS = {"raw", "get", "yaml_value", "value", "cfg_int", "cfg_float"}
 _TUNING_FUNCS = {
     "get",
     "float_value",
@@ -1549,6 +1545,18 @@ def unregistered_config_keys(root: Path | None = None) -> list[str]:
     """Keys read in source but absent from CONFIG_KEYS."""
     discovered = discover_config_keys(root)
     return sorted(key for key in discovered if not _covered(key))
+
+
+def config_ref(
+    path: str,
+    *,
+    fields: tuple[str, ...] = ("path", "type", "default", "owner"),
+) -> dict[str, Any]:
+    entry = CONFIG_KEYS.get(path)
+    if entry is None:
+        return {"path": path}
+    data: dict[str, Any] = dict(entry)
+    return {field: data[field] for field in fields}
 
 
 def config_schema_contract() -> dict[str, Any]:

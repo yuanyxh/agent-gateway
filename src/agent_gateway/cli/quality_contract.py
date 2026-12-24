@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core.config_schema import CONFIG_KEYS as _CONFIG_KEYS
+from agent_gateway.core.config_schema import config_ref
 from agent_gateway.core.observability import CHANNELS, event_fields
 
 from agent_gateway.core.conventions import (
@@ -42,22 +43,6 @@ _RESULT_FIELDS = {
     "elapsed_ms": "integer",
     "trace_id": "string",
 }
-
-
-def _config_ref(path: str) -> dict[str, Any]:
-    from agent_gateway.core.config_schema import CONFIG_KEYS
-
-    entry = CONFIG_KEYS.get(path)
-    if entry is None:
-        return {"path": path}
-    return {
-        "path": path,
-        "type": entry["type"],
-        "default": entry["default"],
-        "owner": entry["owner"],
-        "env": entry["env"],
-        "env_serialization": entry["env_serialization"],
-    }
 
 
 def quality_contract() -> dict[str, Any]:
@@ -113,10 +98,8 @@ def quality_contract() -> dict[str, Any]:
                 "deduction",
             ],
             "score_caps": {
-                "non_article_cap": _config_ref("quality.rules.nonArticleCap")[
-                    "default"
-                ],
-                "gate_deficient_cap": _config_ref("quality.rules.gateDeficientCap")[
+                "non_article_cap": config_ref("quality.rules.nonArticleCap")["default"],
+                "gate_deficient_cap": config_ref("quality.rules.gateDeficientCap")[
                     "default"
                 ],
                 "non_article_below_3_gates_signal": "gate_incomplete",
@@ -240,7 +223,20 @@ def quality_contract() -> dict[str, Any]:
         },
         "config": {
             "prefix": "quality.",
-            "keys": {path: _config_ref(path) for path in config_paths},
+            "keys": {
+                path: config_ref(
+                    path,
+                    fields=(
+                        "path",
+                        "type",
+                        "default",
+                        "owner",
+                        "env",
+                        "env_serialization",
+                    ),
+                )
+                for path in config_paths
+            },
             "defaults": {
                 "profile": quality_config.DEFAULT_PROFILE_NAME,
                 "max_chars": quality_config.DEFAULT_MAX_CHARS,

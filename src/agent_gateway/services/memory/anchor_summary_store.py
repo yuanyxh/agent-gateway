@@ -12,6 +12,7 @@ from typing import Any
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event, get_event
+from agent_gateway.core.time_utils import parse_iso_utc
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import store
 from agent_gateway.services.memory.anchor_facts import (
@@ -69,17 +70,6 @@ def _log_refresh(
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _parse_iso(value: Any) -> datetime | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.astimezone(timezone.utc)
 
 
 def retry_delay(attempts: int) -> float:
@@ -424,7 +414,7 @@ def _parse_stored_snapshot(raw: Any) -> list[dict[str, Any]] | None:
 def _in_backoff(row: dict[str, Any], now: datetime) -> bool:
     if row.get("status") != "error":
         return False
-    retry_at = _parse_iso(row.get("next_retry_at"))
+    retry_at = parse_iso_utc(str(row.get("next_retry_at") or "").strip())
     if retry_at is None:
         return False
     return retry_at > now

@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
@@ -142,34 +142,160 @@ def record_cold_sync_pending(
         return False
 
 
-def pending_cold_syncs() -> list[dict[str, Any]]:
+def _ledger_read(
+    table: str,
+    columns: str,
+    order_by: str,
+    error_msg: str,
+) -> list[Any]:
     if not COLD_SYNC_DB.is_file():
         return []
     try:
         conn = sqlite3.connect(str(COLD_SYNC_DB))
         try:
             exists = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='cold_sync_pending'"
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (table,),
             ).fetchone()
             if not exists:
                 return []
-            rows = conn.execute(
-                "SELECT hash, payload, attempts FROM cold_sync_pending "
-                "ORDER BY updated_at"
+            return conn.execute(
+                f"SELECT {columns} FROM {table} ORDER BY {order_by}"
             ).fetchall()
         finally:
             conn.close()
     except Exception as e:
-        logger.warning(f"Cold sync pending ledger read failed: {e}")
+        logger.warning(f"{error_msg}: {e}")
         return []
+
+
+def _ledger_entry(raw: Any) -> dict[str, Any] | None:
+    try:
+        item = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return item if isinstance(item, dict) else None
+
+
+def _clear_ledger_row(
+    table: str,
+    key_col: str,
+    key: str,
+    *,
+    ensure_tables: Callable[[sqlite3.Connection], None],
+    error_msg: str,
+    require_file: bool = False,
+) -> None:
+    if require_file and not COLD_SYNC_DB.is_file():
+        return
+    try:
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            ensure_tables(conn)
+            conn.execute(f"DELETE FROM {table} WHERE {key_col}=?", (key,))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"{error_msg}: {e}")
+
+
+def _ensure_cold_sync_tables(conn: sqlite3.Connection) -> None:
+    _ensure_pending_table(conn)
+    _ensure_dead_letter_table(conn)
+
+
+def _bump_ledger_attempt(
+    *,
+    table: str,
+    key_col: str,
+    key: str,
+    dead_table: str,
+    max_attempts: int,
+    error_msg: str,
+    ensure_tables: Callable[[sqlite3.Connection], None],
+    payload_col: bool,
+    insert_missing: bool,
+) -> tuple[int, str]:
+    try:
+        if insert_missing:
+            GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
+            COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        try:
+            ensure_tables(conn)
+            select_cols = f"{'payload, ' if payload_col else ''}attempts"
+            row = conn.execute(
+                f"SELECT {select_cols} FROM {table} WHERE {key_col}=?",
+                (key,),
+            ).fetchone()
+            payload: Any = None
+            if row is None:
+                if not insert_missing:
+                    return 0, "missing"
+                attempts = 1
+            else:
+                if payload_col:
+                    payload = row[0]
+                    attempts = int(row[1] or 0) + 1
+                else:
+                    attempts = int(row[0] or 0) + 1
+            now = date.today().isoformat()
+            if attempts >= max_attempts:
+                dead_cols = (
+                    [key_col]
+                    + (["payload"] if payload_col else [])
+                    + ["attempts", "dead_at"]
+                )
+                dead_values = (
+                    [key] + ([payload] if payload_col else []) + [attempts, now]
+                )
+                updates = ", ".join(
+                    f"{col}=excluded.{col}" for col in dead_cols if col != key_col
+                )
+                placeholders = ", ".join("?" for _ in dead_cols)
+                conn.execute(
+                    f"INSERT INTO {dead_table} ({', '.join(dead_cols)}) "
+                    f"VALUES ({placeholders}) "
+                    f"ON CONFLICT({key_col}) DO UPDATE SET {updates}",
+                    dead_values,
+                )
+                conn.execute(f"DELETE FROM {table} WHERE {key_col}=?", (key,))
+                conn.commit()
+                return attempts, "dead_letter"
+            if insert_missing:
+                conn.execute(
+                    f"INSERT INTO {table} ({key_col}, attempts, updated_at) "
+                    "VALUES (?, ?, ?) "
+                    f"ON CONFLICT({key_col}) DO UPDATE SET "
+                    "attempts=excluded.attempts, updated_at=excluded.updated_at",
+                    (key, attempts, now),
+                )
+            else:
+                conn.execute(
+                    f"UPDATE {table} SET attempts=?, updated_at=? WHERE {key_col}=?",
+                    (attempts, now, key),
+                )
+            conn.commit()
+            return attempts, "pending"
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"{error_msg}: {e}")
+        return 0, "error"
+
+
+def pending_cold_syncs() -> list[dict[str, Any]]:
+    rows = _ledger_read(
+        "cold_sync_pending",
+        "hash, payload, attempts",
+        "updated_at",
+        "Cold sync pending ledger read failed",
+    )
     entries: list[dict[str, Any]] = []
     for h, raw, attempts in rows:
-        try:
-            item = json.loads(raw)
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(item, dict):
+        item = _ledger_entry(raw)
+        if item is None:
             continue
         item["hash"] = str(h)
         item["attempts"] = int(attempts or 0)
@@ -192,84 +318,41 @@ def pending_cold_sync_blocks(memory_ids: list[str] | None) -> bool:
 
 
 def _clear_cold_sync_pending(h: str) -> None:
-    try:
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
-        try:
-            _ensure_pending_table(conn)
-            conn.execute("DELETE FROM cold_sync_pending WHERE hash=?", (h,))
-            conn.commit()
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Cold sync pending ledger clear failed: {e}")
+    _clear_ledger_row(
+        "cold_sync_pending",
+        "hash",
+        h,
+        ensure_tables=_ensure_pending_table,
+        error_msg="Cold sync pending ledger clear failed",
+    )
 
 
 def _bump_cold_sync_attempt(h: str) -> str:
-    try:
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
-        try:
-            _ensure_pending_table(conn)
-            _ensure_dead_letter_table(conn)
-            row = conn.execute(
-                "SELECT payload, attempts FROM cold_sync_pending WHERE hash=?",
-                (h,),
-            ).fetchone()
-            if row is None:
-                return "missing"
-            attempts = int(row[1] or 0) + 1
-            now = date.today().isoformat()
-            if attempts >= MAX_COLD_SYNC_ATTEMPTS:
-                conn.execute(
-                    "INSERT INTO cold_sync_dead_letter "
-                    "(hash, payload, attempts, dead_at) VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT(hash) DO UPDATE SET payload=excluded.payload, "
-                    "attempts=excluded.attempts, dead_at=excluded.dead_at",
-                    (h, row[0], attempts, now),
-                )
-                conn.execute("DELETE FROM cold_sync_pending WHERE hash=?", (h,))
-                conn.commit()
-                return "dead_letter"
-            conn.execute(
-                "UPDATE cold_sync_pending SET attempts=?, updated_at=? WHERE hash=?",
-                (attempts, now, h),
-            )
-            conn.commit()
-            return "pending"
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Cold sync pending ledger update failed: {e}")
-        return "error"
+    _, status = _bump_ledger_attempt(
+        table="cold_sync_pending",
+        key_col="hash",
+        key=h,
+        dead_table="cold_sync_dead_letter",
+        max_attempts=MAX_COLD_SYNC_ATTEMPTS,
+        error_msg="Cold sync pending ledger update failed",
+        ensure_tables=_ensure_cold_sync_tables,
+        payload_col=True,
+        insert_missing=False,
+    )
+    return status
 
 
 def cold_sync_dead_letters() -> list[dict[str, Any]]:
-    if not COLD_SYNC_DB.is_file():
-        return []
-    try:
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
-        try:
-            exists = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='cold_sync_dead_letter'"
-            ).fetchone()
-            if not exists:
-                return []
-            rows = conn.execute(
-                "SELECT hash, payload, attempts, dead_at FROM cold_sync_dead_letter "
-                "ORDER BY dead_at"
-            ).fetchall()
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Cold sync dead letter read failed: {e}")
-        return []
+    rows = _ledger_read(
+        "cold_sync_dead_letter",
+        "hash, payload, attempts, dead_at",
+        "dead_at",
+        "Cold sync dead letter read failed",
+    )
     entries: list[dict[str, Any]] = []
     for h, raw, attempts, dead_at in rows:
-        try:
-            item = json.loads(raw)
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(item, dict):
+        item = _ledger_entry(raw)
+        if item is None:
             continue
         item["hash"] = str(h)
         item["attempts"] = int(attempts or 0)
@@ -293,79 +376,43 @@ def record_kw_fail_attempt(topic: str) -> tuple[int, bool]:
     key = str(topic or "").strip()
     if not key:
         return 0, False
-    try:
-        GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
-        COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
-        try:
-            _ensure_kw_fail_tables(conn)
-            row = conn.execute(
-                "SELECT attempts FROM kw_fail_ledger WHERE topic=?", (key,)
-            ).fetchone()
-            attempts = int(row[0] or 0) + 1 if row else 1
-            now = date.today().isoformat()
-            if attempts >= MAX_KW_FAIL_ATTEMPTS:
-                conn.execute(
-                    "INSERT INTO kw_fail_dead_letter (topic, attempts, dead_at) "
-                    "VALUES (?, ?, ?) ON CONFLICT(topic) DO UPDATE SET "
-                    "attempts=excluded.attempts, dead_at=excluded.dead_at",
-                    (key, attempts, now),
-                )
-                conn.execute("DELETE FROM kw_fail_ledger WHERE topic=?", (key,))
-                conn.commit()
-                return attempts, True
-            conn.execute(
-                "INSERT INTO kw_fail_ledger (topic, attempts, updated_at) "
-                "VALUES (?, ?, ?) ON CONFLICT(topic) DO UPDATE SET "
-                "attempts=excluded.attempts, updated_at=excluded.updated_at",
-                (key, attempts, now),
-            )
-            conn.commit()
-            return attempts, False
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Keyword failure ledger write failed: {e}")
+    attempts, status = _bump_ledger_attempt(
+        table="kw_fail_ledger",
+        key_col="topic",
+        key=key,
+        dead_table="kw_fail_dead_letter",
+        max_attempts=MAX_KW_FAIL_ATTEMPTS,
+        error_msg="Keyword failure ledger write failed",
+        ensure_tables=_ensure_kw_fail_tables,
+        payload_col=False,
+        insert_missing=True,
+    )
+    if status == "error":
         return 0, False
+    return attempts, status == "dead_letter"
 
 
 def clear_kw_fail(topic: str) -> None:
     key = str(topic or "").strip()
-    if not key or not COLD_SYNC_DB.is_file():
+    if not key:
         return
-    try:
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
-        try:
-            _ensure_kw_fail_tables(conn)
-            conn.execute("DELETE FROM kw_fail_ledger WHERE topic=?", (key,))
-            conn.commit()
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Keyword failure ledger clear failed: {e}")
+    _clear_ledger_row(
+        "kw_fail_ledger",
+        "topic",
+        key,
+        ensure_tables=_ensure_kw_fail_tables,
+        error_msg="Keyword failure ledger clear failed",
+        require_file=True,
+    )
 
 
 def kw_fail_dead_letters() -> list[dict[str, Any]]:
-    if not COLD_SYNC_DB.is_file():
-        return []
-    try:
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
-        try:
-            exists = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='kw_fail_dead_letter'"
-            ).fetchone()
-            if not exists:
-                return []
-            rows = conn.execute(
-                "SELECT topic, attempts, dead_at FROM kw_fail_dead_letter "
-                "ORDER BY dead_at, topic"
-            ).fetchall()
-        finally:
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Keyword dead letter read failed: {e}")
-        return []
+    rows = _ledger_read(
+        "kw_fail_dead_letter",
+        "topic, attempts, dead_at",
+        "dead_at, topic",
+        "Keyword dead letter read failed",
+    )
     return [
         {
             "topic": str(topic),

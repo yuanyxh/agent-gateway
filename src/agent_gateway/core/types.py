@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from typing import TypeAlias, cast
 
@@ -50,6 +51,23 @@ def _check_json_value(value: object, where: str, active: set[int]) -> None:
             active.discard(ident)
         return
     raise BoundaryError(where, f"expected JSON value, got {_kind(value)}")
+
+
+def parse_json_object(raw: object) -> dict[str, JsonValue]:
+    if isinstance(raw, (str, bytes, bytearray)):
+        try:
+            loaded = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(loaded, dict):
+            return {}
+        raw = loaded
+    if not isinstance(raw, dict):
+        return {}
+    try:
+        return require_object(raw, "json_object")
+    except BoundaryError:
+        return {}
 
 
 def require_object(value: object, where: str) -> dict[str, JsonValue]:

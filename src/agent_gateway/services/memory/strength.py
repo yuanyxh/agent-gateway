@@ -8,43 +8,23 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.config import cfg_float, cfg_int
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.memory import forgetting, network, store
 
 logger = setup_logging("server")
 
-
-def _cfg_float(path: str, default: float) -> float:
-    raw = config.raw(path, default)
-    if not isinstance(raw, (int, float, str)):
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
-def _cfg_int(path: str, default: int) -> int:
-    raw = config.raw(path, default)
-    if not isinstance(raw, (int, float, str)):
-        return default
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return default
-
-
-STRENGTH_HALF_LIFE_DAYS = _cfg_float("memory.strength.halfLifeDays", 30)
-SYNAPSE_HALF_LIFE_DAYS = _cfg_float("memory.strength.synapseHalfLifeDays", 90)
-ACCESS_REINFORCE = _cfg_float("memory.strength.accessReinforce", 0.15)
-PATH_REINFORCE = _cfg_float("memory.strength.pathReinforce", 0.10)
-COACTIVATE_REINFORCE = _cfg_float("memory.strength.coactivateReinforce", 0.20)
-UNBIND_WEIGHT = _cfg_float("memory.strength.unbindWeight", 0.15)
-UNBIND_DAYS = _cfg_int("memory.strength.unbindDays", 60)
-COACTIVATE_INITIAL_FACTOR = _cfg_float("memory.strength.coactivateInitialFactor", 0.3)
-LTD_DELTA = _cfg_float("memory.strength.ltdDelta", 0.05)
-STABILITY_FLOOR = _cfg_float("memory.strength.stabilityFloor", 1.0)
-STABILITY_FALLBACK = _cfg_float("memory.strength.stabilityFallback", 30.0)
+STRENGTH_HALF_LIFE_DAYS = cfg_float("memory.strength.halfLifeDays", 30)
+SYNAPSE_HALF_LIFE_DAYS = cfg_float("memory.strength.synapseHalfLifeDays", 90)
+ACCESS_REINFORCE = cfg_float("memory.strength.accessReinforce", 0.15)
+PATH_REINFORCE = cfg_float("memory.strength.pathReinforce", 0.10)
+COACTIVATE_REINFORCE = cfg_float("memory.strength.coactivateReinforce", 0.20)
+UNBIND_WEIGHT = cfg_float("memory.strength.unbindWeight", 0.15)
+UNBIND_DAYS = cfg_int("memory.strength.unbindDays", 60)
+COACTIVATE_INITIAL_FACTOR = cfg_float("memory.strength.coactivateInitialFactor", 0.3)
+LTD_DELTA = cfg_float("memory.strength.ltdDelta", 0.05)
+STABILITY_FLOOR = cfg_float("memory.strength.stabilityFloor", 1.0)
+STABILITY_FALLBACK = cfg_float("memory.strength.stabilityFallback", 30.0)
 
 
 def _now(value: datetime | None) -> datetime:

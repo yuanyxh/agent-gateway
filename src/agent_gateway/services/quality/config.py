@@ -19,6 +19,8 @@ from agent_gateway.core.config_defaults import (
     RuleConfig as RuleConfig,
 )
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.numbers import clamp_float as _as_float
+from agent_gateway.core.numbers import clamp_int as _as_int
 from agent_gateway.services.quality.types import DimensionSpec, QualityProfile
 
 logger = setup_logging("quality_config")
@@ -79,22 +81,17 @@ def _as_bool(raw: object, default: bool) -> bool:
     return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _as_int(raw: object, default: int, low: int, high: int) -> int:
-    try:
-        value = int(str(raw).strip())
-    except (TypeError, ValueError):
-        return default
-    return max(low, min(high, value))
-
-
-def _as_float(raw: object, default: float, low: float, high: float) -> float:
-    try:
-        value = float(str(raw).strip())
-    except (TypeError, ValueError):
-        return default
-    if math.isnan(value) or math.isinf(value):
-        return default
-    return max(low, min(high, value))
+def normalize_filter_types(value: object) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        text = " ".join(item.split())
+        if text and text not in out:
+            out.append(text)
+    return tuple(out)
 
 
 def _parse_dimensions(raw: object) -> tuple[DimensionSpec, ...] | None:

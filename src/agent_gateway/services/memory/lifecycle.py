@@ -48,14 +48,7 @@ def _degrees(db_path: str | None = None) -> dict[str, int]:
 
 
 def _days_since(value: str, now: datetime) -> float:
-    try:
-        start = datetime.fromisoformat(str(value))
-    except (TypeError, ValueError):
-        return 0.0
-    return max(
-        0.0,
-        (forgetting.as_utc(now) - forgetting.as_utc(start)).total_seconds() / 86400,
-    )
+    return forgetting.days_between(value, now)
 
 
 def _meta(node: dict[str, Any]) -> dict[str, Any]:

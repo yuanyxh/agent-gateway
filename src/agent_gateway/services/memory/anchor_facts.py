@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
+from agent_gateway.core.time_utils import parse_iso_utc
+from agent_gateway.core.types import parse_json_object
 from agent_gateway.services.memory import entities as entity_store
 from agent_gateway.services.memory import facts as fact_rules
 from agent_gateway.services.memory import store
@@ -58,25 +59,14 @@ def display_name(
     )
 
 
-def _parse_iso(value: Any) -> datetime | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.astimezone()
-
-
 def is_current(valid_from: Any, valid_to: Any, now_dt: datetime | None = None) -> bool:
     if valid_to not in (None, ""):
         return False
-    start = _parse_iso(valid_from)
+    start = parse_iso_utc(str(valid_from or "").strip())
     if start is None:
         return True
     current = now_dt or datetime.now().astimezone()
-    return start.astimezone(timezone.utc) <= current.astimezone(timezone.utc)
+    return start <= current.astimezone(timezone.utc)
 
 
 def resolve_anchor_row(
@@ -100,18 +90,8 @@ def resolve_anchor_row(
     return row
 
 
-def json_dict(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        return raw
-    try:
-        loaded = json.loads(raw) if raw else {}
-    except (TypeError, ValueError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
 def evidence_ids(raw: Any) -> list[str]:
-    meta = json_dict(raw)
+    meta = parse_json_object(raw)
     items = meta.get("evidence")
     if not isinstance(items, list):
         return []
