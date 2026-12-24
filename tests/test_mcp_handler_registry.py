@@ -7,18 +7,25 @@ import asyncio
 import inspect
 import json
 import unittest
-from unittest import mock
+from typing import Any
 
-from mcp.types import TextContent
 
-from agent_gateway.services.mcp import server
+from agent_gateway.services.edge.routes import EdgeToolDispatcher
+
+
+class _FakeWorkerClient:
+    async def tool(
+        self, name: str, arguments: dict[str, Any], context: Any, **kwargs: Any
+    ) -> dict[str, Any]:
+        return {"name": name, "arguments": arguments}
 
 
 class HandlerRegistryTest(unittest.TestCase):
     def test_every_handler_is_async_with_one_arguments_param(self) -> None:
-        """装饰器挂到辅助函数上会让 HANDLERS 指向错误的可调用对象。"""
-        self.assertTrue(server.HANDLERS)
-        for name, handler in server.HANDLERS.items():
+        dispatcher = EdgeToolDispatcher(_FakeWorkerClient())
+        handlers = dispatcher.handlers()
+        self.assertTrue(handlers)
+        for name, handler in handlers.items():
             with self.subTest(tool=name):
                 self.assertTrue(
                     inspect.iscoroutinefunction(handler),
@@ -29,37 +36,17 @@ class HandlerRegistryTest(unittest.TestCase):
 
 
 class ProjectLookupHandlerTest(unittest.TestCase):
-    def test_no_match_carries_diagnostics_through_pipeline(self) -> None:
-        pipeline = mock.Mock()
-        pipeline.run.return_value = {
-            "status": "no_match",
-            "results": [],
-            "errors": [],
-            "trace_id": "t1",
-        }
-        diagnostic = {
-            "status": "no_match",
-            "searched": ["symbols", "files"],
-            "coverage": {"files": 1},
-        }
-        handler = server.HANDLERS["project_lookup"]
-        with (
-            mock.patch.object(server, "_schedule_project_refresh", mock.AsyncMock()),
-            mock.patch.object(server, "Pipeline", return_value=pipeline),
-            mock.patch.object(server, "tool_project_lookup", return_value=diagnostic),
-            mock.patch.object(os.path, "isdir", return_value=True),
-            mock.patch.object(os.path, "isfile", return_value=True),
-        ):
+    def test_memory_tools_forward_arguments_over_worker_client(self) -> None:
+        from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 
-            async def invoke() -> list[TextContent]:
-                return await handler({"path": "/p", "query": "x"})
-
-            result = asyncio.run(invoke())
-
+        dispatcher = EdgeToolDispatcher(_FakeWorkerClient())
+        with bind_tenant_context(TenantContext.default_local()):
+            result = asyncio.run(
+                dispatcher.dispatch("project_lookup", {"path": "/p", "query": "x"})
+            )
         data = json.loads(result[0].text)
-        self.assertEqual(data["status"], "no_match")
-        self.assertEqual(data["searched"], ["symbols", "files"])
-        self.assertEqual(data["coverage"], {"files": 1})
+        self.assertEqual(data["name"], "project_lookup")
+        self.assertEqual(data["arguments"]["path"], "/p")
 
 
 if __name__ == "__main__":

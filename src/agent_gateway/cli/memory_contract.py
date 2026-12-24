@@ -18,11 +18,8 @@ from agent_gateway.core.conventions import (
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
 )
-from agent_gateway.core.embedder import (
-    EMBEDDER_DIMS,
-    EMBEDDER_MODEL,
-    EMBEDDER_SPEC,
-)
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.memory_lifecycle import (
     ARCHIVED_AT_FIELD,
     COLD_STALE_FIELD,
@@ -70,6 +67,7 @@ def _collection_identity(tag: str) -> dict[str, Any]:
         "hot_root": index_name("mem0", tag),
         "hot_collection": "mem0",
         "archive_collection": "mem0" + archive.ARCHIVE_COLLECTION_SUFFIX,
+        "shared_namespace_suffix": "_t_<slug>_<sha256(tenant_id NUL root)[:8]>",
     }
 
 
@@ -342,14 +340,16 @@ def _known_model_catalog() -> list[dict[str, Any]]:
 def _embedder_section() -> dict[str, Any]:
     default_spec = model_spec(DEFAULT_MODEL_ID, 384)
     catalog = _known_model_catalog()
+    layout = StorageLayout.from_config(TenantContext.default_local())
+    spec = layout.embedder_spec
     current_identity = {
-        "model": EMBEDDER_MODEL,
-        "tag": EMBEDDER_SPEC.tag,
-        "dims": int(EMBEDDER_DIMS),
-        "identity": EMBEDDER_SPEC.identity,
-        "query_prefix": EMBEDDER_SPEC.query_prefix,
-        "doc_prefix": EMBEDDER_SPEC.doc_prefix,
-        "max_tokens": int(EMBEDDER_SPEC.max_tokens),
+        "model": layout.embedder_model,
+        "tag": spec.tag,
+        "dims": int(layout.embedder_dims),
+        "identity": spec.identity,
+        "query_prefix": spec.query_prefix,
+        "doc_prefix": spec.doc_prefix,
+        "max_tokens": int(spec.max_tokens),
     }
     return {
         "fields": [
@@ -412,11 +412,21 @@ def _embedder_section() -> dict[str, Any]:
                 "memory.qdrantPath",
                 fields=_CONFIG_REF_FIELDS,
             ),
+            "qdrant_url": config_ref(
+                "memory.qdrantUrl",
+                fields=_CONFIG_REF_FIELDS,
+            ),
+            "qdrant_api_key": config_ref(
+                "memory.qdrantApiKey",
+                fields=_CONFIG_REF_FIELDS,
+            ),
             "env": {
                 "model": "EMBEDDER_MODEL",
                 "cache_dir": "FASTEMBED_CACHE_PATH",
                 "idle_unload_seconds": "EMBEDDER_IDLE_UNLOAD_SECONDS",
                 "qdrant_path": "QDRANT_PATH",
+                "qdrant_url": "QDRANT_URL",
+                "qdrant_api_key": "QDRANT_API_KEY",
             },
         },
     }
@@ -538,7 +548,11 @@ def memory_contract() -> dict[str, Any]:
             "cold": {
                 "root": "QDRANT_PATH",
                 "root_default": "<GATEWAY_HOME>/data/qdrant",
+                "remote_root": "QDRANT_URL",
                 "collection_naming": "index_name('knowledge_base', tag)",
+                "remote_collection_naming": (
+                    "index_name('knowledge_base', tag) + '_' + namespace"
+                ),
                 "legacy_name": "knowledge_base",
                 "tagged_name": "knowledge_base_<tag>",
                 "current_name": cold_collection,
@@ -549,11 +563,37 @@ def memory_contract() -> dict[str, Any]:
                 "root_derivation": "<QDRANT_PATH>/<index_name('mem0', tag)>",
                 "legacy_root": "<QDRANT_PATH>/mem0",
                 "tagged_root": "<QDRANT_PATH>/mem0_<tag>",
+                "remote_root": "QDRANT_URL",
+                "remote_collection_naming": "index_name('mem0', tag) + '_' + namespace",
                 "current_root_name": hot_root_name,
                 "collection_name": hot_collection,
                 "archive_collection_suffix": archive.ARCHIVE_COLLECTION_SUFFIX,
                 "archive_collection_name": f"<hot>{archive.ARCHIVE_COLLECTION_SUFFIX}",
                 "current_archive_collection": archive_collection,
+            },
+            "shared_service": {
+                "modes": ["local", "remote"],
+                "selection": "memory.qdrantUrl / QDRANT_URL non-empty selects remote mode",
+                "enabled_by": {
+                    "url": config_ref("memory.qdrantUrl", fields=_CONFIG_REF_FIELDS),
+                    "api_key": config_ref(
+                        "memory.qdrantApiKey", fields=_CONFIG_REF_FIELDS
+                    ),
+                },
+                "env": {"url": "QDRANT_URL", "api_key": "QDRANT_API_KEY"},
+                "client": "QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)",
+                "namespace_rule": (
+                    "t_<slug(tenant_id)[:24]>_<sha256(tenant_id + NUL + root)[:8]>"
+                ),
+                "cold_collection_template": (
+                    "index_name('knowledge_base', tag) + '_' + namespace"
+                ),
+                "hot_collection_template": (
+                    "index_name('mem0', tag) + '_' + namespace"
+                ),
+                "archive_collection_template": "<hot>_archive",
+                "snapshot_scope": "current tenant cold/hot collections only",
+                "rebuild_scope": "current tenant collections only",
             },
             "identities": {
                 "legacy_tag": LEGACY_TAG,

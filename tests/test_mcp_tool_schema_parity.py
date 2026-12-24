@@ -7,7 +7,7 @@ import asyncio
 import unittest
 from typing import Any
 
-from agent_gateway.services.mcp import server
+from agent_gateway.services.edge.app import build_mcp_server
 from agent_gateway.services.mcp.server_tool_schema import build_tools
 
 
@@ -39,7 +39,7 @@ def _new_schemas() -> dict[str, dict[str, Any]]:
     # Mesh tools have no legacy schema; test_mesh_tools.py covers their wiring.
     return {
         tool.name: tool.input_schema
-        for tool in asyncio.run(server.mcp.list_tools())
+        for tool in asyncio.run(build_mcp_server().list_tools())
         if not tool.name.startswith(MESH_TOOL_PREFIX)
     }
 

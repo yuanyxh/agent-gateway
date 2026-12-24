@@ -15,7 +15,7 @@ from mcp.server import MCPServer
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from agent_gateway.services.mcp import server
+from agent_gateway.services.edge import app as edge_app
 from agent_gateway.services.mcp.server_skills import scan_skills
 
 ACCEPT = {"Accept": "application/json, text/event-stream"}
@@ -32,7 +32,9 @@ INITIALIZE = {
 
 
 def _client() -> TestClient:
-    return TestClient(server.build_asgi(Starlette()), base_url="http://127.0.0.1:9001")
+    return TestClient(
+        edge_app.build_asgi(Starlette()), base_url="http://127.0.0.1:9001"
+    )
 
 
 def _as_object(value: object) -> dict[str, Any]:

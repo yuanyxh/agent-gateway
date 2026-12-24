@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from agent_gateway.services.memory import store as memory_store  # noqa: E402
 from agent_gateway.services.summarize import storage  # noqa: E402
 from agent_gateway.services.summarize.summary_llm import _HTTP  # noqa: E402
+from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
 
 
 class ColdImportanceTest(unittest.TestCase):
@@ -23,8 +24,10 @@ class ColdImportanceTest(unittest.TestCase):
         response = mock.Mock(status_code=200, text="")
         sync_db = Path(tempfile.mkdtemp(prefix="cold-sync-test-")) / "cold_sync.sqlite"
         with (
-            mock.patch.object(storage, "COLD_SYNC_DB", sync_db),
-            mock.patch.object(storage, "GATEWAY_HOME_DIR", sync_db.parent),
+            mock.patch.object(sum_constants, "cold_sync_db", return_value=sync_db),
+            mock.patch.object(
+                sum_constants, "gateway_home_dir", return_value=sync_db.parent
+            ),
             mock.patch.object(storage, "_cold_already_synced", return_value=False),
             mock.patch.object(memory_store, "get_nodes", return_value=nodes),
             mock.patch.object(_HTTP, "post", return_value=response) as post,

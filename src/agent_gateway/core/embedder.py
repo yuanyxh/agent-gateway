@@ -1,14 +1,4 @@
-"""Shared embedder module for the gateway.
-
-Split out of server.py (2026-08-30, refactor phase 4): fastembed configuration and
-the single embedder instance. Shared by the hot layer (server.py's
-MEM0_CONFIG/_patch_mem0_fastembed), the cold layer (ColdMemoryArm) and note
-vector search. Code moved as-is, no logic changes.
-
-Note: this module does not import mem0/qdrant — server.py's module-level side-effect
-ordering (POSTHOG_DISABLED/MEM0_TELEMETRY + _patch_mem0_fastembed before import mem0)
-is unaffected.
-"""
+"""Layout-scoped fastembed instances, query cache and embedding helpers."""
 
 from __future__ import annotations
 
@@ -17,56 +7,32 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from typing import Any
-
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from fastembed import TextEmbedding
 
-from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.core.models import configured_model_id, model_spec
 
-# ---------------------------------------------------------------------------
-# Configuration (same as pre-split server.py; injected by Swift MCPProcessManager via env)
-# ---------------------------------------------------------------------------
-
-EMBEDDER_MODEL = configured_model_id()
-FASTEMBED_CACHE_DIR = config.fastembed_cache_path()
+if TYPE_CHECKING:
+    from agent_gateway.core.settings import StorageLayout
 
 logger = setup_logging("server")
 
-#: Fallback dims value. **A fallback, not a default**: only used when the model
-#: cannot be found in the fastembed metadata. 384 = the dims of `all-MiniLM-L6-v2`,
-#: the value hardcoded before this mechanism was introduced (so the default path
-#: is byte-for-byte unchanged).
 _FALLBACK_EMBEDDER_DIMS = 384
-
-#: Field names of the fastembed metadata (`TextEmbedding.list_supported_models()`
-#: entries). They are single-source constants because they are **external library
-#: field names**: when the library renames them, it fails loudly here in one place,
-#: instead of every lookup silently returning nothing and falling back across the board.
 _META_MODEL_FIELD = "model"
 _META_DIM_FIELD = "dim"
+
+LayoutKey = tuple[str, str, int]
 
 
 def resolve_embedder_dims(
     model_name: str, *, fallback: int = _FALLBACK_EMBEDDER_DIMS
 ) -> int:
-    """Resolve a model's vector dims from the fastembed metadata.
-
-    Dims are an **intrinsic property of the model**, so they are read only from
-    fastembed's own metadata: having Swift inject them would mean building a second
-    "model name → dims" mapping, which is bound to drift from the real value (swap
-    the model, forget to update the mapping → collection dims no longer match vector
-    dims). A missing entry / unusable field / lookup exception all fall back to
-    `fallback` and log a warning.
-
-    Pure metadata read: no ONNX model is loaded and no network is used (measured at
-    ~30 entries, the cost is negligible).
-    """
+    """Resolve a model's vector dims from fastembed metadata."""
     try:
         for entry in TextEmbedding.list_supported_models():
             if entry.get(_META_MODEL_FIELD) != model_name:
@@ -88,138 +54,152 @@ def resolve_embedder_dims(
 
     logger.warning(
         f"Model {model_name!r} is not in fastembed supported models; "
-        f"falling back to {fallback} dims. If this model's dims are not {fallback}, "
-        "vector search will fail on a dims mismatch — check the EMBEDDER_MODEL spelling first"
+        f"falling back to {fallback} dims"
     )
     return fallback
 
 
-#: Vector dims of the current embedder (resolved from model metadata, see `resolve_embedder_dims`).
-EMBEDDER_DIMS = resolve_embedder_dims(EMBEDDER_MODEL)
-
-#: Model descriptor: id, tag and the query/doc prefixes the model expects.
-EMBEDDER_SPEC = model_spec(EMBEDDER_MODEL, EMBEDDER_DIMS)
-
-
-def describe_dim_mismatch(existing_dims: int | None, expected_dims: int) -> str | None:
-    """Remediation advice when the collection dims disagree with the current embedder
-    dims; returns None when they match or cannot be determined.
-
-    Why an explicit error is required: **collection dims are fixed at first creation**.
-    After swapping the model (dims change) the old vectors are not comparable with the
-    new query vectors, and Qdrant raises a dimension error on query — while
-    `ColdMemoryArm.retrieve` swallows the exception into a single warning, presenting as
-    "cold-layer search silently fails, users just see fewer results". Calling it out at
-    startup is far cheaper than tracing back from "the search results look wrong".
-    """
+def describe_dim_mismatch(
+    existing_dims: int | None,
+    expected_dims: int,
+    model: str = "",
+) -> str | None:
+    """Remediation advice when collection dims disagree with current embedder dims."""
     if existing_dims is None or existing_dims == expected_dims:
         return None
+    subject = f"the current embedder {model!r}" if model else "the current embedder"
     return (
-        f"Cold-layer collection dims mismatch: collection has {existing_dims} dims, the "
-        f"current embedder {EMBEDDER_MODEL!r} has {expected_dims} dims. Remediation "
-        f"(collection dims are immutable): revert to the original model "
-        f"(EMBEDDER_MODEL / config.yaml mcp.embedderModel), or delete the cold-layer "
-        f"collection so it is recreated with the new dims and all vectors are rescanned"
+        f"Cold-layer collection dims mismatch: collection has {existing_dims} dims, "
+        f"{subject} has {expected_dims} dims. Remediation (collection dims are "
+        "immutable): revert to the original model or delete the cold-layer "
+        "collection so it is recreated and vectors are rescanned"
     )
 
 
-def _int_env(name: str, default: int) -> int:
-    try:
-        return max(0, int(os.environ.get(name, "") or default))
-    except ValueError:
-        return default
+def _default_layout() -> StorageLayout:
+    from agent_gateway.core.settings import StorageLayout
+    from agent_gateway.core.tenant import TenantContext
+
+    return StorageLayout.from_config(TenantContext.default_local())
 
 
-#: Seconds without an active session before the model is released; 0 = keep resident.
-IDLE_UNLOAD_SECONDS = config.embedder_idle_unload_seconds()
+def _resolve_layout(layout: StorageLayout | None) -> StorageLayout:
+    return layout if layout is not None else _default_layout()
 
-_shared_embedder: TextEmbedding | None = None
-_embedder_users = 0
-_embedder_last_used = time.monotonic()
+
+def _layout_key(layout: StorageLayout) -> LayoutKey:
+    return (
+        layout.embedder_model,
+        layout.fastembed_cache_dir,
+        layout.embedder_dims,
+    )
+
+
+@dataclass
+class _EmbedderState:
+    layout: StorageLayout
+    users: int = 0
+    last_used: float = 0.0
+    embedder: TextEmbedding | None = None
+
+
+_states: dict[LayoutKey, _EmbedderState] = {}
 _embedder_lock = threading.RLock()
 _unload_thread: threading.Thread | None = None
 
 
-def _get_shared_embedder() -> TextEmbedding | None:
-    """Load the model on first use.
-
-    Optimizations: enable_cpu_mem_arena=False disables ONNX Runtime's CPU arena
-    pre-allocation (which mallocs a ~1GB block by default); threads=1 limits the thread
-    count; CPUExecutionProvider avoids the extra memory of the CoreML/Azure providers.
-    The lock keeps concurrent callers from loading a second copy.
-    """
-    global _shared_embedder, _embedder_last_used
-    with _embedder_lock:
-        if _shared_embedder is None:
-            try:
-                _shared_embedder = TextEmbedding(
-                    model_name=EMBEDDER_MODEL,
-                    cache_dir=FASTEMBED_CACHE_DIR,
-                    threads=1,
-                    providers=["CPUExecutionProvider"],
-                    enable_cpu_mem_arena=False,
-                )
-                logger.info(f"Embedder loaded: {EMBEDDER_MODEL}")
-            except Exception as e:
-                logger.warning(f"Shared embedder init failed (retry on next call): {e}")
-        if _shared_embedder is not None:
-            _embedder_last_used = time.monotonic()
-        return _shared_embedder
-
-
-def _ensure_unload_thread() -> None:
+def _ensure_unload_thread(layout: StorageLayout) -> None:
     global _unload_thread
-    if IDLE_UNLOAD_SECONDS <= 0:
+    if layout.embedder_idle_unload_seconds <= 0:
         return
     with _embedder_lock:
-        if _unload_thread is None:
+        if _unload_thread is None or not _unload_thread.is_alive():
             _unload_thread = threading.Thread(
                 target=_unload_loop, name="embedder-idle-unload", daemon=True
             )
             _unload_thread.start()
 
 
+def _state_for(layout: StorageLayout) -> _EmbedderState:
+    key = _layout_key(layout)
+    with _embedder_lock:
+        state = _states.get(key)
+        if state is None:
+            state = _EmbedderState(layout=layout, last_used=time.monotonic())
+            _states[key] = state
+        else:
+            state.layout = layout
+        if state.embedder is None:
+            try:
+                state.embedder = TextEmbedding(
+                    model_name=layout.embedder_model,
+                    cache_dir=layout.fastembed_cache_dir,
+                    threads=1,
+                    providers=["CPUExecutionProvider"],
+                    enable_cpu_mem_arena=False,
+                )
+                logger.info(
+                    f"Embedder loaded: {layout.embedder_model} "
+                    f"(cache={layout.fastembed_cache_dir})"
+                )
+            except Exception as e:
+                logger.warning(f"Shared embedder init failed (retry on next call): {e}")
+        if state.embedder is not None:
+            state.last_used = time.monotonic()
+        return state
+
+
+def _unload_interval() -> float:
+    with _embedder_lock:
+        idles = [
+            state.layout.embedder_idle_unload_seconds
+            for state in _states.values()
+            if state.layout.embedder_idle_unload_seconds > 0
+        ]
+    if not idles:
+        return 60.0
+    return max(5.0, min(60.0, min(idles) / 2))
+
+
 def _unload_loop() -> None:
-    interval = max(5.0, min(60.0, IDLE_UNLOAD_SECONDS / 2))
     while True:
-        time.sleep(interval)
+        time.sleep(_unload_interval())
         unload_if_idle()
 
 
 def unload_if_idle(now: float | None = None) -> bool:
-    """Release the model when unused for `IDLE_UNLOAD_SECONDS`; True when released."""
-    global _shared_embedder
-    if IDLE_UNLOAD_SECONDS <= 0:
-        return False
+    """Release embedders idle beyond their layout threshold; True when released."""
+    current = time.monotonic() if now is None else now
+    released_any = False
     with _embedder_lock:
-        if _shared_embedder is None or _embedder_users > 0:
-            return False
-        current = time.monotonic() if now is None else now
-        if current - _embedder_last_used < IDLE_UNLOAD_SECONDS:
-            return False
-        released = _shared_embedder
-        _shared_embedder = None
-    del released
-    gc.collect()
-    logger.info(
-        f"Embedder released after {IDLE_UNLOAD_SECONDS}s idle: {EMBEDDER_MODEL}"
-    )
-    return True
+        for state in _states.values():
+            idle = state.layout.embedder_idle_unload_seconds
+            if idle <= 0 or state.embedder is None or state.users > 0:
+                continue
+            if current - state.last_used < idle:
+                continue
+            state.embedder = None
+            released_any = True
+            logger.info(
+                f"Embedder released after {idle}s idle: {state.layout.embedder_model}"
+            )
+    if released_any:
+        gc.collect()
+    return released_any
 
 
 @contextmanager
-def embedder_session() -> Iterator[TextEmbedding | None]:
-    """Yield the shared embedder for the duration of one call.
-
-    The model is not unloaded while any session is active, so long batch jobs keep
-    their handle; releasing the last session restarts the idle timer.
-    """
-    global _embedder_users
-    _ensure_unload_thread()
-    with _embedder_lock:
-        emb = _get_shared_embedder()
-        if emb is not None:
-            _embedder_users += 1
+def embedder_session(
+    layout: StorageLayout | None = None,
+) -> Iterator[TextEmbedding | None]:
+    """Yield the layout-scoped embedder for one call."""
+    resolved = _resolve_layout(layout)
+    _ensure_unload_thread(resolved)
+    state = _state_for(resolved)
+    emb = state.embedder
+    if emb is not None:
+        with _embedder_lock:
+            state.users += 1
     if emb is None:
         yield None
         return
@@ -227,16 +207,18 @@ def embedder_session() -> Iterator[TextEmbedding | None]:
         yield emb
     finally:
         with _embedder_lock:
-            _embedder_users -= 1
-            _embedder_last_used = time.monotonic()
+            state.users -= 1
+            state.last_used = time.monotonic()
 
 
 class PooledEmbedder:
-    """mem0-facing handle that borrows the shared model per call instead of holding
-    its own copy."""
+    """mem0-facing handle that borrows the layout's shared model per call."""
 
-    def __init__(self, embedding_size: int):
+    def __init__(
+        self, embedding_size: int, layout: StorageLayout | None = None
+    ) -> None:
         self.embedding_size = embedding_size
+        self._layout = layout
 
     def embed(
         self,
@@ -249,96 +231,99 @@ class PooledEmbedder:
             docs = [documents]
         else:
             docs = list(documents)
+        layout = _resolve_layout(self._layout)
         encode = (
-            EMBEDDER_SPEC.encode_query
+            layout.embedder_spec.encode_query
             if action in ("search", "query")
-            else EMBEDDER_SPEC.encode_doc
+            else layout.embedder_spec.encode_doc
         )
         encoded = [encode(str(doc)) for doc in docs]
-        with embedder_session() as emb:
+        with embedder_session(layout) as emb:
             if emb is None:
                 raise RuntimeError("embedder unavailable")
             yield from emb.embed(encoded, **kwargs)
 
 
-def embed_doc(text: str) -> np.ndarray | None:
+def embed_doc(text: str, layout: StorageLayout | None = None) -> np.ndarray | None:
     """Embed one document-side string via the configured doc prefix."""
-    with embedder_session() as emb:
+    resolved = _resolve_layout(layout)
+    with embedder_session(resolved) as emb:
         if emb is None:
             return None
-        vectors = list(emb.embed([EMBEDDER_SPEC.encode_doc(str(text))]))
+        vectors = list(emb.embed([resolved.embedder_spec.encode_doc(str(text))]))
     if not vectors:
         return None
     return np.asarray(vectors[0], dtype=np.float32)
 
 
-def embedder_loaded() -> bool:
-    """True when the shared embedder is already loaded in this process."""
-    return _shared_embedder is not None
+def embedder_loaded(layout: StorageLayout | None = None) -> bool:
+    """True when the shared embedder for the layout is already loaded."""
+    with _embedder_lock:
+        if layout is None:
+            return any(state.embedder is not None for state in _states.values())
+        state = _states.get(_layout_key(layout))
+        return state is not None and state.embedder is not None
 
 
-def embed_texts(texts: list[str]) -> list[np.ndarray]:
+def embed_texts(
+    texts: list[str], layout: StorageLayout | None = None
+) -> list[np.ndarray]:
     """Embed passages (document side); empty input or no embedder returns []."""
     if not texts:
         return []
-    with embedder_session() as emb:
+    resolved = _resolve_layout(layout)
+    with embedder_session(resolved) as emb:
         if emb is None:
             return []
+        encode = resolved.embedder_spec.encode_doc
         return [
             np.asarray(vec, dtype=np.float32)
-            for vec in emb.embed([EMBEDDER_SPEC.encode_doc(text) for text in texts])
+            for vec in emb.embed([encode(text) for text in texts])
         ]
 
 
-# ---------------------------------------------------------------------------
-# Query vector cache
-# ---------------------------------------------------------------------------
-
-#: Query-embedding LRU capacity (entries). 0 disables caching.
-_QUERY_CACHE_SIZE = int(os.environ.get("EMBED_QUERY_CACHE_SIZE", "64"))
-_query_cache: OrderedDict[str, np.ndarray] = OrderedDict()
+_query_caches: dict[LayoutKey, OrderedDict[str, np.ndarray]] = {}
 _query_cache_lock = threading.Lock()
 
 
-def embed_query(text: str) -> np.ndarray | None:
-    """Embed a single query string, with a small LRU cache. Returns None when the
-    embedder is unavailable.
+def _query_cache_size() -> int:
+    try:
+        return max(0, int(os.environ.get("EMBED_QUERY_CACHE_SIZE", "64")))
+    except ValueError:
+        return 64
 
-    Within one agent turn, several search tools are often called concurrently with the
-    same query and each used to embed it independently. Query
-    embedding is a pure function, ~45ms per call, so the cache eliminates this
-    duplicated work. mem0 search/query also calls this function via hot.py, so it
-    shares the cache.
 
-    Returns a float32 ndarray. **Read-only for callers** — the object itself is stored
-    in the cache.
-    """
-    if _QUERY_CACHE_SIZE > 0:
+def embed_query(text: str, layout: StorageLayout | None = None) -> np.ndarray | None:
+    """Embed a single query string with a layout-scoped LRU cache."""
+    resolved = _resolve_layout(layout)
+    key = _layout_key(resolved)
+    size = _query_cache_size()
+    cache = _query_caches.setdefault(key, OrderedDict())
+    if size > 0:
         with _query_cache_lock:
-            hit = _query_cache.get(text)
+            hit = cache.get(text)
             if hit is not None:
-                _query_cache.move_to_end(text)
+                cache.move_to_end(text)
                 return hit
 
-    with embedder_session() as emb:
+    with embedder_session(resolved) as emb:
         if emb is None:
             return None
-        vec = np.asarray(
-            list(emb.embed([EMBEDDER_SPEC.encode_query(text)]))[0], dtype=np.float32
-        )
+        encode = resolved.embedder_spec.encode_query
+        vec = np.asarray(list(emb.embed([encode(text)]))[0], dtype=np.float32)
 
-    if _QUERY_CACHE_SIZE > 0:
+    if size > 0:
         with _query_cache_lock:
-            _query_cache[text] = vec
-            _query_cache.move_to_end(text)
-            while len(_query_cache) > _QUERY_CACHE_SIZE:
-                _query_cache.popitem(last=False)
+            cache[text] = vec
+            cache.move_to_end(text)
+            while len(cache) > size:
+                cache.popitem(last=False)
     return vec
 
 
-def count_tokens(text: str) -> int | None:
+def count_tokens(text: str, layout: StorageLayout | None = None) -> int | None:
     """Token count before truncation, or None when the tokenizer is unavailable."""
-    with embedder_session() as emb:
+    with embedder_session(layout) as emb:
         if emb is None:
             return None
         counter = getattr(getattr(emb, "model", emb), "token_count", None)
@@ -346,6 +331,6 @@ def count_tokens(text: str) -> int | None:
             return None
         try:
             return int(counter(text))
-        except Exception as e:  # noqa: BLE001 - a missing count must not stop calibration
+        except Exception as e:
             logger.warning(f"Token count failed: {e}")
             return None

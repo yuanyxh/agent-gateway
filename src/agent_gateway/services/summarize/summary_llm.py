@@ -12,28 +12,32 @@ from pathlib import Path
 import httpx
 
 from agent_gateway.llm import client as llm_client
-from agent_gateway.core.config import ai_api_key, notes_dir
+from agent_gateway.core.config import ai_api_key, llm_timeout, notes_dir
 from agent_gateway.core.observability import SUMMARIZE_ERROR_CODES
 from agent_gateway.core.log_utils import (
     setup_logging,
     write_error_log as _shared_write_error_log,
 )
 
-# ---------------------------------------------------------------------------
-# Configuration (same as summarize.py before the split)
-# ---------------------------------------------------------------------------
-
-#: Primary model key. This module no longer uses it directly to send requests
-#: (LLM calls all go through `llm_client`); it is kept because `summarize.py`'s
-#: `main()` guard reads it from here (exits immediately when the key is missing).
-AI_API_KEY = ai_api_key()
-NOTES_DIR = Path(notes_dir())
-ERROR_LOG = NOTES_DIR / "流水线错误日志.jsonl"
 SUMMARY_LLM_TEMPERATURE = 0.1
-#: LLM call timeout (seconds) snapshot for callers that pass an explicit bound;
-#: the actual default comes from config `llm.timeout` inside `llm_client.chat`.
-SUMMARY_LLM_TIMEOUT = llm_client.DEFAULT_SYNC_TIMEOUT
 SUMMARY_API_TIMEOUT = 10
+
+
+def configured_api_key() -> str:
+    return ai_api_key()
+
+
+def notes_path() -> Path:
+    return Path(notes_dir())
+
+
+def error_log_path() -> Path:
+    return notes_path() / "pipeline_error_log.jsonl"
+
+
+def summary_llm_timeout() -> float:
+    return llm_timeout()
+
 
 logger = setup_logging("summarize")
 
@@ -45,7 +49,7 @@ def write_error_log(msg: str, code: str) -> None:
         raise ValueError(f"unknown summarize error code: {code!r}")
     try:
         _shared_write_error_log(
-            str(ERROR_LOG),
+            str(error_log_path()),
             {
                 "code": code,
                 "message": msg,

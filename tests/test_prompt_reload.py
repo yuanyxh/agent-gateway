@@ -10,7 +10,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from agent_gateway.core import prompt_loader
-from agent_gateway.services.mcp import server_rest
+from agent_gateway.services.rest import routes as server_rest
 
 
 class PromptReloadTest(unittest.TestCase):

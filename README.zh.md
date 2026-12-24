@@ -78,14 +78,16 @@
 
 ```mermaid
 flowchart TD
-    Client["Desktop agent / MCP client"] -->|MCP streamable HTTP| MCP["services.mcp.server"]
+    Client["Desktop agent / MCP client"] -->|MCP streamable HTTP| Edge["services.edge.server"]
     Client -->|HTTP| REST["/api/*"]
     Client -->|Anthropic / OpenAI traffic| Proxy["services.proxy.token_proxy"]
 
-    MCP --> Memory["Hot + cold memory"]
-    MCP --> Graph["Code graph / notes"]
-    MCP --> Web["Search / read"]
-    MCP --> Mesh["Mesh registry"]
+    Edge -->|IPC| Worker["services.memory.worker"]
+    Edge -->|IPC| Scheduler["services.scheduler.worker"]
+    Edge --> Web["Search / read"]
+    Edge --> Mesh["Mesh registry"]
+    Worker --> Memory["Hot + cold memory"]
+    Worker --> Graph["Code graph / notes"]
     REST --> LLM["llm.client"]
     REST --> Summ["Summarize"]
     REST --> Quality["Quality scorer"]
@@ -102,7 +104,9 @@ flowchart TD
 | CLI | `src/agent_gateway/cli/` | `agent-gateway` 入口、服务托管、契约导出 |
 | Core | `src/agent_gateway/core/` | 配置、路径、日志、端口、提示词、l10n、生命周期常量 |
 | LLM | `src/agent_gateway/llm/` | 模型调用唯一出口 |
-| MCP | `src/agent_gateway/services/mcp/` | MCP 服务、REST 路由、记忆工具、项目工具 |
+| Edge | `src/agent_gateway/services/edge/` | MCP/REST/Mesh 入口、租户路由与 IPC 客户端 |
+| Workers | `src/agent_gateway/services/memory/`、`scheduler/`、`runtime/`、`ipc/` | memory/scheduler worker、运行时与 IPC |
+| Protocol | `src/agent_gateway/services/mcp/`、`protocol/`、`rest/` | 工具处理器与共享 REST/工具注册表 |
 | Memory | `src/agent_gateway/services/memory/` | 记忆图、锚点、事实、关联、网络、保留与浓缩 |
 | Retrieval | `src/agent_gateway/services/retrieval/` | 管线、检索臂、融合、门控、校准与追踪 |
 | Graph | `src/agent_gateway/services/graph/` | tree-sitter 索引器、解析器、语言支持 |
@@ -373,7 +377,7 @@ server:
 
 ## 配置
 
-除非 `GATEWAY_CONFIG` 指向其他文件，`agent-gateway` 读取 `$GATEWAY_HOME/agent-gateway.yaml`。优先级为环境变量 > YAML > 内置默认值。`contracts/config.json` 中的全部键（含 `QDRANT_PATH`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL`、`EMBEDDER_IDLE_UNLOAD_SECONDS`、`MCP_SYNONYMS`、`MCP_TOOL_DEFAULTS`、`MODEL_PROXY_*`）统一经 `core.config` 解析；默认值由 `GATEWAY_HOME`/`GATEWAY_CACHE` 派生，不依赖宿主注入。YAML `server.proxy.clientAccel` 与 `server.proxy.clientText` 同时接受 `replaceDefaults` 与 `replace_defaults`，映射为加载器的 `replace_defaults`（默认 false）。
+除非 `GATEWAY_CONFIG` 指向其他文件，`agent-gateway` 读取 `$GATEWAY_HOME/agent-gateway.yaml`。优先级为环境变量 > YAML > 内置默认值。`contracts/config.json` 中的全部键（含 `QDRANT_PATH`、`QDRANT_URL`、`QDRANT_API_KEY`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL`、`EMBEDDER_IDLE_UNLOAD_SECONDS`、`MCP_SYNONYMS`、`MCP_TOOL_DEFAULTS`、`MODEL_PROXY_*`）统一经 `core.config` 解析；默认值由 `GATEWAY_HOME`/`GATEWAY_CACHE` 派生，不依赖宿主注入。YAML `server.proxy.clientAccel` 与 `server.proxy.clientText` 同时接受 `replaceDefaults` 与 `replace_defaults`，映射为加载器的 `replace_defaults`（默认 false）。
 
 | 变量 | 用途 |
 | --- | --- |
@@ -383,7 +387,8 @@ server:
 | `GATEWAY_PROJECT_DIR` | 项目状态目录名，默认 `.agent-gateway` |
 | `GATEWAY_LANG`、`GATEWAY_LOG_MAX_SIZE`、`GATEWAY_LOG_BACKUP_COUNT` | 语言与日志轮转 |
 | `MCP_PORT`、`MODEL_PROXY_PORT` | 服务端口 |
-| `QDRANT_PATH`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL`、`EMBEDDER_DOC_PREFIX`、`EMBEDDER_QUERY_PREFIX` | 向量存储与嵌入模型 |
+| `QDRANT_PATH`、`QDRANT_URL`、`QDRANT_API_KEY`、`FASTEMBED_CACHE_PATH`、`EMBEDDER_MODEL`、`EMBEDDER_DOC_PREFIX`、`EMBEDDER_QUERY_PREFIX` | 向量存储与嵌入模型 |
+| `GATEWAY_TENANTS`、`GATEWAY_TENANT_ID`、`GATEWAY_TENANT_ROOT`、`GATEWAY_USER_ID` | 边缘与工作进程多租户上下文 |
 | `AI_API_KEY`、`AI_LLM_TIMEOUT`、`SUMMARY_MODEL`、`SUMMARY_API_URL` | 模型访问 |
 | `RETRIEVAL_TRACE`、`RETRIEVAL_TRACE_DAYS` | 检索追踪 |
 | `GATEWAY_SEARCH_*` | 搜索引擎列表、顺序、provider 与运行时限 |
@@ -394,6 +399,8 @@ server:
 | `GATEWAY_RENDER_PROVIDER` | `/api/read` 使用的宿主离屏渲染命令 |
 
 设置 `EMBEDDER_DOC_PREFIX` 或 `EMBEDDER_QUERY_PREFIX` 会改变嵌入输入。启用任一前缀的部署在升级后必须调用 `POST /api/retrieval/rebuild` 并指定 `target=hot` 重建热索引，使此前未带前缀写入的向量重新嵌入；两者均未配置的部署不受影响。
+
+设置 `memory.qdrantUrl`（或 `QDRANT_URL`）后记忆存储切换到共享 Qdrant 服务；`memory.qdrantApiKey`（或 `QDRANT_API_KEY`）提供对应 API key。共享模式下冷热 collection 自动带租户命名空间，快照导出/恢复与检索重建只允许当前租户 collection；未设置时沿用租户根本地 Qdrant 路径与旧 collection 名。
 
 `agent-gateway.yaml` 主要配置段：
 
@@ -413,7 +420,7 @@ server:
 
 `memory.brain` 保存网关原生开关（`pairMode` 默认 v3、`sparseFloor`、`attractor`、`forgetting`、`buffer`、`replay`、`semantic`）。宿主会把 `mcp.brain` 持久化到 `agent-gateway.yaml`；需要调整时改用户 `config.yaml` 并重启。`neurons.centroid` 必须与当前 `EMBEDDER_MODEL` 处于同一向量空间：更换模型后先运行 `scripts/memory_centroids.py`（重算质心并写入新的 `network_meta.embedder_tag`），再执行 `memory_brain_backfill.py --sparse --force`；建边时若记录的 tag 与当前模型不一致会直接拒绝。
 
-`memory.anchors` 通过 `MEMORY_ANCHORS_*` 环境变量覆盖控制记忆锚点：`enabled`、`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000）、`recall.maxFacts`（8，限制在 1–20）。锚点相关性完全在本地完成、不调用 LLM：对活跃事实按 `profile_sort_key` 顺序生成字面重合与画像先验分，读取 `fact_embeddings` 中持久化的 fact 级向量做余弦粗筛（缺失或文本哈希变化时按当前 `EMBEDDER_MODEL` 懒回填），核心槽位 `residence`/`spouse` 最多 3 条直带，取前 20 条送入本地 CrossEncoder `bge-reranker-base-int8` 重排并按正分保留至多 `maxFacts` 条；reranker 不可用或异常时降级为本地字面/画像/向量融合排序。可观测：`recall` 响应新增 `anchors_relevance`（engine、degraded、每锚点 pool/kept/filtered、vector_ready/missing/embedded、每候选 edge_id 与 lexical/vector/profile/pre/rerank 分数及阶段、latency_ms），日志写 `[anchors] relevance` 摘要（不含查询与事实正文）。图 schema 版本为 10：`anchors` 与 `entity_aliases` 保存锚点、别名、锚点 `role` 与别名 `role`/`source` 来源，`memory_edges(type='fact')` 增加开放的 `category`/`slot`/`polarity`/`confidence` 以及 `anchor_worthy`/`anchor_reason`/`functional`，并建部分索引 `idx_edges_fact_profile` 与 `idx_edges_fact_anchor`，`entity_merges` 审计已归并的实体，`fact_embeddings(edge_id, model, dims, text_hash, vector, updated_at)` 持久化锚点强相关事实的嵌入，embedder 身份/维度或文本哈希变化时失效重算，`anchor_summaries(anchor_id, lang, content, facts_snapshot, facts_hash, model, prompt_sha256, fact_count, status, last_error, attempts, next_retry_at, updated_at)` 缓存锚点画像摘要（delta 事实增量重算、失效要点本地清理、触发式刷新与访问兜底、失败退避），`anchor_get` 附带最多 3 跳仅经 active 锚点的 `related_profiles`（`via_path` 可追溯、有界截断）与摘要，只读状态见 `GET /api/memory/anchor-summaries` 与 `[anchor_summary] refresh` 日志。隐式自我锚点按 `role="self"`/`implicit=1` 与稳定实体 ID 识别，规范名为 `self`；`entity_extract` 输出 `role="self"` 与原语种表面形式别名，代码按角色归一，不依赖内置代词词表。只有 `role=self_ref` 的别名参与自我锚点召回匹配；历史泛化标签与身份名（如规范标签或用户 ID）只保留精确解析。开放描述只做去空白与小写，不设固定 category 或 slot 白名单；`anchor_worthy` 默认 false 且不与 category 绑定：来源体裁不决定真假；来源核心须直接陈述主体自身持续画像属性，命题须为属性句而非情境句，归属须属于主体自身且脱离语境画像价值成立；`anchor_worthy=true` 必须同时满足来源文本非空、`subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空 `anchor_reason`；指令/要求/风格约束与记忆系统元数据为 `false`；来源二手转述、引用其他记忆/记录/标签/他人结论，或把偏好/评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 `false`；不设维度/关键词/来源标题关键词白名单；初次判 `true` 的候选在写入与重判路径须经过独立 `anchor_validate` 复核，输入包含来源记忆 title/context/fact，明确判否（`anchor_worthy=0`）或任一必需 gate 显式为 0 写 false，缺失/None gate、空理由、缺来源、结构不完整、校验不可用或未得出结论保留 `anchor_worthy=NULL` 交自动重判；写入路径从调用方传入的记忆原文或 `memory_nodes` 读取来源，重判路径按 edge `metadata.evidence` 读取来源，输入过大时分批调用而不静默截断；事实有非空 slot 或模型判定为 `functional` 时按单值关闭同槽旧边，多值事实并存。只有 `anchor_worthy=true` 的事实进入画像、召回与 `anchor_list`（`fact_count` 统计强锚点事实，`total_fact_count` 统计全部活跃事实边）；未判定事实不展示并通过 `unjudged_count` 返回，有证据的负面偏好仍是锚点事实。记忆被取代或退休时，仅由退休证据支撑的事实会关闭，混用证据保留并重算 `supports`，冲突事实关闭旧边并令 `contradicts+1`。旧库升级后的历史 NULL 事实由 `consolidation_scheduler` 的小时 tick 自动、有界重判：每轮最多处理 80 条活跃 fact 边，每批最多 40 条、并发最多 2、单次调用走 `llm.timeout` 且后台重试总尝试不超过 2 次；无待判边或 LLM 未配置时不调用 LLM；新边优先，失败或未判定保持 NULL，并在 `memory_edges.metadata` 以 additive 键 `anchor_rejudge_attempts` / `anchor_rejudge_next_at` 记录尝试次数与下次重试时间，指数退避基数为 3600s、上限为 86400s；成功判定会清理重试键且不覆盖其他 metadata。写入路径在抽取未给出 `anchor_worthy`、true 候选缺可追溯理由，或独立校验不可用、未得出结论、抛出异常时也保留 NULL；未判定事实不进入锚点画像与召回，只计入 `unjudged_count`。需要批量或按游标处理历史数据时仍可运行 `scripts/backfill_memory_facts.py --rejudge-anchors`（与自动任务共用服务端实现；先用 `--dry-run` 检查，真实执行会用 `VACUUM INTO` 创建备份）。未判定前历史事实的 `anchor_worthy` 保持 NULL，普通非锚点召回与事实冲突处理不受影响，但不会出现在锚点画像、`anchor_list` 与锚点召回中，也不计为非锚点事实，只计入 `unjudged_count`，首次召回会记录 `anchor_worthy` NULL 占比告警日志，并说明自动重判会按有界重试与退避处理。别名同步、默认自我锚点创建、历史兼容角色、升级与嵌入可用以下脚本回填： <!-- overfit-allow: 配置默认值说明 -->
+`memory.anchors` 通过 `MEMORY_ANCHORS_*` 环境变量覆盖控制记忆锚点：`enabled`、`autoPromote`、`minMentions`（3）、`minFactDegree`（2）、`minImportance`（7）、`autoMax`（200 个活跃非隐式锚点）、`fuzzyMatch`、`fuzzyFloor`（0.55），以及 `recall.maxAnchors`（3）、`recall.maxRelated`（3）、`recall.maxChars`（2000）、`recall.maxFacts`（8，限制在 1–20）。锚点相关性完全在本地完成、不调用 LLM：对活跃事实按 `profile_sort_key` 顺序生成字面重合与画像先验分，读取 `fact_embeddings` 中持久化的 fact 级向量做余弦粗筛（缺失或文本哈希变化时按当前 `EMBEDDER_MODEL` 懒回填），核心槽位 `residence`/`spouse` 最多 3 条直带，取前 20 条送入本地 CrossEncoder `bge-reranker-base-int8` 重排并按正分保留至多 `maxFacts` 条；reranker 不可用或异常时降级为本地字面/画像/向量融合排序。可观测：`recall` 响应新增 `anchors_relevance`（engine、degraded、每锚点 pool/kept/filtered、vector_ready/missing/embedded、每候选 edge_id 与 lexical/vector/profile/pre/rerank 分数及阶段、latency_ms），日志写 `[anchors] relevance` 摘要（不含查询与事实正文）。图 schema 版本为 11：`anchors` 与 `entity_aliases` 保存锚点、别名、锚点 `role` 与别名 `role`/`source` 来源，`memory_edges(type='fact')` 增加开放的 `category`/`slot`/`polarity`/`confidence` 以及 `anchor_worthy`/`anchor_reason`/`functional`，并建部分索引 `idx_edges_fact_profile` 与 `idx_edges_fact_anchor`，`idx_nodes_episode` 索引 `metadata.episode_id` 以加速 episode 投影边查询，`entity_merges` 审计已归并的实体，`fact_embeddings(edge_id, model, dims, text_hash, vector, updated_at)` 持久化锚点强相关事实的嵌入，embedder 身份/维度或文本哈希变化时失效重算，`anchor_summaries(anchor_id, lang, content, facts_snapshot, facts_hash, model, prompt_sha256, fact_count, status, last_error, attempts, next_retry_at, updated_at)` 缓存锚点画像摘要（delta 事实增量重算、失效要点本地清理、触发式刷新与访问兜底、失败退避），`anchor_get` 附带最多 3 跳仅经 active 锚点的 `related_profiles`（`via_path` 可追溯、有界截断）与摘要，只读状态见 `GET /api/memory/anchor-summaries` 与 `[anchor_summary] refresh` 日志。隐式自我锚点按 `role="self"`/`implicit=1` 与稳定实体 ID 识别，规范名为 `self`；`entity_extract` 输出 `role="self"` 与原语种表面形式别名，代码按角色归一，不依赖内置代词词表。只有 `role=self_ref` 的别名参与自我锚点召回匹配；历史泛化标签与身份名（如规范标签或用户 ID）只保留精确解析。开放描述只做去空白与小写，不设固定 category 或 slot 白名单；`anchor_worthy` 默认 false 且不与 category 绑定：来源体裁不决定真假；来源核心须直接陈述主体自身持续画像属性，命题须为属性句而非情境句，归属须属于主体自身且脱离语境画像价值成立；`anchor_worthy=true` 必须同时满足来源文本非空、`subject_bound`、`session_independent`、`source_direct`、`source_about_subject`、`personal_attribute`、`stable_general`、`profile_value` 与非空 `anchor_reason`；指令/要求/风格约束与记忆系统元数据为 `false`；来源二手转述、引用其他记忆/记录/标签/他人结论，或把偏好/评价作为当次任务背景、依据、理由引用的，不构成当前来源直接陈述；长期持有或使用的具体个人对象、长期职责本身可为画像属性，具体性、单件、并列列举或非聚合表述不构成否定理由；外部环境、工具、设备、账号、平台或项目状态的配置、标识、清单、归属或操作记录仍为 `false`；不设维度/关键词/来源标题关键词白名单；初次判 `true` 的候选在写入与重判路径须经过独立 `anchor_validate` 复核，输入包含来源记忆 title/context/fact，明确判否（`anchor_worthy=0`）或任一必需 gate 显式为 0 写 false，缺失/None gate、空理由、缺来源、结构不完整、校验不可用或未得出结论保留 `anchor_worthy=NULL` 交自动重判；写入路径从调用方传入的记忆原文或 `memory_nodes` 读取来源，重判路径按 edge `metadata.evidence` 读取来源，输入过大时分批调用而不静默截断；事实有非空 slot 或模型判定为 `functional` 时按单值关闭同槽旧边，多值事实并存。只有 `anchor_worthy=true` 的事实进入画像、召回与 `anchor_list`（`fact_count` 统计强锚点事实，`total_fact_count` 统计全部活跃事实边）；未判定事实不展示并通过 `unjudged_count` 返回，有证据的负面偏好仍是锚点事实。记忆被取代或退休时，仅由退休证据支撑的事实会关闭，混用证据保留并重算 `supports`，冲突事实关闭旧边并令 `contradicts+1`。旧库升级后的历史 NULL 事实由 `consolidation_scheduler` 的小时 tick 自动、有界重判：每轮最多处理 80 条活跃 fact 边，每批最多 40 条、并发最多 2、单次调用走 `llm.timeout` 且后台重试总尝试不超过 2 次；无待判边或 LLM 未配置时不调用 LLM；新边优先，失败或未判定保持 NULL，并在 `memory_edges.metadata` 以 additive 键 `anchor_rejudge_attempts` / `anchor_rejudge_next_at` 记录尝试次数与下次重试时间，指数退避基数为 3600s、上限为 86400s；成功判定会清理重试键且不覆盖其他 metadata。写入路径在抽取未给出 `anchor_worthy`、true 候选缺可追溯理由，或独立校验不可用、未得出结论、抛出异常时也保留 NULL；未判定事实不进入锚点画像与召回，只计入 `unjudged_count`。需要批量或按游标处理历史数据时仍可运行 `scripts/backfill_memory_facts.py --rejudge-anchors`（与自动任务共用服务端实现；先用 `--dry-run` 检查，真实执行会用 `VACUUM INTO` 创建备份）。未判定前历史事实的 `anchor_worthy` 保持 NULL，普通非锚点召回与事实冲突处理不受影响，但不会出现在锚点画像、`anchor_list` 与锚点召回中，也不计为非锚点事实，只计入 `unjudged_count`，首次召回会记录 `anchor_worthy` NULL 占比告警日志，并说明自动重判会按有界重试与退避处理。别名同步、默认自我锚点创建、历史兼容角色、升级与嵌入可用以下脚本回填： <!-- overfit-allow: 配置默认值说明 -->
 
 ```bash
 python scripts/backfill_memory_anchors.py --db <memory_graph.sqlite> [--dry-run] [--limit N] [--user-id <id>] [--embeddings-only] [--force]

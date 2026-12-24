@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import threading
 from datetime import date, datetime
 from pathlib import Path
 from typing import cast
@@ -22,7 +23,8 @@ logger = logging.getLogger("gateway.config_loader")
 
 
 #: (path, mtime_ns, size) -> parsed mapping. A config reload is picked up on the next read.
-_cache: tuple[tuple[str, int, int], dict[str, JsonValue]] | None = None
+_cache: dict[tuple[str, int, int], dict[str, JsonValue]] = {}
+_cache_lock = threading.RLock()
 
 
 def config_file() -> Path:
@@ -31,6 +33,11 @@ def config_file() -> Path:
     if explicit:
         return Path(os.path.abspath(os.path.expanduser(explicit)))
     return paths.gateway_home() / CONFIG_FILE_NAME
+
+
+def config_file_for_root(root: str) -> Path:
+    """Tenant-scoped config path: `CONFIG_FILE_NAME` under the tenant root."""
+    return Path(root) / CONFIG_FILE_NAME
 
 
 def _to_json_value(
@@ -76,7 +83,6 @@ def _to_json_value(
 
 def load_document(path: Path | None = None) -> dict[str, JsonValue]:
     """Typed config mapping; raises `BoundaryError` for invalid nodes."""
-    global _cache
     target = path or config_file()
     try:
         stat = target.stat()
@@ -84,8 +90,10 @@ def load_document(path: Path | None = None) -> dict[str, JsonValue]:
         return {}
 
     key = (str(target), stat.st_mtime_ns, stat.st_size)
-    if _cache is not None and _cache[0] == key:
-        return _cache[1]
+    with _cache_lock:
+        cached = _cache.get(key)
+    if cached is not None:
+        return cached
 
     parsed: dict[str, JsonValue] = {}
     if yaml is None:
@@ -99,7 +107,11 @@ def load_document(path: Path | None = None) -> dict[str, JsonValue]:
             if isinstance(loaded, dict):
                 parsed = cast(dict[str, JsonValue], _to_json_value(loaded, "config"))
 
-    _cache = (key, parsed)
+    with _cache_lock:
+        stale = [old for old in _cache if old[0] == str(target) and old != key]
+        for old in stale:
+            _cache.pop(old, None)
+        _cache[key] = parsed
     return parsed
 
 
@@ -108,9 +120,11 @@ def load(path: Path | None = None) -> dict[str, JsonValue]:
     return load_document(path)
 
 
-def value(dotted: str, default: JsonValue | None = None) -> JsonValue | None:
-    """Read a dotted key (`llm.apiKey`); any missing level yields `default`."""
-    node: JsonValue = load_document()
+def value_in(
+    document: dict[str, JsonValue], dotted: str, default: JsonValue | None = None
+) -> JsonValue | None:
+    """Read a dotted key from an already-loaded document."""
+    node: JsonValue = document
     for part in dotted.split("."):
         if not isinstance(node, dict) or part not in node:
             return default
@@ -118,7 +132,12 @@ def value(dotted: str, default: JsonValue | None = None) -> JsonValue | None:
     return default if node is None else node
 
 
+def value(dotted: str, default: JsonValue | None = None) -> JsonValue | None:
+    """Read a dotted key (`llm.apiKey`); any missing level yields `default`."""
+    return value_in(load_document(), dotted, default)
+
+
 def reset_cache() -> None:
     """Drop the parsed cache (tests, explicit reload)."""
-    global _cache
-    _cache = None
+    with _cache_lock:
+        _cache.clear()

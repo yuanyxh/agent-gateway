@@ -6,31 +6,77 @@ import json
 import time
 import sqlite3
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import graph_index, store
 
 logger = setup_logging("server")
 
-DEFAULT_CALLS = int(config.yaml_value("memory.replay.defaultCalls", 40))
-DEFAULT_SECONDS = float(config.yaml_value("memory.replay.defaultSeconds", 1200))
-WIDTH = int(config.yaml_value("memory.replay.width", 5))
-HOPS = int(config.yaml_value("memory.replay.hops", 4))
-REINFORCE_DELTA = float(config.yaml_value("memory.replay.reinforceDelta", 0.05))
-SEED_SCAN_LIMIT = int(config.yaml_value("memory.replay.seedScanLimit", 500))
+
+@dataclass(frozen=True)
+class ReplaySettings:
+    default_calls: int
+    default_seconds: float
+    width: int
+    hops: int
+    reinforce_delta: float
+    seed_scan_limit: int
+    infer_weight: float
+    infer_accept_weight: float
+    infer_days: int
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> ReplaySettings:
+        return cls(
+            default_calls=int(
+                config.yaml_value("memory.replay.defaultCalls", 40, context=context)
+            ),
+            default_seconds=float(
+                config.yaml_value("memory.replay.defaultSeconds", 1200, context=context)
+            ),
+            width=int(config.yaml_value("memory.replay.width", 5, context=context)),
+            hops=int(config.yaml_value("memory.replay.hops", 4, context=context)),
+            reinforce_delta=float(
+                config.yaml_value("memory.replay.reinforceDelta", 0.05, context=context)
+            ),
+            seed_scan_limit=int(
+                config.yaml_value("memory.replay.seedScanLimit", 500, context=context)
+            ),
+            infer_weight=float(
+                config.yaml_value("memory.replay.inferWeight", 0.35, context=context)
+            ),
+            infer_accept_weight=float(
+                config.yaml_value(
+                    "memory.replay.inferAcceptWeight", 0.6, context=context
+                )
+            ),
+            infer_days=int(
+                config.yaml_value("memory.replay.inferDays", 14, context=context)
+            ),
+        )
+
+
+def _settings(context: TenantContext | None) -> ReplaySettings:
+    ctx = context if context is not None else TenantContext.default_local()
+    return ReplaySettings.from_config(ctx)
 
 
 def sample_seeds(
     *,
-    limit: int = DEFAULT_CALLS,
+    limit: int | None = None,
     db_path: str | None = None,
     now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
     now = now or datetime.now()
+    settings = _settings(context)
+    resolved_limit = settings.default_calls if limit is None else limit
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT n.neuron_id, n.importance, COALESCE(MAX(a.strength), 0.0), "
@@ -42,7 +88,7 @@ def sample_seeds(
             "SELECT 1 FROM synapses s WHERE s.status='active' "
             "AND (s.from_neuron = n.neuron_id OR s.to_neuron = n.neuron_id)) "
             "GROUP BY n.neuron_id "
-            f"ORDER BY n.importance DESC LIMIT {max(1, int(SEED_SCAN_LIMIT))}"
+            f"ORDER BY n.importance DESC LIMIT {max(1, int(settings.seed_scan_limit))}"
         ).fetchall()
     scored = []
     for neuron_id, importance, strength, last_at in rows:
@@ -52,7 +98,7 @@ def sample_seeds(
     scored.sort(reverse=True)
     return [
         {"neuron_id": neuron_id, "score": round(weight, 4)}
-        for weight, neuron_id in scored[: max(1, limit)]
+        for weight, neuron_id in scored[: max(1, resolved_limit)]
     ]
 
 
@@ -60,16 +106,21 @@ def walk_sequences(
     index: graph_index.GraphIndex,
     seed: str,
     *,
-    width: int = WIDTH,
-    hops: int = HOPS,
+    width: int | None = None,
+    hops: int | None = None,
+    context: TenantContext | None = None,
 ) -> list[list[str]]:
-    result = index.expand(seed, hops=hops, limit=width)
+    settings = _settings(context)
+    resolved_width = settings.width if width is None else width
+    resolved_hops = settings.hops if hops is None else hops
+    result = index.expand(seed, hops=resolved_hops, limit=resolved_width)
     sequences = [[seed, item["neuron_id"]] for item in result["neurons"]]
     for item in result["neurons"]:
         path = item.get("path") or []
         if len(path) > 2:
             sequences.append(path)
-    return sequences[:width]
+    bounded = sequences[:resolved_width]  # overfit-allow: 有界扩展
+    return bounded
 
 
 def propose_inference(path: list[str]) -> dict[str, Any] | None:
@@ -123,16 +174,22 @@ def calls_today(db_path: str | None = None, *, today: datetime | None = None) ->
 async def run_replay(
     *,
     db_path: str | None = None,
-    budget_calls: int = DEFAULT_CALLS,
-    budget_seconds: float = DEFAULT_SECONDS,
+    budget_calls: int | None = None,
+    budget_seconds: float | None = None,
     now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    if not config.memory_brain_replay():
+    if not config.memory_brain_replay(context):
         return {"sampled": 0, "reinforced": 0, "stopped": "disabled"}
     if not llm_client.is_configured():
         return {"sampled": 0, "reinforced": 0, "stopped": "no_llm"}
+    settings = _settings(context)
+    call_budget = settings.default_calls if budget_calls is None else budget_calls
+    second_budget = (
+        settings.default_seconds if budget_seconds is None else budget_seconds
+    )
     spent = calls_today(db_path)
-    remaining = max(0, int(budget_calls) - spent)
+    remaining = max(0, int(call_budget) - spent)
     if remaining <= 0:
         return {
             "sampled": 0,
@@ -143,7 +200,7 @@ async def run_replay(
         }
     started = time.monotonic()
     run_id = f"rp_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}"
-    seeds = sample_seeds(limit=max(10, remaining * 2), db_path=db_path)
+    seeds = sample_seeds(limit=max(10, remaining * 2), db_path=db_path, context=context)
     index = graph_index.current(db_path)
     calls = 0
     reinforced = 0
@@ -162,10 +219,10 @@ async def run_replay(
             if calls >= remaining:
                 stopped = "budget"
                 break
-            if time.monotonic() - started > budget_seconds:
+            if time.monotonic() - started > second_budget:
                 stopped = "time"
                 break
-            sequences = walk_sequences(index, seed["neuron_id"])
+            sequences = walk_sequences(index, seed["neuron_id"], context=context)
             if not sequences:
                 continue
             with store.connect(db_path) as connection:
@@ -196,7 +253,7 @@ async def run_replay(
                 failed += 1
                 continue
             for path in parsed["reinforce"]:
-                reinforced += _reinforce_path(path, db_path=db_path)
+                reinforced += _reinforce_path(path, db_path=db_path, context=context)
                 proposal = propose_inference(path)
                 if proposal is None:
                     continue
@@ -206,10 +263,11 @@ async def run_replay(
                     run_id=run_id,
                     reason=proposal["reason"],
                     db_path=db_path,
+                    context=context,
                 )
                 if action == "inserted":
                     inferred += 1
-        expired = expire_inferences(db_path=db_path)
+        expired = expire_inferences(db_path=db_path, context=context)
     finally:
         with store.connect(db_path) as connection:
             connection.execute(
@@ -240,11 +298,6 @@ def _title_connection(db_path: str | None, neuron_id: str) -> str:
         return _title(connection, neuron_id)
 
 
-INFER_WEIGHT = float(config.yaml_value("memory.replay.inferWeight", 0.35))
-INFER_ACCEPT_WEIGHT = float(config.yaml_value("memory.replay.inferAcceptWeight", 0.6))
-INFER_DAYS = int(config.yaml_value("memory.replay.inferDays", 14))
-
-
 def write_inference(
     left: str,
     right: str,
@@ -253,8 +306,10 @@ def write_inference(
     reason: str = "",
     db_path: str | None = None,
     now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> str:
     now = now or datetime.now()
+    settings = _settings(context)
     pair = sorted((left, right))
     if pair[0] == pair[1]:
         return "skipped"
@@ -272,8 +327,8 @@ def write_inference(
             (
                 pair[0],
                 pair[1],
-                INFER_WEIGHT,
-                INFER_WEIGHT,
+                settings.infer_weight,
+                settings.infer_weight,
                 now.isoformat(),
                 now.isoformat(),
                 f'{{"run_id": "{run_id}", "reason": "{reason}"}}',
@@ -283,9 +338,17 @@ def write_inference(
 
 
 def expire_inferences(
-    *, days: int = INFER_DAYS, db_path: str | None = None, now: datetime | None = None
+    *,
+    days: int | None = None,
+    db_path: str | None = None,
+    now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> int:
-    cutoff = ((now or datetime.now()) - timedelta(days=max(1, int(days)))).isoformat()
+    settings = _settings(context)
+    resolved_days = settings.infer_days if days is None else days
+    cutoff = (
+        (now or datetime.now()) - timedelta(days=max(1, int(resolved_days)))
+    ).isoformat()
     with store.connect(db_path) as connection:
         return connection.execute(
             "UPDATE synapses SET status='archived', updated_at=? "
@@ -295,18 +358,19 @@ def expire_inferences(
 
 
 def decide_inference(
-    synapse_id: int, *, accept: bool, db_path: str | None = None
+    synapse_id: int,
+    *,
+    accept: bool,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> bool:
+    weight = _settings(context).infer_accept_weight
     with store.connect(db_path) as connection:
         if accept:
             cursor = connection.execute(
                 "UPDATE synapses SET inferred=0, kind='assoc', weight=?, updated_at=? "
                 "WHERE synapse_id=?",
-                (
-                    INFER_ACCEPT_WEIGHT,
-                    datetime.now().isoformat(),
-                    int(synapse_id),
-                ),
+                (weight, datetime.now().isoformat(), int(synapse_id)),
             )
         else:
             cursor = connection.execute(
@@ -316,8 +380,14 @@ def decide_inference(
     return cursor.rowcount > 0
 
 
-def _reinforce_path(path: list[str], *, db_path: str | None) -> int:
+def _reinforce_path(
+    path: list[str],
+    *,
+    db_path: str | None,
+    context: TenantContext | None = None,
+) -> int:
     updated = 0
+    delta = _settings(context).reinforce_delta
     for left, right in zip(path, path[1:]):
         pair = sorted((left, right))
         with store.connect(db_path) as connection:
@@ -329,6 +399,8 @@ def _reinforce_path(path: list[str], *, db_path: str | None) -> int:
             continue
         from agent_gateway.services.memory import strength
 
-        strength.reinforce_synapse(int(row[0]), delta=REINFORCE_DELTA, db_path=db_path)
+        strength.reinforce_synapse(
+            int(row[0]), delta=delta, db_path=db_path, context=context
+        )
         updated += 1
     return updated

@@ -16,10 +16,8 @@ from agent_gateway.core.conventions import (
     TIMESTAMP_FORMAT,
 )
 from agent_gateway.services.summarize import constants, storage as sum_storage
-from agent_gateway.services.summarize.summary_llm import (
-    ERROR_LOG,
-    SUMMARY_API_TIMEOUT,
-)
+from agent_gateway.services.summarize.summary_llm import SUMMARY_API_TIMEOUT
+from agent_gateway.services.summarize import summary_llm as sum_llm
 
 __all__ = ["summarize_contract"]
 
@@ -126,8 +124,8 @@ def summarize_contract() -> dict[str, Any]:
                 "default": "<GATEWAY_HOME>/notes",
             },
             "extracts_dir": "<notes_dir>/Extracts",
-            "error_log": "<notes_dir>/流水线错误日志.jsonl",
-            "error_log_ref": str(ERROR_LOG.name),
+            "error_log": "<notes_dir>/pipeline_error_log.jsonl",
+            "error_log_ref": str(sum_llm.error_log_path().name),
             "cold_sync_db": storage.COLD_SYNC_DB_FILE,
             "last_run": storage.SUMMARIZE_LAST_RUN_FILE,
             "lock": storage.SUMMARIZE_LOCK_FILE,
@@ -155,16 +153,16 @@ def summarize_contract() -> dict[str, Any]:
             "fetch": {
                 "endpoint": "/api/memories/recent",
                 "query_defaults": {
-                    "limit": constants.SUMMARY_MEMORY_LIMIT,
-                    "lookback_days": constants.SUMMARY_MEMORY_DAYS,
+                    "limit": constants.summary_memory_limit(),
+                    "lookback_days": constants.summary_memory_days(),
                 },
                 "response_pagination": ["truncated", "remaining", "next_cursor"],
             },
             "aggregate": {
-                "max_rounds": constants.AGGREGATE_MAX_ROUNDS,
-                "batch_threshold": constants.AGGREGATE_BATCH_THRESHOLD,
-                "batch_size": constants.AGGREGATE_BATCH_SIZE,
-                "temperature": constants.AGGREGATE_LLM_TEMPERATURE,
+                "max_rounds": constants.aggregate_max_rounds(),
+                "batch_threshold": constants.aggregate_batch_threshold(),
+                "batch_size": constants.aggregate_batch_size(),
+                "temperature": constants.aggregate_llm_temperature(),
                 "group_fields": ["topic", "tags", "facts", "retain"],
             },
             "refine": {
@@ -276,7 +274,7 @@ def summarize_contract() -> dict[str, Any]:
                 "code_map": dict(_ERROR_CODE_MAP),
             },
             "git": {
-                "timeout_seconds": constants.SUMMARY_GIT_TIMEOUT,
+                "timeout_seconds": constants.summary_git_timeout(),
                 "stages": ["rules", "after write"],
                 "error_codes": ["git_add", "git_commit", "git_timeout", "git_error"],
             },
@@ -292,18 +290,18 @@ def summarize_contract() -> dict[str, Any]:
             },
             "http_timeout_seconds": SUMMARY_API_TIMEOUT,
             "llm_fields": {
-                "temperature": constants.AGGREGATE_LLM_TEMPERATURE,
-                "keyword_max_tokens": constants.SUMMARY_KEYWORD_MAX_TOKENS,
-                "judge_max_tokens": constants.SUMMARY_JUDGE_MAX_TOKENS,
-                "gen_max_tokens": constants.SUMMARY_GEN_MAX_TOKENS,
-                "search_limit": constants.SUMMARY_SEARCH_LIMIT,
-                "keyword_count": constants.SUMMARY_KEYWORD_COUNT,
-                "merge_lookback_chars": constants.SUMMARY_MERGE_LOOKBACK_CHARS,
-                "facts_max_chars": constants.SUMMARY_FACTS_MAX_CHARS,
-                "rule_summary_max_chars": constants.SUMMARY_RULE_SUMMARY_MAX_CHARS,
-                "dup_sim_threshold": constants.SUMMARY_DUP_SIM_THRESHOLD,
-                "topic_jaccard": constants.SUMMARY_TOPIC_JACCARD,
-                "fragment_line_min": constants.SUMMARY_FRAGMENT_LINE_MIN,
+                "temperature": constants.aggregate_llm_temperature(),
+                "keyword_max_tokens": constants.summary_keyword_max_tokens(),
+                "judge_max_tokens": constants.summary_judge_max_tokens(),
+                "gen_max_tokens": constants.summary_gen_max_tokens(),
+                "search_limit": constants.summary_search_limit(),
+                "keyword_count": constants.summary_keyword_count(),
+                "merge_lookback_chars": constants.summary_merge_lookback_chars(),
+                "facts_max_chars": constants.summary_facts_max_chars(),
+                "rule_summary_max_chars": constants.summary_rule_summary_max_chars(),
+                "dup_sim_threshold": constants.summary_dup_sim_threshold(),
+                "topic_jaccard": constants.summary_topic_jaccard(),
+                "fragment_line_min": constants.summary_fragment_line_min(),
             },
         },
         "conventions": {

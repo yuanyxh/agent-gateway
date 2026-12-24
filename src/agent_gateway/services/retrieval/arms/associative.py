@@ -12,10 +12,11 @@ from agent_gateway.core.memory_lifecycle import (
 )
 from agent_gateway.core import embedder as server_embed, runtime_state as server_state
 from agent_gateway.core.settings import (
-    DEFAULT_HEAT_SCORE,
-    DEFAULT_USER_ID,
     EPISODE_FIELD,
+    MemoryTuning,
+    StorageLayout,
 )
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import attractor, buffer, graph_index, network
 from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.arms.recall import (
@@ -31,21 +32,35 @@ logger = setup_logging("server")
 _DEFAULT_TIER_PENALTY = {"active": 1.0, "warm": 0.85, "archive": 0.60, "trash": 0.0}
 
 
+def _ctx(context: TenantContext | None) -> TenantContext:
+    return context if context is not None else TenantContext.default_local()
+
+
+def _tuning(context: TenantContext | None) -> MemoryTuning:
+    return MemoryTuning.from_config(_ctx(context))
+
+
+def _layout(context: TenantContext | None) -> StorageLayout:
+    return StorageLayout.from_config(_ctx(context))
+
+
 def _hot_memory() -> Any:
     getter: Callable[[], Any] = server_state.get_hot_memory
     return getter()
 
 
-def hop_decay() -> float:
-    return tuning.float_value("associative.hopDecay", 0.75)
+def hop_decay(context: TenantContext | None = None) -> float:
+    return tuning.float_value("associative.hopDecay", 0.75, context=context)
 
 
-def neighbor_heat_factor() -> float:
-    return tuning.float_value("associative.neighborHeatFactor", 0.75)
+def neighbor_heat_factor(context: TenantContext | None = None) -> float:
+    return tuning.float_value("associative.neighborHeatFactor", 0.75, context=context)
 
 
-def tier_penalty() -> dict[str, float]:
-    return tuning.map_value("associative.tierPenalty", _DEFAULT_TIER_PENALTY)
+def tier_penalty(context: TenantContext | None = None) -> dict[str, float]:
+    return tuning.map_value(
+        "associative.tierPenalty", _DEFAULT_TIER_PENALTY, context=context
+    )
 
 
 def soft_seeds(
@@ -56,15 +71,16 @@ def soft_seeds(
     floor: float | None = None,
     limit: int = 5,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
     if hot is None:
         return []
     if floor is None:
-        floor = tuning.float_value("associative.softSeedFloor", 0.40)
+        floor = tuning.float_value("associative.softSeedFloor", 0.40, context=context)
     try:
         raw = hot.search(
             query.text,
-            filters={"user_id": DEFAULT_USER_ID, "NOT": [{"archived": True}]},
+            filters={"user_id": _ctx(context).user_id, "NOT": [{"archived": True}]},
             top_k=max(limit * 3, limit),
             threshold=0.0,
             explain=True,
@@ -110,14 +126,19 @@ def spread(
     beam: int | None = None,
     floor: float | None = None,
     visited_cap: int | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    depth = depth or config.memory_neuron_max_depth()
-    beam = beam or config.memory_neuron_beam()
-    floor = config.memory_neuron_activation_floor() if floor is None else floor
+    depth = depth or config.memory_neuron_max_depth(context)
+    beam = beam or config.memory_neuron_beam(context)
+    floor = config.memory_neuron_activation_floor(context) if floor is None else floor
     if visited_cap is None:
-        visited_cap = tuning.int_value("associative.maxVisitedNeurons", 50)
-    edges_per_neuron = tuning.int_value("associative.edgesPerNeuron", 8)
-    decay = hop_decay() * neighbor_heat_factor()
+        visited_cap = tuning.int_value(
+            "associative.maxVisitedNeurons", 50, context=context
+        )
+    edges_per_neuron = tuning.int_value(
+        "associative.edgesPerNeuron", 8, context=context
+    )
+    decay = hop_decay(context) * neighbor_heat_factor(context)
     activation: dict[str, float] = {}
     paths: dict[str, list[dict[str, Any]]] = {}
     for seed in seeds:
@@ -223,12 +244,14 @@ def score_members(
     include_archived: bool = False,
     exclude: set[str] | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
     if query_vec is None or not activated:
         return []
+    default_heat = _tuning(context).default_heat_score
     by_neuron = network.members_of_many(
         [item["neuron_id"] for item in activated],
-        limit=tuning.int_value("associative.membersPerVisit", 5),
+        limit=tuning.int_value("associative.membersPerVisit", 5, context=context),
         db_path=db_path,
     )
     member_ids: list[str] = []
@@ -240,7 +263,7 @@ def score_members(
     points = _points(hot, member_ids)
     activations = network.activations(member_ids, db_path=db_path)
     out: dict[str, RetrievedItem] = {}
-    penalties = tier_penalty()
+    penalties = tier_penalty(context)
     for item in activated:
         for member in by_neuron.get(item["neuron_id"], []):
             member_id = member["node_id"]
@@ -282,7 +305,7 @@ def score_members(
                 match_kind="associated",
                 extra={
                     **row_dimensions(payload, str(payload.get("data") or "")),
-                    "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+                    "heat_score": payload.get("heat_score", default_heat),
                     "episode_id": str(payload.get(EPISODE_FIELD) or ""),
                     "neuron_id": item["neuron_id"],
                     "activation": round(float(item["activation"]), 4),
@@ -295,7 +318,12 @@ def score_members(
     return list(out.values())
 
 
-def _refine(result: dict[str, Any], *, db_path: str | None) -> dict[str, Any]:
+def _refine(
+    result: dict[str, Any],
+    *,
+    db_path: str | None,
+    context: TenantContext | None = None,
+) -> dict[str, Any]:
     """Run the attractor from the strongest spread results, keeping spread paths."""
     items = result.get("activated") or []
     if not items:
@@ -303,9 +331,9 @@ def _refine(result: dict[str, Any], *, db_path: str | None) -> dict[str, Any]:
     paths = {item["neuron_id"]: item.get("path") or [] for item in items}
     seeds = {
         item["neuron_id"]: float(item["activation"])
-        for item in items[: config.memory_neuron_beam()]
+        for item in items[: config.memory_neuron_beam(context)]
     }
-    refined = attractor.activate(seeds, db_path=db_path)
+    refined = attractor.activate(seeds, db_path=db_path, context=context)
     if not refined["activated"]:
         return result
     merged = [
@@ -326,10 +354,12 @@ def associative_expand(
     *,
     hot: Any = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
-    if not config.memory_neuron_enabled():
+    if not config.memory_neuron_enabled(context):
         return []
-    query_vec = server_embed.embed_query(query.text)
+    layout = _layout(context)
+    query_vec = server_embed.embed_query(query.text, layout)
     if query_vec is None:
         return []
     hot = hot if hot is not None else _hot_memory()
@@ -337,7 +367,7 @@ def associative_expand(
         return []
     from agent_gateway.services.retrieval.gate.thresholds import floors_for
 
-    min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
+    min_score = floors_for(layout.embedder_spec.tag)["expanded"]
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
     known = {item.id for item in items}
     seeds: list[dict[str, Any]] = []
@@ -357,11 +387,12 @@ def associative_expand(
             hot=hot,
             exclude=known | {s["memory_id"] for s in seeds},
             db_path=db_path,
+            context=context,
         )
     )
-    freeze = config.memory_neuron_eval_freeze()
-    if config.memory_brain_buffer() and not freeze:
-        residual = buffer.read(db_path=db_path)
+    freeze = config.memory_neuron_eval_freeze(context)
+    if config.memory_brain_buffer(context) and not freeze:
+        residual = buffer.read(db_path=db_path, context=context)
         known_neurons = {seed["neuron_id"] for seed in seeds}
         for seed in seeds:
             seed["activation"] = max(
@@ -374,11 +405,11 @@ def associative_expand(
                 )
     if not seeds:
         return []
-    result = spread(seeds, db_path=db_path)
-    if config.memory_brain_attractor():
-        result = _refine(result, db_path=db_path)
-    if config.memory_brain_buffer() and not freeze:
-        buffer.writeback(result["activated"][:20], db_path=db_path)
+    result = spread(seeds, db_path=db_path, context=context)
+    if config.memory_brain_attractor(context):
+        result = _refine(result, db_path=db_path, context=context)
+    if config.memory_brain_buffer(context) and not freeze:
+        buffer.writeback(result["activated"][:20], db_path=db_path, context=context)
     return score_members(
         result["activated"],
         query_vec,
@@ -388,4 +419,5 @@ def associative_expand(
         include_archived=bool((filters or {}).get("include_archived")),
         exclude=known,
         db_path=db_path,
+        context=context,
     )

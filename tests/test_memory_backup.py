@@ -92,7 +92,7 @@ class MemoryBackupTest(unittest.TestCase):
         finally:
             connection.close()
         self.assertEqual(first, second)
-        for version in range(5, 10):
+        for version in range(5, 12):
             self.assertTrue(any(f".pre-v{version}-" in name for name in first), version)
         self.assertFalse(any(".pre-v4-" in name for name in first))
 

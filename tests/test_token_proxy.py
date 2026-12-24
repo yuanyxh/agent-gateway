@@ -16,6 +16,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -30,6 +31,7 @@ from aiohttp import web  # noqa: E402
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from agent_gateway.llm import client as llm_client  # noqa: E402
+from agent_gateway.services.proxy.proxy_config import ProxyConfig  # noqa: E402
 from agent_gateway.services.proxy import (  # noqa: E402
     proxy_config,
     proxy_models,
@@ -96,13 +98,23 @@ class ProxyTestBase(unittest.IsolatedAsyncioTestCase):
                 "models": ["test-model"],
             }
         ]
-        # Each split module keeps its own imported copy of the config values.
-        for module in (proxy_config, proxy_state, proxy_models):
-            setattr(module, "PROVIDERS", providers)
-        proxy_config.UPSTREAM_URL = ""
-        setattr(proxy_state, "UPSTREAM_URL", "")
-        setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", False)
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", False)
+        self._proxy_config = replace(
+            ProxyConfig.from_config(),
+            upstream_url="",
+            providers_json=json.dumps(providers),
+            providers=tuple(providers),
+            tool_output_dedup_enabled=False,
+            response_note_enabled=False,
+        )
+        self._config_patches = []
+        for module in (proxy_config, proxy_state, proxy_models, token_proxy):
+            patcher = mock.patch.object(
+                module,
+                "get_proxy_config",
+                side_effect=lambda *_a, **_k: self._proxy_config,
+            )
+            patcher.start()
+            self._config_patches.append(patcher)
         setattr(proxy_state, "_logged_first_body", True)
 
         self.proxy = TestClient(TestServer(token_proxy.create_app()))
@@ -113,12 +125,14 @@ class ProxyTestBase(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.proxy.close()
         await self.upstream_server.close()
+        for patcher in reversed(self._config_patches):
+            patcher.stop()
 
     async def _wait_for_usage(self, expected: int, timeout: float = 2.0) -> int:
         deadline = asyncio.get_running_loop().time() + timeout
         count = 0
         while asyncio.get_running_loop().time() < deadline:
-            with sqlite3.connect(usage_constants.DB_PATH) as conn:
+            with sqlite3.connect(usage_constants.db_path()) as conn:
                 count = int(
                     conn.execute("SELECT COUNT(*) FROM api_usage").fetchone()[0]
                 )
@@ -188,7 +202,7 @@ class RoutingRecordTests(ProxyTestBase):
         )
         self.assertEqual(resp.status, 200)
         self.assertGreaterEqual(await self._wait_for_usage(1), 1)
-        with sqlite3.connect(usage_constants.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.db_path()) as conn:
             row = conn.execute(
                 "SELECT route_tier, route_reason, route_detail FROM api_usage "
                 "ORDER BY id DESC LIMIT 1"
@@ -218,7 +232,7 @@ class RoutingRecordTests(ProxyTestBase):
         self.assertEqual(resp.status, 200)
         self.assertEqual(self.upstream.requests[0]["body"]["model"], "test-model")
         self.assertGreaterEqual(await self._wait_for_usage(1), 1)
-        with sqlite3.connect(usage_constants.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.db_path()) as conn:
             row = conn.execute(
                 "SELECT route_tier, route_reason, route_detail FROM api_usage "
                 "ORDER BY id DESC LIMIT 1"
@@ -242,7 +256,7 @@ class UpstreamErrorLogTests(ProxyTestBase):
             },
         )
         self.assertEqual(resp.status, 400)
-        with sqlite3.connect(usage_constants.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.db_path()) as conn:
             row = conn.execute(
                 "SELECT error_type, error_message, upstream FROM gateway_log "
                 "WHERE path='/v1/messages' AND status_code=400 "
@@ -253,7 +267,7 @@ class UpstreamErrorLogTests(ProxyTestBase):
         self.assertIn("127.0.0.1", row[2])
 
     async def test_connect_error_records_type_message_and_upstream(self) -> None:
-        proxy_config.PROVIDERS = [
+        dead = [
             {
                 "name": "dead",
                 "url": "http://127.0.0.1:1",
@@ -262,6 +276,10 @@ class UpstreamErrorLogTests(ProxyTestBase):
                 "models": ["test-model"],
             }
         ]
+        self._proxy_config = replace(
+            self._proxy_config,
+            providers=tuple(dead),
+        )
         resp = await self.proxy.post(
             "/v1/messages",
             json={
@@ -271,7 +289,7 @@ class UpstreamErrorLogTests(ProxyTestBase):
             },
         )
         self.assertEqual(resp.status, 502)
-        with sqlite3.connect(usage_constants.DB_PATH) as conn:
+        with sqlite3.connect(usage_constants.db_path()) as conn:
             row = conn.execute(
                 "SELECT error_type, error_message, upstream FROM gateway_log "
                 "WHERE path='/v1/messages' AND status_code=502 "
@@ -336,7 +354,7 @@ class NoteTests(ProxyTestBase):
     )
 
     async def test_stream_note_is_appended(self) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
         self.upstream.enqueue_sse(self.SSE)
         resp = await self.proxy.post(
             "/v1/messages",
@@ -401,7 +419,7 @@ class NoteTests(ProxyTestBase):
         return await resp.text()
 
     async def test_stream_note_is_skipped_for_json_reply(self) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
         self.upstream.enqueue_sse(self._sse('{"ok": true, "reason": "done"}'))
 
         text = await self._call(stream=True)
@@ -410,7 +428,7 @@ class NoteTests(ProxyTestBase):
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_stream_note_is_skipped_for_json_split_across_deltas(self) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
         self.upstream.enqueue_sse(self._sse('{"ok":', ' true, "reason": "done"}'))
 
         text = await self._call(stream=True)
@@ -418,7 +436,7 @@ class NoteTests(ProxyTestBase):
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_non_stream_note_is_skipped_for_json_reply(self) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
         self.upstream.enqueue_json(
             {
                 "model": "test-model",
@@ -432,7 +450,7 @@ class NoteTests(ProxyTestBase):
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_non_stream_note_is_appended_for_prose(self) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
         self.upstream.enqueue_json(
             {
                 "model": "test-model",
@@ -446,7 +464,7 @@ class NoteTests(ProxyTestBase):
         self.assertIn(proxy_response_note.SEG_JOIN, text)
 
     async def test_non_stream_classifier_verdict_gets_no_note(self) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
         unlabelled = {
             "model": "upstream-model",
             "content": [{"type": "text", "text": "allow"}],
@@ -468,7 +486,7 @@ class NoteTests(ProxyTestBase):
         self.assertEqual(len(self.upstream.requests), 2)
 
     async def test_assistant_note_echo_is_stripped_before_upstream(self) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
         note = (
             "upstream-model"
             + proxy_response_note.SEG_JOIN
@@ -567,10 +585,12 @@ class ClassifierInjectionTests(ProxyTestBase):
                 "models": ["test-flash"],
             },
         ]
-        for module in (proxy_config, proxy_state, proxy_models):
-            setattr(module, "PROVIDERS", providers)
-        self._orig_classifier_model = proxy_config.CLASSIFIER_MODEL
-        proxy_config.CLASSIFIER_MODEL = "test-flash"
+        self._proxy_config = replace(
+            self._proxy_config,
+            providers=tuple(providers),
+            providers_json=json.dumps(providers),
+            classifier_model="test-flash",
+        )
         fd, self.prompt_path = tempfile.mkstemp(suffix=".md")
         os.close(fd)
         with open(self.prompt_path, "w", encoding="utf-8") as fh:
@@ -590,7 +610,6 @@ class ClassifierInjectionTests(ProxyTestBase):
             proxy_protocol._sys_prompt_content,
             proxy_protocol._sys_prompt_mtime,
         ) = self._orig_prompt
-        proxy_config.CLASSIFIER_MODEL = self._orig_classifier_model
         os.unlink(self.prompt_path)
         await super().asyncTearDown()
 
@@ -609,8 +628,8 @@ class ClassifierInjectionTests(ProxyTestBase):
     async def test_classifier_request_skips_all_rewrites_and_overrides_model(
         self,
     ) -> None:
-        setattr(proxy_rewrite, "RESPONSE_NOTE_ENABLED", True)
-        setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self._proxy_config = replace(self._proxy_config, tool_output_dedup_enabled=True)
         self.upstream.enqueue_json(self._enqueue_response())
         duplicate = "same-output"
         long_output = "L" * 12000
@@ -692,7 +711,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         deadline = asyncio.get_running_loop().time() + 2
         row = None
         while asyncio.get_running_loop().time() < deadline:
-            with sqlite3.connect(usage_constants.DB_PATH) as conn:
+            with sqlite3.connect(usage_constants.db_path()) as conn:
                 row = conn.execute(
                     "SELECT route_tier, route_reason, route_detail FROM api_usage "
                     "WHERE route_detail LIKE 'requested=test-sonnet-5%' "
@@ -856,7 +875,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         deadline = asyncio.get_running_loop().time() + 2
         preview = None
         while asyncio.get_running_loop().time() < deadline:
-            with sqlite3.connect(usage_constants.DB_PATH) as conn:
+            with sqlite3.connect(usage_constants.db_path()) as conn:
                 row = conn.execute(
                     "SELECT output_preview FROM api_usage "
                     "WHERE output_preview = ? ORDER BY id DESC LIMIT 1",
@@ -869,7 +888,7 @@ class ClassifierInjectionTests(ProxyTestBase):
         self.assertEqual(preview, "preview-sentinel-text")
 
     async def test_unlisted_client_keeps_rewrites(self) -> None:
-        setattr(proxy_rewrite, "TOOL_OUTPUT_DEDUP_ENABLED", True)
+        self._proxy_config = replace(self._proxy_config, tool_output_dedup_enabled=True)
         self.upstream.enqueue_json(self._enqueue_response())
         duplicate = "same-output"
         resp = await self.proxy.post(
@@ -1001,14 +1020,24 @@ class RequestProfileUnitTests(unittest.TestCase):
             "messages": [{"role": "user", "content": "x"}],
         }
         allowlisted = {"x-anthropic-billing-header": "1"}
-        with mock.patch.object(proxy_config, "CLASSIFIER_MODEL", "configured-model"):
+        with mock.patch.object(
+            proxy_config,
+            "get_proxy_config",
+            return_value=SimpleNamespace(
+                classifier_model="configured-model", client_accel_json=""
+            ),
+        ):
             policy = proxy_request_profiles.resolve_request_policy(body, allowlisted)
         assert policy is not None
         self.assertEqual(policy.name, "claude-classifier")
         self.assertTrue(policy.bypass_rewrites)
         self.assertEqual(policy.model, "configured-model")
         self.assertTrue(policy.disable_thinking)
-        with mock.patch.object(proxy_config, "CLASSIFIER_MODEL", ""):
+        with mock.patch.object(
+            proxy_config,
+            "get_proxy_config",
+            return_value=SimpleNamespace(classifier_model="", client_accel_json=""),
+        ):
             empty_policy = proxy_request_profiles.resolve_request_policy(
                 body, allowlisted
             )
@@ -1349,7 +1378,7 @@ class TraceHeaderTests(ProxyTestBase):
     async def _latest_trace_row(self) -> str | None:
         deadline = asyncio.get_running_loop().time() + 2.0
         while asyncio.get_running_loop().time() < deadline:
-            with sqlite3.connect(usage_constants.DB_PATH) as conn:
+            with sqlite3.connect(usage_constants.db_path()) as conn:
                 row = conn.execute(
                     "SELECT trace_id FROM api_usage ORDER BY rowid DESC LIMIT 1"
                 ).fetchone()

@@ -19,6 +19,8 @@ import numpy as np
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event, get_event
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval import rerank as rerank
 from agent_gateway.services.retrieval.text.analyzer import split_terms
@@ -139,11 +141,18 @@ def _store_vectors(
     return len(rows)
 
 
-def _embed_texts(texts: list[str]) -> list[np.ndarray]:
+def _layout(context: TenantContext | None = None) -> StorageLayout:
+    ctx = context if context is not None else TenantContext.default_local()
+    return StorageLayout.from_config(ctx)
+
+
+def _embed_texts(
+    texts: list[str], context: TenantContext | None = None
+) -> list[np.ndarray]:
     if not texts:
         return []
     try:
-        return list(server_embed.embed_texts(texts))
+        return list(server_embed.embed_texts(texts, _layout(context)))
     except Exception as e:  # noqa: BLE001 - embedding is a best-effort signal
         logger.warning(f"[anchors] fact embedding failed: {e}")
         return []
@@ -156,6 +165,7 @@ def ensure_vectors(
     identity: str,
     dims: int,
     persist: bool = True,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     edge_ids = [edge_id for edge_id, _text in entries]
     stored = load_vectors(db_path, edge_ids, identity, dims)
@@ -183,7 +193,7 @@ def ensure_vectors(
     rows: list[tuple[int, str, int, str, bytes, str]] = []
     for start in range(0, len(missing), EMBED_BATCH):
         batch = missing[start : start + EMBED_BATCH]
-        embedded = _embed_texts([text for _edge_id, text, _digest in batch])
+        embedded = _embed_texts([text for _edge_id, text, _digest in batch], context)
         if len(embedded) != len(batch):
             stats["unavailable"] = True
             break
@@ -207,9 +217,11 @@ def ensure_vectors(
     return {"vectors": vectors, "stats": stats}
 
 
-def _query_vector(query: str, dims: int) -> np.ndarray | None:
+def _query_vector(
+    query: str, dims: int, context: TenantContext | None = None
+) -> np.ndarray | None:
     try:
-        vector = server_embed.embed_query(query)
+        vector = server_embed.embed_query(query, _layout(context))
     except Exception as e:  # noqa: BLE001 - vector signal is optional
         logger.warning(f"[anchors] query embedding failed: {e}")
         return None
@@ -249,14 +261,16 @@ def select_relevant(
     db_path: str | None = None,
     meta: dict[str, Any] | None = None,
     persist_vectors: bool = True,
+    context: TenantContext | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     started = time.perf_counter()
     if meta is not None:
         meta["relevance_filtered"] = 0
         meta["limit_remaining"] = 0
     total = len(facts)
-    identity = str(server_embed.EMBEDDER_SPEC.identity)
-    dims = int(server_embed.EMBEDDER_DIMS)
+    layout = _layout(context)
+    identity = str(layout.embedder_spec.identity)
+    dims = int(layout.embedder_dims)
     detail: dict[str, Any] = {
         "engine": "profile",
         "reranker_model": None,
@@ -351,10 +365,11 @@ def select_relevant(
             identity=identity,
             dims=dims,
             persist=persist_vectors,
+            context=context,
         )
         vectors = ensured["vectors"]
         vector_stats = ensured["stats"]
-    query_vector = _query_vector(query, dims) if vectors else None
+    query_vector = _query_vector(query, dims, context) if vectors else None
     vector_scores: list[float | None] = []
     for index in range(total):
         edge_id = edge_ids[index]
@@ -586,10 +601,12 @@ def backfill_fact_embeddings(
     force: bool = False,
     limit: int = 0,
     batch_size: int = EMBED_BATCH,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     path = str(db_path or store.graph_db_path())
-    identity = str(server_embed.EMBEDDER_SPEC.identity)
-    dims = int(server_embed.EMBEDDER_DIMS)
+    layout = _layout(context)
+    identity = str(layout.embedder_spec.identity)
+    dims = int(layout.embedder_dims)
     if dry_run:
         with store.readonly_connect(path) as connection:
             entries = _db_fact_rows(connection)
@@ -625,7 +642,7 @@ def backfill_fact_embeddings(
     size = int(batch_size) if int(batch_size) > 0 else EMBED_BATCH
     for start in range(0, len(pending), size):
         batch = pending[start : start + size]
-        vectors = _embed_texts([text for _edge_id, text, _digest in batch])
+        vectors = _embed_texts([text for _edge_id, text, _digest in batch], context)
         if len(vectors) != len(batch):
             result["failed"] += len(batch)
             continue

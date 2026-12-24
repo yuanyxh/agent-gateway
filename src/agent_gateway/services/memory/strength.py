@@ -4,27 +4,71 @@ from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.config import cfg_float, cfg_int
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import forgetting, network, store
 
 logger = setup_logging("server")
 
-STRENGTH_HALF_LIFE_DAYS = cfg_float("memory.strength.halfLifeDays", 30)
-SYNAPSE_HALF_LIFE_DAYS = cfg_float("memory.strength.synapseHalfLifeDays", 90)
-ACCESS_REINFORCE = cfg_float("memory.strength.accessReinforce", 0.15)
-PATH_REINFORCE = cfg_float("memory.strength.pathReinforce", 0.10)
-COACTIVATE_REINFORCE = cfg_float("memory.strength.coactivateReinforce", 0.20)
-UNBIND_WEIGHT = cfg_float("memory.strength.unbindWeight", 0.15)
-UNBIND_DAYS = cfg_int("memory.strength.unbindDays", 60)
-COACTIVATE_INITIAL_FACTOR = cfg_float("memory.strength.coactivateInitialFactor", 0.3)
-LTD_DELTA = cfg_float("memory.strength.ltdDelta", 0.05)
-STABILITY_FLOOR = cfg_float("memory.strength.stabilityFloor", 1.0)
-STABILITY_FALLBACK = cfg_float("memory.strength.stabilityFallback", 30.0)
+
+@dataclass(frozen=True)
+class StrengthTuning:
+    strength_half_life_days: float
+    synapse_half_life_days: float
+    access_reinforce: float
+    path_reinforce: float
+    coactivate_reinforce: float
+    unbind_weight: float
+    unbind_days: int
+    coactivate_initial_factor: float
+    ltd_delta: float
+    stability_floor: float
+    stability_fallback: float
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> StrengthTuning:
+        return cls(
+            strength_half_life_days=cfg_float(
+                "memory.strength.halfLifeDays", 30, context=context
+            ),
+            synapse_half_life_days=cfg_float(
+                "memory.strength.synapseHalfLifeDays", 90, context=context
+            ),
+            access_reinforce=cfg_float(
+                "memory.strength.accessReinforce", 0.15, context=context
+            ),
+            path_reinforce=cfg_float(
+                "memory.strength.pathReinforce", 0.10, context=context
+            ),
+            coactivate_reinforce=cfg_float(
+                "memory.strength.coactivateReinforce", 0.20, context=context
+            ),
+            unbind_weight=cfg_float(
+                "memory.strength.unbindWeight", 0.15, context=context
+            ),
+            unbind_days=cfg_int("memory.strength.unbindDays", 60, context=context),
+            coactivate_initial_factor=cfg_float(
+                "memory.strength.coactivateInitialFactor", 0.3, context=context
+            ),
+            ltd_delta=cfg_float("memory.strength.ltdDelta", 0.05, context=context),
+            stability_floor=cfg_float(
+                "memory.strength.stabilityFloor", 1.0, context=context
+            ),
+            stability_fallback=cfg_float(
+                "memory.strength.stabilityFallback", 30.0, context=context
+            ),
+        )
+
+
+def _tuning(context: TenantContext | None) -> StrengthTuning:
+    ctx = context if context is not None else TenantContext.default_local()
+    return StrengthTuning.from_config(ctx)
 
 
 def _now(value: datetime | None) -> datetime:
@@ -35,8 +79,8 @@ def _bump(current: float, delta: float) -> float:
     return min(1.0, current + delta * (1.0 - current))
 
 
-def _decay_synapses(days: float, db_path: str | None) -> int:
-    factor = math.exp(-math.log(2) * days / SYNAPSE_HALF_LIFE_DAYS)
+def _decay_synapses(days: float, db_path: str | None, tuning: StrengthTuning) -> int:
+    factor = math.exp(-math.log(2) * days / tuning.synapse_half_life_days)
     with store.connect(db_path) as connection:
         return connection.execute(
             "UPDATE synapses SET weight=MAX(0.0, weight*?) WHERE status='active'",
@@ -48,8 +92,10 @@ def apply_decay(
     *,
     now: datetime | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     now = _now(now)
+    tuning = _tuning(context)
     last = network.get_meta("last_decay_at", db_path=db_path)
     if not last:
         network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
@@ -57,20 +103,20 @@ def apply_decay(
     days = forgetting.days_between(last, now)
     if days <= 0:
         return {"memory_rows": 0, "synapse_rows": 0, "days": 0.0}
-    if config.memory_brain_forgetting():
-        result = forgetting.apply_decay_v3(now=now, db_path=db_path)
+    if config.memory_brain_forgetting(context):
+        result = forgetting.apply_decay_v3(now=now, db_path=db_path, context=context)
         return {
             "memory_rows": result["rows"],
-            "synapse_rows": _decay_synapses(days, db_path),
+            "synapse_rows": _decay_synapses(days, db_path, tuning),
             "days": result["days"],
         }
-    memory_factor = math.exp(-math.log(2) * days / STRENGTH_HALF_LIFE_DAYS)
+    memory_factor = math.exp(-math.log(2) * days / tuning.strength_half_life_days)
     with store.connect(db_path) as connection:
         memory_rows = connection.execute(
             "UPDATE memory_activation SET strength=MAX(0.0, strength*?)",
             (memory_factor,),
         ).rowcount
-    synapse_rows = _decay_synapses(days, db_path)
+    synapse_rows = _decay_synapses(days, db_path, tuning)
     network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
     return {"memory_rows": memory_rows, "synapse_rows": synapse_rows, "days": days}
 
@@ -78,13 +124,15 @@ def apply_decay(
 def reinforce_memory(
     node_id: str,
     *,
-    delta: float = ACCESS_REINFORCE,
+    delta: float | None = None,
     now: datetime | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> float:
     now = _now(now)
+    tuning = _tuning(context)
+    resolved_delta = tuning.access_reinforce if delta is None else delta
     with store.connect(db_path) as connection:
-        # Reinforcing a node the graph never mirrored used to insert an orphan row.
         if (
             connection.execute(
                 "SELECT 1 FROM memory_nodes WHERE node_id=? LIMIT 1", (node_id,)
@@ -109,18 +157,24 @@ def reinforce_memory(
               last_activated_at=excluded.last_activated_at
             RETURNING strength
             """,
-            (node_id, delta, now.isoformat(), delta),
+            (node_id, resolved_delta, now.isoformat(), resolved_delta),
         ).fetchone()
-        if config.memory_brain_forgetting():
+        if config.memory_brain_forgetting(context):
             stability = float(previous[0] or 0.0) if previous else 0.0
             if stability <= 0:
-                stability = forgetting.initial_stability(5)
+                stability = forgetting.initial_stability(5, context)
             difficulty = float(previous[1] or 0.0) if previous else 0.0
             last_at = previous[2] if previous else now.isoformat()
             elapsed = forgetting.days_between(last_at, now)
-            retrievable = forgetting.retrievability(stability, elapsed)
+            retrievable = forgetting.retrievability(stability, elapsed, context)
+            default_difficulty = forgetting.ForgettingTuning.from_config(
+                context if context is not None else TenantContext.default_local()
+            ).default_difficulty
             grown = forgetting.next_stability(
-                stability, difficulty or forgetting.DEFAULT_DIFFICULTY, retrievable
+                stability,
+                difficulty or default_difficulty,
+                retrievable,
+                context=context,
             )
             connection.execute(
                 "UPDATE memory_activation SET stability=? WHERE node_id=?",
@@ -132,11 +186,13 @@ def reinforce_memory(
 def reinforce_synapse(
     synapse_id: int,
     *,
-    delta: float = PATH_REINFORCE,
+    delta: float | None = None,
     now: datetime | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> float:
     now = _now(now)
+    resolved_delta = _tuning(context).path_reinforce if delta is None else delta
     with store.connect(db_path) as connection:
         row = connection.execute(
             "SELECT weight, activation_count FROM synapses WHERE synapse_id=?",
@@ -144,7 +200,7 @@ def reinforce_synapse(
         ).fetchone()
         if row is None:
             return 0.0
-        weight = _bump(float(row[0]), delta)
+        weight = _bump(float(row[0]), resolved_delta)
         connection.execute(
             "UPDATE synapses SET weight=?, activation_count=?, last_activated_at=?, "
             "updated_at=? WHERE synapse_id=?",
@@ -157,13 +213,17 @@ def coactivate(
     left_neuron: str,
     right_neuron: str,
     *,
-    delta: float = COACTIVATE_REINFORCE,
+    delta: float | None = None,
     now: datetime | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> bool:
     if not left_neuron or not right_neuron or left_neuron == right_neuron:
         return False
     now = _now(now)
+    tuning = _tuning(context)
+    resolved_delta = tuning.coactivate_reinforce if delta is None else delta
+    initial = tuning.coactivate_reinforce * tuning.coactivate_initial_factor
     left, right = sorted((left_neuron, right_neuron))
     with store.connect(db_path) as connection:
         row = connection.execute(
@@ -175,13 +235,19 @@ def coactivate(
             {
                 "from_neuron": left,
                 "to_neuron": right,
-                "weight": COACTIVATE_REINFORCE * COACTIVATE_INITIAL_FACTOR,
-                "base_weight": COACTIVATE_REINFORCE * COACTIVATE_INITIAL_FACTOR,
+                "weight": initial,
+                "base_weight": initial,
                 "relation": "coactivation",
             },
             db_path=db_path,
         )
-    reinforce_synapse(int(row[0]), delta=delta, now=now, db_path=db_path)
+    reinforce_synapse(
+        int(row[0]),
+        delta=resolved_delta,
+        now=now,
+        db_path=db_path,
+        context=context,
+    )
     return True
 
 
@@ -190,8 +256,9 @@ def reinforce_after_recall(
     *,
     now: datetime | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    if not config.memory_neuron_enabled():
+    if not config.memory_neuron_enabled(context):
         return {"memories": 0, "synapses": 0}
     now = _now(now)
     memories = 0
@@ -204,7 +271,7 @@ def reinforce_after_recall(
             continue
         if memory_id and memory_id not in seen_memories:
             seen_memories.add(memory_id)
-            reinforce_memory(memory_id, now=now, db_path=db_path)
+            reinforce_memory(memory_id, now=now, db_path=db_path, context=context)
             memories += 1
         for hop in item.get("path") or []:
             if not isinstance(hop, dict):
@@ -213,7 +280,9 @@ def reinforce_after_recall(
             if not synapse_id or synapse_id in seen_synapses:
                 continue
             seen_synapses.add(int(synapse_id))
-            reinforce_synapse(int(synapse_id), now=now, db_path=db_path)
+            reinforce_synapse(
+                int(synapse_id), now=now, db_path=db_path, context=context
+            )
             synapses += 1
     return {"memories": memories, "synapses": synapses}
 
@@ -223,9 +292,10 @@ def coactivate_recalled(
     *,
     limit: int = 5,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> int:
     """Link neurons returned by one recall; weak edges only, capped per call."""
-    if not config.memory_neuron_enabled():
+    if not config.memory_neuron_enabled(context):
         return 0
     neurons: list[str] = []
     seen: set[str] = set()
@@ -241,7 +311,7 @@ def coactivate_recalled(
             break
     pairs = 0
     for left, right in itertools.combinations(neurons, 2):
-        if coactivate(left, right, db_path=db_path):
+        if coactivate(left, right, db_path=db_path, context=context):
             pairs += 1
     return pairs
 
@@ -249,12 +319,15 @@ def coactivate_recalled(
 def apply_ltd(
     memory_id: str,
     *,
-    delta: float = LTD_DELTA,
+    delta: float | None = None,
     now: datetime | None = None,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     """Weaken the synapses around one memory and halve its stability."""
     now = _now(now)
+    tuning = _tuning(context)
+    resolved_delta = tuning.ltd_delta if delta is None else delta
     neuron_id = network.neuron_of(memory_id, db_path=db_path)
     if not neuron_id:
         return {"synapses": 0, "stability": 0.0}
@@ -268,14 +341,17 @@ def apply_ltd(
             connection.execute(
                 "UPDATE synapses SET weight=MAX(0.0, weight-?), updated_at=? "
                 "WHERE synapse_id=?",
-                (delta, now.isoformat(), synapse_id),
+                (resolved_delta, now.isoformat(), synapse_id),
             )
         row = connection.execute(
             "SELECT stability FROM memory_activation WHERE node_id=?", (memory_id,)
         ).fetchone()
         stability = 0.0
         if row is not None:
-            stability = max(STABILITY_FLOOR, float(row[0] or STABILITY_FALLBACK) / 2.0)
+            stability = max(
+                tuning.stability_floor,
+                float(row[0] or tuning.stability_fallback) / 2.0,
+            )
             connection.execute(
                 "UPDATE memory_activation SET stability=? WHERE node_id=?",
                 (stability, memory_id),
@@ -288,9 +364,11 @@ def unbind_weak(
     now: datetime | None = None,
     db_path: str | None = None,
     dry_run: bool = False,
+    context: TenantContext | None = None,
 ) -> int:
     now = _now(now)
-    cutoff = (now - timedelta(days=UNBIND_DAYS)).isoformat()
+    tuning = _tuning(context)
+    cutoff = (now - timedelta(days=tuning.unbind_days)).isoformat()
     where = (
         "status='active' AND weight<? AND COALESCE(last_activated_at, created_at)<=?"
     )
@@ -299,10 +377,10 @@ def unbind_weak(
             return int(
                 connection.execute(
                     f"SELECT COUNT(*) FROM synapses WHERE {where}",
-                    (UNBIND_WEIGHT, cutoff),
+                    (tuning.unbind_weight, cutoff),
                 ).fetchone()[0]
             )
         return connection.execute(
             f"UPDATE synapses SET status='archived', updated_at=? WHERE {where}",
-            (now.isoformat(), UNBIND_WEIGHT, cutoff),
+            (now.isoformat(), tuning.unbind_weight, cutoff),
         ).rowcount

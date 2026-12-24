@@ -5,14 +5,15 @@ from __future__ import annotations
 import hashlib
 import os
 from dataclasses import dataclass
+from typing import Any
 
 DEFAULT_MODEL_ID = "sentence-transformers/all-MiniLM-L6-v2"
 
 
-def configured_model_id() -> str:
+def configured_model_id(context: Any = None) -> str:
     from agent_gateway.core.config import embedder_model
 
-    return embedder_model()
+    return embedder_model(context)
 
 
 @dataclass(frozen=True)

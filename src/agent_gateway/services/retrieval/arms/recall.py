@@ -23,20 +23,13 @@ from agent_gateway.core.memory_lifecycle import (
 )
 from agent_gateway.services.memory.dimensions import GROUPING_DIMENSIONS, language_of
 from agent_gateway.core.settings import (
-    COLD_COLLECTION,
     COLD_STALE_FIELD,
-    DEFAULT_HEAT_SCORE,
-    DEFAULT_USER_ID,
-    EPISODE_EXPAND_DECAY,
-    EPISODE_EXPAND_PER_GROUP,
-    EPISODE_EXPAND_TOP_N,
     EPISODE_FIELD,
-    EXCLUDE_DIRS,
-    HEAT_INCREMENT,
-    HEAT_MAX,
-    NOTE_EXTENSIONS,
-    NOTES_DIR,
+    MemoryTuning,
+    NotesSettings,
+    StorageLayout,
 )
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core import embedder as server_embed, runtime_state as server_state
 from agent_gateway.services.memory import graph as memory_graph
 from agent_gateway.services.memory import store as memory_store
@@ -50,6 +43,26 @@ from agent_gateway.services.retrieval.text.matching import (
 from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedItem
 
 logger = setup_logging("server")
+
+
+def _ctx(context: TenantContext | None) -> TenantContext:
+    return context if context is not None else TenantContext.default_local()
+
+
+def _tuning(context: TenantContext | None) -> MemoryTuning:
+    return MemoryTuning.from_config(_ctx(context))
+
+
+def _layout(context: TenantContext | None) -> StorageLayout:
+    return StorageLayout.from_config(_ctx(context))
+
+
+def _notes(context: TenantContext | None) -> NotesSettings:
+    return NotesSettings.from_config(_ctx(context))
+
+
+def _user_id(context: TenantContext | None) -> str:
+    return _ctx(context).user_id
 
 
 def _hot_memory() -> Any:
@@ -69,21 +82,21 @@ _HOT_META_KEYS = ("tags", "confidence", STATUS_FIELD)
 
 #: A floor miss this close to the floor is kept as a marked weak candidate
 #: instead of disappearing; the pipeline only uses it to fill a short result.
-def floor_fallback_enabled() -> bool:
+def floor_fallback_enabled(context: TenantContext | None = None) -> bool:
     raw = os.environ.get("RECALL_FLOOR_FALLBACK")
     if raw is not None:
         return raw != "0"
-    return tuning.bool_value("recall.floorFallback.enabled", True)
+    return tuning.bool_value("recall.floorFallback.enabled", True, context=context)
 
 
-def floor_fallback_ratio() -> float:
+def floor_fallback_ratio(context: TenantContext | None = None) -> float:
     raw = os.environ.get("RECALL_FLOOR_FALLBACK_RATIO")
     if raw:
         try:
             return float(raw)
         except ValueError:
             pass
-    return tuning.float_value("recall.floorFallbackRatio", 0.9)
+    return tuning.float_value("recall.floorFallbackRatio", 0.9, context=context)
 
 
 def memory_status(meta: dict[str, Any] | None) -> str:
@@ -160,11 +173,16 @@ def cosine(a: Iterable[float], b: Iterable[float]) -> float:
     return float(dot(a, b) / denominator) if denominator > 1e-10 else 0.0
 
 
-def heat_key(item: RetrievedItem, heat_max: float = HEAT_MAX) -> float:
-    base = tuning.float_value("recall.heatBase", 0.8)
-    weight = tuning.float_value("recall.heatWeight", 0.2)
+def heat_key(
+    item: RetrievedItem,
+    heat_max: float | None = None,
+    context: TenantContext | None = None,
+) -> float:
+    resolved_max = _tuning(context).heat_max if heat_max is None else heat_max
+    base = tuning.float_value("recall.heatBase", 0.8, context=context)
+    weight = tuning.float_value("recall.heatWeight", 0.2, context=context)
     return float(item.score) * (
-        base + weight * min(float(item.extra.get("heat_score", 0.5)), heat_max)
+        base + weight * min(float(item.extra.get("heat_score", 0.5)), resolved_max)
     )
 
 
@@ -179,12 +197,16 @@ class HotMemoryArm:
         include_archived: bool = False,
         include_superseded: bool = False,
         literal_coverage: float | None = None,
+        context: TenantContext | None = None,
     ):
         self._min_score = min_score
         self._include_archived = include_archived
         self._include_superseded = include_superseded
+        self._context = context
         if literal_coverage is None:
-            literal_coverage = tuning.float_value("recall.hotLiteralCoverage", 0.5)
+            literal_coverage = tuning.float_value(
+                "recall.hotLiteralCoverage", 0.5, context=context
+            )
         self._literal_coverage = literal_coverage
 
     def retrieve(
@@ -203,7 +225,7 @@ class HotMemoryArm:
             # hybrid scoring, so a memory that literally contains the query terms
             # is dropped there and never reaches this arm. The floor is applied
             # below, where a verbatim hit can override it.
-            search_filters: dict[str, Any] = {"user_id": DEFAULT_USER_ID}
+            search_filters: dict[str, Any] = {"user_id": _user_id(self._context)}
             if not self._include_archived:
                 # Keep archived rows out of the top_k slots instead of fetching
                 # them and dropping them afterwards.
@@ -217,8 +239,8 @@ class HotMemoryArm:
             )
             rows = raw if isinstance(raw, list) else raw.get("results", [])
             stats["raw"] = len(rows)
-            fallback_enabled = floor_fallback_enabled()
-            fallback_ratio = floor_fallback_ratio()
+            fallback_enabled = floor_fallback_enabled(self._context)
+            fallback_ratio = floor_fallback_ratio(self._context)
             for row in rows:
                 if isinstance(row, str):
                     continue
@@ -318,7 +340,9 @@ class HotMemoryArm:
         # Ranking signals live in metadata but stay out of the response whitelist.
         extra.update(
             {
-                "heat_score": meta.get("heat_score", DEFAULT_HEAT_SCORE),
+                "heat_score": meta.get(
+                    "heat_score", _tuning(self._context).default_heat_score
+                ),
                 "access_count": meta.get("access_count", 0),
                 "last_accessed_at": meta.get("last_accessed_at", ""),
                 "relevance": meta.get("relevance"),
@@ -341,9 +365,15 @@ class ColdMemoryArm:
 
     name = "dense_cold"
 
-    def __init__(self, min_score: float, include_archived: bool = False):
+    def __init__(
+        self,
+        min_score: float,
+        include_archived: bool = False,
+        context: TenantContext | None = None,
+    ):
         self._min_score = min_score
         self._include_archived = include_archived
+        self._context = context
 
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
@@ -351,7 +381,9 @@ class ColdMemoryArm:
         client = _qdrant_client()
         if client is None:
             return ArmResult(name=self.name, stats={"unavailable": 1})
-        query_vec = server_embed.embed_query(query.text)
+        layout = _layout(self._context)
+        default_heat = _tuning(self._context).default_heat_score
+        query_vec = server_embed.embed_query(query.text, layout)
         if query_vec is None:
             return ArmResult(name=self.name, stats={"unavailable": 1})
         items: list[RetrievedItem] = []
@@ -366,15 +398,15 @@ class ColdMemoryArm:
                     FieldCondition(key="archived", match=MatchValue(value=True))
                 )
             resp = client.query_points(
-                collection_name=COLD_COLLECTION,
+                collection_name=layout.cold_collection,
                 query=query_vec.tolist(),
                 limit=max(limit * 4, limit + 10),
                 query_filter=Filter(must_not=must_not),
                 score_threshold=None,
             )
             stats["raw"] = len(resp.points)
-            fallback_enabled = floor_fallback_enabled()
-            fallback_ratio = floor_fallback_ratio()
+            fallback_enabled = floor_fallback_enabled(self._context)
+            fallback_ratio = floor_fallback_ratio(self._context)
             for hit in resp.points:
                 if hit.score is None:
                     continue
@@ -391,7 +423,7 @@ class ColdMemoryArm:
                         "source_file": payload.get("source_file", ""),
                         "created_at": payload.get("created_at", ""),
                         "type": payload.get("type", ""),
-                        "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+                        "heat_score": payload.get("heat_score", default_heat),
                         "access_count": payload.get("access_count", 0),
                         "last_accessed_at": payload.get("last_accessed_at", ""),
                         "relevance": payload.get("relevance"),
@@ -407,7 +439,7 @@ class ColdMemoryArm:
                         weak.append(item)
                     continue
                 items.append(item)
-                update_cold_heat(hit.id)
+                update_cold_heat(hit.id, self._context)
         except Exception as e:  # noqa: BLE001 - keep notes results usable
             logger.warning(f"Qdrant cold search failed: {e}")
             return ArmResult(name=self.name, items=items, error=str(e), stats=stats)
@@ -436,20 +468,25 @@ class NotesArm:
         min_coverage: float,
         min_semantic: float = 0.0,
         semantic_candidates: int | None = None,
+        context: TenantContext | None = None,
     ):
         self._min_coverage = min_coverage
         self._min_semantic = min_semantic
+        self._context = context
         if semantic_candidates is None:
-            semantic_candidates = tuning.int_value("recall.notesSemanticCandidates", 6)
+            semantic_candidates = tuning.int_value(
+                "recall.notesSemanticCandidates", 6, context=context
+            )
         self._semantic_candidates = semantic_candidates
 
     def _semantic_filter(
         self, text: str, items: list[RetrievedItem]
     ) -> list[RetrievedItem]:
-        query_vec = server_embed.embed_query(text)
+        layout = _layout(self._context)
+        query_vec = server_embed.embed_query(text, layout)
         if query_vec is None:
             return items
-        vectors = server_embed.embed_texts([item.content for item in items])
+        vectors = server_embed.embed_texts([item.content for item in items], layout)
         if len(vectors) != len(items):
             return items
         kept = [
@@ -468,16 +505,20 @@ class NotesArm:
         head = needles[0]
         items: list[RetrievedItem] = []
         stats = {"scanned": 0, "coverage_rejected": 0}
+        notes = _notes(self._context)
+        default_heat = _tuning(self._context).default_heat_score
         try:
-            for root, dirs, files in os.walk(NOTES_DIR):
+            for root, dirs, files in os.walk(notes.notes_dir):
                 dirs[:] = [
-                    d for d in dirs if d not in EXCLUDE_DIRS and not d.startswith(".")
+                    d
+                    for d in dirs
+                    if d not in notes.exclude_dirs and not d.startswith(".")
                 ]
                 for name in files:
-                    if not name.lower().endswith(NOTE_EXTENSIONS):
+                    if not name.lower().endswith(notes.extensions):
                         continue
                     path = os.path.join(root, name)
-                    rel = os.path.relpath(path, NOTES_DIR)
+                    rel = os.path.relpath(path, notes.notes_dir)
                     try:
                         with open(path, "r", encoding="utf-8", errors="replace") as fh:
                             text = fh.read()
@@ -500,7 +541,7 @@ class NotesArm:
                             extra={
                                 "source_file": rel,
                                 "type": "notes",
-                                "heat_score": DEFAULT_HEAT_SCORE,
+                                "heat_score": default_heat,
                             },
                         )
                     )
@@ -518,27 +559,32 @@ class NotesArm:
         )
 
 
-def update_cold_heat(point_id: str) -> None:
+def update_cold_heat(point_id: str, context: TenantContext | None = None) -> None:
     client = _qdrant_client()
     if client is None:
         return
     from datetime import datetime
 
+    layout = _layout(context)
+    tuning = _tuning(context)
     try:
         existing = client.retrieve(
-            collection_name=COLD_COLLECTION, ids=[point_id], with_payload=True
+            collection_name=layout.cold_collection,
+            ids=[point_id],
+            with_payload=True,
         )
         if not existing:
             return
         payload = existing[0].payload or {}
         client.set_payload(
-            collection_name=COLD_COLLECTION,
+            collection_name=layout.cold_collection,
             payload={
                 "access_count": payload.get("access_count", 0) + 1,
                 "last_accessed_at": datetime.now().isoformat(),
                 "heat_score": min(
-                    HEAT_MAX,
-                    payload.get("heat_score", DEFAULT_HEAT_SCORE) + HEAT_INCREMENT,
+                    tuning.heat_max,
+                    payload.get("heat_score", tuning.default_heat_score)
+                    + tuning.heat_increment,
                 ),
             },
             points=[point_id],
@@ -550,13 +596,17 @@ def update_cold_heat(point_id: str) -> None:
 #: Edge types expanded around the primary results. Episode links are handled by
 #: the vector-store walk above, so they are not repeated here.
 _EDGE_EXPAND_TYPES = ("supersedes", "disputes", "relates", "mentions", "derived_from")
-_EDGE_EXPAND_SEEDS = EPISODE_EXPAND_TOP_N
 _EDGE_EXPAND_PER_SEED = 5
 
 
-def _edge_expand_per_seed() -> int:
+def _edge_expand_per_seed(context: TenantContext | None = None) -> int:
     return max(
-        1, tuning.int_value("associative.edgeExpandPerSeed", _EDGE_EXPAND_PER_SEED)
+        1,
+        tuning.int_value(
+            "associative.edgeExpandPerSeed",
+            _EDGE_EXPAND_PER_SEED,
+            context=context,
+        ),
     )
 
 
@@ -567,13 +617,14 @@ def _associative_expand(
     query: Query,
     items: list[RetrievedItem],
     filters: dict[str, Any] | None,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
     try:
         from agent_gateway.services.retrieval.arms.associative import (
             associative_expand,
         )
 
-        return associative_expand(query, items, filters)
+        return associative_expand(query, items, filters, context=context)
     except Exception as e:  # noqa: BLE001 - association is optional context
         logger.warning(f"Associative expansion failed: {e}")
         return []
@@ -583,42 +634,54 @@ def expand_episodes(
     query: Query,
     items: list[RetrievedItem],
     filters: dict[str, Any] | None = None,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
-    """Same-episode siblings plus one-hop graph neighbours.
-
-    Both are scored by their own similarity to the query. A missing query vector
-    drops the graph walk but leaves the primary order untouched.
-    """
+    """Same-episode siblings plus one-hop graph neighbours."""
     if not items:
         return []
+    layout = _layout(context)
+    memory_tuning = _tuning(context)
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
-    query_vec = server_embed.embed_query(query.text)
-    min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
+    query_vec = server_embed.embed_query(query.text, layout)
+    min_score = floors_for(layout.embedder_spec.tag)["expanded"]
     hot_future = (
-        _EXPAND_POOL.submit(_expand_hot, items, query_vec, min_score, reader_agent)
+        _EXPAND_POOL.submit(
+            _expand_hot,
+            items,
+            query_vec,
+            min_score,
+            reader_agent,
+            context=context,
+        )
         if server_state.get_hot_memory()
         else None
     )
     cold_future = (
-        _EXPAND_POOL.submit(_expand_cold, items, query_vec, min_score)
+        _EXPAND_POOL.submit(_expand_cold, items, query_vec, min_score, context=context)
         if server_state.get_qdrant()
         else None
     )
     edges_future = _EXPAND_POOL.submit(
-        _expand_edges, items, query_vec, min_score, reader_agent
+        _expand_edges, items, query_vec, min_score, reader_agent, context=context
     )
-    associated_future = _EXPAND_POOL.submit(_associative_expand, query, items, filters)
+    associated_future = _EXPAND_POOL.submit(
+        _associative_expand, query, items, filters, context
+    )
     hot = hot_future.result() if hot_future is not None else []
     cold = cold_future.result() if cold_future is not None else []
     edges = edges_future.result()
     associated = associated_future.result()
     combined = hot + cold + edges + associated
-    base = tuning.float_value("recall.heatBase", 0.8)
-    weight = tuning.float_value("recall.heatWeight", 0.2)
+    base = tuning.float_value("recall.heatBase", 0.8, context=context)
+    weight = tuning.float_value("recall.heatWeight", 0.2, context=context)
     combined.sort(
         key=lambda item: (
             float(item.score)
-            * (base + weight * min(float(item.extra.get("heat_score", 0.5)), HEAT_MAX))
+            * (
+                base
+                + weight
+                * min(float(item.extra.get("heat_score", 0.5)), memory_tuning.heat_max)
+            )
         ),
         reverse=True,
     )
@@ -630,12 +693,17 @@ def _expand_edges(
     query_vec: Any,
     min_score: float,
     reader_agent: str = "unknown",
+    *,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
     """One-hop neighbours from the edge table, excluding episode (already walked)."""
     if query_vec is None:
         return []
+    memory_tuning = _tuning(context)
     seeds = [
-        item for item in items[:_EDGE_EXPAND_SEEDS] if item.layer in ("hot", "cold")
+        item
+        for item in items[: memory_tuning.episode_expand_top_n]
+        if item.layer in ("hot", "cold")
     ]
     if not seeds:
         return []
@@ -644,7 +712,7 @@ def _expand_edges(
     for seed in seeds:
         try:
             edges = memory_graph.neighbors(
-                seed.id, types=_EDGE_EXPAND_TYPES, limit=_edge_expand_per_seed()
+                seed.id, types=_EDGE_EXPAND_TYPES, limit=_edge_expand_per_seed(context)
             )
         except Exception as e:  # noqa: BLE001 - graph is optional context
             logger.warning(f"Edge expansion failed: {e}")
@@ -657,7 +725,8 @@ def _expand_edges(
         return []
     nodes = memory_store.get_nodes(list({other for _, other, _ in pairs}))
     hot_points = _hot_points(
-        [nid for nid, node in nodes.items() if node["layer"] == "hot"]
+        [nid for nid, node in nodes.items() if node["layer"] == "hot"],
+        context,
     )
     lookup = {
         nid: entry
@@ -665,7 +734,9 @@ def _expand_edges(
         if visible_to(entry, reader_agent)
     }
     lookup.update(
-        _cold_points([node for node in nodes.values() if node["layer"] == "cold"])
+        _cold_points(
+            [node for node in nodes.values() if node["layer"] == "cold"], context
+        )
     )
     out: list[RetrievedItem] = []
     for seed, other, edge_type in pairs:
@@ -683,7 +754,9 @@ def _expand_edges(
             RetrievedItem(
                 id=other,
                 kind="memory",
-                score=float(min(seed.score * EPISODE_EXPAND_DECAY, score)),
+                score=float(
+                    min(seed.score * memory_tuning.episode_expand_decay, score)
+                ),
                 score_kind="dense",
                 content=entry["content"],
                 layer=node.get("layer", ""),
@@ -700,10 +773,13 @@ def _expand_edges(
     return out
 
 
-def _hot_points(node_ids: list[str]) -> dict[str, dict[str, Any]]:
+def _hot_points(
+    node_ids: list[str], context: TenantContext | None = None
+) -> dict[str, dict[str, Any]]:
     hot = _hot_memory()
     if not hot or not node_ids:
         return {}
+    default_heat = _tuning(context).default_heat_score
     try:
         points = hot.vector_store.client.retrieve(
             collection_name=hot.vector_store.collection_name,
@@ -723,7 +799,7 @@ def _hot_points(node_ids: list[str]) -> dict[str, dict[str, Any]]:
         out[str(point.id)] = {
             "vector": vector,
             "content": str(payload.get("data") or ""),
-            "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+            "heat_score": payload.get("heat_score", default_heat),
             "episode_id": payload.get(EPISODE_FIELD, ""),
             VISIBILITY_FIELD: payload.get(VISIBILITY_FIELD),
             OWNER_AGENT_FIELD: payload.get(OWNER_AGENT_FIELD),
@@ -731,10 +807,14 @@ def _hot_points(node_ids: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _cold_points(nodes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _cold_points(
+    nodes: list[dict[str, Any]], context: TenantContext | None = None
+) -> dict[str, dict[str, Any]]:
     qdrant = _qdrant_client()
     if not qdrant or not nodes:
         return {}
+    layout = _layout(context)
+    default_heat = _tuning(context).default_heat_score
     point_to_node = {}
     for node in nodes:
         point_id = str((node.get("metadata") or {}).get("point_id") or "")
@@ -744,7 +824,7 @@ def _cold_points(nodes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         return {}
     try:
         points = qdrant.retrieve(
-            collection_name=COLD_COLLECTION,
+            collection_name=layout.cold_collection,
             ids=list(point_to_node),
             with_payload=True,
             with_vectors=True,
@@ -764,7 +844,7 @@ def _cold_points(nodes: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         out[node_id] = {
             "vector": vector,
             "content": str(payload.get("content") or ""),
-            "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+            "heat_score": payload.get("heat_score", default_heat),
             "episode_id": payload.get(EPISODE_FIELD, ""),
         }
     return out
@@ -782,9 +862,11 @@ def _expand_episode_layer(
     content_key: str,
     extra_fields: Callable[[dict[str, Any], str], dict[str, Any]],
     warning: str,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
+    memory_tuning = _tuning(context)
     seeds = [i for i in items if i.layer == layer and i.extra.get("episode_id")][
-        :EPISODE_EXPAND_TOP_N
+        : memory_tuning.episode_expand_top_n
     ]
     if not seeds or client is None:
         return []
@@ -802,7 +884,7 @@ def _expand_episode_layer(
                         )
                     ]
                 ),
-                limit=EPISODE_EXPAND_PER_GROUP + len(known),
+                limit=memory_tuning.episode_expand_per_group + len(known),
                 with_payload=True,
                 with_vectors=query_vec is not None,
             )
@@ -826,7 +908,9 @@ def _expand_episode_layer(
                 continue
             candidates.append((score, point, payload))
         candidates.sort(key=lambda c: -c[0])
-        for candidate_score, point, payload in candidates[:EPISODE_EXPAND_PER_GROUP]:
+        for candidate_score, point, payload in candidates[
+            : memory_tuning.episode_expand_per_group
+        ]:
             known.add(point.id)
             content = payload.get(content_key, "")
             out.append(
@@ -834,7 +918,10 @@ def _expand_episode_layer(
                     id=str(point.id),
                     kind="memory",
                     score=float(
-                        min(seed.score * EPISODE_EXPAND_DECAY, candidate_score)
+                        min(
+                            seed.score * memory_tuning.episode_expand_decay,
+                            candidate_score,
+                        )
                     ),
                     score_kind="dense",
                     content=content,
@@ -854,9 +941,12 @@ def _expand_hot(
     query_vec: np.ndarray | None,
     min_score: float | None = None,
     reader_agent: str = "unknown",
+    *,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
     if min_score is None:
-        min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
+        min_score = floors_for(_layout(context).embedder_spec.tag)["expanded"]
+    default_heat = _tuning(context).default_heat_score
     hot_memory = _hot_memory()
     client = hot_memory.vector_store.client if hot_memory is not None else None
     collection = (
@@ -875,11 +965,12 @@ def _expand_hot(
         ),
         content_key="data",
         extra_fields=lambda payload, episode_id: {
-            "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+            "heat_score": payload.get("heat_score", default_heat),
             "episode_id": episode_id,
             "expanded": True,
         },
         warning="Episode expansion failed",
+        context=context,
     )
 
 
@@ -887,24 +978,29 @@ def _expand_cold(
     items: list[RetrievedItem],
     query_vec: np.ndarray | None,
     min_score: float | None = None,
+    *,
+    context: TenantContext | None = None,
 ) -> list[RetrievedItem]:
+    layout = _layout(context)
     if min_score is None:
-        min_score = floors_for(server_embed.EMBEDDER_SPEC.tag)["expanded"]
+        min_score = floors_for(layout.embedder_spec.tag)["expanded"]
+    default_heat = _tuning(context).default_heat_score
     return _expand_episode_layer(
         items,
         query_vec,
         min_score,
         layer="cold",
         client=_qdrant_client(),
-        collection=COLD_COLLECTION,
+        collection=layout.cold_collection,
         accept=lambda payload: not payload.get(COLD_STALE_FIELD),
         content_key="content",
         extra_fields=lambda payload, episode_id: {
             "source_file": payload.get("source_file", ""),
             "created_at": payload.get("created_at", ""),
-            "heat_score": payload.get("heat_score", DEFAULT_HEAT_SCORE),
+            "heat_score": payload.get("heat_score", default_heat),
             "episode_id": episode_id,
             "expanded": True,
         },
         warning="Cold episode expansion failed",
+        context=context,
     )

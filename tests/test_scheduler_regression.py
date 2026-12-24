@@ -2,6 +2,7 @@ import asyncio
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -23,7 +24,11 @@ class ArchiveSchedulerDisabledTest(unittest.TestCase):
 
         schedule_status.reset()
         with (
-            mock.patch.object(archive, "ARCHIVE_INTERVAL_HOURS", 0),
+            mock.patch.object(
+                archive,
+                "_tuning",
+                return_value=SimpleNamespace(archive_interval_hours=0),
+            ),
             mock.patch.object(asyncio, "sleep", side_effect=fail_sleep),
             mock.patch.object(archive, "run_archive_sync", side_effect=fail_sync),
         ):

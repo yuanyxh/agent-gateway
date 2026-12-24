@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.proxy.proxy_client import HeaderSource
 
 logger = setup_logging("token_proxy", json_format=True)
@@ -36,7 +37,7 @@ class RequestProfile:
     """Matcher plus the policy returned when it matches."""
 
     matches: Callable[[dict[str, Any], HeaderSource], bool]
-    policy: RequestPolicy | Callable[[], RequestPolicy]
+    policy: RequestPolicy | Callable[[TenantContext | None], RequestPolicy]
 
 
 def _active_profiles() -> tuple[RequestProfile, ...]:
@@ -50,13 +51,16 @@ def _active_profiles() -> tuple[RequestProfile, ...]:
 
 
 def resolve_request_policy(
-    body: dict[str, Any], headers: HeaderSource
+    body: dict[str, Any],
+    headers: HeaderSource,
+    *,
+    context: TenantContext | None = None,
 ) -> RequestPolicy | None:
     """Return the first matching profile policy, or None for default handling."""
     for profile in _active_profiles():
         if profile.matches(body, headers):
             policy = profile.policy
-            return policy() if callable(policy) else policy
+            return policy(context) if callable(policy) else policy
     return None
 
 

@@ -18,8 +18,10 @@ class EntryContractTest(unittest.TestCase):
             target = contracts.export(Path(tmp))
             self.assertTrue((target / "env.json").is_file())
             text = (target / "entries.json").read_text(encoding="utf-8")
-            self.assertIn('"server"', text)
-            self.assertIn("agent_gateway.services.mcp.server", text)
+            self.assertIn('"gatewayEdge"', text)
+            self.assertIn("agent_gateway.services.edge.server", text)
+            self.assertIn('"memoryWorker"', text)
+            self.assertIn('"schedulerWorker"', text)
 
     def test_export_declares_persistent_data_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,31 +1,20 @@
-"""Gateway settings shared across transport and domain modules.
-
-Split out of server.py so `server_archive` (and later the memory handlers) can
-read the same heat/processed/archive values without importing the entry module.
-"""
+"""Pure media constants plus tenant-scoped layout and tuning values."""
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
+from dataclasses import dataclass
 
-from agent_gateway.core.models import configured_model_id, index_name, model_tag
-from agent_gateway.core.config import (
-    cfg_float,
-    cfg_int,
-    ai_api_key,
-    note_exclude_dirs,
-    note_extensions,
-    notes_dir,
-    qdrant_path,
-    summary_api_url,
-    summary_model,
-)
+from agent_gateway.core import config
 from agent_gateway.core.memory_lifecycle import (
     ARCHIVED_AT_FIELD as ARCHIVED_AT_FIELD,
     COLD_SOURCE_MEMORY_IDS_FIELD as COLD_SOURCE_MEMORY_IDS_FIELD,
     COLD_STALE_FIELD as COLD_STALE_FIELD,
     DELETED_AT_FIELD as DELETED_AT_FIELD,
     DISPUTED_AT_FIELD as DISPUTED_AT_FIELD,
+    EPISODE_FIELD as EPISODE_FIELD,
     PROCESSED_CONSUMED_MASK as PROCESSED_CONSUMED_MASK,
     PROCESSED_FIELD as PROCESSED_FIELD,
     PROCESSED_RETIRED_MASK as PROCESSED_RETIRED_MASK,
@@ -41,70 +30,30 @@ from agent_gateway.core.memory_lifecycle import (
     SUPERSEDED_BY_FIELD as SUPERSEDED_BY_FIELD,
     SUPERSES_FIELD as SUPERSES_FIELD,
 )
-
-#: Index names carry the model tag so two models never share a collection.
-MODEL_TAG = model_tag(configured_model_id())
-COLD_COLLECTION = index_name("knowledge_base", MODEL_TAG)
-
-# Paths and note-scan settings shared by server.py (cold client, lock cleanup)
-# and server_memory.py (hot-layer config, notes search).
-QDRANT_PATH = qdrant_path()
-MEM0_QDRANT_PATH = os.path.join(QDRANT_PATH, index_name("mem0", MODEL_TAG))
-
-NOTES_DIR = notes_dir()
-EXCLUDE_DIRS = note_exclude_dirs()
-NOTE_EXTENSIONS = note_extensions(
-    (".md", ".txt", ".py", ".yaml", ".yml", ".json", ".toml")
+from agent_gateway.core.models import (
+    ModelSpec,
+    index_name,
+    model_spec,
+    model_tag,
 )
-
-SUMMARY_LLM_MODEL = summary_model()
-SUMMARY_LLM_API_URL = summary_api_url()
-AI_API_KEY = ai_api_key()
-
-
-SUMMARY_LLM_TEMPERATURE = cfg_float("memory.summary.llmTemperature", 0.1)
-
-HOT_INIT_MAX_RETRIES = cfg_int("memory.hotInit.maxRetries", 3)
-HOT_INIT_RETRY_BASE = cfg_float("memory.hotInit.retryBase", 0.5)
-HOT_INIT_RETRY_MAX = cfg_float("memory.hotInit.retryMax", 8.0)
-
-DEFAULT_HEAT_SCORE = cfg_float("memory.heat.defaultScore", 1.0)
-HEAT_INCREMENT = cfg_float("memory.heat.increment", 0.1)
-HEAT_MAX = cfg_float("memory.heat.max", 1.0)
-HEAT_DECAY_PER_DAY = cfg_float("memory.heat.decayPerDay", 0.01)
-
-HOT_INIT_RUNTIME_COOLDOWN = cfg_int("memory.hotInit.runtimeCooldownSeconds", 60)
-HOT_INIT_MAX_RUNTIME_FAILURES = cfg_int("memory.hotInit.maxRuntimeFailures", 5)
+from agent_gateway.core.tenant import TenantContext
 
 PROCESSED_MAX_BIT = 7
-
-# Write-time dedupe against active hot memories.
-DEDUPE_TOP_K = cfg_int("memory.dedupe.topK", 3)
-DEDUPE_EXACT_SIMILARITY = cfg_float("memory.dedupe.exactSimilarity", 0.97)
-DEDUPE_NOTICE_SIMILARITY = cfg_float("memory.dedupe.noticeSimilarity", 0.90)
-
-# Group key shared by related memories. The inherit threshold sits below dedupe so
-# related facts join one group without being merged into a single memory.
-EPISODE_FIELD = "episode_id"
-EPISODE_INHERIT_SIMILARITY = cfg_float("memory.episode.inheritSimilarity", 0.65)
-
-# Recall-time expansion: only the top hits seed a group, and expanded rows rank
-# behind the row that pulled them in.
-EPISODE_EXPAND_TOP_N = cfg_int("memory.episode.expandTopN", 3)
-EPISODE_EXPAND_PER_GROUP = cfg_int("memory.episode.expandPerGroup", 3)
-EPISODE_EXPAND_DECAY = cfg_float("memory.episode.expandDecay", 0.98)
-# Transitive inheritance rolls same-project memories into one giant group; the cap
-# opens a fresh group instead of letting a group swallow the whole project.
-EPISODE_MAX_GROUP_SIZE = cfg_int("memory.episode.maxGroupSize", 8)
-# Cap the source-memory lookup when a cold summary inherits its group.
-EPISODE_COLD_LOOKUP_LIMIT = cfg_int("memory.episode.coldLookupLimit", 200)
-# A summary barely related to any source memory starts its own group.
-EPISODE_COLD_MIN_SIMILARITY = cfg_float("memory.episode.coldMinSimilarity", 0.45)
 
 ERR_MEMORY_IDS_EMPTY = "memory_ids must not be empty"
 ERR_VALUE_INVALID = "value must be 0 (reset) or 1 (set)"
 ERR_BIT_VALUE_NOT_INT = "bit/value must be integers"
 ERR_HOT_LAYER_NOT_READY = "Hot layer not initialized"
+
+DEFAULT_NOTE_EXTENSIONS: tuple[str, ...] = (
+    ".md",
+    ".txt",
+    ".py",
+    ".yaml",
+    ".yml",
+    ".json",
+    ".toml",
+)
 
 
 def err_bit_out_of_range(bit: int | None = None) -> str:
@@ -114,14 +63,208 @@ def err_bit_out_of_range(bit: int | None = None) -> str:
     )
 
 
-ARCHIVE_DAYS = cfg_int("memory.archive.days", 90)
-ARCHIVE_INTERVAL_HOURS = cfg_int("memory.archive.intervalHours", 24)
+def tenant_collection_namespace(context: TenantContext) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", context.tenant_id.lower()).strip("_")[:24]
+    identity = f"{context.tenant_id}\0{context.root}".encode()
+    digest = hashlib.sha256(identity).hexdigest()[:8]
+    return f"t_{slug or 'tenant'}_{digest}"
 
-# Empty string = injected by the host (current system username)
-DEFAULT_USER_ID = os.environ.get("GATEWAY_USER_ID") or ""
 
-# Contradiction candidates sit in a similarity band: too close and they are the same
-# fact, too far apart and they are unrelated.
-CONTRADICTION_SIMILARITY_MIN = cfg_float("memory.contradiction.similarityMin", 0.4)
-CONTRADICTION_SIMILARITY_MAX = cfg_float("memory.contradiction.similarityMax", 0.75)
-CONTRADICTION_TOP_K = cfg_int("memory.contradiction.topK", 5)
+@dataclass(frozen=True)
+class StorageLayout:
+    qdrant_path: str
+    mem0_qdrant_path: str
+    model_tag: str
+    cold_collection: str
+    embedder_model: str
+    embedder_spec: ModelSpec
+    embedder_dims: int
+    fastembed_cache_dir: str
+    embedder_idle_unload_seconds: int = 0
+    qdrant_url: str = ""
+    qdrant_api_key: str = ""
+    hot_collection: str = "mem0"
+    collection_namespace: str = ""
+
+    @property
+    def qdrant_remote(self) -> bool:
+        return bool(self.qdrant_url)
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> StorageLayout:
+        from agent_gateway.core.embedder import resolve_embedder_dims
+
+        model = config.embedder_model(context)
+        dims = resolve_embedder_dims(model)
+        tag = model_tag(model)
+        url = config.qdrant_url(context)
+        api_key = config.qdrant_api_key(context)
+        hot_collection = "mem0"
+        cold_collection = index_name("knowledge_base", tag)
+        qdrant = config.qdrant_path(context)
+        mem0_qdrant = os.path.join(qdrant, index_name("mem0", tag))
+        namespace = ""
+        if url:
+            namespace = tenant_collection_namespace(context)
+            cold_collection = f"{cold_collection}_{namespace}"
+            hot_collection = f"{index_name('mem0', tag)}_{namespace}"
+            qdrant = ""
+            mem0_qdrant = ""
+        return cls(
+            qdrant_path=qdrant,
+            mem0_qdrant_path=mem0_qdrant,
+            model_tag=tag,
+            cold_collection=cold_collection,
+            embedder_model=model,
+            embedder_spec=model_spec(model, dims),
+            embedder_dims=dims,
+            fastembed_cache_dir=config.fastembed_cache_path(context),
+            embedder_idle_unload_seconds=config.embedder_idle_unload_seconds(context),
+            qdrant_url=url,
+            qdrant_api_key=api_key,
+            hot_collection=hot_collection,
+            collection_namespace=namespace,
+        )
+
+
+@dataclass(frozen=True)
+class MemoryTuning:
+    hot_init_max_retries: int
+    hot_init_retry_base: float
+    hot_init_retry_max: float
+    hot_init_runtime_cooldown: int
+    hot_init_max_runtime_failures: int
+    default_heat_score: float
+    heat_increment: float
+    heat_max: float
+    heat_decay_per_day: float
+    dedupe_top_k: int
+    dedupe_exact_similarity: float
+    dedupe_notice_similarity: float
+    episode_inherit_similarity: float
+    episode_expand_top_n: int
+    episode_expand_per_group: int
+    episode_expand_decay: float
+    episode_max_group_size: int
+    episode_cold_lookup_limit: int
+    episode_cold_min_similarity: float
+    archive_days: int
+    archive_interval_hours: int
+    contradiction_similarity_min: float
+    contradiction_similarity_max: float
+    contradiction_top_k: int
+    memory_max_content_chars: int | None
+    memory_protect_importance: int | None
+    memory_max_summaries: int | None
+    memory_max_summaries_per_episode: int | None
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> MemoryTuning:
+        return cls(
+            hot_init_max_retries=config.cfg_int(
+                "memory.hotInit.maxRetries", 3, context=context
+            ),
+            hot_init_retry_base=config.cfg_float(
+                "memory.hotInit.retryBase", 0.5, context=context
+            ),
+            hot_init_retry_max=config.cfg_float(
+                "memory.hotInit.retryMax", 8.0, context=context
+            ),
+            hot_init_runtime_cooldown=config.cfg_int(
+                "memory.hotInit.runtimeCooldownSeconds", 60, context=context
+            ),
+            hot_init_max_runtime_failures=config.cfg_int(
+                "memory.hotInit.maxRuntimeFailures", 5, context=context
+            ),
+            default_heat_score=config.cfg_float(
+                "memory.heat.defaultScore", 1.0, context=context
+            ),
+            heat_increment=config.cfg_float(
+                "memory.heat.increment", 0.1, context=context
+            ),
+            heat_max=config.cfg_float("memory.heat.max", 1.0, context=context),
+            heat_decay_per_day=config.cfg_float(
+                "memory.heat.decayPerDay", 0.01, context=context
+            ),
+            dedupe_top_k=config.cfg_int("memory.dedupe.topK", 3, context=context),
+            dedupe_exact_similarity=config.cfg_float(
+                "memory.dedupe.exactSimilarity", 0.97, context=context
+            ),
+            dedupe_notice_similarity=config.cfg_float(
+                "memory.dedupe.noticeSimilarity", 0.90, context=context
+            ),
+            episode_inherit_similarity=config.cfg_float(
+                "memory.episode.inheritSimilarity", 0.65, context=context
+            ),
+            episode_expand_top_n=config.cfg_int(
+                "memory.episode.expandTopN", 3, context=context
+            ),
+            episode_expand_per_group=config.cfg_int(
+                "memory.episode.expandPerGroup", 3, context=context
+            ),
+            episode_expand_decay=config.cfg_float(
+                "memory.episode.expandDecay", 0.98, context=context
+            ),
+            episode_max_group_size=config.cfg_int(
+                "memory.episode.maxGroupSize", 8, context=context
+            ),
+            episode_cold_lookup_limit=config.cfg_int(
+                "memory.episode.coldLookupLimit", 200, context=context
+            ),
+            episode_cold_min_similarity=config.cfg_float(
+                "memory.episode.coldMinSimilarity", 0.45, context=context
+            ),
+            archive_days=config.cfg_int("memory.archive.days", 90, context=context),
+            archive_interval_hours=config.cfg_int(
+                "memory.archive.intervalHours", 24, context=context
+            ),
+            contradiction_similarity_min=config.cfg_float(
+                "memory.contradiction.similarityMin", 0.4, context=context
+            ),
+            contradiction_similarity_max=config.cfg_float(
+                "memory.contradiction.similarityMax", 0.75, context=context
+            ),
+            contradiction_top_k=config.cfg_int(
+                "memory.contradiction.topK", 5, context=context
+            ),
+            memory_max_content_chars=config.memory_max_content_chars(context),
+            memory_protect_importance=config.memory_protect_importance(context),
+            memory_max_summaries=config.memory_max_summaries(context),
+            memory_max_summaries_per_episode=config.memory_max_summaries_per_episode(
+                context
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class SummarySettings:
+    model: str
+    api_url: str
+    temperature: float
+    api_key: str
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> SummarySettings:
+        return cls(
+            model=config.summary_model(context),
+            api_url=config.summary_api_url(context),
+            temperature=config.cfg_float(
+                "memory.summary.llmTemperature", 0.1, context=context
+            ),
+            api_key=config.ai_api_key(context),
+        )
+
+
+@dataclass(frozen=True)
+class NotesSettings:
+    notes_dir: str
+    exclude_dirs: frozenset[str]
+    extensions: tuple[str, ...]
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> NotesSettings:
+        return cls(
+            notes_dir=config.notes_dir(context),
+            exclude_dirs=frozenset(config.note_exclude_dirs(context)),
+            extensions=config.note_extensions(DEFAULT_NOTE_EXTENSIONS, context=context),
+        )

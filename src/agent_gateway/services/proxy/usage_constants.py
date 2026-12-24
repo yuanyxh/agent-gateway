@@ -5,35 +5,34 @@ from __future__ import annotations
 import os
 
 from agent_gateway.core import config, storage
-from agent_gateway.core.config import data_dir
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.services.proxy.proxy_client import load_client_text
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
+from agent_gateway.services.proxy.proxy_client import ClientText, load_client_text
 
-# ---------------------------------------------------------------------------
-# Configuration (identical to token_proxy.py before the split)
-# ---------------------------------------------------------------------------
-
-DB_DIR = data_dir()
-DB_PATH = os.path.join(DB_DIR, storage.TOKEN_USAGE_DB)
-# Independent DB for tool_output_log (same directory as token_usage.sqlite, managed separately)
-TOOL_OUTPUT_DB_PATH = os.path.join(DB_DIR, storage.TOOL_OUTPUT_DB)
-# api_usage retention days (about 3 months); expired records are cleaned at startup
 API_USAGE_RETENTION_DAYS = 90
-# tool_output_log retention days (short-term, for shape analysis)
 TOOL_OUTPUT_RETENTION_DAYS = 5
-# gateway_log recording scope and retention: non-2xx + request body >=512KB warnings, retained 90 days
 GATEWAY_LOG_SIZE_THRESHOLD = 512 * 1024
 GATEWAY_LOG_RETENTION_DAYS = 90
-# LLM configuration (for usage field path resolution, see UsageFieldResolver._ask_model) is now
-# uniformly read by llm_client. The former three aliases LLM_API_URL/LLM_API_KEY/LLM_MODEL
-# amounted to reading the same config a second time, and the "disabled when unconfigured" guard
-# was scattered here — when the config is renamed here it would not error, only silently disable
-# resolution.
 
-# Client-injected text/tags (continuation prompts, summary prefixes, client tags): each client's
-# values differ and change with versions, so they exist as a **configurable table**
-# (config.yaml modelProxy.clientText → MODEL_PROXY_CLIENT_TEXT); when absent the built-in
-# defaults of proxy_client are used (= behavior before the config surface, zero behavior change).
-CLIENT_TEXT = load_client_text(config.proxy_client_text_text())
+
+def db_dir(context: TenantContext | None = None) -> str:
+    if context is not None:
+        return context.root
+    bound = current_tenant_context()
+    ctx = bound if bound is not None else TenantContext.default_local()
+    return ctx.root
+
+
+def db_path(context: TenantContext | None = None) -> str:
+    return os.path.join(db_dir(context), storage.TOKEN_USAGE_DB)
+
+
+def tool_output_db_path(context: TenantContext | None = None) -> str:
+    return os.path.join(db_dir(context), storage.TOOL_OUTPUT_DB)
+
+
+def client_text(context: TenantContext | None = None) -> ClientText:
+    return load_client_text(config.proxy_client_text_text(context))
+
 
 logger = setup_logging("token_proxy", json_format=True)

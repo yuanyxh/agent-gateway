@@ -11,6 +11,7 @@ from pathlib import Path
 
 from agent_gateway.core import paths
 from agent_gateway.core.config import get, yaml_value
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.core.config_defaults import (
     CacheConfig as CacheConfig,
     LlmConfig as LlmConfig,
@@ -64,6 +65,13 @@ class QualityConfig:
 
     def profile(self, name: str) -> QualityProfile | None:
         return self.profiles.get(name)
+
+    @classmethod
+    def from_config(cls, context: TenantContext | None = None) -> QualityConfig:
+        return load_quality_config(context)
+
+
+QualitySettings = QualityConfig
 
 
 def default_profile() -> QualityProfile:
@@ -178,78 +186,145 @@ def _parse_profiles(raw: object) -> dict[str, QualityProfile]:
     return profiles
 
 
-def load_quality_config() -> QualityConfig:
-    pipeline_raw = get("QUALITY_PIPELINE", ",".join(DEFAULT_PIPELINE))
+def load_quality_config(context: TenantContext | None = None) -> QualityConfig:
+    context = context if context is not None else current_tenant_context()
+    pipeline_raw = get(
+        "QUALITY_PIPELINE",
+        ",".join(DEFAULT_PIPELINE),
+        context=context,
+    )
     pipeline = tuple(
         part.strip() for part in str(pipeline_raw).split(",") if part.strip()
     )
     if not pipeline:
         pipeline = DEFAULT_PIPELINE
-    db_path = get("QUALITY_DB_PATH", "").strip()
+    db_path = get("QUALITY_DB_PATH", "", context=context).strip()
     if not db_path:
-        db_path = str(Path(paths.gateway_cache()) / "quality.sqlite")
+        base = (
+            Path(context.root) / "cache"
+            if context is not None and context.tenant_id != "local"
+            else paths.gateway_cache()
+        )
+        db_path = str(base / "quality.sqlite")
     else:
         db_path = os.path.expanduser(db_path)
     return QualityConfig(
-        enabled=_as_bool(get("QUALITY_ENABLED", ""), True),
+        enabled=_as_bool(get("QUALITY_ENABLED", "", context=context), True),
         db_path=db_path,
         pipeline=pipeline,
-        profiles=_parse_profiles(get("QUALITY_PROFILES", "")),
+        profiles=_parse_profiles(get("QUALITY_PROFILES", "", context=context)),
         llm=LlmConfig(
-            timeout=_as_float(get("QUALITY_LLM_TIMEOUT", ""), 60.0, 5.0, 180.0),
-            max_tokens=_as_int(get("QUALITY_LLM_MAX_TOKENS", ""), 1024, 128, 2048),
-            concurrency=_as_int(get("QUALITY_LLM_CONCURRENCY", ""), 4, 1, 16),
-            max_attempts=_as_int(get("QUALITY_LLM_MAX_ATTEMPTS", ""), 2, 1, 5),
+            timeout=_as_float(
+                get("QUALITY_LLM_TIMEOUT", "", context=context),
+                60.0,
+                5.0,
+                180.0,
+            ),
+            max_tokens=_as_int(
+                get("QUALITY_LLM_MAX_TOKENS", "", context=context),
+                1024,
+                128,
+                2048,
+            ),
+            concurrency=_as_int(
+                get("QUALITY_LLM_CONCURRENCY", "", context=context), 4, 1, 16
+            ),
+            max_attempts=_as_int(
+                get("QUALITY_LLM_MAX_ATTEMPTS", "", context=context), 2, 1, 5
+            ),
             circuit_threshold=_as_int(
-                get("QUALITY_LLM_CIRCUIT_THRESHOLD", ""), 5, 1, 100
+                get("QUALITY_LLM_CIRCUIT_THRESHOLD", "", context=context),
+                5,
+                1,
+                100,
             ),
             circuit_cooldown=_as_float(
-                get("QUALITY_LLM_CIRCUIT_COOLDOWN", ""), 30.0, 1.0, 600.0
+                get("QUALITY_LLM_CIRCUIT_COOLDOWN", "", context=context),
+                30.0,
+                1.0,
+                600.0,
             ),
         ),
         rules=RuleConfig(
-            min_chars=_as_int(get("QUALITY_RULES_MIN_CHARS", ""), 200, 0, 10000),
+            min_chars=_as_int(
+                get("QUALITY_RULES_MIN_CHARS", "", context=context),
+                200,
+                0,
+                10000,
+            ),
             min_prose_chars=_as_int(
-                yaml_value("quality.rules.minProseChars", ""), 400, 0, 100000
+                yaml_value("quality.rules.minProseChars", "", context=context),
+                400,
+                0,
+                100000,
             ),
             min_prose_ratio=_as_float(
-                yaml_value("quality.rules.minProseRatio", ""), 0.30, 0.0, 1.0
+                yaml_value("quality.rules.minProseRatio", "", context=context),
+                0.30,
+                0.0,
+                1.0,
             ),
             reference_ratio=_as_float(
-                yaml_value("quality.rules.referenceRatio", ""), 0.45, 0.0, 1.0
+                yaml_value("quality.rules.referenceRatio", "", context=context),
+                0.45,
+                0.0,
+                1.0,
             ),
             reference_prose_ceiling=_as_float(
-                yaml_value("quality.rules.referenceProseCeiling", ""),
+                yaml_value("quality.rules.referenceProseCeiling", "", context=context),
                 0.30,
                 0.0,
                 1.0,
             ),
             non_article_cap=_as_float(
-                yaml_value("quality.rules.nonArticleCap", ""), 45.0, 0.0, 100.0
+                yaml_value("quality.rules.nonArticleCap", "", context=context),
+                45.0,
+                0.0,
+                100.0,
             ),
             gate_deficient_cap=_as_float(
-                yaml_value("quality.rules.gateDeficientCap", ""), 55.0, 0.0, 100.0
+                yaml_value("quality.rules.gateDeficientCap", "", context=context),
+                55.0,
+                0.0,
+                100.0,
             ),
             link_heavy_ratio=_as_float(
-                yaml_value("quality.rules.linkHeavyRatio", ""), 0.5, 0.0, 1.0
+                yaml_value("quality.rules.linkHeavyRatio", "", context=context),
+                0.5,
+                0.0,
+                1.0,
             ),
             low_variety_min_lines=_as_int(
-                yaml_value("quality.rules.lowVarietyMinLines", ""), 5, 1, 1000
+                yaml_value("quality.rules.lowVarietyMinLines", "", context=context),
+                5,
+                1,
+                1000,
             ),
             low_variety_ratio=_as_float(
-                yaml_value("quality.rules.lowVarietyRatio", ""), 0.5, 0.0, 1.0
+                yaml_value("quality.rules.lowVarietyRatio", "", context=context),
+                0.5,
+                0.0,
+                1.0,
             ),
         ),
         cache=CacheConfig(
-            enabled=_as_bool(get("QUALITY_CACHE_ENABLED", ""), True),
-            ttl_days=_as_int(get("QUALITY_CACHE_TTL_DAYS", ""), 30, 1, 365),
+            enabled=_as_bool(get("QUALITY_CACHE_ENABLED", "", context=context), True),
+            ttl_days=_as_int(
+                get("QUALITY_CACHE_TTL_DAYS", "", context=context), 30, 1, 365
+            ),
             max_entries=_as_int(
-                get("QUALITY_CACHE_MAX_ENTRIES", ""), 20000, 100, 1000000
+                get("QUALITY_CACHE_MAX_ENTRIES", "", context=context),
+                20000,
+                100,
+                1000000,
             ),
         ),
         observe=ObserveConfig(
             stats_retention_days=_as_int(
-                get("QUALITY_STATS_RETENTION_DAYS", ""), 30, 1, 365
+                get("QUALITY_STATS_RETENTION_DAYS", "", context=context),
+                30,
+                1,
+                365,
             )
         ),
     )

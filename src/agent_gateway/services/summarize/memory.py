@@ -20,11 +20,7 @@ from agent_gateway.services.summarize.summary_llm import (
     write_error_log,
 )
 
-from agent_gateway.services.summarize.constants import (
-    MEMORY_SERVER_URL,
-    SUMMARY_MEMORY_DAYS,
-    SUMMARY_MEMORY_LIMIT,
-)
+from agent_gateway.services.summarize import constants as sum_constants
 
 
 logger = _log_setup("summarize")
@@ -38,7 +34,7 @@ def _parse_since(today: date, since: str | None) -> datetime:
         except ValueError:
             pass
     return datetime.combine(
-        today - timedelta(days=SUMMARY_MEMORY_DAYS),
+        today - timedelta(days=sum_constants.summary_memory_days()),
         datetime.min.time(),
         tzinfo=timezone.utc,
     )
@@ -68,11 +64,14 @@ def fetch_memories(
         while True:
             params: dict[str, Any] = {
                 "since": window.isoformat(),
-                "limit": SUMMARY_MEMORY_LIMIT,
+                "limit": sum_constants.summary_memory_limit(),
             }
             if offset:
                 params["offset"] = offset
-            resp = _HTTP.get(f"{MEMORY_SERVER_URL}/api/memories/recent", params=params)
+            resp = _HTTP.get(
+                f"{sum_constants.memory_server_url()}/api/memories/recent",
+                params=params,
+            )
             resp.raise_for_status()
             body: Any = resp.json()
             pages += 1
@@ -119,7 +118,7 @@ def fetch_memories(
                 next_cursor = str(new_offset)
                 remaining = page_meta.get("remaining")
                 continue
-            if len(page_items) >= SUMMARY_MEMORY_LIMIT:
+            if len(page_items) >= sum_constants.summary_memory_limit():
                 truncated = True
                 remaining = None
                 next_cursor = str(offset + len(page_items))
@@ -193,7 +192,7 @@ def _mark_processed(memory_ids: list[str], bit: int = 0) -> int:
         return 0
     try:
         resp = _HTTP.post(
-            f"{MEMORY_SERVER_URL}/api/memories/processed",
+            f"{sum_constants.memory_server_url()}/api/memories/processed",
             json={"memory_ids": memory_ids, "bit": bit, "value": 1},
         )
         resp.raise_for_status()

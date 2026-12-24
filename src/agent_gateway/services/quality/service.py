@@ -18,6 +18,7 @@ from agent_gateway.core.numbers import clamp_numeric_float, clamp_numeric_int
 from agent_gateway.core.observability import Event
 from agent_gateway.core.types import JsonValue
 from agent_gateway.core.prompt_loader import template as prompt_template
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.quality import config as quality_config
 from agent_gateway.services.quality.engines import resolve_engines
@@ -41,8 +42,9 @@ from agent_gateway.services.quality.types import (
 logger = setup_logging("quality", json_format=True)
 
 _STATE_LOCK = threading.RLock()
-_STORE: QualityStore | None = None
-_BREAKER: dict[str, _BreakerState] = {}
+_STORES: dict[str, QualityStore] = {}
+_BREAKERS: dict[tuple[str, str], _BreakerState] = {}
+_LIMITERS: dict[str, _ConcurrencyLimiter] = {}
 
 
 class _DeadlineExceeded(Exception):
@@ -77,31 +79,39 @@ class _ConcurrencyLimiter:
                 self._cond.notify()
 
 
-_LIMITER = _ConcurrencyLimiter()
-
-
 def reset_state() -> None:
-    global _STORE
     with _STATE_LOCK:
-        if _STORE is not None:
-            _STORE.close()
-        _STORE = None
-        _BREAKER.clear()
+        for store in _STORES.values():
+            store.close()
+        _STORES.clear()
+        _BREAKERS.clear()
+        _LIMITERS.clear()
 
 
 def _store_for(cfg: quality_config.QualityConfig) -> QualityStore:
-    global _STORE
+    key = str(cfg.db_path)
     with _STATE_LOCK:
-        if _STORE is None or _STORE.db_path != cfg.db_path:
-            if _STORE is not None:
-                _STORE.close()
-            _STORE = QualityStore(cfg.db_path)
-        return _STORE
+        store = _STORES.get(key)
+        if store is None:
+            store = QualityStore(key)
+            _STORES[key] = store
+        return store
+
+
+def _limiter_for(cfg: quality_config.QualityConfig) -> _ConcurrencyLimiter:
+    key = str(cfg.db_path)
+    with _STATE_LOCK:
+        limiter = _LIMITERS.get(key)
+        if limiter is None:
+            limiter = _ConcurrencyLimiter()
+            _LIMITERS[key] = limiter
+        return limiter
 
 
 def _breaker_allow(profile: str, cfg: quality_config.QualityConfig) -> bool:
+    key = (str(cfg.db_path), profile)
     with _STATE_LOCK:
-        state = _BREAKER.get(profile)
+        state = _BREAKERS.get(key)
         if not state:
             return True
         open_until = float(state.get("open_until", 0.0))
@@ -115,8 +125,9 @@ def _breaker_allow(profile: str, cfg: quality_config.QualityConfig) -> bool:
 
 
 def _breaker_record(profile: str, cfg: quality_config.QualityConfig, ok: bool) -> None:
+    key = (str(cfg.db_path), profile)
     with _STATE_LOCK:
-        state = _BREAKER.setdefault(profile, {"failures": 0, "open_until": 0.0})
+        state = _BREAKERS.setdefault(key, {"failures": 0, "open_until": 0.0})
         if ok:
             state["failures"] = 0
             state["open_until"] = 0.0
@@ -401,7 +412,7 @@ def _score_item(
             break
         try:
             if engine.name == "llm":
-                with _LIMITER.slot(cfg.llm.concurrency, deadline):
+                with _limiter_for(cfg).slot(cfg.llm.concurrency, deadline):
                     res = engine.evaluate(inp, profile, cfg, timeout=remaining)
             else:
                 res = engine.evaluate(inp, profile, cfg, timeout=remaining)
@@ -524,8 +535,9 @@ def score_text(
     caller: str = "api",
     trace_id: str = "",
     filter_types: list[str] | tuple[str, ...] | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, object]:
-    cfg = quality_config.load_quality_config()
+    cfg = quality_config.load_quality_config(context)
     trace = trace_id or trace_context.new_id()
     if not cfg.enabled:
         return _result(
@@ -569,8 +581,9 @@ def score_batch(
     caller: str = "api",
     trace_id: str = "",
     filter_types: list[str] | tuple[str, ...] | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, object]:
-    cfg = quality_config.load_quality_config()
+    cfg = quality_config.load_quality_config(context)
     trace = trace_id or trace_context.new_id()
     started = time.perf_counter()
     empty_stats = {
@@ -733,9 +746,9 @@ def score_batch(
     }
 
 
-def stats(days: int = 7) -> dict[str, object]:
+def stats(days: int = 7, context: TenantContext | None = None) -> dict[str, object]:
     clamped = max(1, min(90, int(days))) if isinstance(days, (int, float)) else 7
-    cfg = quality_config.load_quality_config()
+    cfg = quality_config.load_quality_config(context)
     store = _store_for(cfg)
     payload = store.stats(days=clamped)
     if store.last_error:
@@ -743,15 +756,18 @@ def stats(days: int = 7) -> dict[str, object]:
     return payload
 
 
-def health_snapshot() -> dict[str, object]:
-    cfg = quality_config.load_quality_config()
+def health_snapshot(
+    context: TenantContext | None = None,
+) -> dict[str, object]:
+    cfg = quality_config.load_quality_config(context)
     store = _store_for(cfg)
+    key_prefix = str(cfg.db_path)
     with _STATE_LOCK:
         now = time.monotonic()
         circuit_open = sorted(
             name
-            for name, state in _BREAKER.items()
-            if float(state.get("open_until", 0.0)) > now
+            for (db_key, name), state in _BREAKERS.items()
+            if db_key == key_prefix and float(state.get("open_until", 0.0)) > now
         )
     try:
         configured = llm_client.is_configured()

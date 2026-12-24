@@ -8,6 +8,7 @@ import math
 import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -15,49 +16,105 @@ import numpy as np
 from qdrant_client import models
 
 from agent_gateway.core import config, prompt_loader
-from agent_gateway.core.embedder import EMBEDDER_SPEC
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import network, retention, sparse, store
 from agent_gateway.services.retrieval import tuning
 
 logger = setup_logging("server")
 
-PAGE_SIZE = int(config.yaml_value("memory.network.pageSize", 2000))
-LLM_PAIRS = int(config.yaml_value("memory.network.llmPairs", 200))
-LLM_BATCH = int(config.yaml_value("memory.network.llmBatch", 10))
-LLM_MAX_CALLS = int(config.yaml_value("memory.network.llmMaxCalls", 20))
-MAX_SYNAPSE_DEGREE = int(config.yaml_value("memory.network.maxSynapseDegree", 20))
+
+@dataclass(frozen=True)
+class NetworkBuildSettings:
+    page_size: int
+    llm_pairs: int
+    llm_batch: int
+    llm_max_calls: int
+    max_synapse_degree: int
+    prompt_pair_chars: int
+    bridge_max_main: int
+    vector_chunk: int
+
+    @classmethod
+    def from_config(cls, context: TenantContext) -> NetworkBuildSettings:
+        return cls(
+            page_size=int(
+                config.yaml_value("memory.network.pageSize", 2000, context=context)
+            ),
+            llm_pairs=int(
+                config.yaml_value("memory.network.llmPairs", 200, context=context)
+            ),
+            llm_batch=int(
+                config.yaml_value("memory.network.llmBatch", 10, context=context)
+            ),
+            llm_max_calls=int(
+                config.yaml_value("memory.network.llmMaxCalls", 20, context=context)
+            ),
+            max_synapse_degree=int(
+                config.yaml_value(
+                    "memory.network.maxSynapseDegree", 20, context=context
+                )
+            ),
+            prompt_pair_chars=int(
+                config.yaml_value(
+                    "memory.network.promptPairChars", 120_000, context=context
+                )
+            ),
+            bridge_max_main=int(
+                config.yaml_value("memory.network.bridgeMaxMain", 4000, context=context)
+            ),
+            vector_chunk=int(
+                config.yaml_value("memory.network.vectorChunk", 500, context=context)
+            ),
+        )
+
+
+def _ctx(context: TenantContext | None) -> TenantContext:
+    return context if context is not None else TenantContext.default_local()
+
+
+def _settings(context: TenantContext | None) -> NetworkBuildSettings:
+    return NetworkBuildSettings.from_config(_ctx(context))
+
+
 RELATIONS = ("same_task", "follow_up", "cause", "reference", "none")
 _ALL_MEMBERS = 10_000_000
 _ALL_SYNAPSES = 10_000_000
 
 
 def _active_nodes(
-    db_path: str | None = None, *, layer: str = ""
+    db_path: str | None = None,
+    *,
+    layer: str = "",
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
+    page_size = max(1, _settings(context).page_size)
     nodes: list[dict[str, Any]] = []
     offset = 0
     while True:
         page = store.list_nodes(
             layer=layer,
             status="active",
-            limit=PAGE_SIZE,
+            limit=page_size,
             offset=offset,
             db_path=db_path,
         )
         nodes.extend(page)
-        if len(page) < PAGE_SIZE:
+        if len(page) < page_size:
             break
-        offset += PAGE_SIZE
+        offset += page_size
     return nodes
 
 
-def _initial_strength(node: dict[str, Any], now: datetime) -> float:
+def _initial_strength(
+    node: dict[str, Any], now: datetime, context: TenantContext | None = None
+) -> float:
     meta = dict(node.get("metadata") or {})
     meta.setdefault("created_at", node.get("created_at"))
     importance = int(meta.get("importance") or 5)
-    quality = retention.quality_score(meta, now)
+    quality = retention.quality_score(meta, now, context)
     return min(1.0, 0.3 + 0.5 * importance / 10 + 0.2 * quality)
 
 
@@ -76,10 +133,12 @@ def migrate_network(
     *,
     apply: bool = False,
     now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
-    layer = "" if config.memory_brain_pair_mode() == "v3" else "hot"
-    nodes = _active_nodes(db_path, layer=layer)
+    ctx = _ctx(context)
+    layer = "" if config.memory_brain_pair_mode(ctx) == "v3" else "hot"
+    nodes = _active_nodes(db_path, layer=layer, context=ctx)
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for node in nodes:
         episode = str((node.get("metadata") or {}).get("episode_id") or "").strip()
@@ -120,7 +179,7 @@ def migrate_network(
                     network.upsert_activation(
                         node["node_id"],
                         {
-                            "strength": _initial_strength(node, now),
+                            "strength": _initial_strength(node, now, ctx),
                             "tier": "active",
                             "last_activated_at": _last_active(node),
                         },
@@ -138,7 +197,9 @@ def migrate_network(
     }
 
 
-def reconcile_network(db_path: str | None = None) -> dict[str, Any]:
+def reconcile_network(
+    db_path: str | None = None, *, context: TenantContext | None = None
+) -> dict[str, Any]:
     with store.connect(db_path) as connection:
         ghost_members = connection.execute(
             "DELETE FROM neuron_members WHERE memory_id NOT IN "
@@ -394,13 +455,14 @@ def group_centroids(
 
 
 def _cold_loader(
-    db_path: str | None,
+    db_path: str | None, context: TenantContext | None = None
 ) -> Callable[[list[str]], dict[str, list[float]]]:
     """Fetch cold-node vectors from the cold Qdrant collection by point id."""
+    cold_collection = StorageLayout.from_config(_ctx(context)).cold_collection
+    chunk_size = max(1, _settings(context).vector_chunk)
 
     def load(node_ids: list[str]) -> dict[str, list[float]]:
         from agent_gateway.core.runtime_state import get_qdrant
-        from agent_gateway.core.settings import COLD_COLLECTION
 
         client: Any = get_qdrant()
         if client is None:
@@ -408,8 +470,8 @@ def _cold_loader(
         node_ids = [str(node) for node in node_ids if node]
         mapping: dict[str, str] = {}
         with store.connect(db_path) as connection:
-            for start in range(0, len(node_ids), _VECTOR_CHUNK):
-                chunk = node_ids[start : start + _VECTOR_CHUNK]
+            for start in range(0, len(node_ids), chunk_size):
+                chunk = node_ids[start : start + chunk_size]
                 marks = ",".join("?" for _ in chunk)
                 rows = connection.execute(
                     "SELECT node_id, json_extract(metadata, '$.point_id') "
@@ -423,7 +485,7 @@ def _cold_loader(
         if not mapping:
             return {}
         points = client.retrieve(
-            collection_name=COLD_COLLECTION,
+            collection_name=cold_collection,
             ids=list(mapping),
             with_vectors=True,
         )
@@ -493,15 +555,16 @@ def candidate_pairs(
     pair_mode: str = "v2",
     codes: dict[str, np.ndarray] | None = None,
     sparse_floor: float = 0.0,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     if per_anchor is None:
-        per_anchor = tuning.int_value("network.perAnchor", 5)
+        per_anchor = tuning.int_value("network.perAnchor", 5, context=context)
     if floor is None:
-        floor = tuning.float_value("network.pairFloor", 0.56)
+        floor = tuning.float_value("network.pairFloor", 0.56, context=context)
     if limit is None:
-        limit = tuning.int_value("network.pairLimit", 2000)
-    member_min = tuning.int_value("network.memberMin", 2)
-    member_max = tuning.int_value("network.memberMax", 8)
+        limit = tuning.int_value("network.pairLimit", 2000, context=context)
+    member_min = tuning.int_value("network.memberMin", 2, context=context)
+    member_max = tuning.int_value("network.memberMax", 8, context=context)
     node_to_neuron = {
         item["node_id"]: neuron_id
         for neuron_id, members in groups.items()
@@ -739,9 +802,6 @@ def merge_weight(cosine: float, strength: float) -> float:
     return round(0.5 * float(cosine) + 0.5 * float(strength), 3)
 
 
-PROMPT_PAIR_CHARS = int(config.yaml_value("memory.network.promptPairChars", 120_000))
-
-
 def _pair_chars(pair: dict[str, Any]) -> int:
     samples = (pair.get("left_samples") or []) + (pair.get("right_samples") or [])
     return sum(len(str(sample.get("text") or "")) for sample in samples)
@@ -768,14 +828,21 @@ def _batch_pairs(
 async def review_pairs(
     pairs: list[dict[str, Any]],
     *,
-    limit: int = LLM_PAIRS,
-    batch_size: int = LLM_BATCH,
-    max_calls: int = LLM_MAX_CALLS,
+    limit: int | None = None,
+    batch_size: int | None = None,
+    max_calls: int | None = None,
     concurrency: int = 1,
     llm: Callable[..., Awaitable[str | None]] = llm_client.achat,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    selected = pairs[:limit]
-    batches = _batch_pairs(selected, batch_size, PROMPT_PAIR_CHARS)[:max_calls]
+    settings = _settings(context)
+    resolved_limit = settings.llm_pairs if limit is None else limit
+    resolved_batch = settings.llm_batch if batch_size is None else batch_size
+    resolved_calls = settings.llm_max_calls if max_calls is None else max_calls
+    selected = pairs[:resolved_limit]
+    batches = _batch_pairs(selected, resolved_batch, settings.prompt_pair_chars)[
+        :resolved_calls
+    ]
     semaphore = asyncio.Semaphore(max(1, concurrency))
 
     async def run_batch(
@@ -929,23 +996,28 @@ async def build_synapse_candidates(
     since: str = "",
     hot: Any = None,
     pair_limit: int | None = None,
-    llm_limit: int = LLM_PAIRS,
+    llm_limit: int | None = None,
     concurrency: int = 1,
     seed_neurons: list[str] | None = None,
     seed_only: bool = False,
     pair_mode: str = "v2",
     sparse_floor: float = 0.0,
     persist_centroids: bool = True,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
+    settings = _settings(context)
+    layout = StorageLayout.from_config(_ctx(context))
+    spec = layout.embedder_spec
+    resolved_llm_limit = settings.llm_pairs if llm_limit is None else llm_limit
     stored_tag, tag_ok = await asyncio.to_thread(
         network.verify_embedder_tag,
-        EMBEDDER_SPEC.identity,
-        EMBEDDER_SPEC.dims,
+        spec.identity,
+        spec.dims,
         db_path,
     )
     if not tag_ok:
         raise RuntimeError(
-            f"centroid embedder mismatch: stored={stored_tag} current={EMBEDDER_SPEC.identity}; "
+            f"centroid embedder mismatch: stored={stored_tag} current={spec.identity}; "
             "run scripts/memory_centroids.py before rebuilding synapses"
         )
     groups = await asyncio.to_thread(_group_nodes, db_path)
@@ -957,7 +1029,10 @@ async def build_synapse_candidates(
     pending = {key: value for key, value in groups.items() if key not in centroids}
     if pending:
         cold, _ = await asyncio.to_thread(
-            group_centroids, pending, None, cold_loader=_cold_loader(db_path)
+            group_centroids,
+            pending,
+            None,
+            cold_loader=_cold_loader(db_path, context),
         )
         centroids.update(cold)
         missing = len(groups) - len(centroids)
@@ -972,12 +1047,12 @@ async def build_synapse_candidates(
     dims = sorted({int(vector.shape[0]) for vector in centroids.values()})
     if len(dims) > 1:
         raise RuntimeError(
-            f"centroid dimension mismatch: found={dims} expected={EMBEDDER_SPEC.dims}; "
+            f"centroid dimension mismatch: found={dims} expected={spec.dims}; "
             "run scripts/memory_centroids.py before rebuilding synapses"
         )
-    if not injected_hot and dims and dims != [EMBEDDER_SPEC.dims]:
+    if not injected_hot and dims and dims != [spec.dims]:
         raise RuntimeError(
-            f"centroid dimension mismatch: found={dims} expected={EMBEDDER_SPEC.dims}; "
+            f"centroid dimension mismatch: found={dims} expected={spec.dims}; "
             "run scripts/memory_centroids.py before rebuilding synapses"
         )
     if not centroids:
@@ -1017,12 +1092,12 @@ async def build_synapse_candidates(
         await asyncio.to_thread(
             network.set_meta,
             network.EMBEDDER_TAG_KEY,
-            EMBEDDER_SPEC.identity,
+            spec.identity,
             db_path,
         )
     codes = await asyncio.to_thread(_load_codes, db_path) if pair_mode == "v3" else {}
     if pair_limit is None:
-        pair_limit = tuning.int_value("network.pairLimit", 2000)
+        pair_limit = tuning.int_value("network.pairLimit", 2000, context=context)
     built = await asyncio.to_thread(
         candidate_pairs,
         groups,
@@ -1033,15 +1108,19 @@ async def build_synapse_candidates(
         pair_mode=pair_mode,
         codes=codes,
         sparse_floor=sparse_floor,
+        context=context,
     )
     pairs = built["pairs"]
-    use_llm = llm_limit > 0 and bool(pairs) and llm_client.is_configured()
+    use_llm = resolved_llm_limit > 0 and bool(pairs) and llm_client.is_configured()
     if use_llm:
         reviewed = await review_pairs(
             pairs,
-            limit=llm_limit,
-            max_calls=max(1, math.ceil(llm_limit / LLM_BATCH)),
+            limit=resolved_llm_limit,
+            max_calls=max(
+                1, math.ceil(resolved_llm_limit / max(1, settings.llm_batch))
+            ),
             concurrency=concurrency,
+            context=context,
         )
         decisions = reviewed["decisions"]
     else:
@@ -1075,9 +1154,12 @@ def write_synapses(
     db_path: str | None = None,
     min_weight: float | None = None,
     run_tag: str = "",
+    context: TenantContext | None = None,
 ) -> int:
     if min_weight is None:
-        min_weight = tuning.float_value("network.minSynapseWeight", 0.62)
+        min_weight = tuning.float_value(
+            "network.minSynapseWeight", 0.62, context=context
+        )
     written = 0
     for decision in decisions:
         final = float(decision.get("final_weight") or 0.0)
@@ -1105,8 +1187,6 @@ def write_synapses(
 
 
 BRIDGE_KIND = "bridge"
-BRIDGE_MAX_MAIN = int(config.yaml_value("memory.network.bridgeMaxMain", 4000))
-_VECTOR_CHUNK = int(config.yaml_value("memory.network.vectorChunk", 500))
 
 
 def _components(edges: Iterable[tuple[str, str]]) -> list[list[str]]:
@@ -1134,12 +1214,17 @@ def _components(edges: Iterable[tuple[str, str]]) -> list[list[str]]:
     return components
 
 
-def _vectors_for(ids: Iterable[str], db_path: str | None) -> dict[str, np.ndarray]:
+def _vectors_for(
+    ids: Iterable[str],
+    db_path: str | None,
+    context: TenantContext | None = None,
+) -> dict[str, np.ndarray]:
     wanted = sorted(set(ids))
+    chunk_size = max(1, _settings(context).vector_chunk)
     vectors: dict[str, np.ndarray] = {}
     with store.connect(db_path) as connection:
-        for start in range(0, len(wanted), _VECTOR_CHUNK):
-            chunk = wanted[start : start + _VECTOR_CHUNK]
+        for start in range(0, len(wanted), chunk_size):
+            chunk = wanted[start : start + chunk_size]
             rows = connection.execute(
                 "SELECT neuron_id, centroid FROM neurons WHERE neuron_id IN "
                 f"({','.join('?' for _ in chunk)}) AND centroid IS NOT NULL",
@@ -1157,8 +1242,12 @@ def _vectors_for(ids: Iterable[str], db_path: str | None) -> dict[str, np.ndarra
 
 
 def bridge_components(
-    db_path: str | None = None, *, max_main: int = BRIDGE_MAX_MAIN
+    db_path: str | None = None,
+    *,
+    max_main: int | None = None,
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
+    resolved_max = _settings(context).bridge_max_main if max_main is None else max_main
     with store.connect(db_path) as connection:
         edges = connection.execute(
             "SELECT from_neuron, to_neuron FROM synapses WHERE status='active'"
@@ -1171,9 +1260,9 @@ def bridge_components(
     for left, right in edges:
         degree[left] += 1
         degree[right] += 1
-    main_nodes = sorted(main, key=lambda node: -degree[node])[:max_main]
+    main_nodes = sorted(main, key=lambda node: -degree[node])[:resolved_max]
     small_nodes = [node for component in components[1:] for node in component]
-    vectors = _vectors_for(main_nodes + small_nodes, db_path)
+    vectors = _vectors_for(main_nodes + small_nodes, db_path, context)
     by_dims: dict[int, tuple[list[str], np.ndarray]] = {}
     for target in main_nodes:
         vector = vectors.get(target)
@@ -1241,9 +1330,11 @@ def write_bridges(bridges: list[dict[str, Any]], *, db_path: str | None = None) 
 def enforce_degree_cap(
     *,
     db_path: str | None = None,
-    cap: int = MAX_SYNAPSE_DEGREE,
+    cap: int | None = None,
     dry_run: bool = False,
+    context: TenantContext | None = None,
 ) -> int:
+    resolved_cap = _settings(context).max_synapse_degree if cap is None else cap
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT synapse_id, from_neuron, to_neuron FROM synapses "
@@ -1252,7 +1343,7 @@ def enforce_degree_cap(
         kept: dict[str, int] = defaultdict(int)
         archive: list[int] = []
         for synapse_id, left, right in rows:
-            if kept[str(left)] >= cap or kept[str(right)] >= cap:
+            if kept[str(left)] >= resolved_cap or kept[str(right)] >= resolved_cap:
                 archive.append(int(synapse_id))
                 continue
             kept[str(left)] += 1

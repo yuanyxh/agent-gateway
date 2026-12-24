@@ -82,11 +82,8 @@ class SSEToolNamesTest(unittest.TestCase):
 
 
 class ToolOutputDedupeTest(unittest.TestCase):
-    def _patch_paths(self, path: str) -> tuple[mock._patch[Any], mock._patch[Any]]:
-        return (
-            mock.patch.object(usage_db, "TOOL_OUTPUT_DB_PATH", path),
-            mock.patch.object(usage_record, "TOOL_OUTPUT_DB_PATH", path),
-        )
+    def _patch_paths(self, path: str) -> tuple[Any, ...]:
+        return (mock.patch.dict(os.environ, {"GATEWAY_HOME": os.path.dirname(path)}),)
 
     def test_same_tool_call_id_written_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,10 +166,7 @@ class UsageToolsEndpointTest(unittest.TestCase):
     def test_counts_every_call_and_legacy_rows_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "token_usage.sqlite")
-            with (
-                mock.patch.object(usage_db, "DB_PATH", path),
-                mock.patch.object(proxy_models, "DB_PATH", path),
-            ):
+            with mock.patch.dict(os.environ, {"GATEWAY_HOME": tmp}):
                 usage_db.init_db()
                 conn = sqlite3.connect(path)
                 now = datetime.now(timezone.utc).isoformat()

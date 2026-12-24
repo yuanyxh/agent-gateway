@@ -14,7 +14,8 @@ from typing import Any
 from mcp.types import TextContent
 
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.core.settings import COLD_COLLECTION, NOTES_DIR
+from agent_gateway.core.settings import NotesSettings, StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.runtime_state import get_hot_memory, get_qdrant
 from agent_gateway.services.mcp.server_tool_schema import DEFAULT_GRAPH_LIMIT
 from agent_gateway.services.mcp.server_utils import dumps, int_arg
@@ -52,8 +53,9 @@ def _cold_content(node: dict[str, Any]) -> str:
     qdrant = get_qdrant()
     if not qdrant or not point_id:
         return ""
+    layout = StorageLayout.from_config(TenantContext.default_local())
     points = qdrant.retrieve(
-        collection_name=COLD_COLLECTION, ids=[point_id], with_payload=True
+        collection_name=layout.cold_collection, ids=[point_id], with_payload=True
     )
     if not points:
         return ""
@@ -62,9 +64,10 @@ def _cold_content(node: dict[str, Any]) -> str:
 
 def _note_content(node: dict[str, Any]) -> str:
     rel = str(node.get("source_file") or "")
-    if not rel or not NOTES_DIR:
+    notes_dir = NotesSettings.from_config(TenantContext.default_local()).notes_dir
+    if not rel or not notes_dir:
         return ""
-    root = os.path.realpath(NOTES_DIR)
+    root = os.path.realpath(notes_dir)
     path = os.path.realpath(os.path.join(root, rel))
     if path != root and not path.startswith(root + os.sep):
         return ""

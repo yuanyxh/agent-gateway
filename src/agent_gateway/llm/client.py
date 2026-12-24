@@ -65,7 +65,7 @@ ANTHROPIC_VERSION = "2023-06-01"
 #: on every call; `DEFAULT_SYNC_TIMEOUT` is the import-time snapshot kept for
 #: contract export and summarize constants. Callers that pass `timeout=` own
 #: the bound explicitly (e.g. a caller-specific short deadline).
-DEFAULT_SYNC_TIMEOUT = llm_timeout()
+DEFAULT_SYNC_TIMEOUT = 120.0
 #: Connect phase is bounded separately so a short read cap does not make
 #: connect+read total roughly twice the configured value.
 DEFAULT_CONNECT_TIMEOUT = 2.0

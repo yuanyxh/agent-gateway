@@ -88,7 +88,7 @@ class ApiContractTest(unittest.TestCase):
                     self.assertTrue(100 <= status <= 599)
 
     def test_rest_routes_match_real_starlette_route_table(self) -> None:
-        from agent_gateway.services.mcp import server_rest
+        from agent_gateway.services.rest import routes as server_rest
         from agent_gateway.services.mcp.server_rest_spec import (
             SERVER_REST_ROUTE_SPECS,
         )

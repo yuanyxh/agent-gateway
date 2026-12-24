@@ -12,7 +12,24 @@ from unittest import mock
 import numpy as np
 
 from agent_gateway.core import embedder as server_embed
+from agent_gateway.core.models import model_spec
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import entities, fact_relevance, store
+
+EMBEDDER_LAYOUT = StorageLayout.from_config(TenantContext.default_local())
+EMBEDDER_DIMS = EMBEDDER_LAYOUT.embedder_dims
+EMBEDDER_SPEC = EMBEDDER_LAYOUT.embedder_spec
+TEST_LAYOUT = StorageLayout(
+    qdrant_path="/tmp/fact-test",
+    mem0_qdrant_path="/tmp/fact-test/mem0",
+    model_tag="test",
+    cold_collection="test",
+    embedder_model="test-model",
+    embedder_spec=model_spec("test-model", 4),
+    embedder_dims=4,
+    fastembed_cache_dir="/tmp/fact-cache",
+)
 
 
 class FactEmbeddingSchemaTest(unittest.TestCase):
@@ -36,15 +53,14 @@ class FactEmbeddingSchemaTest(unittest.TestCase):
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             tables = store.table_names(connection)
         self.assertEqual(version, store.SCHEMA_VERSION)
-        self.assertEqual(store.SCHEMA_VERSION, 10)
+        self.assertEqual(store.SCHEMA_VERSION, 11)
         self.assertIn("fact_embeddings", tables)
         self.assertIn("anchor_summaries", tables)
-        self.assertEqual(
-            len(list(Path(self._tmp.name).glob("memory_graph.pre-v9-*.sqlite"))), 1
-        )
-        self.assertEqual(
-            len(list(Path(self._tmp.name).glob("memory_graph.pre-v10-*.sqlite"))), 1
-        )
+        for prefix in ("pre-v9", "pre-v10", "pre-v11"):
+            self.assertEqual(
+                len(list(Path(self._tmp.name).glob(f"memory_graph.{prefix}-*.sqlite"))),
+                1,
+            )
 
 
 class FactEmbeddingBackfillTest(unittest.TestCase):
@@ -102,7 +118,7 @@ class FactEmbeddingBackfillTest(unittest.TestCase):
             np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32),
         ]
         with (
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", 4),
+            mock.patch.object(fact_relevance, "_layout", return_value=TEST_LAYOUT),
             mock.patch.object(server_embed, "embed_texts", return_value=vectors),
         ):
             preview = backfill_fact_embeddings.run(self.db, apply=False)
@@ -139,11 +155,11 @@ class FactEmbeddingBackfillTest(unittest.TestCase):
             np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32),
         ]
         with (
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", 4),
+            mock.patch.object(fact_relevance, "_layout", return_value=TEST_LAYOUT),
             mock.patch.object(
                 server_embed,
                 "embed_texts",
-                side_effect=lambda texts: vectors[: len(texts)],
+                side_effect=lambda texts, *_args: vectors[: len(texts)],
             ) as embed,
         ):
             first = backfill_fact_embeddings.run(self.db, apply=True)
@@ -158,10 +174,9 @@ class FactEmbeddingBackfillTest(unittest.TestCase):
         db = os.path.join(tmp.name, "memory_graph.sqlite")
         with store.connect(db):
             pass
-        identity = str(server_embed.EMBEDDER_SPEC.identity)
+        identity = str(EMBEDDER_SPEC.identity)
         vector = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
         with (
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", 4),
             mock.patch.object(
                 server_embed, "embed_texts", return_value=[vector]
             ) as embed,

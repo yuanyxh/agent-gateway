@@ -1,0 +1,1162 @@
+"""Tenant-scoped outbox, tombstone, scan, orphan and state store."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from agent_gateway.core import storage
+from agent_gateway.core.db import durable_connection
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
+
+LEASE_SECONDS = 60.0
+BACKOFF_BASE_SECONDS = 5.0
+BACKOFF_MAX_SECONDS = 3600.0
+MAX_ATTEMPTS = 20
+SCAN_LEASE_KEY = "projection.scan_lease"
+SCAN_LEASE_SECONDS = 300.0
+DEFAULT_TENANT_SUBDIR = "tenants"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS memory_projection_outbox (
+  job_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  layer TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  generation INTEGER NOT NULL DEFAULT 0,
+  payload_digest TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at REAL NOT NULL DEFAULT 0,
+  lease_owner TEXT NOT NULL DEFAULT '',
+  lease_until REAL,
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_projection_outbox_ready
+  ON memory_projection_outbox(state, next_attempt_at, lease_until);
+CREATE INDEX IF NOT EXISTS idx_projection_outbox_source
+  ON memory_projection_outbox(layer, source_id);
+
+CREATE TABLE IF NOT EXISTS memory_projection_tombstones (
+  tombstone_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  layer TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  node_id TEXT NOT NULL DEFAULT '',
+  point_id TEXT NOT NULL DEFAULT '',
+  generation INTEGER NOT NULL DEFAULT 0,
+  payload_digest TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  primary_deleted INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  confirmed_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_projection_tombstones_pending
+  ON memory_projection_tombstones(status, layer, source_id);
+
+CREATE TABLE IF NOT EXISTS memory_projection_scans (
+  scan_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  cursor TEXT NOT NULL DEFAULT '',
+  page_size INTEGER NOT NULL DEFAULT 256,
+  layers TEXT NOT NULL DEFAULT '["hot","cold"]',
+  processed INTEGER NOT NULL DEFAULT 0,
+  pages INTEGER NOT NULL DEFAULT 0,
+  orphan_candidates INTEGER NOT NULL DEFAULT 0,
+  isolated_orphans INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT '',
+  started_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  completed_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS memory_projection_scan_seen (
+  scan_id TEXT NOT NULL,
+  layer TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  payload_digest TEXT NOT NULL DEFAULT '',
+  first_seen_at REAL NOT NULL,
+  last_seen_at REAL NOT NULL,
+  PRIMARY KEY (scan_id, layer, source_id)
+);
+
+CREATE TABLE IF NOT EXISTS memory_projection_orphans (
+  layer TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'candidate',
+  rounds INTEGER NOT NULL DEFAULT 0,
+  first_scan_id TEXT NOT NULL DEFAULT '',
+  last_scan_id TEXT NOT NULL DEFAULT '',
+  first_missing_at REAL NOT NULL,
+  last_missing_at REAL NOT NULL,
+  isolated_at REAL,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (layer, source_id)
+);
+
+CREATE TABLE IF NOT EXISTS memory_projection_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at REAL NOT NULL
+);
+"""
+
+
+class SyncStore:
+    """SQLite sync state scoped to one tenant root."""
+
+    def __init__(
+        self,
+        context: TenantContext | None = None,
+        path: str | None = None,
+        *,
+        now_fn: Callable[[], float] = time.time,
+        lease_s: float = LEASE_SECONDS,
+        trash_root: str | None = None,
+    ) -> None:
+        if context is not None:
+            self.context = context
+        else:
+            bound = current_tenant_context()
+            self.context = bound if bound is not None else TenantContext.default_local()
+        self.path = (
+            Path(path).expanduser()
+            if path
+            else Path(self.context.path(storage.MEMORY_SYNC_DB))
+        )
+        self.tenant_id = self.context.tenant_id
+        self.user_id = self.context.user_id
+        self.now_fn = now_fn
+        self.lease_s = float(lease_s)
+        self.trash_root = trash_root
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        with durable_connection(
+            str(self.path),
+            tenant_id=self.tenant_id,
+            schema=SCHEMA,
+            trash_root=self.trash_root,
+        ) as connection:
+            connection.row_factory = sqlite3.Row
+            yield connection
+
+    def enqueue_intent(
+        self,
+        layer: str,
+        source_id: str,
+        operation: str,
+        generation: int,
+        payload_digest: str,
+    ) -> int:
+        layer = str(layer or "").strip().lower()
+        source_id = str(source_id or "").strip()
+        operation = str(operation or "").strip().lower()
+        if not layer or not source_id or not operation:
+            raise ValueError("layer, source_id and operation are required")
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO memory_projection_outbox
+                  (tenant_id, user_id, layer, source_id, operation, generation,
+                   payload_digest, state, attempts, next_attempt_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)
+                """,
+                (
+                    self.tenant_id,
+                    self.user_id,
+                    layer,
+                    source_id,
+                    operation,
+                    int(generation),
+                    str(payload_digest or ""),
+                    now,
+                    now,
+                ),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def rekey_job(
+        self, job_id: int, source_id: str, payload_digest: str | None = None
+    ) -> bool:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            if payload_digest is None:
+                cursor = connection.execute(
+                    "UPDATE memory_projection_outbox SET source_id=?, updated_at=? "
+                    "WHERE job_id=?",
+                    (source_id, now, int(job_id)),
+                )
+            else:
+                cursor = connection.execute(
+                    "UPDATE memory_projection_outbox "
+                    "SET source_id=?, payload_digest=?, updated_at=? WHERE job_id=?",
+                    (source_id, payload_digest, now, int(job_id)),
+                )
+            return cursor.rowcount > 0
+
+    def get_job(self, job_id: int) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM memory_projection_outbox WHERE job_id=?",
+                (int(job_id),),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def claim(
+        self,
+        limit: int,
+        lease_s: float | None = None,
+        owner: str = "",
+    ) -> list[dict[str, Any]]:
+        if int(limit) <= 0:
+            return []
+        now = float(self.now_fn())
+        lease = float(self.lease_s if lease_s is None else lease_s)
+        lease_owner = owner or f"pid:{os.getpid()}"
+        claimed: list[dict[str, Any]] = []
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """
+                UPDATE memory_projection_outbox
+                SET state='quarantined',
+                    lease_owner='', lease_until=NULL, updated_at=?,
+                    last_error=CASE WHEN last_error='' THEN 'attempts exhausted'
+                                    ELSE last_error END
+                WHERE attempts >= ?
+                  AND (state='pending'
+                       OR (state='leased'
+                           AND (lease_until IS NULL OR lease_until <= ?)))
+                """,
+                (now, MAX_ATTEMPTS, now),
+            )
+            rows = connection.execute(
+                """
+                SELECT job_id FROM memory_projection_outbox
+                WHERE state IN ('pending','leased')
+                  AND next_attempt_at <= ?
+                  AND (state='pending' OR lease_until IS NULL OR lease_until <= ?)
+                  AND attempts < ?
+                ORDER BY job_id LIMIT ?
+                """,
+                (now, now, MAX_ATTEMPTS, int(limit)),
+            ).fetchall()
+            for row in rows:
+                job_id = int(row["job_id"])
+                connection.execute(
+                    """
+                    UPDATE memory_projection_outbox
+                    SET state='leased', attempts=attempts+1, lease_owner=?,
+                        lease_until=?, updated_at=?
+                    WHERE job_id=?
+                    """,
+                    (lease_owner, now + lease, now, job_id),
+                )
+                updated = connection.execute(
+                    "SELECT * FROM memory_projection_outbox WHERE job_id=?",
+                    (job_id,),
+                ).fetchone()
+                if updated is not None:
+                    claimed.append(dict(updated))
+            connection.commit()
+        return claimed
+
+    def renew(
+        self,
+        job_id: int,
+        owner: str,
+        *,
+        lease_s: float | None = None,
+    ) -> bool:
+        if not owner:
+            return False
+        now = float(self.now_fn())
+        lease = float(self.lease_s if lease_s is None else lease_s)
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE memory_projection_outbox
+                SET lease_until=?, updated_at=?
+                WHERE job_id=? AND state='leased' AND lease_owner=?
+                """,
+                (now + lease, now, int(job_id), owner),
+            )
+            return cursor.rowcount > 0
+
+    def fail(
+        self,
+        job_id: int,
+        error: str,
+        backoff: float | None = None,
+        *,
+        owner: str = "",
+        respect_lease: bool = False,
+    ) -> bool:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM memory_projection_outbox WHERE job_id=?",
+                (int(job_id),),
+            ).fetchone()
+            if row is None or str(row["state"]) == "done":
+                connection.commit()
+                return False
+            if owner and str(row["lease_owner"] or "") != owner:
+                connection.commit()
+                return False
+            lease_until = row["lease_until"]
+            if (
+                respect_lease
+                and not owner
+                and str(row["state"]) == "leased"
+                and (lease_until is None or float(lease_until) > now)
+            ):
+                connection.commit()
+                return False
+            attempts = int(row["attempts"] or 0)
+            if attempts >= MAX_ATTEMPTS:
+                connection.execute(
+                    """
+                    UPDATE memory_projection_outbox
+                    SET state='quarantined', attempts=?, lease_owner='',
+                        lease_until=NULL, last_error=?, updated_at=?
+                    WHERE job_id=?
+                    """,
+                    (attempts, str(error or "")[:2000], now, int(job_id)),
+                )
+            else:
+                delay = (
+                    max(0.0, float(backoff))
+                    if backoff is not None
+                    else min(
+                        BACKOFF_BASE_SECONDS * (2 ** max(0, max(1, attempts) - 1)),
+                        BACKOFF_MAX_SECONDS,
+                    )
+                )
+                connection.execute(
+                    """
+                    UPDATE memory_projection_outbox
+                    SET state='pending', attempts=?, next_attempt_at=?,
+                        lease_owner='', lease_until=NULL, last_error=?, updated_at=?
+                    WHERE job_id=?
+                    """,
+                    (
+                        attempts,
+                        now + delay,
+                        str(error or "")[:2000],
+                        now,
+                        int(job_id),
+                    ),
+                )
+            connection.commit()
+        return True
+
+    def ack(self, job_id: int, *, owner: str = "", respect_lease: bool = False) -> bool:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT state, lease_owner, lease_until FROM memory_projection_outbox "
+                "WHERE job_id=?",
+                (int(job_id),),
+            ).fetchone()
+            if row is None:
+                return False
+            if owner and str(row["lease_owner"] or "") != owner:
+                return False
+            lease_until = row["lease_until"]
+            if (
+                respect_lease
+                and not owner
+                and str(row["state"]) == "leased"
+                and (lease_until is None or float(lease_until) > now)
+            ):
+                return False
+            cursor = connection.execute(
+                """
+                UPDATE memory_projection_outbox
+                SET state='done', lease_owner='', lease_until=NULL,
+                    last_error='', updated_at=?
+                WHERE job_id=?
+                """,
+                (now, int(job_id)),
+            )
+            return cursor.rowcount > 0
+
+    def requeue_quarantine(self, limit: int = 100) -> int:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if int(limit) <= 0:
+                cursor = connection.execute(
+                    """
+                    UPDATE memory_projection_outbox
+                    SET state='pending', attempts=0, next_attempt_at=?,
+                        lease_owner='', lease_until=NULL, last_error='', updated_at=?
+                    WHERE state='quarantined'
+                    """,
+                    (now, now),
+                )
+            else:
+                cursor = connection.execute(
+                    """
+                    UPDATE memory_projection_outbox
+                    SET state='pending', attempts=0, next_attempt_at=?,
+                        lease_owner='', lease_until=NULL, last_error='', updated_at=?
+                    WHERE job_id IN (
+                      SELECT job_id FROM memory_projection_outbox
+                      WHERE state='quarantined' ORDER BY job_id LIMIT ?
+                    )
+                    """,
+                    (now, now, int(limit)),
+                )
+            count = cursor.rowcount
+            connection.commit()
+        return int(count)
+
+    def queue_stats(self) -> dict[str, Any]:
+        with self._connection() as connection:
+            return _queue_stats(connection, float(self.now_fn()))
+
+    def record_tombstone(
+        self,
+        layer: str,
+        source_id: str,
+        *,
+        node_id: str = "",
+        point_id: str = "",
+        generation: int = 0,
+        reason: str = "",
+        payload_digest: str = "",
+    ) -> int:
+        layer = str(layer or "").strip().lower()
+        source_id = str(source_id or "").strip()
+        if not layer or not source_id:
+            raise ValueError("layer and source_id are required")
+        now = float(self.now_fn())
+        graph_node = str(node_id or source_id)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                """
+                SELECT tombstone_id FROM memory_projection_tombstones
+                WHERE layer=? AND source_id=? AND status='pending'
+                ORDER BY tombstone_id DESC LIMIT 1
+                """,
+                (layer, source_id),
+            ).fetchone()
+            if existing is not None:
+                tombstone_id = int(existing["tombstone_id"])
+                connection.execute(
+                    """
+                    UPDATE memory_projection_tombstones
+                    SET node_id=CASE WHEN ?!='' THEN ? ELSE node_id END,
+                        point_id=CASE WHEN ?!='' THEN ? ELSE point_id END,
+                        generation=MAX(generation, ?),
+                        reason=CASE WHEN ?!='' THEN ? ELSE reason END,
+                        payload_digest=CASE WHEN ?!='' THEN ? ELSE payload_digest END,
+                        updated_at=?
+                    WHERE tombstone_id=?
+                    """,
+                    (
+                        graph_node,
+                        graph_node,
+                        point_id,
+                        point_id,
+                        int(generation),
+                        reason,
+                        reason,
+                        payload_digest,
+                        payload_digest,
+                        now,
+                        tombstone_id,
+                    ),
+                )
+            else:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO memory_projection_tombstones
+                      (tenant_id, user_id, layer, source_id, node_id, point_id,
+                       generation, payload_digest, reason, status, primary_deleted,
+                       created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
+                    """,
+                    (
+                        self.tenant_id,
+                        self.user_id,
+                        layer,
+                        source_id,
+                        graph_node,
+                        point_id,
+                        int(generation),
+                        payload_digest,
+                        reason,
+                        now,
+                        now,
+                    ),
+                )
+                tombstone_id = int(cursor.lastrowid or 0)
+            connection.commit()
+        return tombstone_id
+
+    def mark_primary_deleted(self, tombstone_id: int) -> bool:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "UPDATE memory_projection_tombstones SET primary_deleted=1, updated_at=? "
+                "WHERE tombstone_id=? AND status='pending'",
+                (now, int(tombstone_id)),
+            )
+            return cursor.rowcount > 0
+
+    def confirm_tombstone(
+        self, tombstone_id: int | str | None = None, source_id: str = ""
+    ) -> bool:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            if isinstance(tombstone_id, str) and source_id:
+                row = connection.execute(
+                    "SELECT tombstone_id FROM memory_projection_tombstones "
+                    "WHERE layer=? AND source_id=? AND status='pending' "
+                    "ORDER BY tombstone_id DESC LIMIT 1",
+                    (tombstone_id, str(source_id)),
+                ).fetchone()
+                if row is None:
+                    return False
+                resolved_id = int(row["tombstone_id"])
+            elif tombstone_id is None:
+                return False
+            else:
+                resolved_id = int(tombstone_id)
+            cursor = connection.execute(
+                """
+                UPDATE memory_projection_tombstones
+                SET status='confirmed', primary_deleted=1, confirmed_at=?, updated_at=?
+                WHERE tombstone_id=?
+                """,
+                (now, now, resolved_id),
+            )
+            return cursor.rowcount > 0
+
+    def get_tombstone(self, tombstone_id: int) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM memory_projection_tombstones WHERE tombstone_id=?",
+                (int(tombstone_id),),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def pending_tombstone(self, layer: str, source_id: str) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM memory_projection_tombstones
+                WHERE layer=? AND source_id=? AND status='pending'
+                ORDER BY tombstone_id DESC LIMIT 1
+                """,
+                (str(layer), str(source_id)),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def has_pending_tombstone(self, layer: str, source_id: str) -> bool:
+        return self.pending_tombstone(layer, source_id) is not None
+
+    def latest_tombstone(self, layer: str, source_id: str) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM memory_projection_tombstones "
+                "WHERE layer=? AND source_id=? ORDER BY tombstone_id DESC LIMIT 1",
+                (str(layer), str(source_id)),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def ack_delete_jobs(
+        self, layer: str, source_id: str, *, max_generation: int | None = None
+    ) -> int:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE memory_projection_outbox
+                SET state='done', lease_owner='', lease_until=NULL,
+                    last_error='', updated_at=?
+                WHERE layer=? AND source_id=?
+                  AND operation IN ('delete','purge','remove')
+                  AND state IN ('pending','leased')
+                  AND (? IS NULL OR ? <= 0 OR generation <= ?)
+                """,
+                (
+                    now,
+                    str(layer),
+                    str(source_id),
+                    max_generation,
+                    max_generation,
+                    max_generation,
+                ),
+            )
+            return int(cursor.rowcount)
+
+    def list_tombstones(
+        self, *, status: str = "pending", limit: int = 1000
+    ) -> list[dict[str, Any]]:
+        with self._connection() as connection:
+            if status:
+                rows = connection.execute(
+                    "SELECT * FROM memory_projection_tombstones WHERE status=? "
+                    "ORDER BY tombstone_id LIMIT ?",
+                    (status, int(limit)),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM memory_projection_tombstones ORDER BY tombstone_id LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_scan(
+        self,
+        scan_id: str,
+        *,
+        layers: tuple[str, ...],
+        page_size: int,
+    ) -> dict[str, Any]:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO memory_projection_scans
+                  (scan_id, tenant_id, user_id, status, cursor, page_size, layers,
+                   started_at, updated_at)
+                VALUES (?, ?, ?, 'running', '', ?, ?, ?, ?)
+                """,
+                (
+                    scan_id,
+                    self.tenant_id,
+                    self.user_id,
+                    int(page_size),
+                    ",".join(layers),
+                    now,
+                    now,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM memory_projection_scans WHERE scan_id=?",
+                (scan_id,),
+            ).fetchone()
+        assert row is not None
+        return _scan_dict(row)
+
+    def get_scan(self, scan_id: str) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM memory_projection_scans WHERE scan_id=?",
+                (scan_id,),
+            ).fetchone()
+        return _scan_dict(row) if row is not None else None
+
+    def get_active_scan(self) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM memory_projection_scans WHERE status='running' "
+                "ORDER BY updated_at DESC, started_at DESC LIMIT 1"
+            ).fetchone()
+        return _scan_dict(row) if row is not None else None
+
+    def prune_history(self, *, keep_days: float = 7.0) -> dict[str, int]:
+        now = float(self.now_fn())
+        cutoff = now - max(0.0, float(keep_days)) * 86400.0
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            old_scans = connection.execute(
+                "SELECT scan_id FROM memory_projection_scans "
+                "WHERE status='complete' AND completed_at IS NOT NULL AND completed_at < ?",
+                (cutoff,),
+            ).fetchall()
+            scan_ids = [str(row[0]) for row in old_scans]
+            seen_deleted = 0
+            scans_deleted = 0
+            if scan_ids:
+                placeholders = ",".join("?" for _ in scan_ids)
+                cursor = connection.execute(
+                    f"DELETE FROM memory_projection_scan_seen WHERE scan_id IN ({placeholders})",
+                    scan_ids,
+                )
+                seen_deleted = int(cursor.rowcount)
+                cursor = connection.execute(
+                    f"DELETE FROM memory_projection_scans WHERE scan_id IN ({placeholders})",
+                    scan_ids,
+                )
+                scans_deleted = int(cursor.rowcount)
+            cursor = connection.execute(
+                "DELETE FROM memory_projection_outbox "
+                "WHERE state='done' AND updated_at < ?",
+                (cutoff,),
+            )
+            outbox_deleted = int(cursor.rowcount)
+            connection.commit()
+        return {
+            "scans": scans_deleted,
+            "scan_seen": seen_deleted,
+            "outbox_done": outbox_deleted,
+        }
+
+    def finalize_scan(
+        self,
+        scan_id: str,
+        *,
+        resolve: Sequence[tuple[str, str]] = (),
+        upsert: Sequence[tuple[str, str, str, int]] = (),
+        orphan_candidates: int = 0,
+        isolated_orphans: int = 0,
+    ) -> None:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for layer, source_id in resolve:
+                connection.execute(
+                    "DELETE FROM memory_projection_orphans "
+                    "WHERE layer=? AND source_id=?",
+                    (layer, source_id),
+                )
+            for layer, source_id, status, rounds in upsert:
+                isolated_at = now if status == "isolated" else None
+                connection.execute(
+                    """
+                    INSERT INTO memory_projection_orphans
+                      (layer, source_id, tenant_id, user_id, status, rounds,
+                       first_scan_id, last_scan_id, first_missing_at, last_missing_at,
+                       isolated_at, metadata)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')
+                    ON CONFLICT(layer, source_id) DO UPDATE SET
+                      status=excluded.status,
+                      rounds=excluded.rounds,
+                      last_scan_id=excluded.last_scan_id,
+                      last_missing_at=excluded.last_missing_at,
+                      isolated_at=CASE WHEN excluded.isolated_at IS NOT NULL
+                                       THEN excluded.isolated_at ELSE isolated_at END
+                    """,
+                    (
+                        layer,
+                        source_id,
+                        self.tenant_id,
+                        self.user_id,
+                        status,
+                        int(rounds),
+                        scan_id,
+                        scan_id,
+                        now,
+                        now,
+                        isolated_at,
+                    ),
+                )
+            connection.execute(
+                "UPDATE memory_projection_scans SET status='complete', cursor='', "
+                "orphan_candidates=?, isolated_orphans=?, completed_at=?, updated_at=? "
+                "WHERE scan_id=?",
+                (
+                    int(orphan_candidates),
+                    int(isolated_orphans),
+                    now,
+                    now,
+                    scan_id,
+                ),
+            )
+            connection.commit()
+
+    def update_scan(
+        self,
+        scan_id: str,
+        *,
+        cursor: str | None = None,
+        processed: int | None = None,
+        pages: int | None = None,
+        status: str | None = None,
+        error: str | None = None,
+        orphan_candidates: int | None = None,
+        isolated_orphans: int | None = None,
+    ) -> dict[str, Any] | None:
+        now = float(self.now_fn())
+        fields: list[str] = ["updated_at=?"]
+        params: list[object] = [now]
+        if cursor is not None:
+            fields.append("cursor=?")
+            params.append(cursor)
+        if processed is not None:
+            fields.append("processed=?")
+            params.append(int(processed))
+        if pages is not None:
+            fields.append("pages=?")
+            params.append(int(pages))
+        if status is not None:
+            fields.append("status=?")
+            params.append(status)
+            if status == "complete":
+                fields.append("completed_at=?")
+                params.append(now)
+        if error is not None:
+            fields.append("error=?")
+            params.append(error)
+        if orphan_candidates is not None:
+            fields.append("orphan_candidates=?")
+            params.append(int(orphan_candidates))
+        if isolated_orphans is not None:
+            fields.append("isolated_orphans=?")
+            params.append(int(isolated_orphans))
+        params.append(scan_id)
+        with self._connection() as connection:
+            connection.execute(
+                f"UPDATE memory_projection_scans SET {', '.join(fields)} WHERE scan_id=?",
+                params,
+            )
+            row = connection.execute(
+                "SELECT * FROM memory_projection_scans WHERE scan_id=?",
+                (scan_id,),
+            ).fetchone()
+        return _scan_dict(row) if row is not None else None
+
+    def record_scan_seen(
+        self,
+        scan_id: str,
+        layer: str,
+        source_id: str,
+        payload_digest: str = "",
+    ) -> None:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO memory_projection_scan_seen
+                  (scan_id, layer, source_id, payload_digest, first_seen_at, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(scan_id, layer, source_id) DO UPDATE SET
+                  payload_digest=excluded.payload_digest,
+                  last_seen_at=excluded.last_seen_at
+                """,
+                (scan_id, layer, source_id, payload_digest, now, now),
+            )
+
+    def scan_seen(self, scan_id: str) -> set[tuple[str, str]]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT layer, source_id FROM memory_projection_scan_seen WHERE scan_id=?",
+                (scan_id,),
+            ).fetchall()
+        return {(str(row["layer"]), str(row["source_id"])) for row in rows}
+
+    def get_orphan(self, layer: str, source_id: str) -> dict[str, Any] | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM memory_projection_orphans WHERE layer=? AND source_id=?",
+                (layer, source_id),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def upsert_orphan(
+        self,
+        layer: str,
+        source_id: str,
+        *,
+        status: str,
+        rounds: int,
+        scan_id: str,
+    ) -> dict[str, Any]:
+        now = float(self.now_fn())
+        isolated_at = now if status == "isolated" else None
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO memory_projection_orphans
+                  (layer, source_id, tenant_id, user_id, status, rounds,
+                   first_scan_id, last_scan_id, first_missing_at, last_missing_at,
+                   isolated_at, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')
+                ON CONFLICT(layer, source_id) DO UPDATE SET
+                  status=excluded.status,
+                  rounds=excluded.rounds,
+                  last_scan_id=excluded.last_scan_id,
+                  last_missing_at=excluded.last_missing_at,
+                  isolated_at=CASE WHEN excluded.isolated_at IS NOT NULL
+                                   THEN excluded.isolated_at ELSE isolated_at END
+                """,
+                (
+                    layer,
+                    source_id,
+                    self.tenant_id,
+                    self.user_id,
+                    status,
+                    int(rounds),
+                    scan_id,
+                    scan_id,
+                    now,
+                    now,
+                    isolated_at,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM memory_projection_orphans WHERE layer=? AND source_id=?",
+                (layer, source_id),
+            ).fetchone()
+        assert row is not None
+        return dict(row)
+
+    def resolve_orphan(self, layer: str, source_id: str) -> bool:
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM memory_projection_orphans WHERE layer=? AND source_id=?",
+                (layer, source_id),
+            )
+            return cursor.rowcount > 0
+
+    def list_orphans(
+        self, *, status: str = "", limit: int = 1000
+    ) -> list[dict[str, Any]]:
+        with self._connection() as connection:
+            if status:
+                rows = connection.execute(
+                    "SELECT * FROM memory_projection_orphans WHERE status=? "
+                    "ORDER BY layer, source_id LIMIT ?",
+                    (status, int(limit)),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM memory_projection_orphans "
+                    "ORDER BY layer, source_id LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_state(self, key: str) -> str | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT value FROM memory_projection_state WHERE key=?",
+                (key,),
+            ).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def set_state(self, key: str, value: str) -> None:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute(
+                "INSERT INTO memory_projection_state (key, value, updated_at) "
+                "VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+                "updated_at=excluded.updated_at",
+                (key, value, now),
+            )
+
+    def _scan_lease_row(
+        self, connection: sqlite3.Connection, now: float
+    ) -> dict[str, Any] | None:
+        row = connection.execute(
+            "SELECT value FROM memory_projection_state WHERE key=?",
+            (SCAN_LEASE_KEY,),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            holder = json.loads(str(row["value"]))
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(holder, dict):
+            return None
+        if float(holder.get("until") or 0) <= now:
+            return None
+        return holder
+
+    def scan_lease_holder(self) -> dict[str, Any] | None:
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            return self._scan_lease_row(connection, now)
+
+    def acquire_scan_lease(
+        self,
+        owner: str,
+        scan_id: str = "",
+        *,
+        lease_s: float = SCAN_LEASE_SECONDS,
+    ) -> bool:
+        if not owner:
+            return False
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            holder = self._scan_lease_row(connection, now)
+            if holder is not None and str(holder.get("owner") or "") != owner:
+                connection.commit()
+                return False
+            same = holder is not None and str(holder.get("owner") or "") == owner
+            payload = {
+                "owner": owner,
+                "scan_id": scan_id
+                or (str(holder.get("scan_id") or "") if same and holder else ""),
+                "acquired_at": float(holder.get("acquired_at") or now)
+                if same and holder
+                else now,
+                "until": now + float(lease_s),
+            }
+            connection.execute(
+                "INSERT INTO memory_projection_state (key, value, updated_at) "
+                "VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+                "updated_at=excluded.updated_at",
+                (SCAN_LEASE_KEY, json.dumps(payload, separators=(",", ":")), now),
+            )
+            connection.commit()
+            return True
+
+    def renew_scan_lease(
+        self,
+        owner: str,
+        scan_id: str = "",
+        *,
+        lease_s: float = SCAN_LEASE_SECONDS,
+    ) -> bool:
+        if not owner:
+            return False
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            holder = self._scan_lease_row(connection, now)
+            if holder is None or str(holder.get("owner") or "") != owner:
+                connection.commit()
+                return False
+            payload = {
+                "owner": owner,
+                "scan_id": scan_id or str(holder.get("scan_id") or ""),
+                "acquired_at": float(holder.get("acquired_at") or now),
+                "until": now + float(lease_s),
+            }
+            connection.execute(
+                "UPDATE memory_projection_state SET value=?, updated_at=? WHERE key=?",
+                (json.dumps(payload, separators=(",", ":")), now, SCAN_LEASE_KEY),
+            )
+            connection.commit()
+            return True
+
+    def release_scan_lease(self, owner: str) -> bool:
+        if not owner:
+            return False
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            holder = self._scan_lease_row(connection, now)
+            if holder is None or str(holder.get("owner") or "") != owner:
+                connection.commit()
+                return False
+            connection.execute(
+                "DELETE FROM memory_projection_state WHERE key=?",
+                (SCAN_LEASE_KEY,),
+            )
+            connection.commit()
+            return True
+
+
+def _scan_dict(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    raw_layers = str(data.get("layers") or "hot,cold")
+    data["layers"] = tuple(
+        item.strip() for item in raw_layers.split(",") if item.strip()
+    )
+    return data
+
+
+def _queue_stats(connection: sqlite3.Connection, now: float) -> dict[str, Any]:
+    rows = connection.execute(
+        "SELECT state, COUNT(*) AS count FROM memory_projection_outbox GROUP BY state"
+    ).fetchall()
+    counts = {str(row["state"]): int(row["count"]) for row in rows}
+    pending = counts.get("pending", 0)
+    leased = counts.get("leased", 0)
+    quarantined = counts.get("quarantined", 0)
+    done = counts.get("done", 0)
+    remaining = pending + leased
+    oldest_row = connection.execute(
+        "SELECT MIN(created_at) FROM memory_projection_outbox "
+        "WHERE state IN ('pending','leased')"
+    ).fetchone()
+    oldest = float(oldest_row[0]) if oldest_row and oldest_row[0] is not None else None
+    oldest_age = max(0.0, now - oldest) if oldest is not None else 0.0
+    total = sum(counts.values())
+    return {
+        "pending": pending,
+        "leased": leased,
+        "quarantined": quarantined,
+        "quarantine_count": quarantined,
+        "done": done,
+        "total": total,
+        "remaining": remaining,
+        "queue_depth": remaining,
+        "oldest_age_s": round(oldest_age, 3),
+        "oldest_task_age_s": round(oldest_age, 3),
+    }
+
+
+def readonly_connection(path: str) -> sqlite3.Connection | None:
+    target = Path(path)
+    if not target.is_file():
+        return None
+    connection = sqlite3.connect(
+        target.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0
+    )
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def readonly_queue_stats(path: str, *, now: float | None = None) -> dict[str, Any]:
+    connection = readonly_connection(path)
+    if connection is None:
+        return _queue_stats_empty()
+    try:
+        return _queue_stats(connection, now if now is not None else time.time())
+    finally:
+        connection.close()
+
+
+def _queue_stats_empty() -> dict[str, Any]:
+    return {
+        "pending": 0,
+        "leased": 0,
+        "quarantined": 0,
+        "quarantine_count": 0,
+        "done": 0,
+        "total": 0,
+        "remaining": 0,
+        "queue_depth": 0,
+        "oldest_age_s": 0.0,
+        "oldest_task_age_s": 0.0,
+    }
+
+
+def tenant_scope_for_id(tenant_id: str | None) -> TenantContext:
+    """Resolve only declared tenants; never invent a root from the tenant id."""
+    local = TenantContext.default_local()
+    requested = str(tenant_id or "").strip()
+    if not requested or requested == local.tenant_id:
+        return local
+    env_tenant = (os.environ.get("GATEWAY_TENANT_ID") or "").strip()
+    env_root = (os.environ.get("GATEWAY_TENANT_ROOT") or "").strip()
+    if requested == env_tenant and env_root:
+        user_id = (os.environ.get("GATEWAY_USER_ID") or requested).strip()
+        return TenantContext(requested, user_id, env_root)
+    from agent_gateway.core.tenant import TenantError
+
+    raise TenantError(f"unknown tenant: {requested}")

@@ -12,6 +12,7 @@ from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.services.memory import anchors, store
 from agent_gateway.services.memory.anchor_summary_generate import generate_summary
 from agent_gateway.services.memory.anchor_summary_store import (
@@ -64,7 +65,9 @@ class AnchorSummaryRefreshRuntime:
         max_queue: int = REFRESH_QUEUE_MAX,
         concurrency: int = REFRESH_CONCURRENCY,
         lang_provider: Callable[[], str] = prompt_loader.current_lang,
+        context: TenantContext | None = None,
     ) -> None:
+        self._context = context
         self._max_queue = max(1, int(max_queue))
         self._concurrency = max(1, int(concurrency))
         self._lang_provider = lang_provider
@@ -365,14 +368,19 @@ class AnchorSummaryRefreshRuntime:
         def runner() -> None:
             result: dict[str, Any] | None = None
             failure: BaseException | None = None
+
+            def _execute() -> dict[str, Any]:
+                if self._context is None:
+                    return generate_summary(
+                        anchor_id, force=force, trigger=trigger, db_path=db_path
+                    )
+                with bind_tenant_context(self._context):
+                    return generate_summary(
+                        anchor_id, force=force, trigger=trigger, db_path=db_path
+                    )
+
             try:
-                result = context.run(
-                    generate_summary,
-                    anchor_id,
-                    force=force,
-                    trigger=trigger,
-                    db_path=db_path,
-                )
+                result = context.run(_execute)
             except BaseException as exc:
                 failure = exc
 

@@ -5,7 +5,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from agent_gateway.llm import client as llm_client
-from agent_gateway.services.mcp import server_rest
+from agent_gateway.services.rest import routes as server_rest
 from agent_gateway.services.summarize import text as summarize_service
 
 

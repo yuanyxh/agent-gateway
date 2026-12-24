@@ -18,11 +18,7 @@ class UsageRetentionTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="usage-retention-")
         self.usage = os.path.join(self.tmp, "token_usage.sqlite")
         self.tool = os.path.join(self.tmp, "tool_output.sqlite")
-        self.patches = [
-            mock.patch.object(usage_db, "DB_DIR", self.tmp),
-            mock.patch.object(usage_db, "DB_PATH", self.usage),
-            mock.patch.object(usage_db, "TOOL_OUTPUT_DB_PATH", self.tool),
-        ]
+        self.patches = [mock.patch.dict(os.environ, {"GATEWAY_HOME": self.tmp})]
         for patch in self.patches:
             patch.start()
 

@@ -1,7 +1,7 @@
 {
   "package": "agent-gateway",
   "contract_version": 1,
-  "schema_version": 10,
+  "schema_version": 11,
   "data_contract_schema_version": 1,
   "files": [
     {
@@ -14,6 +14,18 @@
       "name": "consolidation_state.json",
       "owner": "memory",
       "kind": "json",
+      "archive": true
+    },
+    {
+      "name": "data/memory_sync.sqlite",
+      "owner": "memory",
+      "kind": "sqlite",
+      "archive": true
+    },
+    {
+      "name": "data/scheduler_state.sqlite",
+      "owner": "scheduler",
+      "kind": "sqlite",
       "archive": true
     },
     {
@@ -65,15 +77,33 @@
       "archive": false
     },
     {
-      "name": "runtime/mcp.json",
+      "name": "runtime/proxy.json",
       "owner": "runtime",
       "kind": "state",
       "archive": false
     },
     {
-      "name": "runtime/proxy.json",
+      "name": "runtime/gateway-edge.json",
       "owner": "runtime",
       "kind": "state",
+      "archive": false
+    },
+    {
+      "name": "runtime/memory-worker.json",
+      "owner": "runtime",
+      "kind": "state",
+      "archive": false
+    },
+    {
+      "name": "runtime/scheduler-worker.json",
+      "owner": "runtime",
+      "kind": "state",
+      "archive": false
+    },
+    {
+      "name": "run",
+      "owner": "runtime",
+      "kind": "dir",
       "archive": false
     },
     {
@@ -194,10 +224,19 @@
       ],
       "description": "cached LLM summaries per anchor",
       "backup": "pre-v10"
+    },
+    {
+      "version": 11,
+      "kind": "index",
+      "indexes": [
+        "idx_nodes_episode"
+      ],
+      "description": "expression index for episode projection edge lookup",
+      "backup": "pre-v11"
     }
   ],
   "migration_runtime": {
-    "memory_schema_version": 10,
+    "memory_schema_version": 11,
     "backup_method": "VACUUM INTO",
     "backup_versions": [
       "pre-v4",
@@ -206,9 +245,10 @@
       "pre-v7",
       "pre-v8",
       "pre-v9",
-      "pre-v10"
+      "pre-v10",
+      "pre-v11"
     ],
-    "sqlite_user_version": 10
+    "sqlite_user_version": 11
   },
   "qdrant": {
     "stores": {
@@ -217,17 +257,23 @@
         "root_env": "QDRANT_PATH",
         "root_config_key": "memory.qdrantPath",
         "root_default": "<GATEWAY_HOME>/data/qdrant",
+        "remote_root_env": "QDRANT_URL",
+        "remote_root_config_key": "memory.qdrantUrl",
         "client": "QdrantClient(path=QDRANT_PATH)",
+        "remote_client": "QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)",
         "collections": [
           {
             "id": "knowledge_base",
             "naming": "index_name('knowledge_base', tag)",
+            "remote_naming": "index_name('knowledge_base', tag) + '_' + namespace",
             "legacy_tag_name": "knowledge_base",
             "tagged_template": "knowledge_base_<tag>",
+            "remote_template": "knowledge_base_<tag>_t_<slug>_<sha256[:8]>",
             "default_name": "knowledge_base",
             "patterns": [
               "knowledge_base",
-              "knowledge_base_<tag>"
+              "knowledge_base_<tag>",
+              "knowledge_base_<tag>_t_<slug>_<sha256[:8]>"
             ]
           }
         ]
@@ -238,14 +284,20 @@
         "root_derivation": "<QDRANT_PATH>/<index_name('mem0', tag)>",
         "legacy_root": "<QDRANT_PATH>/mem0",
         "tagged_root_template": "<QDRANT_PATH>/mem0_<tag>",
+        "remote_root_env": "QDRANT_URL",
+        "remote_root_config_key": "memory.qdrantUrl",
         "client": "QdrantClient(path=MEM0_QDRANT_PATH)",
+        "remote_client": "QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)",
         "collections": [
           {
             "id": "mem0",
             "name": "mem0",
             "naming": "mem0 (fixed hot collection)",
+            "remote_naming": "index_name('mem0', tag) + '_' + namespace",
+            "remote_template": "mem0_<tag>_t_<slug>_<sha256[:8]>",
             "patterns": [
-              "mem0"
+              "mem0",
+              "mem0_<tag>_t_<slug>_<sha256[:8]>"
             ]
           },
           {
@@ -256,11 +308,31 @@
             "naming": "archive_collection_name(hot) = hot.collection_name + '_archive'",
             "same_root_as_hot": true,
             "patterns": [
-              "mem0_archive"
+              "mem0_archive",
+              "mem0_<tag>_t_<slug>_<sha256[:8]>_archive"
             ]
           }
         ]
       }
+    },
+    "shared_service": {
+      "modes": [
+        "local",
+        "remote"
+      ],
+      "enabled_by": {
+        "url_config_key": "memory.qdrantUrl",
+        "api_key_config_key": "memory.qdrantApiKey",
+        "url_env": "QDRANT_URL",
+        "api_key_env": "QDRANT_API_KEY"
+      },
+      "namespace_rule": "t_<slug(tenant_id)[:24]>_<sha256(tenant_id + NUL + root)[:8]>",
+      "cold_collection_pattern": "index_name('knowledge_base', tag) + '_' + namespace",
+      "hot_collection_pattern": "index_name('mem0', tag) + '_' + namespace",
+      "archive_collection_pattern": "<hot>_archive",
+      "snapshot_scope": "current tenant cold/hot collections only",
+      "restore_validation": "reject collections outside current tenant",
+      "local_lock_applies": false
     },
     "collection_identities": {
       "legacy": {
@@ -288,7 +360,9 @@
     "observed_patterns": [
       "knowledge_base*",
       "mem0*",
-      "mem0_archive"
+      "mem0_archive",
+      "knowledge_base_*_t_*",
+      "mem0_*_t_*"
     ],
     "local_lock": {
       "file": "<qdrant_root>/.lock",
@@ -456,11 +530,27 @@
         "owner": "shared",
         "env": "QDRANT_PATH"
       },
+      "qdrant_url": {
+        "path": "memory.qdrantUrl",
+        "type": "string",
+        "default": "",
+        "owner": "shared",
+        "env": "QDRANT_URL"
+      },
+      "qdrant_api_key": {
+        "path": "memory.qdrantApiKey",
+        "type": "string",
+        "default": "",
+        "owner": "shared",
+        "env": "QDRANT_API_KEY"
+      },
       "env": {
         "model": "EMBEDDER_MODEL",
         "cache_dir": "FASTEMBED_CACHE_PATH",
         "idle_unload_seconds": "EMBEDDER_IDLE_UNLOAD_SECONDS",
-        "qdrant_path": "QDRANT_PATH"
+        "qdrant_path": "QDRANT_PATH",
+        "qdrant_url": "QDRANT_URL",
+        "qdrant_api_key": "QDRANT_API_KEY"
       }
     }
   },

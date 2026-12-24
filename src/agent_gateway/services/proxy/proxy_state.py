@@ -18,16 +18,14 @@ from agent_gateway.services.proxy.proxy_request_profiles import (
     apply_request_policy,
     resolve_request_policy,
 )
-
-
 from agent_gateway.services.proxy.proxy_config import (
-    PROVIDERS,
-    UPSTREAM_URL,
+    ProxyConfig,
     _api_format_from_path,
     _logged_first_body,
     _provider_path,
     _resolve_provider,
     _upstream_path,
+    get_proxy_config,
     logger,
 )
 from agent_gateway.services.proxy.proxy_models import _handle_models
@@ -55,6 +53,7 @@ class _ProxyState:
     route_reason: str
     route_detail: str
     #: 命中的请求策略；None 表示默认处理。
+    proxy_config: ProxyConfig
     policy: RequestPolicy | None = None
 
     @property
@@ -65,29 +64,30 @@ class _ProxyState:
 
 async def handle_proxy(request: web.Request) -> web.StreamResponse:
     """Forward the request to the upstream API, returning the response in a streaming manner."""
-    if not UPSTREAM_URL and not PROVIDERS:
+    cfg = get_proxy_config()
+    if not cfg.upstream_url and not cfg.providers:
         return web.json_response(
             {"error": "MODEL_PROXY_URL / MODEL_PROXY_PROVIDERS not configured"},
             status=503,
         )
 
-    # Entry path is also the rewrite switch: /raw is transparent, /open and /v1 keep rewrites
     raw = request.path.startswith("/raw/")
     path = _upstream_path(request.path)
-
-    # Gateway model discovery: GET /v1/models (or /open/v1/models) → return all provider
-    # models, for the client model selector to list routes. The response schema is chosen by
-    # protocol, see _models_schema_for.
     if request.method == "GET" and path == "v1/models":
         return await _handle_models(request)
-    state = await _prepare_request(request, path, raw=raw)
+    state = await _prepare_request(request, path, raw=raw, cfg=cfg)
     _apply_rewrites(state)
     return await _forward(state)
 
 
 async def _prepare_request(
-    request: web.Request, path: str, *, raw: bool = False
+    request: web.Request,
+    path: str,
+    *,
+    raw: bool = False,
+    cfg: ProxyConfig | None = None,
 ) -> _ProxyState:
+    cfg = cfg if cfg is not None else get_proxy_config()
     """Read the body, resolve the protocol/provider, inject rules, and capture the record copy."""
     # Read the request body
     body_bytes = await request.read()
@@ -121,18 +121,18 @@ async def _prepare_request(
             )
 
     requested_model = request_body.get("model", "")
-    policy = resolve_request_policy(request_body, request.headers)
+    policy = resolve_request_policy(request_body, request.headers, context=cfg.context)
     if policy is not None:
         apply_request_policy(policy, request_body, api_format)
     routing_model = request_body.get("model", "")
-    provider, upstream_model = _resolve_provider(routing_model)
+    provider, upstream_model = _resolve_provider(routing_model, cfg)
     request_body["model"] = upstream_model
-    if not PROVIDERS:
+    if not cfg.providers:
         route_tier = provider.get("name") or "legacy"
         route_reason = "legacy_upstream"
     else:
         route_tier = provider.get("name") or "unknown"
-        matched = any(routing_model in p.get("models", []) for p in PROVIDERS)
+        matched = any(routing_model in p.get("models", []) for p in cfg.providers)
         route_reason = "model_match" if matched else "default_provider"
         if not matched:
             logger.warning(
@@ -164,7 +164,7 @@ async def _prepare_request(
     rule_count = 0
     skip_rewrites = raw or bool(policy and policy.bypass_rewrites)
     if not skip_rewrites:
-        injected, rule_count = _inject_system_prompt(request_body)
+        injected, rule_count = _inject_system_prompt(request_body, cfg.context)
         if injected is not None:
             body_bytes = injected
 
@@ -220,4 +220,5 @@ async def _prepare_request(
         route_reason=route_reason,
         route_detail=route_detail,
         policy=policy,
+        proxy_config=cfg,
     )

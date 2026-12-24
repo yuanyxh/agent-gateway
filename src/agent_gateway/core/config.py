@@ -34,6 +34,11 @@ from typing import overload
 
 from agent_gateway.core import config_loader, paths
 from agent_gateway.core.numbers import coerce_float, coerce_int
+from agent_gateway.core.tenant import (
+    LOCAL_TENANT_ID,
+    TenantContext,
+    current_tenant_context,
+)
 from agent_gateway.core.types import JsonValue
 
 # Empty string = injected by the Swift layer via env var; when not injected, the related feature is disabled
@@ -123,6 +128,8 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "QUALITY_CACHE_MAX_ENTRIES": ("quality.cache.maxEntries", "text"),
     "QUALITY_STATS_RETENTION_DAYS": ("quality.observe.statsRetentionDays", "text"),
     "QDRANT_PATH": ("memory.qdrantPath", "text"),
+    "QDRANT_URL": ("memory.qdrantUrl", "text"),
+    "QDRANT_API_KEY": ("memory.qdrantApiKey", "text"),
     "FASTEMBED_CACHE_PATH": ("memory.embedder.cacheDir", "text"),
     "EMBEDDER_MODEL": ("memory.embedder.model", "text"),
     "EMBEDDER_IDLE_UNLOAD_SECONDS": ("memory.embedder.idleUnloadSeconds", "text"),
@@ -151,60 +158,129 @@ def _serialize(node: JsonValue, kind: str) -> str:
     return str(node)
 
 
-def get(key: str, default: str = "") -> str:
-    """Unified config read: env first, native YAML fallback, then `default`."""
-    raw = os.environ.get(key)
-    if raw is not None:
-        return raw
+def _effective_context(context: TenantContext | None) -> TenantContext | None:
+    return context if context is not None else current_tenant_context()
+
+
+def _env_allowed(context: TenantContext | None) -> bool:
+    """Process env is the local host surface; named tenants resolve tenant YAML."""
+    context = _effective_context(context)
+    return context is None or context.tenant_id == LOCAL_TENANT_ID
+
+
+def _uses_global_config(context: TenantContext | None) -> bool:
+    context = _effective_context(context)
+    if context is None:
+        return True
+    if context.tenant_id != LOCAL_TENANT_ID:
+        return False
+    return os.path.abspath(context.root) == str(paths.gateway_home())
+
+
+def _yaml_node(
+    path: str, default: JsonValue | None, context: TenantContext | None
+) -> JsonValue | None:
+    context = _effective_context(context)
+    if context is None or _uses_global_config(context):
+        return config_loader.value(path, default)
+    document = config_loader.load_document(
+        config_loader.config_file_for_root(context.root)
+    )
+    return config_loader.value_in(document, path, default)
+
+
+def get(
+    key: str,
+    default: str = "",
+    *,
+    context: TenantContext | None = None,
+) -> str:
+    """Unified config read: env (local tenant) → YAML → default."""
+    if _env_allowed(context):
+        raw = os.environ.get(key)
+        if raw is not None:
+            return raw
     spec = _YAML_FALLBACKS.get(key)
     if spec is None:
         return default
-    node = config_loader.value(spec[0])
+    node = _yaml_node(spec[0], None, context)
     if node is None or node == "" or node == [] or node == {}:
         return default
     return _serialize(node, spec[1])
 
 
-def raw(path: str, default: JsonValue | None = None) -> JsonValue | None:
+def raw(
+    path: str,
+    default: JsonValue | None = None,
+    *,
+    context: TenantContext | None = None,
+) -> JsonValue | None:
     """Raw YAML value at a dotted path; the only config_loader entry for services."""
-    return config_loader.value(path, default)
+    return _yaml_node(path, default, context)
 
 
-def cfg_int(path: str, default: int) -> int:
-    return coerce_int(raw(path, default), default)
+def cfg_int(
+    path: str,
+    default: int,
+    *,
+    context: TenantContext | None = None,
+) -> int:
+    return coerce_int(raw(path, default, context=context), default)
 
 
-def cfg_float(path: str, default: float) -> float:
-    return coerce_float(raw(path, default), default)
-
-
-@overload
-def yaml_value(path: str, default: bool) -> bool: ...
-
-
-@overload
-def yaml_value(path: str, default: int) -> int: ...
-
-
-@overload
-def yaml_value(path: str, default: float) -> float: ...
-
-
-@overload
-def yaml_value(path: str, default: str) -> str: ...
+def cfg_float(
+    path: str,
+    default: float,
+    *,
+    context: TenantContext | None = None,
+) -> float:
+    return coerce_float(raw(path, default, context=context), default)
 
 
 @overload
-def yaml_value(path: str, default: list[str]) -> list[str]: ...
+def yaml_value(
+    path: str, default: bool, *, context: TenantContext | None = None
+) -> bool: ...
 
 
 @overload
-def yaml_value(path: str, default: tuple[str, ...]) -> tuple[str, ...]: ...
+def yaml_value(
+    path: str, default: int, *, context: TenantContext | None = None
+) -> int: ...
 
 
-def yaml_value(path: str, default: object) -> object:
+@overload
+def yaml_value(
+    path: str, default: float, *, context: TenantContext | None = None
+) -> float: ...
+
+
+@overload
+def yaml_value(
+    path: str, default: str, *, context: TenantContext | None = None
+) -> str: ...
+
+
+@overload
+def yaml_value(
+    path: str, default: list[str], *, context: TenantContext | None = None
+) -> list[str]: ...
+
+
+@overload
+def yaml_value(
+    path: str, default: tuple[str, ...], *, context: TenantContext | None = None
+) -> tuple[str, ...]: ...
+
+
+def yaml_value(
+    path: str,
+    default: object,
+    *,
+    context: TenantContext | None = None,
+) -> object:
     """Read an un-env-mapped YAML tuning value with type-safe fallback."""
-    value = config_loader.value(path)
+    value = _yaml_node(path, None, context)
     if value is None or value == "":
         return default
     if isinstance(default, bool):
@@ -241,24 +317,14 @@ def yaml_value(path: str, default: object) -> object:
     return value
 
 
-def ai_api_key() -> str:
-    """Generic AI API key (shared by text generation and vector embedding, decoupled from provider).
-
-    The env var `AI_API_KEY` is injected by Swift `EnvKeys.aiAPIKey`; the
-    consistency of both sides is asserted by
-    `scripts/check-router-config-contract.py`.
-    """
-    return get("AI_API_KEY", "")
+def ai_api_key(context: TenantContext | None = None) -> str:
+    """Generic AI API key (shared by text generation and vector embedding, decoupled from provider)."""
+    return get("AI_API_KEY", "", context=context)
 
 
-def llm_timeout(default: float = 120.0) -> float:
-    """LLM single-inference timeout (seconds). The env var `AI_LLM_TIMEOUT` is injected by Swift from `ai.llmTimeout`.
-
-    Missing / non-numeric / non-positive values all fall back to `default`,
-    consistent with the "0 = use default" convention of Swift's
-    `OpenAIClient.init`: the same 0 must not be read as "unlimited".
-    """
-    raw = get("AI_LLM_TIMEOUT", "")
+def llm_timeout(default: float = 120.0, context: TenantContext | None = None) -> float:
+    """LLM single-inference timeout (seconds); non-positive values fall back."""
+    raw = get("AI_LLM_TIMEOUT", "", context=context)
     if not raw:
         return default
     try:
@@ -268,83 +334,123 @@ def llm_timeout(default: float = 120.0) -> float:
     return value if value > 0 else default
 
 
-def ui_language(default: str = "") -> str:
-    """UI/prompt language (`zh-Hans` / `en`), injected as `GATEWAY_LANG`.
-
-    The prompt directory is selected by it (`prompts/<lang>/<feature>.md`), so
-    it must share the same source as the UI language. When not injected it
-    returns an empty string, and the caller (prompt_loader) falls back to the
-    baseline language.
-    """
-    return get("GATEWAY_LANG", default)
+def ui_language(context: TenantContext | None = None, default: str = "") -> str:
+    """UI/prompt language (`zh-Hans` / `en`), injected as `GATEWAY_LANG`."""
+    return get("GATEWAY_LANG", default, context=context)
 
 
-def summary_model(default: str = _DEFAULT_SUMMARY_MODEL) -> str:
-    return get("SUMMARY_MODEL", default)
+def summary_model(
+    context: TenantContext | None = None,
+    default: str = _DEFAULT_SUMMARY_MODEL,
+) -> str:
+    return get("SUMMARY_MODEL", default, context=context)
 
 
-def summary_api_url(default: str = _DEFAULT_SUMMARY_API_URL) -> str:
-    return get("SUMMARY_API_URL", default)
+def summary_api_url(
+    context: TenantContext | None = None,
+    default: str = _DEFAULT_SUMMARY_API_URL,
+) -> str:
+    return get("SUMMARY_API_URL", default, context=context)
 
 
-def notes_dir(default: str = _DEFAULT_NOTES_DIR) -> str:
-    raw = get("NOTES_DIR", default)
-    if not raw:
-        # Empty `mcp.knowledgeBasePath` derives from the config root, same as the Swift host.
-        base = data_dir()
-        raw = os.path.join(base, "notes") if base else ""
-    if not raw:
+def notes_dir(context: TenantContext | None = None) -> str:
+    raw_value = get("NOTES_DIR", _DEFAULT_NOTES_DIR, context=context)
+    if not raw_value:
+        base = data_dir(context)
+        raw_value = os.path.join(base, "notes") if base else ""
+    if not raw_value:
         return ""
-    return os.path.expanduser(raw)
+    return os.path.expanduser(raw_value)
 
 
-def data_dir(default: str = _DEFAULT_DATA_DIR) -> str:
-    """State root: `GATEWAY_HOME`, then `default`, then the package home."""
+def data_dir(
+    context: TenantContext | None = None,
+    default: str = _DEFAULT_DATA_DIR,
+) -> str:
+    """State root: tenant root, or `GATEWAY_HOME` for legacy callers."""
+    context = _effective_context(context)
+    if context is not None:
+        return context.root
     raw = (os.environ.get("GATEWAY_HOME") or default or "").strip()
     if not raw:
         return str(paths.gateway_home())
     return os.path.abspath(os.path.expanduser(raw))
 
 
-def summary_exclude_tags() -> set[str]:
-    """Read the excluded tag list (comma-separated) from env var SUMMARY_EXCLUDE_TAGS."""
-    raw = get("SUMMARY_EXCLUDE_TAGS", "")
+def summary_exclude_tags(context: TenantContext | None = None) -> set[str]:
+    """Read the excluded tag list (comma-separated) from SUMMARY_EXCLUDE_TAGS."""
+    raw = get("SUMMARY_EXCLUDE_TAGS", "", context=context)
     return {t.strip() for t in raw.split(",") if t.strip()}
 
 
-def _env_nonempty(name: str) -> str | None:
+def _env_nonempty(name: str, context: TenantContext | None = None) -> str | None:
+    if not _env_allowed(context):
+        return None
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
         return None
     return raw
 
 
-def _yaml_text(path: str) -> str:
-    node = config_loader.value(path)
+def _yaml_text(path: str, context: TenantContext | None = None) -> str:
+    node = _yaml_node(path, None, context)
     return node.strip() if isinstance(node, str) and node.strip() else ""
 
 
-def qdrant_path() -> str:
-    """Qdrant root: env QDRANT_PATH -> memory.qdrantPath -> GATEWAY_HOME/data/qdrant."""
-    raw = _env_nonempty("QDRANT_PATH") or _yaml_text("memory.qdrantPath")
-    if raw:
-        return os.path.expanduser(raw.strip())
-    return os.path.join(str(paths.gateway_home()), "data", "qdrant")
-
-
-def fastembed_cache_path() -> str:
-    """FastEmbed cache: env FASTEMBED_CACHE_PATH -> memory.embedder.cacheDir -> cache/fastembed."""
-    raw = _env_nonempty("FASTEMBED_CACHE_PATH") or _yaml_text(
-        "memory.embedder.cacheDir"
+def qdrant_path(context: TenantContext | None = None) -> str:
+    """Qdrant root: env (local) -> memory.qdrantPath -> tenant root/data/qdrant."""
+    raw = _env_nonempty("QDRANT_PATH", context) or _yaml_text(
+        "memory.qdrantPath", context
     )
     if raw:
         return os.path.expanduser(raw.strip())
+    context = _effective_context(context)
+    base = context.root if context is not None else str(paths.gateway_home())
+    return os.path.join(base, "data", "qdrant")
+
+
+def qdrant_url(context: TenantContext | None = None) -> str:
+    """Qdrant service URL: env (local) -> memory.qdrantUrl -> empty (local mode)."""
+    from urllib.parse import urlsplit
+
+    raw = _env_nonempty("QDRANT_URL", context) or _yaml_text(
+        "memory.qdrantUrl", context
+    )
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    parts = urlsplit(text)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return ""
+    return text
+
+
+def qdrant_api_key(context: TenantContext | None = None) -> str:
+    """Qdrant service API key: env (local) -> memory.qdrantApiKey -> empty."""
+    raw = _env_nonempty("QDRANT_API_KEY", context) or _yaml_text(
+        "memory.qdrantApiKey", context
+    )
+    return str(raw or "").strip()
+
+
+def fastembed_cache_path(context: TenantContext | None = None) -> str:
+    """FastEmbed cache: env (local) -> memory.embedder.cacheDir -> cache/fastembed."""
+    raw = _env_nonempty("FASTEMBED_CACHE_PATH", context) or _yaml_text(
+        "memory.embedder.cacheDir", context
+    )
+    if raw:
+        return os.path.expanduser(raw.strip())
+    context = _effective_context(context)
+    if context is not None and context.tenant_id != LOCAL_TENANT_ID:
+        return os.path.join(context.root, "cache", "fastembed")
     return os.path.join(str(paths.gateway_cache()), "fastembed")
 
 
-def embedder_model() -> str:
-    """Embedding model id: env EMBEDDER_MODEL -> memory.embedder.model -> built-in default."""
-    raw = _env_nonempty("EMBEDDER_MODEL") or _yaml_text("memory.embedder.model")
+def embedder_model(context: TenantContext | None = None) -> str:
+    """Embedding model id: env (local) -> memory.embedder.model -> built-in default."""
+    raw = _env_nonempty("EMBEDDER_MODEL", context) or _yaml_text(
+        "memory.embedder.model", context
+    )
     if raw:
         return raw.strip()
     from agent_gateway.core.models import DEFAULT_MODEL_ID
@@ -352,16 +458,16 @@ def embedder_model() -> str:
     return DEFAULT_MODEL_ID
 
 
-def embedder_model_configured() -> bool:
-    return _env_nonempty("EMBEDDER_MODEL") is not None or bool(
-        _yaml_text("memory.embedder.model")
+def embedder_model_configured(context: TenantContext | None = None) -> bool:
+    return _env_nonempty("EMBEDDER_MODEL", context) is not None or bool(
+        _yaml_text("memory.embedder.model", context)
     )
 
 
-def embedder_idle_unload_configured() -> bool:
-    if _env_nonempty("EMBEDDER_IDLE_UNLOAD_SECONDS") is not None:
+def embedder_idle_unload_configured(context: TenantContext | None = None) -> bool:
+    if _env_nonempty("EMBEDDER_IDLE_UNLOAD_SECONDS", context) is not None:
         return True
-    node = config_loader.value("memory.embedder.idleUnloadSeconds")
+    node = _yaml_node("memory.embedder.idleUnloadSeconds", None, context)
     return (
         not isinstance(node, bool)
         and isinstance(node, (int, float, str))
@@ -369,15 +475,15 @@ def embedder_idle_unload_configured() -> bool:
     )
 
 
-def embedder_idle_unload_seconds() -> int:
+def embedder_idle_unload_seconds(context: TenantContext | None = None) -> int:
     """Idle unload seconds: env -> memory.embedder.idleUnloadSeconds -> 0 (disabled)."""
-    raw = _env_nonempty("EMBEDDER_IDLE_UNLOAD_SECONDS")
+    raw = _env_nonempty("EMBEDDER_IDLE_UNLOAD_SECONDS", context)
     if raw is not None:
         try:
             return max(0, int(float(raw.strip())))
         except ValueError:
             pass
-    node = config_loader.value("memory.embedder.idleUnloadSeconds")
+    node = _yaml_node("memory.embedder.idleUnloadSeconds", None, context)
     if isinstance(node, bool):
         return 0
     if isinstance(node, (int, float)):
@@ -390,11 +496,11 @@ def embedder_idle_unload_seconds() -> int:
     return 0
 
 
-def _json_text(env_name: str, path: str) -> str:
-    raw = _env_nonempty(env_name)
+def _json_text(env_name: str, path: str, context: TenantContext | None = None) -> str:
+    raw = _env_nonempty(env_name, context)
     if raw is not None:
         return raw.strip()
-    node = config_loader.value(path)
+    node = _yaml_node(path, None, context)
     if node in (None, "", [], {}):
         return ""
     if isinstance(node, str):
@@ -402,12 +508,12 @@ def _json_text(env_name: str, path: str) -> str:
     return json.dumps(node, ensure_ascii=False)
 
 
-def mcp_synonyms_text() -> str:
-    return _json_text("MCP_SYNONYMS", "server.mcp.synonyms")
+def mcp_synonyms_text(context: TenantContext | None = None) -> str:
+    return _json_text("MCP_SYNONYMS", "server.mcp.synonyms", context)
 
 
-def mcp_tool_defaults_text() -> str:
-    return _json_text("MCP_TOOL_DEFAULTS", "server.mcp.toolDefaults")
+def mcp_tool_defaults_text(context: TenantContext | None = None) -> str:
+    return _json_text("MCP_TOOL_DEFAULTS", "server.mcp.toolDefaults", context)
 
 
 def _json_list_value(value: JsonValue | None) -> list[JsonValue]:
@@ -418,16 +524,23 @@ def _coerce_int(value: JsonValue | None, default: int = 0) -> int:
     return coerce_int(value, default)
 
 
-def _env_or_json_text(env_name: str, build: Callable[[], object]) -> str:
-    raw_value = _env_nonempty(env_name)
+def _env_or_json_text(
+    env_name: str, build: Callable[[], object], context: TenantContext | None = None
+) -> str:
+    raw_value = _env_nonempty(env_name, context)
     if raw_value is not None:
         return raw_value.strip()
     payload = build()
     return json.dumps(payload, ensure_ascii=False) if payload else ""
 
 
-def _env_int_or_none(env_name: str, *, positive: bool = False) -> int | None:
-    raw_value = get(env_name, "").strip()
+def _env_int_or_none(
+    env_name: str,
+    *,
+    positive: bool = False,
+    context: TenantContext | None = None,
+) -> int | None:
+    raw_value = get(env_name, "", context=context).strip()
     if not raw_value:
         return None
     try:
@@ -447,8 +560,10 @@ def _fallback_list(node: dict[str, JsonValue], *keys: str) -> list[JsonValue]:
     return []
 
 
-def _providers_payload() -> list[dict[str, JsonValue]]:
-    node = config_loader.value("server.proxy.providers")
+def _providers_payload(
+    context: TenantContext | None = None,
+) -> list[dict[str, JsonValue]]:
+    node = _yaml_node("server.proxy.providers", None, context)
     payload: list[dict[str, JsonValue]] = []
     if not isinstance(node, list):
         return payload
@@ -467,28 +582,30 @@ def _providers_payload() -> list[dict[str, JsonValue]]:
     return payload
 
 
-def proxy_providers_text() -> str:
+def proxy_providers_text(context: TenantContext | None = None) -> str:
     return _env_or_json_text(
-        "MODEL_PROXY_PROVIDERS", lambda: _providers_payload() or None
+        "MODEL_PROXY_PROVIDERS",
+        lambda: _providers_payload(context) or None,
+        context,
     )
 
 
-def proxies_payload() -> list[dict[str, JsonValue]]:
-    return _providers_payload()
+def proxies_payload(context: TenantContext | None = None) -> list[dict[str, JsonValue]]:
+    return _providers_payload(context)
 
 
-def proxy_url() -> str:
-    raw = _env_nonempty("MODEL_PROXY_URL")
+def proxy_url(context: TenantContext | None = None) -> str:
+    raw = _env_nonempty("MODEL_PROXY_URL", context)
     if raw is not None:
         return raw.strip()
-    return _yaml_text("server.proxy.url")
+    return _yaml_text("server.proxy.url", context)
 
 
-def proxy_classifier_model() -> str:
-    raw = _env_nonempty("MODEL_PROXY_CLASSIFIER_MODEL")
+def proxy_classifier_model(context: TenantContext | None = None) -> str:
+    raw = _env_nonempty("MODEL_PROXY_CLASSIFIER_MODEL", context)
     if raw is not None:
         return raw.strip()
-    return _yaml_text("server.proxy.classifierModel")
+    return _yaml_text("server.proxy.classifierModel", context)
 
 
 def _object_bool(node: dict[str, JsonValue], *keys: str) -> bool:
@@ -502,8 +619,10 @@ def _object_bool(node: dict[str, JsonValue], *keys: str) -> bool:
     return False
 
 
-def _client_accel_payload() -> dict[str, JsonValue] | None:
-    node = config_loader.value("server.proxy.clientAccel")
+def _client_accel_payload(
+    context: TenantContext | None = None,
+) -> dict[str, JsonValue] | None:
+    node = _yaml_node("server.proxy.clientAccel", None, context)
     if not isinstance(node, dict) or not node:
         return None
     clients: list[JsonValue] = []
@@ -524,12 +643,18 @@ def _client_accel_payload() -> dict[str, JsonValue] | None:
     }
 
 
-def proxy_client_accel_text() -> str:
-    return _env_or_json_text("MODEL_PROXY_CLIENT_ACCEL", _client_accel_payload)
+def proxy_client_accel_text(context: TenantContext | None = None) -> str:
+    return _env_or_json_text(
+        "MODEL_PROXY_CLIENT_ACCEL",
+        lambda: _client_accel_payload(context),
+        context,
+    )
 
 
-def _client_text_payload() -> dict[str, JsonValue] | None:
-    node = config_loader.value("server.proxy.clientText")
+def _client_text_payload(
+    context: TenantContext | None = None,
+) -> dict[str, JsonValue] | None:
+    node = _yaml_node("server.proxy.clientText", None, context)
     if not isinstance(node, dict) or not node:
         return None
     return {
@@ -540,12 +665,16 @@ def _client_text_payload() -> dict[str, JsonValue] | None:
     }
 
 
-def proxy_client_text_text() -> str:
-    return _env_or_json_text("MODEL_PROXY_CLIENT_TEXT", _client_text_payload)
+def proxy_client_text_text(context: TenantContext | None = None) -> str:
+    return _env_or_json_text(
+        "MODEL_PROXY_CLIENT_TEXT", lambda: _client_text_payload(context), context
+    )
 
 
-def _output_filter_payload() -> dict[str, JsonValue] | None:
-    node = config_loader.value("server.proxy.outputFilter")
+def _output_filter_payload(
+    context: TenantContext | None = None,
+) -> dict[str, JsonValue] | None:
+    node = _yaml_node("server.proxy.outputFilter", None, context)
     if not isinstance(node, dict) or not node:
         return None
     rules: list[JsonValue] = []
@@ -578,58 +707,71 @@ def _output_filter_payload() -> dict[str, JsonValue] | None:
     }
 
 
-def proxy_output_filter_text() -> str:
-    return _env_or_json_text("MODEL_PROXY_OUTPUT_FILTER", _output_filter_payload)
+def proxy_output_filter_text(context: TenantContext | None = None) -> str:
+    return _env_or_json_text(
+        "MODEL_PROXY_OUTPUT_FILTER", lambda: _output_filter_payload(context), context
+    )
 
 
-def proxy_tool_output_dedup() -> bool:
-    raw = _env_nonempty("MODEL_PROXY_TOOL_OUTPUT_DEDUP")
+def proxy_tool_output_dedup(context: TenantContext | None = None) -> bool:
+    raw = _env_nonempty("MODEL_PROXY_TOOL_OUTPUT_DEDUP", context)
     if raw is not None:
         return _flag(raw, True)
-    return bool(yaml_value("server.proxy.toolOutputDedup", True))
+    return bool(yaml_value("server.proxy.toolOutputDedup", True, context=context))
 
 
-def proxy_response_annotation_enabled() -> bool:
-    raw = _env_nonempty("MODEL_PROXY_RESPONSE_NOTE")
+def proxy_response_annotation_enabled(context: TenantContext | None = None) -> bool:
+    raw = _env_nonempty("MODEL_PROXY_RESPONSE_NOTE", context)
     if raw is not None:
         return _flag(raw, True)
-    return bool(yaml_value("server.proxy.responseAnnotationEnabled", True))
+    return bool(
+        yaml_value("server.proxy.responseAnnotationEnabled", True, context=context)
+    )
 
 
-def proxy_context_warn_tokens() -> int:
-    raw = _env_nonempty("MODEL_PROXY_CONTEXT_WARN")
+def proxy_context_warn_tokens(context: TenantContext | None = None) -> int:
+    raw = _env_nonempty("MODEL_PROXY_CONTEXT_WARN", context)
     if raw is not None:
         try:
             return max(0, int(raw.strip()))
         except ValueError:
             pass
     return max(
-        0, _coerce_int(config_loader.value("server.proxy.contextWarnTokens"), 300_000)
+        0,
+        _coerce_int(
+            _yaml_node("server.proxy.contextWarnTokens", None, context), 300_000
+        ),
     )
 
 
-def memory_protect_importance() -> int | None:
-    """Importance at or above which contradiction checks skip a memory.
-
-    Zero disables the threshold; returning it as-is would protect every memory,
-    because every importance is >= 0.
-    """
-    return _env_int_or_none("MEMORY_PROTECT_IMPORTANCE", positive=True)
+def memory_protect_importance(context: TenantContext | None = None) -> int | None:
+    """Importance at or above which contradiction checks skip a memory."""
+    return _env_int_or_none("MEMORY_PROTECT_IMPORTANCE", positive=True, context=context)
 
 
-def memory_max_content_chars() -> int | None:
+def memory_max_content_chars(context: TenantContext | None = None) -> int | None:
     """Soft write limit for one fact; empty means no limit."""
-    return _env_int_or_none("MEMORY_MAX_CONTENT_CHARS")
+    return _env_int_or_none("MEMORY_MAX_CONTENT_CHARS", context=context)
 
 
-def memory_max_summaries() -> int | None:
+def memory_max_summaries(context: TenantContext | None = None) -> int | None:
     """Global cap on active consolidation summaries; empty or zero disables merging."""
-    return _env_int_or_none("MEMORY_MAX_SUMMARIES", positive=True)
+    return _env_int_or_none("MEMORY_MAX_SUMMARIES", positive=True, context=context)
 
 
-def memory_max_summaries_per_episode() -> int | None:
+def memory_max_summaries_per_episode(
+    context: TenantContext | None = None,
+) -> int | None:
     """Per-episode cap on active consolidation summaries."""
-    return _env_int_or_none("MEMORY_MAX_SUMMARIES_PER_EPISODE", positive=True)
+    return _env_int_or_none(
+        "MEMORY_MAX_SUMMARIES_PER_EPISODE", positive=True, context=context
+    )
+
+
+def gateway_user_id(context: TenantContext | None = None) -> str:
+    """Tenant user namespace; empty means the host did not inject a user."""
+    ctx = context if context is not None else TenantContext.default_local()
+    return ctx.user_id
 
 
 def _flag(raw: str, default: bool) -> bool:
@@ -639,28 +781,28 @@ def _flag(raw: str, default: bool) -> bool:
     return value not in ("0", "false", "off", "no")
 
 
-def memory_neuron_enabled() -> bool:
-    return _flag(get("MEMORY_NEURON_ENABLED", ""), True)
+def memory_neuron_enabled(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_NEURON_ENABLED", "", context=context), True)
 
 
-def memory_neuron_build_enabled() -> bool:
-    return _flag(get("MEMORY_NEURON_BUILD", ""), True)
+def memory_neuron_build_enabled(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_NEURON_BUILD", "", context=context), True)
 
 
-def memory_neuron_maintenance_enabled() -> bool:
-    return _flag(get("MEMORY_NEURON_MAINTENANCE", ""), True)
+def memory_neuron_maintenance_enabled(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_NEURON_MAINTENANCE", "", context=context), True)
 
 
-def memory_neuron_max_depth() -> int:
-    return max(1, min(5, _int(get("MEMORY_NEURON_MAX_DEPTH", ""), 3)))
+def memory_neuron_max_depth(context: TenantContext | None = None) -> int:
+    return max(1, min(5, _int(get("MEMORY_NEURON_MAX_DEPTH", "", context=context), 3)))
 
 
-def memory_neuron_beam() -> int:
-    return max(1, min(20, _int(get("MEMORY_NEURON_BEAM", ""), 5)))
+def memory_neuron_beam(context: TenantContext | None = None) -> int:
+    return max(1, min(20, _int(get("MEMORY_NEURON_BEAM", "", context=context), 5)))
 
 
-def memory_neuron_activation_floor() -> float:
-    raw = get("MEMORY_NEURON_ACTIVATION_FLOOR", "").strip()
+def memory_neuron_activation_floor(context: TenantContext | None = None) -> float:
+    raw = get("MEMORY_NEURON_ACTIVATION_FLOOR", "", context=context).strip()
     if not raw:
         return 0.15
     try:
@@ -670,61 +812,61 @@ def memory_neuron_activation_floor() -> float:
     return max(0.0, min(1.0, value))
 
 
-def memory_neuron_archive_days() -> int:
+def memory_neuron_archive_days(context: TenantContext | None = None) -> int:
     """Retention for archived tiers; 0 or negative falls back to the default."""
-    value = _int(get("MEMORY_NEURON_ARCHIVE_DAYS", ""), 180)
+    value = _int(get("MEMORY_NEURON_ARCHIVE_DAYS", "", context=context), 180)
     return value if value > 0 else 180
 
 
-def memory_neuron_trash_days() -> int:
+def memory_neuron_trash_days(context: TenantContext | None = None) -> int:
     """Retention for trashed tiers; 0 or negative falls back to the default."""
-    value = _int(get("MEMORY_NEURON_TRASH_DAYS", ""), 30)
+    value = _int(get("MEMORY_NEURON_TRASH_DAYS", "", context=context), 30)
     return value if value > 0 else 30
 
 
-def memory_neuron_llm_pairs() -> int:
-    return max(0, _int(get("MEMORY_NEURON_LLM_PAIRS", ""), 100))
+def memory_neuron_llm_pairs(context: TenantContext | None = None) -> int:
+    return max(0, _int(get("MEMORY_NEURON_LLM_PAIRS", "", context=context), 100))
 
 
-def memory_neuron_orphan_sweep() -> int:
-    return max(0, _int(get("MEMORY_NEURON_ORPHAN_SWEEP", ""), 200))
+def memory_neuron_orphan_sweep(context: TenantContext | None = None) -> int:
+    return max(0, _int(get("MEMORY_NEURON_ORPHAN_SWEEP", "", context=context), 200))
 
 
-def memory_neuron_orphan_llm_pairs() -> int:
-    return max(0, _int(get("MEMORY_NEURON_ORPHAN_LLM_PAIRS", ""), 40))
+def memory_neuron_orphan_llm_pairs(context: TenantContext | None = None) -> int:
+    return max(0, _int(get("MEMORY_NEURON_ORPHAN_LLM_PAIRS", "", context=context), 40))
 
 
-def memory_neuron_eval_freeze() -> bool:
-    return _flag(get("MEMORY_NEURON_EVAL_FREEZE", ""), False)
+def memory_neuron_eval_freeze(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_NEURON_EVAL_FREEZE", "", context=context), False)
 
 
-def memory_brain_pair_mode() -> str:
-    mode = get("MEMORY_BRAIN_PAIR_MODE", "").strip().lower()
+def memory_brain_pair_mode(context: TenantContext | None = None) -> str:
+    mode = get("MEMORY_BRAIN_PAIR_MODE", "", context=context).strip().lower()
     return mode if mode in {"v2", "v3"} else "v3"
 
 
-def memory_brain_attractor() -> bool:
-    return _flag(get("MEMORY_BRAIN_ATTRACTOR", ""), True)
+def memory_brain_attractor(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_BRAIN_ATTRACTOR", "", context=context), True)
 
 
-def memory_brain_forgetting() -> bool:
-    return _flag(get("MEMORY_BRAIN_FORGETTING", ""), True)
+def memory_brain_forgetting(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_BRAIN_FORGETTING", "", context=context), True)
 
 
-def memory_brain_buffer() -> bool:
-    return _flag(get("MEMORY_BRAIN_BUFFER", ""), True)
+def memory_brain_buffer(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_BRAIN_BUFFER", "", context=context), True)
 
 
-def memory_brain_replay() -> bool:
-    return _flag(get("MEMORY_BRAIN_REPLAY", ""), True)
+def memory_brain_replay(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_BRAIN_REPLAY", "", context=context), True)
 
 
-def memory_brain_semantic() -> bool:
-    return _flag(get("MEMORY_BRAIN_SEMANTIC", ""), True)
+def memory_brain_semantic(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_BRAIN_SEMANTIC", "", context=context), True)
 
 
-def memory_brain_sparse_floor() -> float:
-    raw = get("MEMORY_BRAIN_SPARSE_FLOOR", "").strip()
+def memory_brain_sparse_floor(context: TenantContext | None = None) -> float:
+    raw = get("MEMORY_BRAIN_SPARSE_FLOOR", "", context=context).strip()
     if not raw:
         return 0.0
     try:
@@ -734,36 +876,42 @@ def memory_brain_sparse_floor() -> float:
     return max(0.0, min(1.0, value))
 
 
-def memory_anchors_enabled() -> bool:
-    return _flag(get("MEMORY_ANCHORS_ENABLED", ""), True)
+def memory_anchors_enabled(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_ANCHORS_ENABLED", "", context=context), True)
 
 
-def memory_anchors_auto_promote() -> bool:
-    return _flag(get("MEMORY_ANCHORS_AUTO_PROMOTE", ""), True)
+def memory_anchors_auto_promote(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_ANCHORS_AUTO_PROMOTE", "", context=context), True)
 
 
-def memory_anchors_min_mentions() -> int:
-    return max(1, _int(get("MEMORY_ANCHORS_MIN_MENTIONS", ""), 3))
+def memory_anchors_min_mentions(context: TenantContext | None = None) -> int:
+    return max(1, _int(get("MEMORY_ANCHORS_MIN_MENTIONS", "", context=context), 3))
 
 
-def memory_anchors_min_fact_degree() -> int:
-    return max(0, _int(get("MEMORY_ANCHORS_MIN_FACT_DEGREE", ""), 2))
+def memory_anchors_min_fact_degree(context: TenantContext | None = None) -> int:
+    return max(0, _int(get("MEMORY_ANCHORS_MIN_FACT_DEGREE", "", context=context), 2))
 
 
-def memory_anchors_min_importance() -> int:
-    return max(1, min(10, _int(get("MEMORY_ANCHORS_MIN_IMPORTANCE", ""), 7)))
+def memory_anchors_min_importance(context: TenantContext | None = None) -> int:
+    return max(
+        1,
+        min(
+            10,
+            _int(get("MEMORY_ANCHORS_MIN_IMPORTANCE", "", context=context), 7),
+        ),
+    )
 
 
-def memory_anchors_auto_max() -> int:
-    return max(1, _int(get("MEMORY_ANCHORS_AUTO_MAX", ""), 200))
+def memory_anchors_auto_max(context: TenantContext | None = None) -> int:
+    return max(1, _int(get("MEMORY_ANCHORS_AUTO_MAX", "", context=context), 200))
 
 
-def memory_anchors_fuzzy_match() -> bool:
-    return _flag(get("MEMORY_ANCHORS_FUZZY_MATCH", ""), True)
+def memory_anchors_fuzzy_match(context: TenantContext | None = None) -> bool:
+    return _flag(get("MEMORY_ANCHORS_FUZZY_MATCH", "", context=context), True)
 
 
-def memory_anchors_fuzzy_floor() -> float:
-    raw = get("MEMORY_ANCHORS_FUZZY_FLOOR", "").strip()
+def memory_anchors_fuzzy_floor(context: TenantContext | None = None) -> float:
+    raw = get("MEMORY_ANCHORS_FUZZY_FLOOR", "", context=context).strip()
     if not raw:
         return 0.55
     try:
@@ -773,35 +921,61 @@ def memory_anchors_fuzzy_floor() -> float:
     return max(0.0, min(1.0, value))
 
 
-def memory_anchors_recall_max_anchors() -> int:
-    return max(1, min(20, _int(get("MEMORY_ANCHORS_RECALL_MAX_ANCHORS", ""), 3)))
+def memory_anchors_recall_max_anchors(context: TenantContext | None = None) -> int:
+    return max(
+        1,
+        min(
+            20,
+            _int(get("MEMORY_ANCHORS_RECALL_MAX_ANCHORS", "", context=context), 3),
+        ),
+    )
 
 
-def memory_anchors_recall_max_related() -> int:
-    return max(0, min(20, _int(get("MEMORY_ANCHORS_RECALL_MAX_RELATED", ""), 3)))
+def memory_anchors_recall_max_related(context: TenantContext | None = None) -> int:
+    return max(
+        0,
+        min(
+            20,
+            _int(get("MEMORY_ANCHORS_RECALL_MAX_RELATED", "", context=context), 3),
+        ),
+    )
 
 
-def memory_anchors_recall_max_chars() -> int:
-    return max(0, _int(get("MEMORY_ANCHORS_RECALL_MAX_CHARS", ""), 2000))
+def memory_anchors_recall_max_chars(context: TenantContext | None = None) -> int:
+    return max(
+        0, _int(get("MEMORY_ANCHORS_RECALL_MAX_CHARS", "", context=context), 2000)
+    )
 
 
-def memory_anchors_recall_max_facts() -> int:
-    return max(1, min(20, _int(get("MEMORY_ANCHORS_RECALL_MAX_FACTS", ""), 8)))
+def memory_anchors_recall_max_facts(context: TenantContext | None = None) -> int:
+    return max(
+        1,
+        min(
+            20,
+            _int(get("MEMORY_ANCHORS_RECALL_MAX_FACTS", "", context=context), 8),
+        ),
+    )
 
 
-def memory_projects() -> tuple[str, ...]:
+def memory_projects(context: TenantContext | None = None) -> tuple[str, ...]:
     """Optional project names used to infer the project dimension from paths."""
     names: list[str] = []
-    for value in _json_strings(get("MEMORY_PROJECTS", "")):
+    for value in _json_strings(get("MEMORY_PROJECTS", "", context=context)):
         name = value.strip()
         if name and name not in names:
             names.append(name)
     return tuple(names)
 
 
-def memory_neuron_review_concurrency() -> int:
+def memory_neuron_review_concurrency(context: TenantContext | None = None) -> int:
     """Parallel LLM review batches; 1 keeps the sequential behavior."""
-    return max(1, min(32, _int(get("MEMORY_NEURON_REVIEW_CONCURRENCY", ""), 1)))
+    return max(
+        1,
+        min(
+            32,
+            _int(get("MEMORY_NEURON_REVIEW_CONCURRENCY", "", context=context), 1),
+        ),
+    )
 
 
 def _weight(raw: str) -> float:
@@ -811,16 +985,12 @@ def _weight(raw: str) -> float:
         return 0.0
 
 
-def rank_signal_weights() -> dict[str, float]:
-    """Optional ranking signals; all zero means plain score ordering.
-
-    Each key is read literally so `--export-contracts` picks it up; a loop over
-    a key list is invisible to the AST scan and would drop it from the contract.
-    """
+def rank_signal_weights(context: TenantContext | None = None) -> dict[str, float]:
+    """Optional ranking signals; all zero means plain score ordering."""
     return {
-        "recency": _weight(get("RANK_SIGNAL_RECENCY", "0")),
-        "access": _weight(get("RANK_SIGNAL_ACCESS", "0")),
-        "quality": _weight(get("RANK_SIGNAL_QUALITY", "0")),
+        "recency": _weight(get("RANK_SIGNAL_RECENCY", "0", context=context)),
+        "access": _weight(get("RANK_SIGNAL_ACCESS", "0", context=context)),
+        "quality": _weight(get("RANK_SIGNAL_QUALITY", "0", context=context)),
     }
 
 
@@ -831,15 +1001,17 @@ def _int(raw: str, default: int) -> int:
         return default
 
 
-def log_max_size(default: int = 10 * 1024 * 1024) -> int:
+def log_max_size(
+    default: int = 10 * 1024 * 1024, context: TenantContext | None = None
+) -> int:
     """Log file size limit before rotation (`logging.maxSize`)."""
-    value = _int(get("GATEWAY_LOG_MAX_SIZE", ""), default)
+    value = _int(get("GATEWAY_LOG_MAX_SIZE", "", context=context), default)
     return value if value > 0 else default
 
 
-def log_backup_count(default: int = 3) -> int:
+def log_backup_count(default: int = 3, context: TenantContext | None = None) -> int:
     """Number of rotated log backups kept (`logging.backupCount`)."""
-    value = _int(get("GATEWAY_LOG_BACKUP_COUNT", ""), default)
+    value = _int(get("GATEWAY_LOG_BACKUP_COUNT", "", context=context), default)
     return value if value > 0 else default
 
 
@@ -857,38 +1029,34 @@ def _json_strings(raw: str) -> list[str]:
     return [v for v in _json_list(raw) if isinstance(v, str)]
 
 
-def read_unsupported_hosts() -> tuple[str, ...]:
+def read_unsupported_hosts(context: TenantContext | None = None) -> tuple[str, ...]:
     """Hosts rejected by read_url with unsupported_site; empty disables the rule."""
     hosts: list[str] = []
-    for value in _json_strings(get("READ_UNSUPPORTED_HOSTS", "")):
+    for value in _json_strings(get("READ_UNSUPPORTED_HOSTS", "", context=context)):
         host = value.strip().lower().split(":")[0]
         if host and host not in hosts:
             hosts.append(host)
     return tuple(hosts)
 
 
-def note_exclude_dirs() -> set[str]:
-    """Note directory names to skip (JSON array). Empty = exclude nothing.
-
-    Entries match by basename at any depth, so "Private" and "/notes/Private"
-    are equivalent. ".", ".." and glob-looking entries are ignored.
-    """
+def note_exclude_dirs(context: TenantContext | None = None) -> set[str]:
+    """Note directory names to skip (JSON array). Empty = exclude nothing."""
     names: set[str] = set()
-    for value in _json_strings(get("NOTE_EXCLUDE_DIRS", "")):
+    for value in _json_strings(get("NOTE_EXCLUDE_DIRS", "", context=context)):
         name = value.strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
         if name and name not in {".", ".."} and not any(c in name for c in "*?[]"):
             names.add(name)
     return names
 
 
-def note_extensions(default: tuple[str, ...] = ()) -> tuple[str, ...]:
-    """Note file extensions (JSON array). Empty/invalid = ``default``.
-
-    "md" / ".MD" / "*.md" all normalize to ".md"; entries containing path
-    separators or leftover glob characters are ignored.
-    """
+def note_extensions(
+    default: tuple[str, ...] = (),
+    *,
+    context: TenantContext | None = None,
+) -> tuple[str, ...]:
+    """Note file extensions (JSON array). Empty/invalid = ``default``."""
     out: list[str] = []
-    for value in _json_strings(get("NOTE_EXTENSIONS", "")):
+    for value in _json_strings(get("NOTE_EXTENSIONS", "", context=context)):
         ext = value.strip().lower()
         if ext.startswith("*."):
             ext = ext[1:]

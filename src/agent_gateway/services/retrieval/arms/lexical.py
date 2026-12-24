@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from agent_gateway.core.memory_lifecycle import visible_to
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.text.analyzer import (
@@ -55,19 +56,13 @@ class LexicalMemoryArm:
         include_archived: bool = False,
         include_superseded: bool = False,
         layers: tuple[str, ...] = ("hot", "cold"),
+        context: TenantContext | None = None,
     ):
         self.db_path = db_path
         self._include_archived = include_archived
         self._include_superseded = include_superseded
         self._layers = tuple(layers)
-        self._enabled = tuning.bool_value("lexical.enabled", True)
-        self._max_score = tuning.float_value("lexical.maxScore", 0.60)
-        self._base_score = tuning.float_value("lexical.baseScore", 0.40)
-        self._score_span = tuning.float_value("lexical.scoreSpan", 0.20)
-        self._min_distinctive_df = tuning.int_value("lexical.minDistinctiveDf", 30)
-        self._max_distinctive_df_ratio = tuning.float_value(
-            "lexical.maxDistinctiveDfRatio", 0.05
-        )
+        self._context = context
 
     def _statuses(self) -> tuple[str, ...]:
         statuses = ["active"]
@@ -166,7 +161,8 @@ class LexicalMemoryArm:
         filters: dict[str, Any] | None = None,
     ) -> ArmResult:
         started = time.perf_counter()
-        if not self._enabled:
+        context = self._context
+        if not tuning.bool_value("lexical.enabled", True, context=context):
             return ArmResult(name=self.name, items=[], stats={"disabled": 1})
         needles = self._needles(query)
         if not needles:
@@ -220,8 +216,13 @@ class LexicalMemoryArm:
             idf[i] * compiled[i][1] for i in range(len(compiled)) if df[i] > 0
         )
         cutoff = max(
-            self._min_distinctive_df,
-            int(count * self._max_distinctive_df_ratio),
+            tuning.int_value("lexical.minDistinctiveDf", 30, context=context),
+            int(
+                count
+                * tuning.float_value(
+                    "lexical.maxDistinctiveDfRatio", 0.05, context=context
+                )
+            ),
         )
         distinctive = {index for index, value in enumerate(df) if 0 < value <= cutoff}
         ranked: list[tuple[float, str, float, int]] = []
@@ -235,7 +236,10 @@ class LexicalMemoryArm:
             ratio_raw = matched_raw / raw_total if raw_total else 0.0
             ratio_all = matched_idf / all_total if all_total else 0.0
             ratio = max(ratio_raw, ratio_all)
-            score = min(self._max_score, self._base_score + self._score_span * ratio)
+            max_score = tuning.float_value("lexical.maxScore", 0.60, context=context)
+            base_score = tuning.float_value("lexical.baseScore", 0.40, context=context)
+            score_span = tuning.float_value("lexical.scoreSpan", 0.20, context=context)
+            score = min(max_score, base_score + score_span * ratio)
             ranked.append((matched_idf, docs[doc_index][0], score, doc_index))
         ranked.sort(key=lambda item: (-item[0], item[1]))
         items: list[RetrievedItem] = []
@@ -256,9 +260,9 @@ class LexicalMemoryArm:
             fact = str(meta.get("fact") or "")
             content = fact or title
             extra: dict[str, Any] = {}
-            context = str(meta.get("context") or "")
-            if context:
-                extra["context"] = context
+            meta_context = str(meta.get("context") or "")
+            if meta_context:
+                extra["context"] = meta_context
             metadata: dict[str, Any] = {
                 key: meta[key] for key in ("tags", "confidence") if key in meta
             }

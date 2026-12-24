@@ -18,10 +18,12 @@ from starlette.testclient import TestClient
 from starlette.types import ASGIApp
 
 from agent_gateway.core import settings as core_settings
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.types import JsonValue, require_object
 from agent_gateway.core.models import DEFAULT_MODEL_ID
-from agent_gateway.services.mcp import server as mcp_server
-from agent_gateway.services.mcp import server_app
+from agent_gateway.services.edge.app import build_asgi as mcp_server_build_asgi
+from agent_gateway.services.edge import routes as server_app
 from agent_gateway.services.memory import entities
 from agent_gateway.services.memory import hot as memory_hot
 from agent_gateway.services.memory import store as memory_store
@@ -30,6 +32,7 @@ from agent_gateway.services.retrieval import rebuild
 from agent_gateway.services.summarize import refine as summarize_refine
 from agent_gateway.services.summarize import storage as summarize_storage
 from agent_gateway.services.summarize import summarize as summarize_main
+from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
 
 INITIALIZE = {
     "jsonrpc": "2.0",
@@ -61,7 +64,7 @@ def _mcp_app(
 ) -> ASGIApp:
     hosts = allowed_hosts or ["127.0.0.1:9001"]
     origins = allowed_origins or ["http://127.0.0.1:9001"]
-    app = mcp_server.build_asgi(
+    app = mcp_server_build_asgi(
         Starlette(),
         allow_remote=True,
         allowed_hosts=hosts,
@@ -213,9 +216,9 @@ class SummarizeKwFailDeadLetterTests(unittest.TestCase):
             db = root / "cold_sync.sqlite"
             errors: list[str] = []
             patches: list[AbstractContextManager[Any]] = [
-                mock.patch.object(summarize_storage, "COLD_SYNC_DB", db),
-                mock.patch.object(summarize_storage, "GATEWAY_HOME_DIR", root),
-                mock.patch.object(summarize_refine, "EXTRACTS_DIR", root),
+                mock.patch.object(sum_constants, "cold_sync_db", return_value=db),
+                mock.patch.object(sum_constants, "gateway_home_dir", return_value=root),
+                mock.patch.object(sum_constants, "extracts_dir", return_value=root),
                 mock.patch.object(
                     summarize_refine, "_existing_extract_tops", return_value=set()
                 ),
@@ -292,7 +295,7 @@ class SummarizeKwFailDeadLetterTests(unittest.TestCase):
             self.assertEqual(stats3["completed"], 1)
             self.assertTrue(summarize_main._all_groups_written([], stats3))
             self.assertIn("REFINE_KEYWORD_DEAD_LETTER", errors)
-            with mock.patch.object(summarize_storage, "COLD_SYNC_DB", db):
+            with mock.patch.object(sum_constants, "cold_sync_db", return_value=db):
                 dead = summarize_storage.kw_fail_dead_letters()
             self.assertEqual(len(dead), 1)
             self.assertEqual(dead[0]["topic"], "topic-dead")
@@ -341,13 +344,17 @@ class ColdStaleConsolidationTests(unittest.TestCase):
                     for node_id in ("m1", "m2", "m3", "m4"):
                         self._node(connection, node_id)
                 client.create_collection(
-                    core_settings.COLD_COLLECTION,
+                    StorageLayout.from_config(
+                        TenantContext.default_local()
+                    ).cold_collection,
                     vectors_config=VectorParams(size=2, distance=Distance.COSINE),
                 )
                 c1_id = "11111111-1111-1111-1111-111111111111"
                 c2_id = "22222222-2222-2222-2222-222222222222"
                 client.upsert(
-                    core_settings.COLD_COLLECTION,
+                    StorageLayout.from_config(
+                        TenantContext.default_local()
+                    ).cold_collection,
                     points=[
                         PointStruct(
                             id=c1_id,
@@ -384,7 +391,11 @@ class ColdStaleConsolidationTests(unittest.TestCase):
                         cold_stale_all_sources=True,
                     )
                     p1 = client.retrieve(
-                        core_settings.COLD_COLLECTION, ids=[c1_id], with_payload=True
+                        StorageLayout.from_config(
+                            TenantContext.default_local()
+                        ).cold_collection,
+                        ids=[c1_id],
+                        with_payload=True,
                     )[0].payload
                     self.assertEqual(result1["cold_stale"], 0)
                     assert p1 is not None
@@ -396,14 +407,22 @@ class ColdStaleConsolidationTests(unittest.TestCase):
                         cold_stale_all_sources=True,
                     )
                     p2 = client.retrieve(
-                        core_settings.COLD_COLLECTION, ids=[c1_id], with_payload=True
+                        StorageLayout.from_config(
+                            TenantContext.default_local()
+                        ).cold_collection,
+                        ids=[c1_id],
+                        with_payload=True,
                     )[0].payload
                     self.assertEqual(result2["cold_stale"], 1)
                     assert p2 is not None
                     self.assertTrue(bool(p2.get(core_settings.COLD_STALE_FIELD)))
                     memory_hot.set_memory_status(["m3"], "deleted", db_path=db)
                     p3 = client.retrieve(
-                        core_settings.COLD_COLLECTION, ids=[c2_id], with_payload=True
+                        StorageLayout.from_config(
+                            TenantContext.default_local()
+                        ).cold_collection,
+                        ids=[c2_id],
+                        with_payload=True,
                     )[0].payload
                     assert p3 is not None
                     self.assertTrue(bool(p3.get(core_settings.COLD_STALE_FIELD)))

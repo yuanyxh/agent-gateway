@@ -9,9 +9,9 @@ calls are exported without the leading underscore.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import os
-import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -37,31 +37,11 @@ from agent_gateway.services.memory.dimensions import (
     language_of,
 )
 from agent_gateway.core.settings import (
-    AI_API_KEY,
     ARCHIVED_AT_FIELD,
-    COLD_COLLECTION,
-    CONTRADICTION_SIMILARITY_MAX,
-    CONTRADICTION_SIMILARITY_MIN,
-    CONTRADICTION_TOP_K,
-    DEDUPE_EXACT_SIMILARITY,
-    DEDUPE_NOTICE_SIMILARITY,
-    DEDUPE_TOP_K,
-    DEFAULT_HEAT_SCORE,
-    DEFAULT_USER_ID,
     DELETED_AT_FIELD,
     DISPUTED_AT_FIELD,
-    EPISODE_COLD_LOOKUP_LIMIT,
-    EPISODE_COLD_MIN_SIMILARITY,
     EPISODE_FIELD,
-    EPISODE_INHERIT_SIMILARITY,
-    EPISODE_MAX_GROUP_SIZE,
     ERR_HOT_LAYER_NOT_READY,
-    HOT_INIT_MAX_RETRIES,
-    HOT_INIT_MAX_RUNTIME_FAILURES,
-    HOT_INIT_RETRY_BASE,
-    HOT_INIT_RETRY_MAX,
-    HOT_INIT_RUNTIME_COOLDOWN,
-    MEM0_QDRANT_PATH,
     PROCESSED_FIELD,
     PROCESSED_MAX_BIT,
     PROCESSED_RETIRED_MASK,
@@ -71,20 +51,16 @@ from agent_gateway.core.settings import (
     STATUS_DELETED,
     STATUS_FIELD,
     STATUS_SUPERSEDED,
-    SUMMARY_LLM_API_URL,
-    SUMMARY_LLM_MODEL,
-    SUMMARY_LLM_TEMPERATURE,
     SUPERSEDED_AT_FIELD,
     SUPERSEDED_BY_FIELD,
     SUPERSES_FIELD,
+    MemoryTuning,
+    StorageLayout,
+    SummarySettings,
     err_bit_out_of_range,
 )
-from agent_gateway.core.embedder import (
-    EMBEDDER_DIMS,
-    EMBEDDER_MODEL,
-    PooledEmbedder,
-    embed_query,
-)
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
+from agent_gateway.core.embedder import PooledEmbedder, embed_query
 from agent_gateway.core.runtime_state import (
     get_hot_memory as _runtime_get_hot_memory,
     get_qdrant as _runtime_get_qdrant,
@@ -96,14 +72,13 @@ from agent_gateway.services.memory import archive as memory_archive
 from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import link as memory_link
 from agent_gateway.services.memory import project_infer
+from agent_gateway.services.memory import projection as memory_projection
 from agent_gateway.services.memory import store as memory_store
+from agent_gateway.services.memory import write_sync
 from agent_gateway.services.retrieval.arms.recall import (  # noqa: F401
     dense_vector as _dense_vector,
     dot as _dot,
     project_hot_result as _project_hot_result,
-)
-from agent_gateway.core.config import (
-    memory_max_content_chars,
 )
 from agent_gateway.services.retrieval.text.analyzer import split_terms
 
@@ -131,16 +106,22 @@ def _patch_mem0_fastembed() -> None:
             # Call EmbeddingBase.__init__ directly to set config, skipping the
             # unoptimized TextEmbedding creation in FastEmbedEmbedding's original init
             EmbeddingBase.__init__(self, config)
-            self.config.model = self.config.model or EMBEDDER_MODEL
+            layout = _layout_from_mem0_config(self.config)
+            self.config.model = self.config.model or layout.embedder_model
             # Borrow the shared model so mem0 does not hold a second ~1GB copy.
-            self.dense_model = PooledEmbedder(EMBEDDER_DIMS)
+            self.dense_model = PooledEmbedder(layout.embedder_dims, layout)
             if not self.config.embedding_dims:
                 self.config.embedding_dims = self.dense_model.embedding_size
 
         def _optimized_embed(self: Any, text: Any, memory_action: Any = None) -> Any:
             normalized = str(text).replace("\n", " ")
             if memory_action in ("search", "query"):
-                cached = embed_query(normalized)
+                layout = getattr(getattr(self, "dense_model", None), "_layout", None)
+                cached = (
+                    embed_query(normalized, layout)
+                    if layout is not None
+                    else embed_query(normalized)
+                )
                 if cached is None:
                     raise RuntimeError("embedder returned no vector")
                 return cached.tolist()
@@ -203,43 +184,135 @@ def _patch_mem0_fastembed() -> None:
 
 _patch_mem0_fastembed()
 
-MEM0_CONFIG = {
-    "vector_store": {
-        "provider": "qdrant",
-        "config": {
-            "path": MEM0_QDRANT_PATH,
-            "on_disk": True,
-            "embedding_model_dims": EMBEDDER_DIMS,
+
+def _resolve_context(context: TenantContext | None = None) -> TenantContext:
+    if context is not None:
+        return context
+    bound = current_tenant_context()
+    return bound if bound is not None else TenantContext.default_local()
+
+
+def _layout(context: TenantContext | None = None) -> StorageLayout:
+    return StorageLayout.from_config(_resolve_context(context))
+
+
+def _tuning(context: TenantContext | None = None) -> MemoryTuning:
+    return MemoryTuning.from_config(_resolve_context(context))
+
+
+def _summary(context: TenantContext | None = None) -> SummarySettings:
+    return SummarySettings.from_config(_resolve_context(context))
+
+
+def _user_id(context: TenantContext | None = None) -> str:
+    return config.gateway_user_id(_resolve_context(context))
+
+
+def _layout_from_mem0_config(mem0_config: Any) -> StorageLayout:
+    from dataclasses import replace
+
+    from agent_gateway.core.models import model_spec
+
+    model = str(getattr(mem0_config, "model", "") or "")
+    dims = int(getattr(mem0_config, "embedding_dims", 0) or 0)
+    kwargs = getattr(mem0_config, "model_kwargs", {}) or {}
+    cache = str(kwargs.get("cache_dir") or "") if isinstance(kwargs, dict) else ""
+    if model and dims and cache:
+        base = _layout(None)
+        return replace(
+            base,
+            embedder_model=model,
+            embedder_dims=dims,
+            embedder_spec=model_spec(model, dims),
+            fastembed_cache_dir=cache,
+        )
+    return _layout(None)
+
+
+def build_mem0_config(
+    layout: StorageLayout,
+    summary: SummarySettings,
+    embedder: Any | None = None,
+) -> dict[str, Any]:
+    model = layout.embedder_model
+    dims = layout.embedder_dims
+    cache_dir = layout.fastembed_cache_dir
+    if embedder is not None:
+        model = str(getattr(embedder, "embedder_model", model) or model)
+        dims = int(getattr(embedder, "embedder_dims", dims) or dims)
+        cache_dir = str(
+            getattr(embedder, "fastembed_cache_dir", cache_dir) or cache_dir
+        )
+    vector_config: dict[str, Any] = {
+        "collection_name": layout.hot_collection,
+        "embedding_model_dims": dims,
+    }
+    if layout.qdrant_url:
+        vector_config["url"] = layout.qdrant_url
+        if layout.qdrant_api_key:
+            vector_config["api_key"] = layout.qdrant_api_key
+    else:
+        vector_config["path"] = layout.mem0_qdrant_path
+        vector_config["on_disk"] = True
+    return {
+        "vector_store": {
+            "provider": "qdrant",
+            "config": vector_config,
         },
-    },
-    "llm": {
-        "provider": "openai",
-        "config": {
-            "model": SUMMARY_LLM_MODEL,
-            "openai_base_url": SUMMARY_LLM_API_URL,
-            "api_key": AI_API_KEY,
-            "temperature": SUMMARY_LLM_TEMPERATURE,
+        "llm": {
+            "provider": "openai",
+            "config": {
+                "model": summary.model,
+                "openai_base_url": summary.api_url,
+                "api_key": summary.api_key,
+                "temperature": summary.temperature,
+            },
         },
-    },
-    "embedder": {
-        "provider": "fastembed",
-        "config": {
-            "model": EMBEDDER_MODEL,
+        "embedder": {
+            "provider": "fastembed",
+            "config": {
+                "model": model,
+                "embedding_dims": dims,
+                "model_kwargs": {"cache_dir": cache_dir},
+            },
         },
-    },
-}
-
-_hot_runtime_failures = 0
-
-_hot_last_init_attempt = 0.0
+    }
 
 
-def _hot_retry_delay(attempt: int) -> float:
+_hot_runtime_failures: dict[str, int] = {}
+
+_hot_last_init_attempts: dict[str, float] = {}
+
+_hot_ensure_locks: dict[str, asyncio.Lock] = {}
+
+
+def _hot_state_key(context: TenantContext) -> str:
+    return f"{context.tenant_id}\0{context.root}\0{context.user_id}"
+
+
+def reset_hot_init_state(context: TenantContext | None = None) -> None:
+    key = _hot_state_key(_resolve_context(context))
+    _hot_runtime_failures.pop(key, None)
+    _hot_last_init_attempts.pop(key, None)
+
+
+def _hot_retry_delay(attempt: int, context: TenantContext | None = None) -> float:
     """Exponential backoff capped so a held lock never stalls startup."""
-    return min(HOT_INIT_RETRY_BASE * (2**attempt), HOT_INIT_RETRY_MAX)
+    tuning = _tuning(context)
+    return min(tuning.hot_init_retry_base * (2**attempt), tuning.hot_init_retry_max)
 
 
-def _init_hot_memory() -> bool:
+def _init_hot_memory(
+    context: TenantContext | None = None,
+    *,
+    layout: StorageLayout | None = None,
+    summary: SummarySettings | None = None,
+) -> bool:
+    ctx = _resolve_context(context)
+    resolved_layout = layout or _layout(ctx)
+    resolved_summary = summary or _summary(ctx)
+    tuning = _tuning(ctx)
+    mem0_config = build_mem0_config(resolved_layout, resolved_summary)
     # mem0's built-in PostHog telemetry blocks initialization, so force-disable it
     try:
         import posthog
@@ -251,52 +324,59 @@ def _init_hot_memory() -> bool:
         f"Mem0 telemetry disabled (MEM0_TELEMETRY={os.environ.get('MEM0_TELEMETRY')}), "
         "PostHog network calls will be skipped"
     )
-    for attempt in range(HOT_INIT_MAX_RETRIES):
+    for attempt in range(tuning.hot_init_max_retries):
         try:
-            set_hot_memory(Memory.from_config(MEM0_CONFIG))
+            set_hot_memory(Memory.from_config(mem0_config))
             logger.info("Mem0 (hot layer) initialized")
             return True
         except Exception as e:
             logger.warning(
-                f"Hot layer init attempt {attempt + 1}/{HOT_INIT_MAX_RETRIES} failed: {e}"
+                f"Hot layer init attempt {attempt + 1}/{tuning.hot_init_max_retries} failed: {e}"
             )
-            if attempt < HOT_INIT_MAX_RETRIES - 1:
-                time.sleep(_hot_retry_delay(attempt))
+            if attempt < tuning.hot_init_max_retries - 1:
+                time.sleep(_hot_retry_delay(attempt, ctx))
     logger.error(
-        f"Hot layer init failed after {HOT_INIT_MAX_RETRIES} attempts "
-        f"(qdrant_path={MEM0_QDRANT_PATH})"
+        f"Hot layer init failed after {tuning.hot_init_max_retries} attempts "
+        f"(qdrant_path={resolved_layout.mem0_qdrant_path})"
     )
     return False
 
 
-_ensure_hot_lock = asyncio.Lock()
-
-
-async def ensure_hot_memory() -> bool:
-    global _hot_runtime_failures, _hot_last_init_attempt
+async def ensure_hot_memory(context: TenantContext | None = None) -> bool:
     if get_hot_memory() is not None:
         return True
+    ctx = _resolve_context(context)
+    key = _hot_state_key(ctx)
+    tuning = _tuning(ctx)
     now = time.time()
-    if now - _hot_last_init_attempt < HOT_INIT_RUNTIME_COOLDOWN:
+    if now - _hot_last_init_attempts.get(key, 0.0) < tuning.hot_init_runtime_cooldown:
         return False
-    async with _ensure_hot_lock:
+    lock = _hot_ensure_locks.setdefault(key, asyncio.Lock())
+    async with lock:
         if get_hot_memory() is not None:
             return True
-        if time.time() - _hot_last_init_attempt < HOT_INIT_RUNTIME_COOLDOWN:
+        if (
+            time.time() - _hot_last_init_attempts.get(key, 0.0)
+            < tuning.hot_init_runtime_cooldown
+        ):
             return False
-        _hot_last_init_attempt = time.time()
-        success = _init_hot_memory()
+        _hot_last_init_attempts[key] = time.time()
+        success = _init_hot_memory(ctx)
     if success:
-        _hot_runtime_failures = 0
+        _hot_runtime_failures[key] = 0
         return True
-    _hot_runtime_failures += 1
+    failures = _hot_runtime_failures.get(key, 0) + 1
+    _hot_runtime_failures[key] = failures
     logger.error(
-        f"Hot layer runtime recovery failed ({_hot_runtime_failures}/{HOT_INIT_MAX_RUNTIME_FAILURES})"
+        f"Hot layer runtime recovery failed "
+        f"({failures}/{tuning.hot_init_max_runtime_failures}) tenant={ctx.tenant_id}"
     )
-    if _hot_runtime_failures >= HOT_INIT_MAX_RUNTIME_FAILURES:
-        fail_msg = f"[{datetime.now().isoformat()}] HOT LAYER FATAL: {_hot_runtime_failures} consecutive init failures"
+    if failures >= tuning.hot_init_max_runtime_failures:
+        fail_msg = (
+            f"[{datetime.now().isoformat()}] HOT LAYER FATAL: {failures} "
+            f"consecutive init failures tenant={ctx.tenant_id}"
+        )
         logger.critical(fail_msg)
-        sys.exit(1)
     return False
 
 
@@ -354,8 +434,13 @@ def _read_memory_row(memory_id: str) -> tuple[dict[str, Any] | None, bool]:
     return memory_archive.row_from_payload(memory_id, payload), True
 
 
-def _inherit_episode_id(supersedes: list[str], similar: list[dict[str, Any]]) -> str:
+def _inherit_episode_id(
+    supersedes: list[str],
+    similar: list[dict[str, Any]],
+    context: TenantContext | None = None,
+) -> str:
     """Reuse the target's group, then the majority group among close memories."""
+    tuning = _tuning(context)
     for sid in supersedes:
         try:
             row, _ = _read_memory_row(sid)
@@ -363,13 +448,13 @@ def _inherit_episode_id(supersedes: list[str], similar: list[dict[str, Any]]) ->
         except Exception:
             meta = {}
         inherited = str(meta.get(EPISODE_FIELD) or "").strip()
-        if inherited and _episode_size(inherited) < EPISODE_MAX_GROUP_SIZE:
+        if inherited and _episode_size(inherited) < tuning.episode_max_group_size:
             return inherited
     votes: dict[str, int] = {}
     best: dict[str, float] = {}
     for row in similar:
         score = float(row.get("score") or 0.0)
-        if score < EPISODE_INHERIT_SIMILARITY:
+        if score < tuning.episode_inherit_similarity:
             continue
         episode = str(row.get("episode_id") or "").strip()
         if not episode:
@@ -377,7 +462,7 @@ def _inherit_episode_id(supersedes: list[str], similar: list[dict[str, Any]]) ->
         votes[episode] = votes.get(episode, 0) + 1
         best[episode] = max(best.get(episode, 0.0), score)
     for episode in sorted(votes, key=lambda key: (-votes[key], -best[key])):
-        if _episode_size(episode) < EPISODE_MAX_GROUP_SIZE:
+        if _episode_size(episode) < tuning.episode_max_group_size:
             return episode
     return _new_episode_id()
 
@@ -386,8 +471,10 @@ def _cold_episode_id(
     source_memory_ids: list[str],
     explicit: str = "",
     content_vec: list[float] | None = None,
+    context: TenantContext | None = None,
 ) -> str:
     """Closest source memory's episode; majority is the vector-less fallback."""
+    tuning = _tuning(context)
     explicit = str(explicit or "").strip()
     if explicit:
         return explicit
@@ -397,7 +484,7 @@ def _cold_episode_id(
     try:
         points = hot.vector_store.client.retrieve(
             collection_name=hot.vector_store.collection_name,
-            ids=list(source_memory_ids)[:EPISODE_COLD_LOOKUP_LIMIT],
+            ids=list(source_memory_ids)[: tuning.episode_cold_lookup_limit],
             with_payload=True,
             with_vectors=content_vec is not None,
         )
@@ -419,7 +506,7 @@ def _cold_episode_id(
                 if score > closest_score:
                     closest, closest_score = episode_id, score
     if content_vec is not None:
-        if closest and closest_score >= EPISODE_COLD_MIN_SIMILARITY:
+        if closest and closest_score >= tuning.episode_cold_min_similarity:
             return closest
         return _new_episode_id()
     if not tally:
@@ -462,7 +549,10 @@ def _dimensions_of(src: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _build_metadata(src: dict[str, Any], now_iso: str) -> dict[str, Any]:
+def _build_metadata(
+    src: dict[str, Any], now_iso: str, context: TenantContext | None = None
+) -> dict[str, Any]:
+    tuning = _tuning(context)
     return {
         # mem0 owns the agent scope; identity keys in metadata are dropped, so the
         # owner is mirrored under a non-identity key for read-side filtering.
@@ -471,7 +561,7 @@ def _build_metadata(src: dict[str, Any], now_iso: str) -> dict[str, Any]:
         "tags": src.get("tags", []),
         EPISODE_FIELD: str(src.get("episode_id") or ""),
         "confidence": src.get("confidence", 1.0),
-        "heat_score": DEFAULT_HEAT_SCORE,
+        "heat_score": tuning.default_heat_score,
         "last_accessed_at": now_iso,
         "access_count": 0,
         "archived": False,
@@ -507,22 +597,21 @@ def _memory_status(meta: dict[str, Any] | None) -> str:
 
 
 def _active_similar(
-    content: str, agent_id: str = "unknown", visibility: str = "all"
+    content: str,
+    agent_id: str = "unknown",
+    visibility: str = "all",
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
-    """Active hot memories closest to `content`. Search failure never blocks a write.
-
-    mem0's final score is a hybrid (semantic + BM25) divided by 2, so identical text
-    lands near 0.55. Dedupe thresholds must therefore read semantic_score from
-    score_details, with the stored content hash as the deterministic exact match.
-    """
+    """Active hot memories closest to `content`. Search failure never blocks a write."""
     if not get_hot_memory():
         return []
+    tuning = _tuning(context)
     try:
         raw = get_hot_memory().search(
             content,
-            top_k=DEDUPE_TOP_K,
+            top_k=tuning.dedupe_top_k,
             threshold=0.0,
-            filters={"user_id": DEFAULT_USER_ID},
+            filters={"user_id": _user_id(context)},
             explain=True,
         )
     except Exception as e:
@@ -629,10 +718,17 @@ def _mark_superseded(
     now_iso: str,
     *,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> tuple[list[str], list[str]]:
     """Soft-retire old memories: keep content and bit0, set status plus the retired bit."""
     done: list[str] = []
     failed: list[str] = []
+    intents: dict[str, write_sync.WriteIntent] = {}
+    try:
+        sync = write_sync.sync_store(context)
+    except Exception as e:  # noqa: BLE001 - fail visible when outbox is unavailable
+        logger.warning(f"[projection] outbox unavailable for supersede: {e}")
+        return [], list(old_ids)
     for sid in old_ids:
         old, in_archive = _read_memory_row(sid)
         if not old:
@@ -645,21 +741,49 @@ def _mark_superseded(
         meta[PROCESSED_FIELD] = (
             int(meta.get(PROCESSED_FIELD, 0) or 0) | PROCESSED_RETIRED_MASK
         )
+        try:
+            intent = write_sync.begin(
+                context,
+                "hot",
+                sid,
+                "status",
+                payload={
+                    "node_id": sid,
+                    "status": STATUS_SUPERSEDED,
+                    "superseded_by": new_id,
+                },
+                store=sync,
+            )
+        except Exception as e:  # noqa: BLE001 - intent failure rejects primary
+            logger.warning(f"[projection] intent failed for supersede {sid}: {e}")
+            failed.append(sid)
+            continue
         if in_archive:
             ok = memory_archive.update_archived_payload(get_hot_memory(), sid, meta)
         else:
             ok = _update_metadata(sid, meta)
         if ok:
             done.append(sid)
+            intents[sid] = intent
         else:
+            write_sync.fail(intent, "primary status update failed")
             failed.append(sid)
     if done:
-        memory_link.record_hot_status(
-            done,
-            STATUS_SUPERSEDED,
-            superseded_by=new_id,
-            db_path=db_path,
-        )
+        try:
+            call_kwargs: dict[str, Any] = {
+                "superseded_by": new_id,
+                "db_path": db_path,
+            }
+            if context is not None:
+                call_kwargs["context"] = context
+            memory_link.record_hot_status(done, STATUS_SUPERSEDED, **call_kwargs)
+        except Exception as e:  # noqa: BLE001 - keep outbox for retry
+            logger.warning(f"[projection] supersede projection deferred: {e}")
+            for sid in done:
+                write_sync.fail(intents[sid], e)
+        else:
+            for sid in done:
+                write_sync.ack(intents[sid])
         try:
             memory_entities.reconcile_superseded_memories(
                 done,
@@ -680,6 +804,7 @@ def _mark_cold_stale(
     *,
     require_all_sources: bool = False,
     db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> int:
     """Flag cold summaries derived from these hot memories (best effort)."""
     if not memory_ids or not get_qdrant():
@@ -691,30 +816,32 @@ def _mark_cold_stale(
         get_qdrant(),
         require_all_sources=require_all_sources,
         db_path=db_path,
+        context=context,
     )
 
 
 def _embed_text(item: dict[str, Any]) -> str:
     """The text actually embedded: the fact plus its context, so context is searchable."""
     fact = str(item.get("content") or "")
-    context = str(item.get("context") or "").strip()
-    return f"{fact}\nContext: {context}" if context else fact
+    context_text = str(item.get("context") or "").strip()
+    return f"{fact}\nContext: {context_text}" if context_text else fact
 
 
-def _content_warning(content: str) -> str:
-    limit = memory_max_content_chars()
+def _content_warning(content: str, context: TenantContext | None = None) -> str:
+    limit = _tuning(context).memory_max_content_chars
     if limit and len(content) > limit:
         return f"content is {len(content)} chars; keep one fact per memory"
     return ""
 
 
 def _write_memory(
-    item: dict[str, Any], now_iso: str, db_path: str | None = None
+    item: dict[str, Any],
+    now_iso: str,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    """Dedupe, persist one memory, then soft-supersede the ids it replaces.
-
-    `db_path` only targets the graph mirror; the hot layer has a single store.
-    """
+    """Dedupe, persist one memory, then soft-supersede the ids it replaces."""
+    tuning = _tuning(context)
     content = item["content"]
     agent_id = str(item.get("agent_id") or "unknown")
     visibility = str(item.get("visibility") or "all")
@@ -725,21 +852,21 @@ def _write_memory(
             "layer": "hot",
             "error": "agent-specific memory requires a non-unknown agent_id.",
         }
-    content_warning = _content_warning(content)
+    content_warning = _content_warning(content, context)
     embed_text = _embed_text(item)
-    similar = _active_similar(embed_text, agent_id, visibility)
+    similar = _active_similar(embed_text, agent_id, visibility, context)
     top = similar[0] if similar else None
-    context = str(item.get("context") or "").strip()
+    context_text = str(item.get("context") or "").strip()
     supersedes = [str(s) for s in (item.get("supersedes") or []) if s]
     # The same fact written for a different situation is a second memory, not a
     # duplicate: the dedupe key is the fact plus its context.
     different_context = bool(
-        top and top.get("fact") == content and top.get("context", "") != context
+        top and top.get("fact") == content and top.get("context", "") != context_text
     )
 
     # Idempotent write: the same fact is already active, so return its id instead of
     # creating a near-duplicate. Explicit supersede targets are still retired.
-    if top and top["score"] >= DEDUPE_EXACT_SIMILARITY and not different_context:
+    if top and top["score"] >= tuning.dedupe_exact_similarity and not different_context:
         old = get_hot_memory().get(top["id"]) or {}
         meta = dict(old.get("metadata") or {})
         changed = False
@@ -790,29 +917,77 @@ def _write_memory(
         if item.get("level") is not None:
             meta["level"] = max(_level(meta.get("level")), _level(item["level"]))
             changed = True
-        if changed:
-            _update_metadata(top["id"], meta)
         # Rewriting the same fact with supersedes pointing at itself must not
         # self-retire the only active copy.
         targets = [sid for sid in supersedes if sid != top["id"]]
+        projection_meta = {
+            **meta,
+            "episode_id": top.get("episode_id") or "",
+            "status": STATUS_ACTIVE,
+        }
+        try:
+            intent = write_sync.begin(
+                context,
+                "hot",
+                top["id"],
+                "upsert",
+                payload={
+                    "node_id": top["id"],
+                    "content": content,
+                    "metadata": projection_meta,
+                    "supersedes": targets,
+                    "created_at": now_iso,
+                },
+            )
+        except Exception as e:  # noqa: BLE001 - reject primary on intent failure
+            logger.warning(f"[projection] intent failed for dedupe {top['id']}: {e}")
+            return {
+                "success": False,
+                "memory_id": top["id"],
+                "layer": "hot",
+                "deduped": True,
+                "error": f"outbox unavailable: {e}",
+                "warnings": [content_warning] if content_warning else [],
+                "similar": [
+                    s for s in similar if s["score"] >= tuning.dedupe_notice_similarity
+                ],
+            }
+        if changed:
+            if not _update_metadata(top["id"], meta):
+                write_sync.fail(intent, "primary metadata update failed")
+                return {
+                    "success": False,
+                    "memory_id": top["id"],
+                    "layer": "hot",
+                    "deduped": True,
+                    "error": "metadata update failed",
+                    "warnings": [content_warning] if content_warning else [],
+                    "similar": [
+                        s
+                        for s in similar
+                        if s["score"] >= tuning.dedupe_notice_similarity
+                    ],
+                }
         superseded, failed = _mark_superseded(
-            targets, top["id"], now_iso, db_path=db_path
+            targets, top["id"], now_iso, db_path=db_path, context=context
         )
-        _mark_cold_stale(superseded)
-        # Resending the merged metadata keeps level/importance/protected on the node;
-        # the graph upsert replaces metadata wholesale.
-        memory_link.record_hot_memory(
-            top["id"],
-            content,
-            {
-                **meta,
-                "episode_id": top.get("episode_id") or "",
-                "status": STATUS_ACTIVE,
-            },
-            supersedes=tuple(targets),
-            created_at=now_iso,
-            db_path=db_path,
-        )
+        _mark_cold_stale(superseded, context=context)
+        projection_warnings: list[str] = []
+        try:
+            link_kwargs: dict[str, Any] = {
+                "supersedes": tuple(targets),
+                "created_at": now_iso,
+                "db_path": db_path,
+            }
+            if context is not None:
+                link_kwargs["context"] = context
+            memory_link.record_hot_memory(
+                top["id"], content, projection_meta, **link_kwargs
+            )
+        except Exception as e:  # noqa: BLE001 - defer projection to the outbox
+            projection_warnings.append(write_sync.projection_failed(intent, e))
+        else:
+            write_sync.ack(intent)
         return {
             "success": True,
             "memory_id": top["id"],
@@ -821,13 +996,16 @@ def _write_memory(
             "episode_id": top.get("episode_id") or "",
             "superseded": superseded,
             "warnings": [f"supersede target not found: {sid}" for sid in failed]
-            + ([content_warning] if content_warning else []),
-            "similar": [s for s in similar if s["score"] >= DEDUPE_NOTICE_SIMILARITY],
+            + ([content_warning] if content_warning else [])
+            + projection_warnings,
+            "similar": [
+                s for s in similar if s["score"] >= tuning.dedupe_notice_similarity
+            ],
         }
 
-    metadata = _build_metadata(item, now_iso)
+    metadata = _build_metadata(item, now_iso, context)
     if not metadata[EPISODE_FIELD]:
-        metadata[EPISODE_FIELD] = _inherit_episode_id(supersedes, similar)
+        metadata[EPISODE_FIELD] = _inherit_episode_id(supersedes, similar, context)
     revision = 1
     for sid in supersedes:
         try:
@@ -840,35 +1018,91 @@ def _write_memory(
     metadata[SUPERSES_FIELD] = supersedes
     metadata[REVISION_FIELD] = revision
 
-    result = get_hot_memory().add(
-        embed_text,
-        user_id=DEFAULT_USER_ID,
-        agent_id=agent_id,
-        metadata=metadata,
-        infer=False,
-    )
+    provisional_id = f"pending:{uuid.uuid4().hex}"
+    try:
+        intent = write_sync.begin(
+            context,
+            "hot",
+            provisional_id,
+            "upsert",
+            payload={
+                "node_id": provisional_id,
+                "content": content,
+                "metadata": metadata,
+                "supersedes": supersedes,
+                "created_at": now_iso,
+            },
+        )
+    except Exception as e:  # noqa: BLE001 - reject primary on intent failure
+        logger.warning(f"[projection] intent failed for hot write: {e}")
+        return {
+            "success": False,
+            "memory_id": None,
+            "layer": "hot",
+            "error": f"outbox unavailable: {e}",
+        }
+    try:
+        result = get_hot_memory().add(
+            embed_text,
+            user_id=_user_id(context),
+            agent_id=agent_id,
+            metadata=metadata,
+            infer=False,
+        )
+    except Exception as e:
+        write_sync.fail(intent, e)
+        raise
     rows = result.get("results", [])
     memory_id = rows[0].get("id") if rows else None
     if not memory_id:
+        write_sync.fail(intent, "primary returned no memory id")
         return {
             "success": False,
             "memory_id": None,
             "layer": "hot",
             "error": "Content could not be stored.",
         }
+    final_payload = {
+        "node_id": memory_id,
+        "content": content,
+        "metadata": metadata,
+        "supersedes": supersedes,
+        "created_at": now_iso,
+    }
+    try:
+        intent.store.rekey_job(
+            intent.job_id,
+            memory_id,
+            memory_projection.payload_digest("hot", final_payload),
+        )
+        intent = write_sync.WriteIntent(
+            store=intent.store,
+            job_id=intent.job_id,
+            generation=intent.generation,
+            layer=intent.layer,
+            source_id=memory_id,
+        )
+    except Exception as e:  # noqa: BLE001 - scan recovers a lost rekey
+        logger.warning(f"[projection] rekey failed for {memory_id}: {e}")
     superseded, failed = _mark_superseded(
-        supersedes, memory_id, now_iso, db_path=db_path
+        supersedes, memory_id, now_iso, db_path=db_path, context=context
     )
     if superseded:
-        _mark_cold_stale(superseded)
-    memory_link.record_hot_memory(
-        memory_id,
-        content,
-        metadata,
-        supersedes=tuple(supersedes),
-        created_at=now_iso,
-        db_path=db_path,
-    )
+        _mark_cold_stale(superseded, context=context)
+    new_projection_warnings: list[str] = []
+    try:
+        new_link_kwargs: dict[str, Any] = {
+            "supersedes": tuple(superseded),
+            "created_at": now_iso,
+            "db_path": db_path,
+        }
+        if context is not None:
+            new_link_kwargs["context"] = context
+        memory_link.record_hot_memory(memory_id, content, metadata, **new_link_kwargs)
+    except Exception as e:  # noqa: BLE001 - defer projection to the outbox
+        new_projection_warnings.append(write_sync.projection_failed(intent, e))
+    else:
+        write_sync.ack(intent)
     return {
         "success": True,
         "memory_id": memory_id,
@@ -877,8 +1111,11 @@ def _write_memory(
         "episode_id": metadata[EPISODE_FIELD],
         "superseded": superseded,
         "warnings": [f"supersede target not found: {sid}" for sid in failed]
-        + ([content_warning] if content_warning else []),
-        "similar": [s for s in similar if s["score"] >= DEDUPE_NOTICE_SIMILARITY],
+        + ([content_warning] if content_warning else [])
+        + new_projection_warnings,
+        "similar": [
+            s for s in similar if s["score"] >= tuning.dedupe_notice_similarity
+        ],
     }
 
 
@@ -902,10 +1139,14 @@ def _entity_resolution_maps(
 
 
 async def _persist_semantics(
-    memory_id: str, result: dict[str, Any] | None, *, memory_text: str = ""
+    memory_id: str,
+    result: dict[str, Any] | None,
+    *,
+    memory_text: str = "",
+    context: TenantContext | None = None,
 ) -> None:
     """Store entities/facts mined by the LLM; never block the memory write."""
-    if not result or not config.memory_brain_semantic():
+    if not result or not config.memory_brain_semantic(context):
         return
     entities = result.get("entities") or []
     facts = result.get("facts") or []
@@ -923,12 +1164,12 @@ async def _persist_semantics(
         )
     except Exception as e:  # noqa: BLE001 - semantic layer is a side index
         logger.warning(f"[entities] write failed for {memory_id}: {e}")
-    if config.memory_anchors_enabled():
+    if config.memory_anchors_enabled(context):
         try:
             await asyncio.to_thread(
-                memory_anchors.ensure_default_anchors, DEFAULT_USER_ID
+                memory_anchors.ensure_default_anchors, _user_id(context)
             )
-            if config.memory_anchors_auto_promote():
+            if config.memory_anchors_auto_promote(context):
                 names = [
                     str(entry.get("name") or "").strip()
                     for entry in entities
@@ -973,9 +1214,11 @@ async def _persist_semantics(
             logger.warning(f"[entities] resolution scheduling failed: {e}")
 
 
-async def _extract_semantics(content: str, memory_id: str) -> None:
+async def _extract_semantics(
+    content: str, memory_id: str, context: TenantContext | None = None
+) -> None:
     """Run the extraction prompt when no similar band triggered the combined call."""
-    if not config.memory_brain_semantic() or not llm_client.is_configured():
+    if not config.memory_brain_semantic(context) or not llm_client.is_configured():
         return
     try:
         parsed = await memory_entities.extract_batch(
@@ -985,7 +1228,10 @@ async def _extract_semantics(content: str, memory_id: str) -> None:
         logger.warning(f"[entities] extraction failed for {memory_id}: {e}")
         return
     await _persist_semantics(
-        memory_id, (parsed or {}).get(memory_id), memory_text=content
+        memory_id,
+        (parsed or {}).get(memory_id),
+        memory_text=content,
+        context=context,
     )
 
 
@@ -1005,16 +1251,17 @@ def _cold_node_id(point_id: str) -> str:
 
 
 async def _check_contradiction(
-    content: str, similar_items: list[dict[str, Any]]
+    content: str,
+    similar_items: list[dict[str, Any]],
+    context: TenantContext | None = None,
 ) -> dict[str, Any] | None:
     if not similar_items or not llm_client.is_configured():
         return None
+    top_k = _tuning(context).contradiction_top_k
     items_text = "\n\n---\n\n".join(
         [
             f"[ID: {item.get('id', 'unknown')}] {item.get('content', item.get('memory', ''))}"
-            for item in similar_items[
-                :CONTRADICTION_TOP_K
-            ]  # overfit-allow: 矛盾检测候选窗口由调用方 band 与 top_k 限制
+            for item in similar_items[:top_k]
         ]
     )
     from agent_gateway.services.memory import facts as fact_rules
@@ -1034,7 +1281,12 @@ async def _check_contradiction(
     return llm_client.parse_json(raw)
 
 
-def _mark_hot_disputed(memory_id: str, disputed_by: str, reason: str) -> bool:
+def _mark_hot_disputed(
+    memory_id: str,
+    disputed_by: str,
+    reason: str,
+    context: TenantContext | None = None,
+) -> bool:
     """Flag a memory as disputed with a metadata-only update.
 
     The previous rebuild (delete + add) changed the id, breaking superseded_by links
@@ -1066,7 +1318,7 @@ def _mark_hot_disputed(memory_id: str, disputed_by: str, reason: str) -> bool:
         try:
             get_hot_memory().add(
                 old_content,
-                user_id=DEFAULT_USER_ID,
+                user_id=_user_id(context),
                 agent_id=agent_scope,
                 metadata=old_meta,
             )
@@ -1089,7 +1341,7 @@ def _mark_hot_disputed(memory_id: str, disputed_by: str, reason: str) -> bool:
             try:
                 get_hot_memory().add(
                     old_content,
-                    user_id=DEFAULT_USER_ID,
+                    user_id=_user_id(context),
                     agent_id=agent_scope,
                     metadata=fallback_meta,
                 )
@@ -1133,6 +1385,7 @@ def set_memory_status(
     *,
     db_path: str | None = None,
     cold_stale_all_sources: bool = False,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
     """Set lifecycle status in place. Retiring keeps bit0 and adds the retired bit.
 
@@ -1148,8 +1401,13 @@ def set_memory_status(
         raise ValueError(f"invalid status: {status}")
     if not get_hot_memory():
         raise RuntimeError(ERR_HOT_LAYER_NOT_READY)
+    try:
+        sync = write_sync.sync_store(context)
+    except Exception as e:  # noqa: BLE001 - outbox is required for lifecycle writes
+        raise RuntimeError(f"outbox unavailable: {e}") from e
     now_iso = datetime.now().isoformat()
     updated, failed, retired, updated_ids, hot_written_ids = 0, [], [], [], []
+    intents: dict[str, write_sync.WriteIntent] = {}
     for mid in memory_ids:
         old, in_archive = _read_memory_row(mid)
         if not old:
@@ -1177,6 +1435,23 @@ def set_memory_status(
                 meta[DELETED_AT_FIELD] = now_iso
                 meta["archived"] = True
             retired.append(mid)
+        try:
+            intent = write_sync.begin(
+                context,
+                "hot",
+                mid,
+                "status",
+                payload={
+                    "node_id": mid,
+                    "status": status,
+                    "superseded_by": superseded_by,
+                },
+                store=sync,
+            )
+        except Exception as e:  # noqa: BLE001 - intent failure rejects primary
+            logger.warning(f"[projection] intent failed for status {mid}: {e}")
+            failed.append(mid)
+            continue
         if in_archive:
             if status == STATUS_ACTIVE:
                 ok = memory_archive.restore_archived_point(get_hot_memory(), mid, meta)
@@ -1187,15 +1462,32 @@ def set_memory_status(
         if ok:
             updated += 1
             updated_ids.append(mid)
+            intents[mid] = intent
             if not in_archive or status == STATUS_ACTIVE:
                 hot_written_ids.append(mid)
         else:
+            write_sync.fail(intent, "primary status update failed")
             failed.append(mid)
     if hot_written_ids:
         memory_archive.drop_archived_points(get_hot_memory(), hot_written_ids)
-    memory_link.record_hot_status(
-        updated_ids, status, superseded_by=superseded_by, db_path=db_path
-    )
+    deferred = 0
+    if updated_ids:
+        try:
+            call_kwargs: dict[str, Any] = {
+                "superseded_by": superseded_by,
+                "db_path": db_path,
+            }
+            if context is not None:
+                call_kwargs["context"] = context
+            memory_link.record_hot_status(updated_ids, status, **call_kwargs)
+        except Exception as e:  # noqa: BLE001 - keep outbox for retry
+            deferred = len(updated_ids)
+            logger.warning(f"[projection] status projection deferred: {e}")
+            for mid in updated_ids:
+                write_sync.fail(intents[mid], e)
+        else:
+            for mid in updated_ids:
+                write_sync.ack(intents[mid])
     if status != STATUS_ACTIVE and updated_ids:
         try:
             memory_entities.reconcile_superseded_memories(
@@ -1226,6 +1518,7 @@ def set_memory_status(
             retired,
             require_all_sources=cold_stale_all_sources,
             db_path=db_path,
+            context=context,
         )
         if retired
         else 0
@@ -1236,6 +1529,7 @@ def set_memory_status(
         "failed": len(failed),
         "failed_ids": failed,
         "cold_stale": cold_stale,
+        "projection_deferred": deferred,
     }
 
 
@@ -1256,7 +1550,11 @@ def _memory_created_at(memory_id: str, db_path: str | None = None) -> str:
 
 
 def _supersede_older(
-    current_id: str, other_id: str, *, db_path: str | None = None
+    current_id: str,
+    other_id: str,
+    *,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
 ) -> None:
     """Retire the older side of a confirmed contradiction; never both."""
     if not current_id or not other_id or current_id == other_id:
@@ -1269,84 +1567,103 @@ def _supersede_older(
         (other_id, current_id) if created >= other_created else (current_id, other_id)
     )
     done, _ = _mark_superseded(
-        [older], newer, datetime.now().isoformat(), db_path=db_path
+        [older],
+        newer,
+        datetime.now().isoformat(),
+        db_path=db_path,
+        context=context,
     )
     if done:
-        _mark_cold_stale(done)
+        _mark_cold_stale(done, context=context)
 
 
 _MAX_CONTRADICTION_TASKS = 5
 
 
-def _contradiction_band(rows: list[Any], memory_id: str) -> list[dict[str, Any]]:
+def _contradiction_band(
+    rows: list[Any], memory_id: str, context: TenantContext | None = None
+) -> list[dict[str, Any]]:
     """Active neighbours inside the band: closer is a duplicate, farther is unrelated."""
+    tuning = _tuning(context)
     return [
         row
         for row in rows
         if isinstance(row, dict)
         and row.get("id") != memory_id
         and _memory_status(row.get("metadata")) == STATUS_ACTIVE
-        and CONTRADICTION_SIMILARITY_MIN
+        and tuning.contradiction_similarity_min
         <= float(row.get("score") or 0)
-        <= CONTRADICTION_SIMILARITY_MAX
+        <= tuning.contradiction_similarity_max
     ]
 
 
 async def _contradiction_check_hot(
-    search_text: str, memory_id: str, content_text: str
+    search_text: str,
+    memory_id: str,
+    content_text: str,
+    context: TenantContext | None = None,
 ) -> None:
     if not get_hot_memory():
         return
+    tuning = _tuning(context)
     try:
-        # No rerank passed: MEM0_CONFIG does not configure a reranker, so mem0's internal
-        # `if rerank and self.reranker` is always false — passing it is a no-op that only
-        # adds confusion.
         similar_raw = get_hot_memory().search(
             search_text,
-            top_k=CONTRADICTION_TOP_K,
+            top_k=tuning.contradiction_top_k,
             threshold=0.0,
-            filters={"user_id": DEFAULT_USER_ID},
+            filters={"user_id": _user_id(context)},
         )
         similar_list = (
             similar_raw
             if isinstance(similar_raw, list)
             else similar_raw.get("results", [])
         )
-        band = _contradiction_band(similar_list, memory_id)
+        band = _contradiction_band(similar_list, memory_id, context)
         if not band:
-            await _extract_semantics(content_text, memory_id)
+            await _extract_semantics(content_text, memory_id, context)
         else:
-            result = await _check_contradiction(content_text, band)
-            await _persist_semantics(memory_id, result, memory_text=content_text)
+            result = await _check_contradiction(content_text, band, context)
+            await _persist_semantics(
+                memory_id, result, memory_text=content_text, context=context
+            )
             if result and result.get("relation") == "contradiction":
                 cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
-                _mark_hot_disputed(memory_id, cid, reason)
+                _mark_hot_disputed(memory_id, cid, reason, context)
                 if cid:
-                    _mark_hot_disputed(cid, memory_id, reason)
-                    _supersede_older(memory_id, cid)
+                    _mark_hot_disputed(cid, memory_id, reason, context)
+                    _supersede_older(memory_id, cid, context=context)
                 logger.info(f"Contradiction detected: {memory_id} <-> {cid} ({reason})")
     except Exception as e:
         logger.warning(f"Hot contradiction check failed: {e}")
 
 
-_contradiction_queue: asyncio.Queue[Awaitable[Any]] | None = None
+_contradiction_queue: (
+    asyncio.Queue[tuple[Awaitable[Any], contextvars.Context]] | None
+) = None
 _contradiction_workers: set[asyncio.Task[Any]] = set()
 
 
 async def _contradiction_worker() -> None:
     queue = _contradiction_queue
     while queue is not None:
-        coro = await queue.get()
+        coro, ctx = await queue.get()
         try:
-            await coro
+            task: asyncio.Task[Any] = asyncio.create_task(
+                _await_contradiction(coro), context=ctx
+            )
+            await task
         except Exception as e:  # noqa: BLE001 - one memory must not kill the worker
             logger.warning(f"[contradiction] task failed: {e}")
         finally:
             queue.task_done()
 
 
+async def _await_contradiction(coro: Awaitable[Any]) -> Any:
+    return await coro
+
+
 def spawn_contradiction_check(coro: Awaitable[Any]) -> None:
-    """Queue a contradiction task; a bounded worker pool keeps backlog off the caller."""
+    """Queue a contradiction task captured with its caller tenant/runtime context."""
     global _contradiction_queue
     if _contradiction_queue is None:
         _contradiction_queue = asyncio.Queue(maxsize=1000)
@@ -1356,48 +1673,61 @@ def spawn_contradiction_check(coro: Awaitable[Any]) -> None:
     while len(_contradiction_workers) < _MAX_CONTRADICTION_TASKS:
         _contradiction_workers.add(asyncio.create_task(_contradiction_worker()))
     try:
-        _contradiction_queue.put_nowait(coro)
+        _contradiction_queue.put_nowait((coro, contextvars.copy_context()))
     except asyncio.QueueFull:
+        close = getattr(coro, "close", None)
+        if callable(close):
+            close()
         logger.warning("[contradiction] queue full; dropping one check")
 
 
-async def contradiction_check_cold(content: str, point_id: str) -> None:
+async def contradiction_check_cold(
+    content: str, point_id: str, context: TenantContext | None = None
+) -> None:
     if not get_qdrant():
         return
+    layout = _layout(context)
+    tuning = _tuning(context)
     try:
-        vector = embed_query(content)
+        vector = embed_query(content, layout)
         if vector is None:
             return
         vec = vector.tolist()
         resp = get_qdrant().query_points(
-            collection_name=COLD_COLLECTION, query=vec, limit=CONTRADICTION_TOP_K
+            collection_name=layout.cold_collection,
+            query=vec,
+            limit=tuning.contradiction_top_k,
         )
         band = [
             r
             for r in resp.points
             if r.id != point_id
-            and CONTRADICTION_SIMILARITY_MIN
+            and tuning.contradiction_similarity_min
             <= float(r.score or 0)
-            <= CONTRADICTION_SIMILARITY_MAX
+            <= tuning.contradiction_similarity_max
         ]
         if not band:
             await _extract_semantics(
-                content, await asyncio.to_thread(_cold_node_id, point_id)
+                content,
+                await asyncio.to_thread(_cold_node_id, point_id),
+                context,
             )
         else:
             similar = [
                 {"id": r.id, "content": r.payload.get("content", "")} for r in band
             ]
-            result = await _check_contradiction(content, similar)
+            result = await _check_contradiction(content, similar, context)
             node_id = await asyncio.to_thread(_cold_node_id, point_id)
-            await _persist_semantics(node_id, result, memory_text=content)
+            await _persist_semantics(
+                node_id, result, memory_text=content, context=context
+            )
             if result and result.get("relation") == "contradiction":
                 cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
                 for pid in [point_id, cid]:
                     if pid:
                         try:
                             get_qdrant().set_payload(
-                                collection_name=COLD_COLLECTION,
+                                collection_name=layout.cold_collection,
                                 payload={
                                     "disputed": True,
                                     "disputed_by": cid if pid == point_id else point_id,

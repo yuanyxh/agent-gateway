@@ -13,23 +13,8 @@ from agent_gateway.services.summarize.summary_llm import (
     write_error_log,
 )
 
-from agent_gateway.services.summarize.constants import (
-    EXTRACTS_DIR,
-    SEARCH_MIN_TOKEN_LEN,
-    SUMMARY_DUP_SIM_THRESHOLD,
-    SUMMARY_EXCLUDE_DIRS,
-    SUMMARY_FACTS_MAX_CHARS,
-    SUMMARY_FRAGMENT_LINE_MIN,
-    SUMMARY_GEN_MAX_TOKENS,
-    SUMMARY_JUDGE_MAX_TOKENS,
-    SUMMARY_KEYWORD_COUNT,
-    SUMMARY_KEYWORD_MAX_TOKENS,
-    SUMMARY_MERGE_LOOKBACK_CHARS,
-    SUMMARY_MIN_CONTENT_LEN,
-    SUMMARY_PLACEHOLDER_PATTERNS,
-    SUMMARY_SEARCH_LIMIT,
-    SUMMARY_TOPIC_JACCARD,
-)
+from agent_gateway.services.summarize.constants import SUMMARY_PLACEHOLDER_PATTERNS
+from agent_gateway.services.summarize import constants as sum_constants
 from agent_gateway.services.summarize.storage import (
     _existing_extract_tops,
     clear_kw_fail,
@@ -101,7 +86,9 @@ def _llm_json(
 def _facts_text(group: dict[str, Any]) -> str:
     """Group facts for a prompt, capped by a named budget."""
     return budget_text(
-        str(group.get("facts", "")), SUMMARY_FACTS_MAX_CHARS, "summary facts"
+        str(group.get("facts", "")),
+        sum_constants.summary_facts_max_chars(),
+        "summary facts",
     )
 
 
@@ -109,13 +96,15 @@ def _extract_keywords_result(group: dict[str, Any]) -> tuple[list[str], str]:
     facts = _facts_text(group)
     prompt = prompt_loader.prompt(
         "extract_keywords",
-        SUMMARY_KEYWORD_COUNT=SUMMARY_KEYWORD_COUNT,
+        SUMMARY_KEYWORD_COUNT=sum_constants.summary_keyword_count(),
         topic=group.get("topic", ""),
         facts=facts,
-        SEARCH_MIN_TOKEN_LEN=SEARCH_MIN_TOKEN_LEN,
+        SEARCH_MIN_TOKEN_LEN=sum_constants.search_min_token_len(),
     )
     parsed = _llm_json(
-        prompt, max_tokens=SUMMARY_KEYWORD_MAX_TOKENS, feature="extract_keywords"
+        prompt,
+        max_tokens=sum_constants.summary_keyword_max_tokens(),
+        feature="extract_keywords",
     )
     if not isinstance(parsed, dict) or "keywords" not in parsed:
         return [], "failed"
@@ -129,11 +118,11 @@ def _extract_keywords_result(group: dict[str, Any]) -> tuple[list[str], str]:
     out = []
     for k in kws:
         s = str(k).strip()
-        if len(s) >= SEARCH_MIN_TOKEN_LEN:
+        if len(s) >= sum_constants.search_min_token_len():
             out.append(s)
     if not out:
         return [], "empty"
-    return out[:SUMMARY_KEYWORD_COUNT], "ok"
+    return out[: sum_constants.summary_keyword_count()], "ok"
 
 
 def _extract_keywords(group: dict[str, Any]) -> list[str]:
@@ -153,7 +142,7 @@ def _make_snippet(text: str, keyword: str, radius: int = 60) -> str:
 
 
 def search_extracts(
-    keywords: list[str], limit: int = SUMMARY_SEARCH_LIMIT
+    keywords: list[str], limit: int = sum_constants.summary_search_limit()
 ) -> list[dict[str, Any]]:
     """Search within EXTRACTS_DIR by keyword substring match (purely local, zero external dependencies).
 
@@ -163,12 +152,15 @@ def search_extracts(
     pure-Python case-insensitive substring matching. Returns the top `limit` entries by
     descending hit-keyword count as [{"rel_path", "snippet", "matched", "score"}].
     """
-    if not keywords or not EXTRACTS_DIR.exists():
+    if not keywords or not sum_constants.extracts_dir().exists():
         return []
     kws = [k for k in keywords if k]
     hits: list[dict[str, Any]] = []
-    for f in sorted(EXTRACTS_DIR.rglob("*.md")):
-        if any(part.startswith(".") for part in f.relative_to(EXTRACTS_DIR).parts):
+    for f in sorted(sum_constants.extracts_dir().rglob("*.md")):
+        if any(
+            part.startswith(".")
+            for part in f.relative_to(sum_constants.extracts_dir()).parts
+        ):
             continue
         try:
             text = f.read_text(encoding="utf-8", errors="ignore")
@@ -182,12 +174,14 @@ def search_extracts(
         # first section are counted separately as topical hits. Incidental hits in the body
         # (same word but off-topic) are not counted as title_matched and sink in the sort.
         title_feature = (
-            str(f.relative_to(EXTRACTS_DIR)) + " " + re.split(r"(?m)^#", text)[0][:200]
+            str(f.relative_to(sum_constants.extracts_dir()))
+            + " "
+            + re.split(r"(?m)^#", text)[0][:200]
         ).lower()
         title_matched = [k for k in matched if k.lower() in title_feature]
         hits.append(
             {
-                "rel_path": str(f.relative_to(EXTRACTS_DIR)),
+                "rel_path": str(f.relative_to(sum_constants.extracts_dir())),
                 "snippet": _make_snippet(text, matched[0]),
                 "context": _make_snippet(text, matched[0], radius=400),
                 "matched": matched,
@@ -202,7 +196,7 @@ def search_extracts(
 
 def _dir_excluded(dir_name: str | Path) -> bool:
     """True when any level of the directory path matches an excluded directory (the hand-written area at the notes root)."""
-    return any(p in SUMMARY_EXCLUDE_DIRS for p in Path(dir_name).parts)
+    return any(p in sum_constants.summary_exclude_dirs() for p in Path(dir_name).parts)
 
 
 def _file_topic_feature(rel_path: str) -> str:
@@ -212,7 +206,7 @@ def _file_topic_feature(rel_path: str) -> str:
     about itself" (filename/headings/opening) counts; body hits do not, since incidental
     keyword appearances in a body are a source of misplaced merges.
     """
-    fp = EXTRACTS_DIR / rel_path
+    fp = sum_constants.extracts_dir() / rel_path
     try:
         text = fp.read_text(encoding="utf-8", errors="ignore")
     except OSError:
@@ -266,15 +260,17 @@ def _decide_merge(
         candidates=candidates,
     )
     parsed = _llm_json(
-        prompt, max_tokens=SUMMARY_JUDGE_MAX_TOKENS, feature="decide_merge"
+        prompt,
+        max_tokens=sum_constants.summary_judge_max_tokens(),
+        feature="decide_merge",
     )
     if parsed:
         action = str(parsed.get("action", "")).strip().lower()
         if action == "merge":
             target = str(parsed.get("target", "")).strip()
             # Validate using resolved paths (so symlink environments like /tmp->/private/tmp don't make relative_to raise)
-            r_extracts = EXTRACTS_DIR.resolve()
-            t = (EXTRACTS_DIR / target).resolve()
+            r_extracts = sum_constants.extracts_dir().resolve()
+            t = (sum_constants.extracts_dir() / target).resolve()
             if (
                 target.endswith(".md")
                 and t.is_file()
@@ -335,10 +331,13 @@ def _gen_new(
         facts=facts,
         dir_tree=dir_tree,
         tops_block=tops_block,
-        exclude_dirs=sorted(SUMMARY_EXCLUDE_DIRS),
+        exclude_dirs=sorted(sum_constants.summary_exclude_dirs()),
     )
     parsed = _llm_json(
-        prompt, max_tokens=SUMMARY_GEN_MAX_TOKENS, temperature=0.2, feature="gen_new"
+        prompt,
+        max_tokens=sum_constants.summary_gen_max_tokens(),
+        temperature=0.2,
+        feature="gen_new",
     )
     if not parsed:
         return None
@@ -365,16 +364,21 @@ def _gen_merge(
     unable to judge duplication (2026-08-07 root-cause fix).
     """
     facts = _facts_text(group)
-    context = _relevant_segments(existing_text, facts, SUMMARY_MERGE_LOOKBACK_CHARS)
+    context = _relevant_segments(
+        existing_text, facts, sum_constants.summary_merge_lookback_chars()
+    )
     prompt = prompt_loader.prompt(
         "gen_merge",
         topic=group.get("topic", ""),
         facts=facts,
-        target=target_file.relative_to(EXTRACTS_DIR),
+        target=target_file.relative_to(sum_constants.extracts_dir()),
         context=context,
     )
     parsed = _llm_json(
-        prompt, max_tokens=SUMMARY_GEN_MAX_TOKENS, temperature=0.2, feature="gen_merge"
+        prompt,
+        max_tokens=sum_constants.summary_gen_max_tokens(),
+        temperature=0.2,
+        feature="gen_merge",
     )
     if not parsed:
         return None
@@ -409,7 +413,7 @@ def _topical_related(kw1: list[str], kw2: list[str]) -> bool:
     if not inter:
         return False
     jaccard = len(inter) / len(set1 | set2)
-    return jaccard >= SUMMARY_TOPIC_JACCARD
+    return jaccard >= sum_constants.summary_topic_jaccard()
 
 
 def _resolve_group_targets(groups: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
@@ -437,11 +441,11 @@ def _resolve_group_targets(groups: list[dict[str, Any]]) -> dict[int, dict[str, 
             target = None
             for h in hits:
                 rel = h["rel_path"]
-                fp = EXTRACTS_DIR / rel
+                fp = sum_constants.extracts_dir() / rel
                 if (
                     rel.endswith(".md")
                     and fp.is_file()
-                    and EXTRACTS_DIR.resolve() in fp.resolve().parents
+                    and sum_constants.extracts_dir().resolve() in fp.resolve().parents
                     and not _dir_excluded(rel)
                 ):
                     target = rel
@@ -655,7 +659,7 @@ def _run_refine(
 
             try:
                 if decision is not None and decision["action"] == "merge":
-                    target_file = EXTRACTS_DIR / decision["target"]
+                    target_file = sum_constants.extracts_dir() / decision["target"]
                     existing_text = (
                         target_file.read_text(encoding="utf-8")
                         if target_file.exists()
@@ -681,7 +685,7 @@ def _run_refine(
                         sim = _max_segment_similarity(
                             item.get("content", ""), existing_text
                         )
-                        if sim > SUMMARY_DUP_SIM_THRESHOLD:
+                        if sim > sum_constants.summary_dup_sim_threshold():
                             stats["dup_skip"] += 1
                             logger.warning(
                                 f"topic {topic!r} existing-content coverage against {decision['target']}"
@@ -706,7 +710,7 @@ def _run_refine(
                     if (
                         item
                         and len(str(item.get("content", "")).splitlines())
-                        < SUMMARY_FRAGMENT_LINE_MIN
+                        < sum_constants.summary_fragment_line_min()
                     ):
                         fb = next(
                             (
@@ -718,7 +722,7 @@ def _run_refine(
                         )
                         if fb is not None:
                             try:
-                                fb_file = EXTRACTS_DIR / fb["rel_path"]
+                                fb_file = sum_constants.extracts_dir() / fb["rel_path"]
                                 fb_text = (
                                     fb_file.read_text(encoding="utf-8")
                                     if fb_file.exists()
@@ -737,7 +741,10 @@ def _run_refine(
                                     fb_sim = _max_segment_similarity(
                                         fb_item.get("content", ""), fb_text
                                     )
-                                    if fb_sim > SUMMARY_DUP_SIM_THRESHOLD:
+                                    if (
+                                        fb_sim
+                                        > sum_constants.summary_dup_sim_threshold()
+                                    ):
                                         stats["dup_skip"] += 1
                                         logger.warning(
                                             f"topic {topic!r} fragment fallback merge into "
@@ -779,7 +786,7 @@ def _run_refine(
                 )
                 continue
             content_text = str(item.get("content", ""))
-            if len(content_text) < SUMMARY_MIN_CONTENT_LEN:
+            if len(content_text) < sum_constants.summary_min_content_len():
                 stats["too_short"] += 1
                 logger.warning(f"topic {topic!r} content too short, skipping")
                 continue

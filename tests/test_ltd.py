@@ -9,6 +9,7 @@ from pathlib import Path
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import strength, store  # noqa: E402
 
 
@@ -78,7 +79,10 @@ class LtdTests(unittest.TestCase):
     def test_stability_has_floor(self) -> None:
         for _ in range(20):
             strength.apply_ltd("m1", db_path=self.db)
-        self.assertGreaterEqual(self.stability(), strength.STABILITY_FLOOR)
+        floor = strength.StrengthTuning.from_config(
+            TenantContext.default_local()
+        ).stability_floor
+        self.assertGreaterEqual(self.stability(), floor)
 
 
 if __name__ == "__main__":

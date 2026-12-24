@@ -22,7 +22,11 @@ from agent_gateway.services.proxy.proxy_normalize import _result_text as result_
 from agent_gateway.services.proxy.proxy_protocol import strip_injected_rules
 
 
-from agent_gateway.services.proxy.usage_constants import DB_PATH, TOOL_OUTPUT_DB_PATH
+from agent_gateway.services.proxy.usage_constants import (
+    db_dir,
+    db_path,
+    tool_output_db_path,
+)
 from agent_gateway.services.proxy.usage_db import (
     init_db,
     init_tool_output_db,

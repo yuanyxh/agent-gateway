@@ -13,7 +13,6 @@ from types import ModuleType
 from typing import Any, ClassVar, TypeVar
 from unittest import mock
 
-import mcp.server
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -28,8 +27,6 @@ def _passthrough_decorator(*_args: object, **_kwargs: object) -> Callable[[_F], 
 class ProjectRefreshHandlerTest(unittest.TestCase):
     _tmp: ClassVar[tempfile.TemporaryDirectory[str]]
     _env_patch: ClassVar[mock._patch_dict]
-    _list_patch: ClassVar[mock._patch[Any]]
-    _call_patch: ClassVar[mock._patch[Any]]
     server: ClassVar[ModuleType]
 
     @classmethod
@@ -44,28 +41,21 @@ class ProjectRefreshHandlerTest(unittest.TestCase):
             },
         )
         cls._env_patch.start()
-        cls._list_patch = mock.patch.object(
-            mcp.server.Server, "list_tools", _passthrough_decorator, create=True
-        )
-        cls._call_patch = mock.patch.object(
-            mcp.server.Server, "call_tool", _passthrough_decorator, create=True
-        )
-        cls._list_patch.start()
-        cls._call_patch.start()
-        cls.server = importlib.import_module("agent_gateway.services.mcp.server")
+        cls.server = importlib.import_module("agent_gateway.services.memory.service")
 
     @classmethod
     def tearDownClass(cls) -> None:
-        client = getattr(cls.server, "client", None)
-        if client is not None:
-            try:
-                client.close()
-            except Exception:
-                pass
-        cls._call_patch.stop()
-        cls._list_patch.stop()
         cls._env_patch.stop()
         cls._tmp.cleanup()
+
+    def _service(self) -> Any:
+        from types import SimpleNamespace
+
+        from agent_gateway.core.tenant import TenantContext
+
+        return self.server.MemoryService(
+            TenantContext.default_local(), SimpleNamespace()
+        )
 
     def test_lookup_schedules_refresh(self) -> None:
         from agent_gateway.services.graph import refresh
@@ -74,7 +64,7 @@ class ProjectRefreshHandlerTest(unittest.TestCase):
         project.mkdir()
         with mock.patch.object(refresh, "schedule_project_graph_refresh") as schedule:
             asyncio.run(
-                self.server._handle_project_lookup(
+                self._service().tool_project_lookup(
                     {"path": str(project), "query": "missing"}
                 )
             )
@@ -87,7 +77,7 @@ class ProjectRefreshHandlerTest(unittest.TestCase):
         project.mkdir()
         with mock.patch.object(refresh, "schedule_project_graph_refresh") as schedule:
             asyncio.run(
-                self.server._handle_project_impact(
+                self._service().tool_project_impact(
                     {"path": str(project), "target": "missing"}
                 )
             )

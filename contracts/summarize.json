@@ -72,8 +72,8 @@
       "default": "<GATEWAY_HOME>/notes"
     },
     "extracts_dir": "<notes_dir>/Extracts",
-    "error_log": "<notes_dir>/流水线错误日志.jsonl",
-    "error_log_ref": "流水线错误日志.jsonl",
+    "error_log": "<notes_dir>/pipeline_error_log.jsonl",
+    "error_log_ref": "pipeline_error_log.jsonl",
     "cold_sync_db": "cold_sync.sqlite",
     "last_run": "summarize_last_run",
     "lock": "summarize.lock",

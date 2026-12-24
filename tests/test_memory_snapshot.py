@@ -15,10 +15,12 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import conventions  # noqa: E402
-from agent_gateway.core.embedder import EMBEDDER_DIMS  # noqa: E402
+from agent_gateway.core.settings import StorageLayout  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import snapshot  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+EMBEDDER_DIMS = StorageLayout.from_config(TenantContext.default_local()).embedder_dims
 
 
 def _make_store(

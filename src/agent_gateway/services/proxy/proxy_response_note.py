@@ -51,9 +51,6 @@ _PART_KEYS: dict[str, str] = {
 CONTEXT_WARN_ENV_KEY = "MODEL_PROXY_CONTEXT_WARN"
 DEFAULT_CONTEXT_WARN_TOKENS = 300_000
 
-
-CONTEXT_WARN_TOKENS = config.proxy_context_warn_tokens()
-
 #: The gap between the appended line and the body
 NOTE_SEPARATOR = "\n\n"
 
@@ -83,26 +80,34 @@ def context_tokens_of(usage: dict[str, Any]) -> int | None:
     return total or None
 
 
-def _context_segment(context_tokens: int | None, lang: str) -> str | None:
+def _context_segment(
+    context_tokens: int | None,
+    lang: str,
+    warn_tokens: int | None = None,
+) -> str | None:
     if not context_tokens or context_tokens <= 0:
         return None
+    resolved_warn = (
+        config.proxy_context_warn_tokens() if warn_tokens is None else warn_tokens
+    )
     seg = t("proxy.note.context", lang=lang, ctx=compact_number(context_tokens, lang))
-    if CONTEXT_WARN_TOKENS > 0 and context_tokens >= CONTEXT_WARN_TOKENS:
+    if resolved_warn > 0 and context_tokens >= resolved_warn:
         seg += t("proxy.note.context_hint", lang=lang)
     return seg
 
 
 def build_note(
-    model: str, parts: list[str], lang: str, context_tokens: int | None = None
+    model: str,
+    parts: list[str],
+    lang: str,
+    context_tokens: int | None = None,
+    warn_tokens: int | None = None,
 ) -> str | None:
-    """Build the appended line; **returns None only when the model name is
-    unavailable** — the model name is the main information of this line and must be
-    shown even when nothing was rewritten (this is the case in the first few turns
-    of a new session)."""
+    """Build the appended line; None when the model name is unavailable."""
     if not model:
         return None
     segs = [model]
-    ctx = _context_segment(context_tokens, lang)
+    ctx = _context_segment(context_tokens, lang, warn_tokens)
     if ctx:
         segs.append(ctx)
     if not parts:
@@ -203,9 +208,10 @@ def append_note_to_body(
     parts: list[str],
     lang: str,
     context_tokens: int | None = None,
+    warn_tokens: int | None = None,
 ) -> bool:
-    """Non-streaming: merge the appended line into the last text block. Returns whether it changed anything."""
-    note = build_note(model, parts, lang, context_tokens)
+    """Non-streaming: merge the appended line into the last text block."""
+    note = build_note(model, parts, lang, context_tokens, warn_tokens)
     if note is None:
         return False
     content = resp.get("content")
@@ -224,9 +230,10 @@ def append_note_to_body(
 class SSENoteInjector:
     """Feed anthropic SSE bytes segment by segment, inserting the appended line before the final text block closes."""
 
-    def __init__(self, parts: list[str], lang: str):
+    def __init__(self, parts: list[str], lang: str, warn_tokens: int | None = None):
         self._parts = parts
         self._lang = lang
+        self._warn_tokens = warn_tokens
         self._note: str | None = None
         self._buf = ""
         self._block_type: dict[int | None, Any] = {}
@@ -294,6 +301,7 @@ class SSENoteInjector:
                 self._parts,
                 self._lang,
                 context_tokens_of(message.get("usage") or {}),
+                self._warn_tokens,
             )
         elif etype in ("message_delta", "message_stop"):
             return self._release_pending(is_last=True) + event
@@ -335,9 +343,10 @@ class SSENoteInjector:
 class NoteBodyBuffer:
     """Non-streaming response: buffer the full body first, then parse and append."""
 
-    def __init__(self, parts: list[str], lang: str):
+    def __init__(self, parts: list[str], lang: str, warn_tokens: int | None = None):
         self._parts = parts
         self._lang = lang
+        self._warn_tokens = warn_tokens
         self._raw = bytearray()
 
     def feed(self, chunk: bytes) -> bytes:
@@ -354,6 +363,8 @@ class NoteBodyBuffer:
             return raw
         model = resp.get("model") or ""
         ctx = context_tokens_of(resp.get("usage") or {})
-        if not append_note_to_body(resp, model, self._parts, self._lang, ctx):
+        if not append_note_to_body(
+            resp, model, self._parts, self._lang, ctx, self._warn_tokens
+        ):
             return raw
         return json.dumps(resp, ensure_ascii=False).encode()

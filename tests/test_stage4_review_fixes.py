@@ -30,8 +30,10 @@ from starlette.testclient import TestClient
 from agent_gateway.core import config, settings as core_settings
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.mcp import server_memory
-from agent_gateway.services.mcp import server_app, server_rest_api
+from agent_gateway.services.edge import routes as server_app
+from agent_gateway.services.memory import service as memory_service_module
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import (
     anchors,
@@ -51,8 +53,9 @@ from agent_gateway.services.summarize import refine as summarize_refine
 from agent_gateway.services.summarize import storage as summarize_storage
 from agent_gateway.services.summarize import summary_llm
 from agent_gateway.services.summarize import summarize as summarize_main
-from agent_gateway.services.summarize import writer as summarize_writer
 from scripts import check_overfitting, reconcile_memory_facts
+from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
+from agent_gateway.services.summarize import summary_llm as sum_llm  # noqa: E402
 
 ALT_MODEL_ID = "jinaai/jina-embeddings-v2-base-zh"  # overfit-allow: 测试异模型重建路径
 
@@ -134,17 +137,10 @@ class RebuildStage4Tests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.spec = SimpleNamespace(
-            encode_doc=lambda text: f"doc:{text}",
-            encode_query=lambda text: f"query:{text}",
-        )
-        self.spec_patch = mock.patch.object(rebuild, "EMBEDDER_SPEC", self.spec)
-        self.spec_patch.start()
-        self.state = dict(rebuild._STATE)
+        self.state = rebuild.status()
 
     def tearDown(self) -> None:
         rebuild._set(**self.state)
-        self.spec_patch.stop()
         self._tmp.cleanup()
 
     def _make_collection(
@@ -535,7 +531,7 @@ class SummarizeStage4Tests(unittest.TestCase):
 
     def test_refine_kw_fail_is_terminal_but_gen_fail_retries(self) -> None:
         with (
-            mock.patch.object(summarize_refine, "EXTRACTS_DIR", Path("/tmp")),
+            mock.patch.object(sum_constants, "extracts_dir", return_value=Path("/tmp")),
             mock.patch.object(
                 summarize_refine, "_existing_extract_tops", return_value=set()
             ),
@@ -568,7 +564,7 @@ class SummarizeStage4Tests(unittest.TestCase):
         self.assertEqual(stats["completed"], 1)
 
         with (
-            mock.patch.object(summarize_refine, "EXTRACTS_DIR", Path("/tmp")),
+            mock.patch.object(sum_constants, "extracts_dir", return_value=Path("/tmp")),
             mock.patch.object(
                 summarize_refine, "_existing_extract_tops", return_value=set()
             ),
@@ -619,7 +615,9 @@ class SummarizeStage4Tests(unittest.TestCase):
 
         def run_main(response: _Response) -> None:
             with (
-                mock.patch.object(summarize_main, "AI_API_KEY", "test-key"),
+                mock.patch.object(
+                    sum_llm, "configured_api_key", return_value="test-key"
+                ),
                 mock.patch.object(
                     summarize_main, "_acquire_single_instance", return_value=True
                 ),
@@ -662,17 +660,19 @@ class SummarizeStage4Tests(unittest.TestCase):
                     "_mark_processed",
                     side_effect=lambda ids: marked.append(list(ids)),
                 ),
-                mock.patch.object(summarize_main, "EXTRACTS_DIR", extracts),
-                mock.patch.object(summarize_writer, "EXTRACTS_DIR", extracts),
-                mock.patch.object(summarize_storage, "EXTRACTS_DIR", extracts),
-                mock.patch.object(summarize_storage, "COLD_SYNC_DB", sync_db),
-                mock.patch.object(summarize_storage, "GATEWAY_HOME_DIR", cache_home),
+                mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
+                mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
+                mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
+                mock.patch.object(sum_constants, "cold_sync_db", return_value=sync_db),
+                mock.patch.object(
+                    sum_constants, "gateway_home_dir", return_value=cache_home
+                ),
                 mock.patch.object(summary_llm._HTTP, "post", return_value=response),
             ):
                 summarize_main.main()
 
         def pending() -> list[dict[str, Any]]:
-            with mock.patch.object(summarize_storage, "COLD_SYNC_DB", sync_db):
+            with mock.patch.object(sum_constants, "cold_sync_db", return_value=sync_db):
                 return summarize_storage.pending_cold_syncs()
 
         try:
@@ -1038,9 +1038,12 @@ class RecentMemoriesTests(unittest.TestCase):
             _create_filter=lambda filters: None,
         )
         hot = SimpleNamespace(vector_store=store_obj, get_all=lambda **kwargs: [])
-        payload = server_rest_api._recent_memories_payload(
-            hot, since_str="", limit=100, offset=0
+        runtime: Any = SimpleNamespace(get_hot_memory=lambda: hot)
+        service = memory_service_module.MemoryService(
+            TenantContext.default_local(),
+            runtime,
         )
+        payload = service._recent_memories_payload(since_str="", limit=100, offset=0)
         self.assertEqual(payload["total"], 5001)
         self.assertEqual(payload["count"], 100)
         self.assertTrue(payload["has_more"])
@@ -1048,9 +1051,7 @@ class RecentMemoriesTests(unittest.TestCase):
         self.assertEqual(payload["remaining"], 4901)
         self.assertEqual(payload["invalid_created_at"], 1)
         self.assertEqual(payload["paging"]["mode"], "scroll")
-        tail = server_rest_api._recent_memories_payload(
-            hot, since_str="", limit=100, offset=5000
-        )
+        tail = service._recent_memories_payload(since_str="", limit=100, offset=5000)
         self.assertEqual(tail["count"], 1)
         self.assertFalse(tail["has_more"])
 
@@ -1070,8 +1071,13 @@ class RecentMemoriesTests(unittest.TestCase):
                 collection_name="mem0",
             )
         )
+        runtime: Any = SimpleNamespace(get_hot_memory=lambda: hot)
+        service = memory_service_module.MemoryService(
+            TenantContext.default_local(),
+            runtime,
+        )
         with self.assertLogs("server", level="WARNING") as logs:
-            payload = server_rest_api._recent_memories_payload(hot)
+            payload = service._recent_memories_payload()
         self.assertEqual(payload["total"], 1)
         self.assertEqual(payload["invalid_created_at"], 1)
         self.assertTrue(any("invalid created_at" in line for line in logs.output))

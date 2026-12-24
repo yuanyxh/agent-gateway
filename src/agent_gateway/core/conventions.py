@@ -112,6 +112,34 @@ ERROR_SNAPSHOT_INCOMPLETE = "snapshot_incomplete"
 ERROR_PROXY_NOT_CONFIGURED = "proxy_not_configured"
 ERROR_UPSTREAM_ERROR = "upstream_error"
 
+ERROR_IPC_TIMEOUT = "ipc_timeout"
+ERROR_IPC_CANCELLED = "ipc_cancelled"
+ERROR_IPC_PAYLOAD_TOO_LARGE = "ipc_payload_too_large"
+ERROR_IPC_OVERLOADED = "overloaded"
+ERROR_IPC_WORKER_UNAVAILABLE = "worker_unavailable"
+ERROR_IPC_TENANT_INVALID = "tenant_invalid"
+ERROR_IPC_PROTOCOL_ERROR = "ipc_protocol_error"
+
+IPC_ERROR_CODES: tuple[str, ...] = (
+    ERROR_IPC_TIMEOUT,
+    ERROR_IPC_CANCELLED,
+    ERROR_IPC_PAYLOAD_TOO_LARGE,
+    ERROR_IPC_OVERLOADED,
+    ERROR_IPC_WORKER_UNAVAILABLE,
+    ERROR_IPC_TENANT_INVALID,
+    ERROR_IPC_PROTOCOL_ERROR,
+)
+
+_IPC_STATUS = {
+    ERROR_IPC_TIMEOUT: 504,
+    ERROR_IPC_CANCELLED: 499,
+    ERROR_IPC_PAYLOAD_TOO_LARGE: 413,
+    ERROR_IPC_OVERLOADED: 503,
+    ERROR_IPC_WORKER_UNAVAILABLE: 503,
+    ERROR_IPC_TENANT_INVALID: 400,
+    ERROR_IPC_PROTOCOL_ERROR: 400,
+}
+
 _ERROR_HTTP_200 = 200
 _MESH_STATUS = {
     ERROR_INVALID_CARD: 400,
@@ -137,6 +165,7 @@ ERROR_NAMESPACES: dict[str, dict[str, dict[str, int | None]]] = {
         ERROR_CONTRACT_VERSION_MISMATCH: {"http_status": 400},
     },
     "mesh": {code: {"http_status": status} for code, status in _MESH_STATUS.items()},
+    "ipc": {code: {"http_status": _IPC_STATUS[code]} for code in IPC_ERROR_CODES},
     "quality": {
         code: {"http_status": _ERROR_HTTP_200}
         for code in (

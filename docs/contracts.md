@@ -96,6 +96,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts
 | 修改质量评分响应校验或失败日志 | `services/quality/engines.py` 的 `invalid_response` 分支日志固定字段（`reason`、`attempt/attempts`、安全细节，不含正文/原始响应）；重试、返回与错误码保持不变 | `quality.json`/`contracts` 检查（如字段变化）、README 双语与 `CLAUDE.md`；质量引擎与日志防泄漏测试 |
 | 修改类型边界或动态访问门禁 | 共享 `core/types.py` 的 `JsonValue`/`BoundaryError`/`require_*` 与边界解析；`pyproject.toml` mypy `strict` 配置；utility `ConfigValue`/Codable DTO 与 `scripts/dynamic-access-allowlist.txt` | 两仓全量门禁（`.venv/bin/mypy`、`check-dynamic-access.py`）、`CLAUDE.md`/`AGENTS.md` 同步；不新增 `cast(Any)`/`type: ignore`/动态访问 |
 | 调整打包 extras 或依赖 | `pyproject.toml` 的 extras（`memory` 使用 `mem0ai[nlp]>=2.2,<3.0` 带入 spaCy）、`requirements.lock` 与 `tests/test_packaging_deps.py`；不另发 `requirements.txt` | 重新冻结锁文件、wheel METADATA 检查、`pip check`、完整门禁与 README 双语/`CLAUDE.md` 同步 |
+| 修改租户上下文、配置读取或重载机制 | `core/tenant.py` 的 `TenantContext`/resolver/root 校验与 `tenant_invalid`；`core/config.py` context-aware accessor 与 `core/settings.py` 的 `from_config(context)`；禁止模块级配置/租户/路径快照与配置值默认参数（`tests/test_config_reload_guard.py`）；proxy/quality/usage 按租户 root 隔离并写 `tenant_id`/`user_id` | `tests/test_tenant_context.py`、`test_config_reload_guard.py`、proxy/usage/config 回归；`observability.json` 可选字段变化经 `--check-contracts` 校验 |
 
 通用门禁：改变对外契约、配置键、失败分类、提示词或错误码时，同一次改动更新 README 双语、`CLAUDE.md`、受影响的 `contracts/*.json` 与本文件；提交前必须通过 ruff format/check、mypy、全量 unittest、`check_overfitting.py`、`--check-contracts`、`--check-config-schema` 与隔离 `--check`。不要提交生成物之外的临时环境、日志或未登记数据文件。
 

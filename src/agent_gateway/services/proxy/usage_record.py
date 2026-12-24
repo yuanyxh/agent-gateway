@@ -9,12 +9,13 @@ from typing import Any
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.db import conn as dbconn
+from agent_gateway.core.tenant import TenantContext
 
 
 from agent_gateway.services.proxy.usage_constants import (
-    DB_PATH,
-    TOOL_OUTPUT_DB_PATH,
+    db_path,
     logger,
+    tool_output_db_path,
 )
 from agent_gateway.services.proxy.usage_extract import (
     compute_session_key,
@@ -31,25 +32,22 @@ def record_tool_outputs(
     stop_reason: str = "",
     model: str = "",
     session_key: str = "",
+    context: TenantContext | None = None,
 ) -> None:
-    """Write tool outputs into the independent tool_output_log DB.
-
-    It belongs to a different DB file from api_usage and cannot share a transaction, so a
-    separate connection is opened. A write failure is only logged and does not affect the
-    main flow — tool output is analysis material and should not drag down usage recording.
-    """
+    """Write tool outputs into the independent tool_output_log DB."""
     if not tool_outputs:
         return
 
+    ctx = context if context is not None else TenantContext.default_local()
     now = datetime.now(timezone.utc).isoformat()
     try:
-        with dbconn(TOOL_OUTPUT_DB_PATH) as c:
+        with dbconn(tool_output_db_path(ctx)) as c:
             c.executemany(
                 "INSERT OR IGNORE INTO tool_output_log "
                 "(api_usage_id, timestamp, tool_name, tool_call_id, "
                 "output_text, output_text_raw, output_size, output_lines, "
-                "is_error, stop_reason, model, session_key) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "is_error, stop_reason, model, session_key, tenant_id, user_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     (
                         api_usage_id,
@@ -64,6 +62,8 @@ def record_tool_outputs(
                         stop_reason,
                         model,
                         session_key,
+                        ctx.tenant_id,
+                        ctx.user_id,
                     )
                     for t in tool_outputs
                 ],
@@ -87,23 +87,15 @@ async def record_usage(
     route_tier: str = "",
     route_reason: str = "",
     route_detail: str = "",
+    context: TenantContext | None = None,
 ) -> None:
-    """Record the token usage of one API call.
-
-    The optional `tool_outputs` (produced by `extract_tool_outputs`) is written into
-    tool_output_log as well, carrying this row's `api_usage_id` — the two tables belong to
-    different DB files, and the auto-increment id can only be obtained here; splitting them
-    into two background tasks to write would leave that column always NULL, breaking the
-    correlation analysis between tool-output volume and token usage.
-    """
+    """Record the token usage of one API call."""
     if status != 200:
         return
 
-    # Resolve usage
-    usage = await resolver.resolve(response_body)
-
-    # Extract context
-    req_ctx = extract_request_context(request_body)
+    ctx = context if context is not None else TenantContext.default_local()
+    usage = await resolver.resolve(response_body, context=ctx)
+    req_ctx = extract_request_context(request_body, context=ctx)
     resp_ctx = extract_response_context(response_body)
 
     model = response_body.get("model", "unknown")
@@ -155,7 +147,8 @@ async def record_usage(
     }
 
     try:
-        with dbconn(DB_PATH) as conn:
+        trace_id = trace_context.current() or None
+        with dbconn(db_path(ctx)) as conn:
             cursor = conn.execute(
                 "INSERT INTO api_usage "
                 "(timestamp, request_type, context_summary, "
@@ -163,8 +156,9 @@ async def record_usage(
                 "output_type, stop_reason, response_valid, model, input_tokens, "
                 "output_tokens, cache_read_tokens, cache_write_tokens, "
                 "latency_ms, api_format, request_level, tool_name, tool_names, parent_id, "
-                "route_tier, route_reason, route_detail, error_message, trace_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "route_tier, route_reason, route_detail, error_message, trace_id, "
+                "tenant_id, user_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     record["timestamp"],
                     record["request_type"],
@@ -192,7 +186,9 @@ async def record_usage(
                     record["route_reason"],
                     record["route_detail"],
                     record["error_message"],
-                    trace_context.current() or None,
+                    trace_id,
+                    ctx.tenant_id,
+                    ctx.user_id,
                 ),
             )
             record_id = cursor.lastrowid
@@ -207,18 +203,20 @@ async def record_usage(
                     "request_level": request_level,
                     "tool_name": tool_name,
                     "tool_names": tool_names,
+                    "tenant_id": ctx.tenant_id,
+                    "trace_id": trace_id or "",
                 }
             )
         )
 
-        # Persist tool outputs: with api_usage_id association, for cross-analysis of "output volume ↔ token usage"
         if tool_outputs:
             record_tool_outputs(
                 tool_outputs,
                 api_usage_id=record_id,
                 stop_reason=stop_reason,
                 model=model,
-                session_key=compute_session_key(request_body),
+                session_key=compute_session_key(request_body, context=ctx),
+                context=ctx,
             )
     except Exception as e:
         logger.error(json.dumps({"msg": Event.USAGE_RECORD_FAILED, "error": str(e)}))

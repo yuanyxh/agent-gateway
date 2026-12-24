@@ -20,16 +20,7 @@ from agent_gateway.services.summarize.summary_llm import (
     write_error_log,
 )
 
-from agent_gateway.services.summarize.constants import (
-    COLD_SYNC_DB,
-    EXTRACTS_DIR,
-    MEMORY_SERVER_URL,
-    NOTES_DIR,
-    SUMMARY_EXCLUDE_DIRS,
-    SUMMARY_GIT_TIMEOUT,
-    SUMMARY_NOTE_EXTENSIONS,
-    GATEWAY_HOME_DIR,
-)
+from agent_gateway.services.summarize import constants as sum_constants
 
 
 logger = _log_setup("summarize")
@@ -46,9 +37,9 @@ def _cold_already_synced(content: str, source_file: str) -> bool:
     """Check whether this source/content hash was confirmed synced to the cold layer."""
     h = _cold_sync_hash(content, source_file)
     try:
-        if not COLD_SYNC_DB.is_file():
+        if not sum_constants.cold_sync_db().is_file():
             return False
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS synced (hash TEXT PRIMARY KEY, at TEXT)"
@@ -66,9 +57,9 @@ def _cold_already_synced(content: str, source_file: str) -> bool:
 def _mark_cold_synced(content: str, source_file: str) -> None:
     h = _cold_sync_hash(content, source_file)
     try:
-        GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
-        COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        sum_constants.gateway_home_dir().mkdir(parents=True, exist_ok=True)
+        sum_constants.cold_sync_db().parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS synced (hash TEXT PRIMARY KEY, at TEXT)"
@@ -122,9 +113,9 @@ def record_cold_sync_pending(
         ensure_ascii=False,
     )
     try:
-        GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
-        COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        sum_constants.gateway_home_dir().mkdir(parents=True, exist_ok=True)
+        sum_constants.cold_sync_db().parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
         try:
             _ensure_pending_table(conn)
             conn.execute(
@@ -148,10 +139,10 @@ def _ledger_read(
     order_by: str,
     error_msg: str,
 ) -> list[Any]:
-    if not COLD_SYNC_DB.is_file():
+    if not sum_constants.cold_sync_db().is_file():
         return []
     try:
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
         try:
             exists = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
@@ -186,10 +177,10 @@ def _clear_ledger_row(
     error_msg: str,
     require_file: bool = False,
 ) -> None:
-    if require_file and not COLD_SYNC_DB.is_file():
+    if require_file and not sum_constants.cold_sync_db().is_file():
         return
     try:
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
+        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
         try:
             ensure_tables(conn)
             conn.execute(f"DELETE FROM {table} WHERE {key_col}=?", (key,))
@@ -219,9 +210,9 @@ def _bump_ledger_attempt(
 ) -> tuple[int, str]:
     try:
         if insert_missing:
-            GATEWAY_HOME_DIR.mkdir(parents=True, exist_ok=True)
-            COLD_SYNC_DB.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(COLD_SYNC_DB))
+            sum_constants.gateway_home_dir().mkdir(parents=True, exist_ok=True)
+            sum_constants.cold_sync_db().parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
         try:
             ensure_tables(conn)
             select_cols = f"{'payload, ' if payload_col else ''}attempts"
@@ -512,7 +503,7 @@ def write_to_cold_layer(
     importance, importance_source = _inherited_importance(source_memory_ids)
     try:
         resp = _HTTP.post(
-            f"{MEMORY_SERVER_URL}/api/memory/add_knowledge",
+            f"{sum_constants.memory_server_url()}/api/memory/add_knowledge",
             json={
                 "content": content,
                 "source_file": source_file,
@@ -548,7 +539,7 @@ def write_to_cold_layer(
 
 
 def scan_notes_structure(root: Path, max_depth: int = 3) -> str:
-    EXCLUDED = SUMMARY_EXCLUDE_DIRS
+    EXCLUDED = sum_constants.summary_exclude_dirs()
 
     def _scan(dir_path: Path, depth: int = 0) -> list[str]:
         if depth > max_depth:
@@ -562,7 +553,7 @@ def scan_notes_structure(root: Path, max_depth: int = 3) -> str:
                 if entry.is_dir():
                     lines.append("  " * depth + f"- {name}/")
                     lines.extend(_scan(entry, depth + 1))
-                elif entry.suffix.lower() in SUMMARY_NOTE_EXTENSIONS:
+                elif entry.suffix.lower() in sum_constants.summary_note_extensions():
                     lines.append("  " * depth + f"- {name}")
         except PermissionError:
             lines.append("  " * depth + t("mcp.summary.no_permission"))
@@ -592,8 +583,8 @@ def resolve_target_file(target_dir: Path, title: str) -> tuple[Path, bool]:
 
     # Collect all existing .md files across all extract dirs
     all_extract_files: list[tuple[Path, str]] = []
-    if EXTRACTS_DIR.exists():
-        for d in EXTRACTS_DIR.rglob("*"):
+    if sum_constants.extracts_dir().exists():
+        for d in sum_constants.extracts_dir().rglob("*"):
             if d.is_file() and d.suffix == ".md":
                 stem = d.stem
                 existing_slug = re.sub(r"_\d{4}-\d{2}-\d{2}$", "", stem)
@@ -613,9 +604,9 @@ def git_commit(message: str, stage: str = "") -> bool:
     try:
         label = f" ({stage})" if stage else ""
         r_add = subprocess.run(
-            ["git", "-C", str(NOTES_DIR), "add", "-A"],
+            ["git", "-C", str(sum_constants.notes_dir_path()), "add", "-A"],
             capture_output=True,
-            timeout=SUMMARY_GIT_TIMEOUT,
+            timeout=sum_constants.summary_git_timeout(),
             text=True,
         )
         if r_add.returncode != 0:
@@ -623,9 +614,9 @@ def git_commit(message: str, stage: str = "") -> bool:
             write_error_log(f"git add failed{label}: {err[:300]}", code="GIT_ADD")
             return False
         r_cmt = subprocess.run(
-            ["git", "-C", str(NOTES_DIR), "commit", "-m", message],
+            ["git", "-C", str(sum_constants.notes_dir_path()), "commit", "-m", message],
             capture_output=True,
-            timeout=SUMMARY_GIT_TIMEOUT,
+            timeout=sum_constants.summary_git_timeout(),
             text=True,
         )
         out = ((r_cmt.stdout or "") + (r_cmt.stderr or "")).strip()
@@ -650,6 +641,6 @@ def git_commit(message: str, stage: str = "") -> bool:
 
 def _existing_extract_tops() -> set[str]:
     """Set of existing top-level directory names in Extracts (reused for the directory whitelist / LLM prompt)."""
-    if not EXTRACTS_DIR.exists():
+    if not sum_constants.extracts_dir().exists():
         return set()
-    return {d.name for d in EXTRACTS_DIR.iterdir() if d.is_dir()}
+    return {d.name for d in sum_constants.extracts_dir().iterdir() if d.is_dir()}

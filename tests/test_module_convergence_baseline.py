@@ -18,9 +18,10 @@ from mcp.types import TextContent  # noqa: E402
 
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
-from agent_gateway.core.settings import DEFAULT_USER_ID  # noqa: E402
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
-from agent_gateway.services.mcp import server, server_memory  # noqa: E402
+from agent_gateway.services.edge.app import build_mcp_server  # noqa: E402
+from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp.server_skills import scan_skills  # noqa: E402
 from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
@@ -221,7 +222,7 @@ class ModuleConvergenceBaselineTest(unittest.TestCase):
         )
         rerank_patch.start()
         self.addCleanup(rerank_patch.stop)
-        _seed(self.db, DEFAULT_USER_ID)
+        _seed(self.db, TenantContext.default_local().user_id)
         self._db_patch = mock.patch.object(
             store, "graph_db_path", return_value=Path(self.db)
         )
@@ -240,11 +241,11 @@ class ModuleConvergenceBaselineTest(unittest.TestCase):
         return json.loads(blocks[0].text)
 
     def test_import_smoke(self) -> None:
-        module = importlib.import_module("agent_gateway.services.mcp.server")
+        module = importlib.import_module("agent_gateway.services.edge.server")
         self.assertTrue(callable(module.main))
 
     def test_tool_registry_snapshot(self) -> None:
-        tools = asyncio.run(server.mcp.list_tools())
+        tools = asyncio.run(build_mcp_server().list_tools())
         self.assertEqual(len(tools), len(EXPECTED_TOOLS) + len(scan_skills()))
         self.assertLessEqual(EXPECTED_TOOLS, {tool.name for tool in tools})
 

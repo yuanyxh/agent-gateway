@@ -5,6 +5,7 @@
     "file": "conventions.json",
     "error_namespaces": [
       "graph",
+      "ipc",
       "memory",
       "mesh",
       "protocol",

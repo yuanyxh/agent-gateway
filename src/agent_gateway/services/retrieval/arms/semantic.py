@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedItem
 
@@ -32,14 +33,20 @@ class SemanticArm:
     name = "semantic"
     fallback_only = False
 
-    def __init__(self, *, db_path: str | None = None):
+    def __init__(
+        self,
+        *,
+        db_path: str | None = None,
+        context: TenantContext | None = None,
+    ):
         self.db_path = db_path
+        self._context = context
 
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
     ) -> ArmResult:
         started = time.perf_counter()
-        if not config.memory_brain_semantic():
+        if not config.memory_brain_semantic(self._context):
             return ArmResult(name=self.name, items=[], error="disabled")
         text = str(query.text or "")
         if not text:

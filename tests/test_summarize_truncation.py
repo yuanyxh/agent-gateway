@@ -9,6 +9,7 @@ from agent_gateway.core import prompt_loader
 from agent_gateway.services.summarize import memory as summarize_memory
 from agent_gateway.services.summarize import summarize as summarize_main
 from agent_gateway.services.summarize import summary_rules
+from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
 
 
 class _Response:
@@ -42,7 +43,7 @@ class FetchMemoriesTest(unittest.TestCase):
 
         with (
             mock.patch.object(summarize_memory, "_HTTP") as http,
-            mock.patch.object(summarize_memory, "SUMMARY_MEMORY_LIMIT", 1),
+            mock.patch.object(sum_constants, "summary_memory_limit", return_value=1),
         ):
             http.get.side_effect = fake_get
             fetched = summarize_memory.fetch_memories(date(2026, 1, 2))
@@ -59,7 +60,7 @@ class FetchMemoriesTest(unittest.TestCase):
         page = [{"id": f"m{i}"} for i in range(2)]
         with (
             mock.patch.object(summarize_memory, "_HTTP") as http,
-            mock.patch.object(summarize_memory, "SUMMARY_MEMORY_LIMIT", 2),
+            mock.patch.object(sum_constants, "summary_memory_limit", return_value=2),
         ):
             http.get.return_value = _Response(page)
             fetched = summarize_memory.fetch_memories(date(2026, 1, 2))

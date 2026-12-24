@@ -12,6 +12,8 @@ import numpy as np
 from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.services.memory import network, network_build, store
 from agent_gateway.core import embedder as server_embed
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 
 
 def _text(item: dict[str, Any]) -> str:
@@ -20,8 +22,14 @@ def _text(item: dict[str, Any]) -> str:
 
 
 def recompute(
-    db_path: str, *, batch: int = 64, dry_run: bool = False
+    db_path: str,
+    *,
+    batch: int = 64,
+    dry_run: bool = False,
+    context: TenantContext | None = None,
 ) -> dict[str, Any]:
+    context = context if context is not None else TenantContext.default_local()
+    layout = StorageLayout.from_config(context)
     groups = network_build._group_nodes(db_path)
     texts: dict[str, str] = {}
     for members in groups.values():
@@ -33,7 +41,7 @@ def recompute(
     vectors: dict[str, np.ndarray] = {}
     for start in range(0, len(node_ids), batch):
         chunk = node_ids[start : start + batch]
-        embedded = server_embed.embed_texts([texts[node] for node in chunk])
+        embedded = server_embed.embed_texts([texts[node] for node in chunk], layout)
         for node, vector in zip(chunk, embedded):
             if len(vector):
                 vectors[node] = np.asarray(vector, dtype=np.float32)
@@ -90,9 +98,7 @@ def recompute(
         connection.executemany(
             "UPDATE neurons SET centroid=?, updated_at=? WHERE neuron_id=?", rows
         )
-    network.set_meta(
-        network.EMBEDDER_TAG_KEY, server_embed.EMBEDDER_SPEC.identity, db_path
-    )
+    network.set_meta(network.EMBEDDER_TAG_KEY, layout.embedder_spec.identity, db_path)
     summary["backup"] = backup
     return summary
 

@@ -46,9 +46,6 @@ from typing import TYPE_CHECKING
 from agent_gateway.services.proxy.proxy_config import (
     DEFAULT_ANTHROPIC_VERSION,
     GATEWAY_ERROR_KEY,
-    OUTPUT_FILTER_JSON,
-    RESPONSE_NOTE_ENABLED,
-    TOOL_OUTPUT_DEDUP_ENABLED,
     UPSTREAM_ACCEPT_ENCODING,
     _BACKGROUND_TASKS,
     _SharedSession,
@@ -78,12 +75,14 @@ def _body_error_message(body: bytes) -> str:
 
 def _apply_rewrites(state: _ProxyState) -> None:
     """Client-format rewrites before forwarding; the record copy stays untouched."""
+    cfg = state.proxy_config
     # Byte-identical tool_result dedup: from the second copy onward replace with a short
-    # note. Must be after record — the record layer must keep the original, otherwise the
-    # measurement yardstick destroys itself.
-    if TOOL_OUTPUT_DEDUP_ENABLED and not state.skip_rewrites:
+    # note. Must be after record — the record layer must keep the original.
+    if cfg.tool_output_dedup_enabled and not state.skip_rewrites:
         deduped = dedup_tool_results(
-            state.request_body, state.api_format, ui_language()
+            state.request_body,
+            state.api_format,
+            ui_language(context=cfg.context),
         )
         if deduped:
             state.note_parts.append("toolOutputDedup")
@@ -98,17 +97,15 @@ def _apply_rewrites(state: _ProxyState) -> None:
                 )
             )
 
-    # Tool-output slimming: over-long head/tail trim + lossless JSON minify, only for
-    # shell-like tools (Read etc. are file contents the model explicitly asked for;
-    # truncating is corruption). Likewise must be after record.
+    # Tool-output slimming: over-long head/tail trim + lossless JSON minify.
     filtered = (
         {}
         if state.skip_rewrites
         else filter_tool_outputs(
             state.request_body,
             state.api_format,
-            OUTPUT_FILTER_JSON,
-            ui_language(),
+            cfg.output_filter_json,
+            ui_language(context=cfg.context),
         )
     )
     if filtered:
@@ -121,10 +118,8 @@ def _apply_rewrites(state: _ProxyState) -> None:
             )
         )
 
-    # Strip the note lines the model echoed back from earlier turns: the note is injected into
-    # the assistant's text block, so it enters the history and the model reproduces that line
-    # on its own. Removing it here keeps it out of the upstream context.
-    if RESPONSE_NOTE_ENABLED and not state.skip_rewrites:
+    # Strip note lines the model echoed back from earlier turns.
+    if cfg.response_note_enabled and not state.skip_rewrites:
         stripped = strip_notes_from_messages(state.request_body.get("messages") or [])
         if stripped:
             state.body_bytes = json.dumps(state.request_body).encode()
@@ -459,14 +454,20 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             # stays a pure pass-through — no parsing means zero overhead and
                             # no new failure path.
                             note_sink: SSENoteInjector | NoteBodyBuffer | None = None
-                            if RESPONSE_NOTE_ENABLED and not state.skip_rewrites:
+                            cfg = state.proxy_config
+                            if cfg.response_note_enabled and not state.skip_rewrites:
+                                lang = ui_language(context=cfg.context)
                                 if is_sse:
                                     note_sink = SSENoteInjector(
-                                        state.note_parts, ui_language()
+                                        state.note_parts,
+                                        lang,
+                                        cfg.context_warn_tokens,
                                     )
                                 elif upstream_resp.status < 400:
                                     note_sink = NoteBodyBuffer(
-                                        state.note_parts, ui_language()
+                                        state.note_parts,
+                                        lang,
+                                        cfg.context_warn_tokens,
                                     )
                             if (
                                 (guard is not None or retry_guard is not None)
@@ -718,6 +719,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 route_tier=state.route_tier,
                                 route_reason=state.route_reason,
                                 route_detail=state.route_detail,
+                                context=state.proxy_config.context,
                             )
                         )
                         _BACKGROUND_TASKS.add(task)

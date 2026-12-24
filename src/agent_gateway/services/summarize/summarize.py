@@ -11,14 +11,12 @@ from typing import Any
 
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
-from agent_gateway.services.summarize.summary_llm import (
-    AI_API_KEY,
-    write_error_log,
-)
+from agent_gateway.services.summarize.summary_llm import write_error_log
+from agent_gateway.services.summarize import summary_llm as sum_llm
 from agent_gateway.services.summarize.summary_rules import _run_phase3
 from agent_gateway.services.summarize.summary_stats import _print_report_v2
 
-from agent_gateway.services.summarize.constants import EXTRACTS_DIR, NOTES_DIR
+from agent_gateway.services.summarize import constants as sum_constants
 from agent_gateway.services.summarize.runtime import (
     _acquire_single_instance,
     _mark_run_success,
@@ -84,7 +82,7 @@ def main() -> None:
         print("⚠️ A summarize instance is already running, skipping this run")
         return
 
-    if not AI_API_KEY:
+    if not sum_llm.configured_api_key():
         write_error_log("AI_API_KEY not set", code="CONFIG")
         print("❌ AI_API_KEY not set")
         return
@@ -94,7 +92,7 @@ def main() -> None:
 
     today = date.today()
     today_str = today.isoformat()
-    EXTRACTS_DIR.mkdir(parents=True, exist_ok=True)
+    sum_constants.extracts_dir().mkdir(parents=True, exist_ok=True)
     try:
         retry_stats = retry_pending_cold_syncs()
         if retry_stats.get("retried"):
@@ -153,7 +151,7 @@ def main() -> None:
         return
 
     logger.info("Scanning notes directory structure...")
-    dir_tree = scan_notes_structure(NOTES_DIR)
+    dir_tree = scan_notes_structure(sum_constants.notes_dir_path())
 
     # Phase 1: memory aggregation (classify / merge / dedupe / timeline, recursive convergence)
     logger.info(f"Aggregating {len(recent_memories)} memories into groups...")

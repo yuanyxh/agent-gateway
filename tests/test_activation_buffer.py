@@ -10,6 +10,7 @@ from pathlib import Path
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.tenant import TenantContext  # noqa: E402
 from agent_gateway.services.memory import buffer, store  # noqa: E402
 
 
@@ -54,10 +55,11 @@ class BufferTests(unittest.TestCase):
             total = connection.execute(
                 "SELECT COUNT(*) FROM activation_buffer"
             ).fetchone()[0]
-        self.assertLessEqual(total, buffer.MAX_ROWS)
-        self.assertEqual(
-            len(buffer.read(now=self.now, db_path=self.db)), buffer.MAX_ROWS
-        )
+        max_rows = buffer.BufferSettings.from_config(
+            TenantContext.default_local()
+        ).max_rows
+        self.assertLessEqual(total, max_rows)
+        self.assertEqual(len(buffer.read(now=self.now, db_path=self.db)), max_rows)
 
     def test_empty_items_do_nothing(self) -> None:
         self.assertEqual(buffer.writeback([], now=self.now, db_path=self.db), 0)

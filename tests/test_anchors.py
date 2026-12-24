@@ -609,15 +609,21 @@ class ProfileAndBudgetTests(unittest.TestCase):
 
     def test_recall_max_facts_tracks_config(self) -> None:
         with mock.patch.object(
-            config, "get", side_effect=lambda key, default="", raw="12": "12"
+            config,
+            "get",
+            side_effect=lambda key, default="", raw="12", **_kwargs: "12",
         ):
             self.assertEqual(config.memory_anchors_recall_max_facts(), 12)
         with mock.patch.object(
-            config, "get", side_effect=lambda key, default="", raw="0": "0"
+            config,
+            "get",
+            side_effect=lambda key, default="", raw="0", **_kwargs: "0",
         ):
             self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
         with mock.patch.object(
-            config, "get", side_effect=lambda key, default="", raw="50": "50"
+            config,
+            "get",
+            side_effect=lambda key, default="", raw="50", **_kwargs: "50",
         ):
             self.assertGreaterEqual(config.memory_anchors_recall_max_facts(), 1)
 

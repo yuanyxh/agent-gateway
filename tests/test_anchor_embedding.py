@@ -3,14 +3,18 @@
 import os
 import tempfile
 from collections.abc import Sequence
+from dataclasses import replace
 import unittest
 from unittest import mock
 
 import numpy as np
 
+from agent_gateway.core import embedder as server_embed
+from agent_gateway.core import models
+from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import anchors, entities, store
 from agent_gateway.services.memory import anchor_embeddings  # noqa: E402
-from agent_gateway.core import embedder as server_embed
 
 
 def _add_anchor(db: str, name: str) -> str:
@@ -30,6 +34,18 @@ class AnchorEmbeddingTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
+        base = StorageLayout.from_config(TenantContext.default_local())
+        self.layout = replace(
+            base,
+            embedder_model="test-model",
+            embedder_spec=models.model_spec("test-model", 2),
+            embedder_dims=2,
+        )
+        layout_patch = mock.patch.object(
+            StorageLayout, "from_config", return_value=self.layout
+        )
+        layout_patch.start()
+        self.addCleanup(layout_patch.stop)
         embed_patch = mock.patch.object(server_embed, "embed_texts", return_value=[])
         embed_patch.start()
         self.addCleanup(embed_patch.stop)
@@ -39,11 +55,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
 
     def _embed_anchor(self, entity_id: str, vector: Sequence[float]) -> None:
         array = np.asarray(vector, dtype=np.float32)
-        with (
-            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", array.shape[0]),
-            mock.patch.object(server_embed, "embed_texts", return_value=[array]),
-        ):
+        with mock.patch.object(server_embed, "embed_texts", return_value=[array]):
             self.assertTrue(
                 anchor_embeddings.refresh_anchor_embedding(entity_id, db_path=self.db)
             )
@@ -54,11 +66,10 @@ class AnchorEmbeddingTests(unittest.TestCase):
         self._embed_anchor(qinghe, [1.0, 0.0])
         self._embed_anchor(shanghai, [0.0, 1.0])
         query = np.asarray([1.0, 0.0], dtype=np.float32)
-        with mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"):
-            with mock.patch.object(server_embed, "embed_query", return_value=query):
-                result = anchors.resolve_anchors(
-                    "浦东", fuzzy=True, fuzzy_floor=0.55, db_path=self.db
-                )
+        with mock.patch.object(server_embed, "embed_query", return_value=query):
+            result = anchors.resolve_anchors(
+                "浦东", fuzzy=True, fuzzy_floor=0.55, db_path=self.db
+            )
         self.assertEqual([item["entity_id"] for item in result], [qinghe])
         self.assertEqual(result[0]["match_kind"], "fuzzy")
         self.assertEqual(result[0]["score"], 1.0)
@@ -68,10 +79,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
                 "UPDATE anchors SET embedding_model='old-model' WHERE entity_id=?",
                 (qinghe,),
             )
-        with (
-            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
-            mock.patch.object(server_embed, "embed_query", return_value=query),
-        ):
+        with mock.patch.object(server_embed, "embed_query", return_value=query):
             result = anchors.resolve_anchors(
                 "浦东", fuzzy=True, fuzzy_floor=0.55, db_path=self.db
             )
@@ -81,10 +89,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
         qinghe = _add_anchor(self.db, "青禾")
         self._embed_anchor(qinghe, [0.5, 0.8660254])
         query = np.asarray([1.0, 0.0], dtype=np.float32)
-        with (
-            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
-            mock.patch.object(server_embed, "embed_query", return_value=query),
-        ):
+        with mock.patch.object(server_embed, "embed_query", return_value=query):
             result = anchors.resolve_anchors(
                 "浦东", fuzzy=True, fuzzy_floor=0.55, db_path=self.db
             )
@@ -101,10 +106,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
         self._embed_anchor(qinghe, [1.0, 0.0])
         self._embed_anchor(shanghai, [0.0, 1.0])
         query = np.asarray([1.0, 0.0], dtype=np.float32)
-        with (
-            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
-            mock.patch.object(server_embed, "embed_query", return_value=query),
-        ):
+        with mock.patch.object(server_embed, "embed_query", return_value=query):
             result = anchors.resolve_anchors(
                 "青禾附近", limit=2, fuzzy=True, fuzzy_floor=0.55, db_path=self.db
             )
@@ -119,11 +121,7 @@ class AnchorEmbeddingTests(unittest.TestCase):
             np.asarray([1.0, 0.0], dtype=np.float32),
             np.asarray([0.0, 1.0], dtype=np.float32),
         ]
-        with (
-            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
-            mock.patch.object(server_embed, "EMBEDDER_DIMS", 2),
-            mock.patch.object(server_embed, "embed_texts", return_value=vectors),
-        ):
+        with mock.patch.object(server_embed, "embed_texts", return_value=vectors):
             first_run = anchor_embeddings.backfill_anchor_embeddings(db_path=self.db)
             second_run = anchor_embeddings.backfill_anchor_embeddings(db_path=self.db)
             forced = anchor_embeddings.backfill_anchor_embeddings(
@@ -158,12 +156,11 @@ class AnchorEmbeddingTests(unittest.TestCase):
         texts: list[str] = []
         vector = np.asarray([1.0, 0.0], dtype=np.float32)
 
-        def fake_embed(items: list[str]) -> list[np.ndarray]:
+        def fake_embed(items: list[str], _layout: object = None) -> list[np.ndarray]:
             texts.extend(items)
             return [vector for _ in items]
 
         with (
-            mock.patch.object(server_embed, "EMBEDDER_MODEL", "test-model"),
             mock.patch.object(server_embed, "embedder_loaded", return_value=False),
             mock.patch.object(server_embed, "embed_texts", side_effect=fake_embed),
         ):

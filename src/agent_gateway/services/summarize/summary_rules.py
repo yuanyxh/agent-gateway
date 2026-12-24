@@ -15,24 +15,19 @@ from agent_gateway.core import prompt_loader
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core.l10n import all_templates, t
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.services.summarize.constants import (
-    SUMMARY_RULE_SUMMARY_MAX_CHARS,
-)
+from agent_gateway.services.summarize import constants as sum_constants
 from agent_gateway.services.summarize.summary_llm import (
-    NOTES_DIR,
-    SUMMARY_LLM_TIMEOUT,
     _llm_chat,
     _parse_json_any,
     write_error_log,
 )
+from agent_gateway.services.summarize import summary_llm as sum_llm
 from agent_gateway.services.summarize.textutil import budget_text
 
 # ---------------------------------------------------------------------------
 # Configuration (same as summarize.py before the split)
 # ---------------------------------------------------------------------------
 
-MCP_DIR = NOTES_DIR / "MCP"
-SKILLS_RULES_DIR = MCP_DIR / "Rules"
 RULES_MIN_CANDIDATES = 3  # Skip extraction when this cycle's valid rule/convention memories are fewer than this value
 RULES_MAX_PER_FILE = (
     60  # Max entries per rules file; over the limit they are pruned by the LLM
@@ -40,10 +35,20 @@ RULES_MAX_PER_FILE = (
 RULES_LLM_TEMPERATURE = (
     0.2  # Extraction allows generalization, consistent with aggregation
 )
-#: LLM timeout for rules extraction. Taken from the same source (config `ai.llmTimeout`) --
-#: shared with single summary and batch aggregation, unlike the old assumption that "this
-#: stage's prompt is bigger so it needs longer": in practice all three hit the same upstream timeout.
-RULES_LLM_TIMEOUT = SUMMARY_LLM_TIMEOUT
+
+
+def mcp_dir() -> Path:
+    return sum_constants.notes_dir_path() / "MCP"
+
+
+def skills_rules_dir() -> Path:
+    return mcp_dir() / "Rules"
+
+
+def rules_llm_timeout() -> float:
+    return sum_llm.summary_llm_timeout()
+
+
 # Multi-level rules: global + per-project-type; anything the LLM can't classify falls into global.
 # Level ids are stable; their display labels come from the catalog.
 _LEVEL_KEYS = {
@@ -161,7 +166,7 @@ def _render_rules_file(level: str, entries: list[dict[str, Any]]) -> str:
 
 def _load_rules_entries(level: str) -> tuple[list[dict[str, Any]], Path]:
     """Read the existing entries of the given-level rules file; returns an empty list and the target path when the file does not exist."""
-    path = SKILLS_RULES_DIR / f"norms_{level}.md"
+    path = skills_rules_dir() / f"norms_{level}.md"
     if not path.exists():
         return [], path
     try:
@@ -200,7 +205,7 @@ def _trim_rules_entries(
             sep=separator,
             summary=budget_text(
                 str(e.get("norm", "")),
-                SUMMARY_RULE_SUMMARY_MAX_CHARS,
+                sum_constants.summary_rule_summary_max_chars(),
                 "rule summary",
             ),
         )
@@ -215,7 +220,7 @@ def _trim_rules_entries(
     raw = _llm_chat(
         prompt,
         temperature=0.1,
-        timeout=RULES_LLM_TIMEOUT,
+        timeout=rules_llm_timeout(),
         max_tokens=16384,
         disable_thinking=True,
         retry=llm_client.BACKGROUND_RETRY,
@@ -293,7 +298,7 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
     raw = _llm_chat(
         prompt,
         temperature=RULES_LLM_TEMPERATURE,
-        timeout=RULES_LLM_TIMEOUT,
+        timeout=rules_llm_timeout(),
         max_tokens=16384,
         disable_thinking=True,
         retry=llm_client.BACKGROUND_RETRY,
@@ -368,7 +373,7 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
                     "overflow_titles": trim_meta.get("overflow_titles") or [],
                 }
             )
-        SKILLS_RULES_DIR.mkdir(parents=True, exist_ok=True)
+        skills_rules_dir().mkdir(parents=True, exist_ok=True)
         path.write_text(_render_rules_file(level, entries), encoding="utf-8")
         updated[path.name] = updated.get(path.name, 0) + 1
 
