@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core.prompt_template import (
     PromptLoadError,
@@ -12,15 +13,37 @@ from agent_gateway.core.prompt_template import (
 )
 
 BASELINE_LANG = "zh-Hans"
-PROMPT_GROUPS = (
-    "translation",
-    "rss",
-    "memory_summary",
-    "memory_brain",
-    "memory_anchor",
-    "quality",
+PROMPT_GROUP_SPECS: tuple[dict[str, Any], ...] = (
+    {"id": "translation", "order": 10, "runtime": "swift"},
+    {"id": "rss", "order": 20, "runtime": "swift"},
+    {"id": "memory_summary", "order": 30, "runtime": "gateway"},
+    {"id": "memory_brain", "order": 40, "runtime": "gateway"},
+    {"id": "memory_anchor", "order": 45, "runtime": "gateway"},
+    {"id": "quality", "order": 50, "runtime": "gateway"},
 )
+PROMPT_GROUPS = tuple(str(spec["id"]) for spec in PROMPT_GROUP_SPECS)
 PROMPTS_ROOT = Path(__file__).resolve().parent.parent / "prompts"
+
+
+def _validate_group_specs() -> None:
+    seen_ids: set[str] = set()
+    seen_orders: set[int] = set()
+    for spec in PROMPT_GROUP_SPECS:
+        group_id = spec.get("id")
+        order = spec.get("order")
+        runtime = spec.get("runtime")
+        if not isinstance(group_id, str) or not group_id:
+            raise PromptLoadError(f"invalid prompt group id: {group_id!r}")
+        if group_id in seen_ids:
+            raise PromptLoadError(f"duplicate prompt group id: {group_id}")
+        seen_ids.add(group_id)
+        if not isinstance(order, int) or isinstance(order, bool):
+            raise PromptLoadError(f"group {group_id}: order must be integer")
+        if order in seen_orders:
+            raise PromptLoadError(f"duplicate prompt group order: {order}")
+        seen_orders.add(order)
+        if runtime not in ("swift", "gateway"):
+            raise PromptLoadError(f"group {group_id}: invalid runtime {runtime!r}")
 
 
 def _load_lang_dir(lang_dir: Path) -> dict[str, PromptTemplate]:
@@ -33,6 +56,7 @@ def _load_lang_dir(lang_dir: Path) -> dict[str, PromptTemplate]:
 
 def collect_prompts(root: Path | None = None) -> list[dict[str, object]]:
     """Scan language dirs and validate the prompt catalog contract."""
+    _validate_group_specs()
     base = root or PROMPTS_ROOT
     baseline_dir = base / BASELINE_LANG
     if not baseline_dir.is_dir():
@@ -78,7 +102,7 @@ def collect_prompts(root: Path | None = None) -> list[dict[str, object]]:
                     f"!= baseline {sorted(ref.json_keys)}"
                 )
 
-    order = {group: index for index, group in enumerate(PROMPT_GROUPS)}
+    order = {str(spec["id"]): int(spec["order"]) for spec in PROMPT_GROUP_SPECS}
     entries: list[dict[str, object]] = []
     for feature in sorted(baseline, key=lambda key: (order[baseline[key].group], key)):
         tpl = baseline[feature]
@@ -105,4 +129,8 @@ def collect_prompts(root: Path | None = None) -> list[dict[str, object]]:
 
 
 def prompts_contract(root: Path | None = None) -> dict[str, object]:
-    return {"package": "agent-gateway", "prompts": collect_prompts(root)}
+    return {
+        "package": "agent-gateway",
+        "prompts": collect_prompts(root),
+        "group_metadata": [dict(spec) for spec in PROMPT_GROUP_SPECS],
+    }

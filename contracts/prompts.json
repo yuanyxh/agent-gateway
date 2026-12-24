@@ -11,6 +11,38 @@
     "memory_anchor",
     "quality"
   ],
+  "group_metadata": [
+    {
+      "id": "translation",
+      "order": 10,
+      "runtime": "swift"
+    },
+    {
+      "id": "rss",
+      "order": 20,
+      "runtime": "swift"
+    },
+    {
+      "id": "memory_summary",
+      "order": 30,
+      "runtime": "gateway"
+    },
+    {
+      "id": "memory_brain",
+      "order": 40,
+      "runtime": "gateway"
+    },
+    {
+      "id": "memory_anchor",
+      "order": 45,
+      "runtime": "gateway"
+    },
+    {
+      "id": "quality",
+      "order": 50,
+      "runtime": "gateway"
+    }
+  ],
   "prompts": [
     {
       "key": "translate",

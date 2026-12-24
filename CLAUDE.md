@@ -56,7 +56,7 @@
   `services.graph.indexer`
 - 宿主随包分发本仓 wheel，首启装进 venv；依赖只从 wheel extras（`proxy,memory,server`）来，不另发 `requirements.txt`；`memory` extra 使用 `mem0ai[nlp]>=2.2,<3.0` 稳定带入 `spacy>=3.7.0`，`requirements.lock` 记录解析后的完整依赖集，`tests/test_packaging_deps.py` 守卫该约束
 - 提示词必须留在包内（wheel 里），宿主读的是打包时拷出的副本；新增或修改提示词后，utility 仓 `Sources/Gateway/prompts/` 副本必须同步
-- 每个提示词 front-matter 必须声明 `group`（`translation`/`rss`/`memory_summary`/`memory_brain`/`memory_anchor`/`quality`）；`prompt_catalog.py` 校验基线与 `en` 一致并导出 `contracts/prompts.json`；新增或删除提示词须重跑 `agent-gateway --export-contracts`
+- 每个提示词 front-matter 必须声明 `group`（`translation`/`rss`/`memory_summary`/`memory_brain`/`memory_anchor`/`quality`）；`prompt_catalog.py` 校验基线与 `en` 一致并导出 `contracts/prompts.json`（含 `PROMPT_GROUP_SPECS` 驱动的 `group_metadata` id/order/runtime）；新增/删除提示词或分组须重跑 `agent-gateway --export-contracts`
 - `prompt_loader` 进程内缓存模板，宿主保存覆盖文件后调用 `POST /api/prompts/reload` → `clear_cache()`；长驻进程新增提示词消费方必须走 `prompt_loader.prompt()` 以自动受缓存失效覆盖
 - `llm.client` 不再发送 `role=system`：`compose_user_prompt` 将 system 与正文折叠为单条 user 消息（`---system_prompts` / `---content` 双包裹），system 为空时保持纯正文；Swift 直连使用同格式
 - LLM 传输稳定性：Python `llm/client.py` 与 Swift `OpenAIClient` 共用策略——传输/HTTP 失败分类同名对齐（Swift 直连不执行 Python 严格客户端的 empty/truncated/no_choices/no_content 内容校验），瞬时故障（四类 timeout、connection/protocol、429/5xx）才可重试；`RetryPolicy` 总尝试上限 2（clamp 1..2），默认单次，仅后台任务显式传 `BACKGROUND_RETRY` / `background: true`，禁止与调用方重试环叠加；读取超时按 `llm.timeout` 动态解析并配分阶段 `httpx.Timeout`（connect 上限 2s），记忆任务不得硬编码超时；`llm_client.log` 与宿主 `debug.log` 输出结构化 JSON 日志（`llm_call_ok`/`llm_call_retry`/`llm_call_failed`/`llm_not_configured`），`/api/llm/chat` 返回 `kind` 且支持 `background`；调用方 `raw is None` 不得误报 invalid JSON
