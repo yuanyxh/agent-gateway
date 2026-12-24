@@ -6,7 +6,9 @@ import time
 from collections.abc import Awaitable, Callable
 
 from aiohttp import web
+from agent_gateway.core.observability import Event
 from agent_gateway.core import trace_context
+from agent_gateway.core.conventions import TRACE_ID_HEADER, is_valid_trace_id
 from agent_gateway.llm import client as llm_client  # noqa: F401 - 测试注入点
 from agent_gateway.services.proxy.usage_constants import DB_PATH, TOOL_OUTPUT_DB_PATH
 from agent_gateway.services.proxy.usage_db import (
@@ -51,7 +53,10 @@ async def gateway_log_middleware(
 ) -> web.StreamResponse:
     """Wrap all routes: catch exceptions (including aiohttp 413 over-limit) and record the gateway log, without changing the original behavior."""
     start = time.monotonic()
+    incoming = request.headers.get(TRACE_ID_HEADER)
     trace_id = trace_context.new_id()
+    if incoming is not None and is_valid_trace_id(incoming):
+        trace_id = incoming
     token = trace_context.bind(trace_id)
     method = request.method
     path = request.path
@@ -98,7 +103,7 @@ async def gateway_log_middleware(
             logger.warning(
                 json.dumps(
                     {
-                        "msg": "gateway_slow_request",
+                        "msg": Event.GATEWAY_SLOW_REQUEST,
                         "path": path,
                         "status": status_code,
                         "latency_ms": latency_ms,
@@ -137,7 +142,7 @@ def main() -> None:
         logger.error(
             json.dumps(
                 {
-                    "msg": "startup_failed",
+                    "msg": Event.STARTUP_FAILED,
                     "error": "MODEL_PROXY_URL / MODEL_PROXY_PROVIDERS not set",
                 }
             )
@@ -149,7 +154,7 @@ def main() -> None:
     logger.info(
         json.dumps(
             {
-                "msg": "startup",
+                "msg": Event.STARTUP,
                 "port": PORT,
                 "upstream": UPSTREAM_URL,
                 "providers": [p.get("name", "") for p in PROVIDERS],

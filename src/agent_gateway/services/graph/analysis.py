@@ -1,6 +1,7 @@
 """In-memory symbol table used by the graph indexer."""
 
 from __future__ import annotations
+from agent_gateway.core.conventions import format_utc_timestamp
 
 import hashlib
 import json
@@ -8,6 +9,7 @@ import os
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
 
+from agent_gateway.core.observability import Event
 from agent_gateway.services.graph.logging_setup import graph_logger
 from agent_gateway.services.graph.model import FileAnalysis, ParseError, SymbolDef
 from agent_gateway.services.graph.parsers import EXTENSIONS, PARSERS
@@ -73,7 +75,12 @@ def walk_files(root: str) -> Iterator[str]:
                 rel_dir = os.path.relpath(os.path.join(dirpath, name), root)
                 logger.info(
                     json.dumps(
-                        {"event": "skipped_dir", "dir": rel_dir.replace(os.sep, "/")}
+                        {
+                            "ts": format_utc_timestamp(),
+                            "msg": Event.SKIPPED_DIR,
+                            "event": Event.SKIPPED_DIR,
+                            "dir": rel_dir.replace(os.sep, "/"),
+                        }
                     )
                 )
         dirnames[:] = sorted(kept)
@@ -142,7 +149,15 @@ class ProjectIndex:
             size = 0
         if size > MAX_FILE_BYTES:
             logger.warning(
-                json.dumps({"event": "skipped_large", "file": rel, "size": size})
+                json.dumps(
+                    {
+                        "ts": format_utc_timestamp(),
+                        "msg": Event.SKIPPED_LARGE,
+                        "event": Event.SKIPPED_LARGE,
+                        "file": rel,
+                        "size": size,
+                    }
+                )
             )
             return
         try:
@@ -152,7 +167,15 @@ class ProjectIndex:
         except Exception as exc:  # noqa: BLE001 - one file must not abort the scan
             self.failed_files.append(rel)
             logger.warning(
-                json.dumps({"event": "index_failed", "file": rel, "error": str(exc)})
+                json.dumps(
+                    {
+                        "ts": format_utc_timestamp(),
+                        "msg": Event.INDEX_FAILED,
+                        "event": Event.INDEX_FAILED,
+                        "file": rel,
+                        "error": str(exc),
+                    }
+                )
             )
             return
         self.analyses[rel] = analysis

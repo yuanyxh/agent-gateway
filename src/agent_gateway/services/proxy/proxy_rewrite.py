@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import asyncio
 import json
 import time
@@ -90,7 +91,7 @@ def _apply_rewrites(state: _ProxyState) -> None:
             logger.info(
                 json.dumps(
                     {
-                        "msg": "tool_output_dedup",
+                        "msg": Event.TOOL_OUTPUT_DEDUP,
                         "replaced": deduped,
                         "api_format": state.api_format,
                     }
@@ -116,7 +117,7 @@ def _apply_rewrites(state: _ProxyState) -> None:
             state.body_bytes = json.dumps(state.request_body).encode()
         logger.info(
             json.dumps(
-                {"msg": "output_filter", "api_format": state.api_format, **filtered}
+                {"msg": Event.OUTPUT_FILTER, "api_format": state.api_format, **filtered}
             )
         )
 
@@ -130,7 +131,7 @@ def _apply_rewrites(state: _ProxyState) -> None:
             logger.info(
                 json.dumps(
                     {
-                        "msg": "note_strip",
+                        "msg": Event.NOTE_STRIP,
                         "removed": stripped,
                         "api_format": state.api_format,
                     }
@@ -144,10 +145,10 @@ def _apply_rewrites(state: _ProxyState) -> None:
             state.request_body
         )
         state.body_bytes = json.dumps(state.request_body).encode()
-        logger.debug(
+        logger.info(
             json.dumps(
                 {
-                    "msg": "request_converted",
+                    "msg": Event.REQUEST_CONVERTED,
                     "direction": "anthropic_to_openai",
                     "provider": state.provider.get("name", ""),
                 }
@@ -159,10 +160,10 @@ def _apply_rewrites(state: _ProxyState) -> None:
             state.request_body
         )
         state.body_bytes = json.dumps(state.request_body).encode()
-        logger.debug(
+        logger.info(
             json.dumps(
                 {
-                    "msg": "request_converted",
+                    "msg": Event.REQUEST_CONVERTED,
                     "direction": "openai_to_anthropic",
                     "provider": state.provider.get("name", ""),
                 }
@@ -192,7 +193,7 @@ def _note_balance_exhausted(state: _ProxyState, status: int, body: bytes) -> Non
     logger.error(
         json.dumps(
             {
-                "msg": "upstream_balance_exhausted",
+                "msg": Event.UPSTREAM_BALANCE_EXHAUSTED,
                 "provider": provider,
                 "upstream": _safe_upstream(state.upstream),
                 "error_message": message[:_BALANCE_BODY_CHARS],
@@ -218,6 +219,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
         "content-length",
         "transfer-encoding",
         "accept-encoding",
+        "x-trace-id",
     }
     for k, v in state.request.headers.items():
         if k.lower() not in skip_headers:
@@ -276,7 +278,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         logger.warning(
                             json.dumps(
                                 {
-                                    "msg": "proxy_retry",
+                                    "msg": Event.PROXY_RETRY,
                                     "path": state.request.path,
                                     "attempt": attempt + 1,
                                     "latency_ms": latency_ms,
@@ -477,7 +479,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                         logger.warning(
                                             json.dumps(
                                                 {
-                                                    "msg": "stream_multiple_message_start",
+                                                    "msg": Event.STREAM_MULTIPLE_MESSAGE_START,
                                                     "count": message_starts,
                                                     "model": state.request_body.get(
                                                         "model", ""
@@ -505,7 +507,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         logger.warning(
                             json.dumps(
                                 {
-                                    "msg": "stream_interrupted",
+                                    "msg": Event.STREAM_INTERRUPTED,
                                     "stage": diag_stage,
                                     "error_type": type(e).__name__,
                                     "error": str(e),
@@ -537,7 +539,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         logger.warning(
                             json.dumps(
                                 {
-                                    "msg": "write_eof_failed",
+                                    "msg": Event.WRITE_EOF_FAILED,
                                     "error_type": type(e).__name__,
                                     "error": str(e),
                                     "stream_error": stream_error,
@@ -679,7 +681,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     logger.info(
                         json.dumps(
                             {
-                                "msg": "proxy_request",
+                                "msg": Event.PROXY_REQUEST,
                                 "method": state.request.method,
                                 "path": state.request.path,
                                 "status": upstream_resp.status,
@@ -694,7 +696,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         logger.warning(
                             json.dumps(
                                 {
-                                    "msg": "proxy_http_error_body",
+                                    "msg": Event.PROXY_HTTP_ERROR_BODY,
                                     "model": state.request_body.get("model", ""),
                                     "status": upstream_resp.status,
                                     "latency_ms": latency_ms,
@@ -719,7 +721,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                 logger.warning(
                     json.dumps(
                         {
-                            "msg": "proxy_retry",
+                            "msg": Event.PROXY_RETRY,
                             "reason": "connection",
                             "path": state.request.path,
                             "attempt": attempt + 1,
@@ -733,7 +735,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
             logger.error(
                 json.dumps(
                     {
-                        "msg": "proxy_error",
+                        "msg": Event.PROXY_ERROR,
                         "path": state.request.path,
                         "error": str(e),
                         # Diagnostic (temporary): exception type + stage. Previously only

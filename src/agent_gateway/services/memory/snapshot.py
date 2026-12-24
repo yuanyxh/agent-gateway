@@ -35,6 +35,7 @@ from agent_gateway.core.conventions import (
     format_utc_timestamp,
 )
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 from agent_gateway.core.types import (
     BoundaryError,
     JsonValue,
@@ -1245,7 +1246,7 @@ def export_snapshot(
         logger.info(
             json.dumps(
                 {
-                    "msg": "snapshot",
+                    "msg": Event.SNAPSHOT,
                     "operation": "export",
                     "trace_id": trace_id,
                     "status": "complete",
@@ -1268,7 +1269,7 @@ def export_snapshot(
         logger.warning(
             json.dumps(
                 {
-                    "msg": "snapshot",
+                    "msg": Event.SNAPSHOT,
                     "operation": "export",
                     "trace_id": trace_id,
                     "status": status,
@@ -1286,7 +1287,7 @@ def export_snapshot(
         logger.warning(
             json.dumps(
                 {
-                    "msg": "snapshot",
+                    "msg": Event.SNAPSHOT,
                     "operation": "export",
                     "trace_id": trace_id,
                     "status": "error",

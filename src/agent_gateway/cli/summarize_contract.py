@@ -7,6 +7,7 @@ from typing import Any
 from agent_gateway.core.config_schema import CONFIG_KEYS as _CONFIG_KEYS
 
 from agent_gateway.core import storage
+from agent_gateway.core.observability import SUMMARIZE_ERROR_CODES
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
     DOMAIN_STATUSES,
@@ -21,29 +22,7 @@ from agent_gateway.services.summarize.summary_llm import (
 
 __all__ = ["summarize_contract"]
 
-_ERROR_CODE_MAP = {
-    "CONFIG": "config",
-    "FETCH_MEMORY": "fetch_memory",
-    "WRITE": "write",
-    "COLD_SYNC": "cold_sync",
-    "COLD_SYNC_DEAD_LETTER": "cold_sync_dead_letter",
-    "AGGREGATE_JSON": "aggregate_json",
-    "PROMPT_JSON_PARSE": "prompt_json_parse",
-    "PROMPT_JSON_MISS": "prompt_json_miss",
-    "RULES_JSON": "rules_json",
-    "RULES_LLM": "rules_llm",
-    "REFINE_FALLBACK": "refine_fallback",
-    "REFINE_GEN": "refine_gen",
-    "REFINE_JUDGE": "refine_judge",
-    "REFINE_JUDGE_JSON": "refine_judge_json",
-    "REFINE_KEYWORD": "refine_keyword",
-    "REFINE_KEYWORD_DEAD_LETTER": "refine_keyword_dead_letter",
-    "GIT_ADD": "git_add",
-    "GIT_COMMIT": "git_commit",
-    "GIT_TIMEOUT": "git_timeout",
-    "GIT_ERROR": "git_error",
-    "UNKNOWN": "unknown",
-}
+_ERROR_CODE_MAP = {code: code.lower() for code in SUMMARIZE_ERROR_CODES}
 
 REFINE_STATS_FIELDS = [
     "ok",

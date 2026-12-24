@@ -14,6 +14,7 @@ from typing import TypedDict
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 from agent_gateway.core.types import JsonValue
 from agent_gateway.core.prompt_loader import template as prompt_template
 from agent_gateway.llm import client as llm_client
@@ -181,11 +182,20 @@ def _emit(
     try:
         store.record_event(result, profile=profile, retention_days=retention_days)
     except Exception as exc:  # noqa: BLE001 - observability never breaks scoring
-        logger.warning("quality event write failed: %s", exc)
+        logger.warning(
+            json.dumps(
+                {
+                    "msg": Event.QUALITY_WARNING,
+                    "component": "service",
+                    "operation": "record_event",
+                    "error": str(exc),
+                }
+            )
+        )
     logger.info(
         json.dumps(
             {
-                "msg": "quality_score",
+                "msg": Event.QUALITY_SCORE,
                 "trace_id": result.get("trace_id"),
                 "profile": profile,
                 "status": _log_status(result),
@@ -353,7 +363,16 @@ def _score_item(
         try:
             cached = store.cache_get(key)
         except Exception as exc:  # noqa: BLE001 - cache never breaks scoring
-            logger.warning("quality cache read failed: %s", exc)
+            logger.warning(
+                json.dumps(
+                    {
+                        "msg": Event.QUALITY_WARNING,
+                        "component": "service",
+                        "operation": "cache_read",
+                        "error": str(exc),
+                    }
+                )
+            )
             cached = None
         if isinstance(cached, dict):
             result = dict(cached)
@@ -418,7 +437,16 @@ def _score_item(
                 degraded=True,
             )
         except Exception as exc:  # noqa: BLE001 - engine error isolation
-            logger.warning("quality engine %s failed: %s", engine.name, exc)
+            logger.warning(
+                json.dumps(
+                    {
+                        "msg": Event.QUALITY_WARNING,
+                        "component": "service",
+                        "operation": "engine",
+                        "error": f"{engine.name}: {exc}",
+                    }
+                )
+            )
             res = EngineResult(
                 engine=engine.name,
                 ok=False,
@@ -478,7 +506,16 @@ def _score_item(
                     max_entries=cfg.cache.max_entries,
                 )
             except Exception as exc:  # noqa: BLE001 - cache never breaks scoring
-                logger.warning("quality cache write failed: %s", exc)
+                logger.warning(
+                    json.dumps(
+                        {
+                            "msg": Event.QUALITY_WARNING,
+                            "component": "service",
+                            "operation": "cache_write",
+                            "error": str(exc),
+                        }
+                    )
+                )
     else:
         code = final.error_code or (ERROR_NO_ENGINE if final.ok else ERROR_INTERNAL)
         result = _result(
@@ -668,7 +705,16 @@ def score_batch(
             try:
                 results[index] = future.result()
             except Exception as exc:  # noqa: BLE001 - per-item isolation
-                logger.warning("quality worker %s failed: %s", index, exc)
+                logger.warning(
+                    json.dumps(
+                        {
+                            "msg": Event.QUALITY_WARNING,
+                            "component": "service",
+                            "operation": "worker",
+                            "error": f"{index}: {exc}",
+                        }
+                    )
+                )
                 result = _result(
                     item_id=str(index),
                     trace_id=trace,
@@ -690,7 +736,7 @@ def score_batch(
     logger.info(
         json.dumps(
             {
-                "msg": "quality_batch",
+                "msg": Event.QUALITY_BATCH,
                 "trace_id": trace,
                 "profile": profile_name,
                 "caller": caller,

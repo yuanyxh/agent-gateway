@@ -45,6 +45,7 @@ from agent_gateway.core.config import (
 )
 from agent_gateway.core.conventions import format_utc_timestamp
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 from agent_gateway.core.types import JsonValue, require_object
 
 # Dedicated log file (~/.cache/agent-gateway/llm_client.log): the single cross-process
@@ -435,7 +436,9 @@ def _httpx_timeout(read_seconds: float) -> httpx.Timeout:
     )
 
 
-def _emit_log(event: str, *, level: int = logging.INFO, **fields: object) -> None:
+def _emit_log(
+    event: str | Event, *, level: int = logging.INFO, **fields: object
+) -> None:
     payload: dict[str, object] = {
         "timestamp": format_utc_timestamp(),
         "msg": event,
@@ -559,7 +562,7 @@ def _advance_attempt(
 ) -> tuple[str, float]:
     if failure is None:
         _emit_log(
-            "llm_call_ok",
+            Event.LLM_CALL_OK,
             label=label,
             attempt=attempt,
             attempts=policy.max_attempts,
@@ -574,7 +577,7 @@ def _advance_attempt(
             attempt=attempt,
             attempts=policy.max_attempts,
             started=started,
-            event="llm_call_retry",
+            event=Event.LLM_CALL_RETRY,
             delay_ms=int(delay * 1000),
         )
         return "retry", delay
@@ -584,7 +587,7 @@ def _advance_attempt(
         attempt=attempt,
         attempts=policy.max_attempts,
         started=started,
-        event="llm_call_failed",
+        event=Event.LLM_CALL_FAILED,
     )
     return "fail", 0.0
 
@@ -615,8 +618,7 @@ def _run_sync_chat(
     tgt = target or default_target()
     if not tgt.ready:
         _emit_log(
-            "llm_not_configured",
-            level=logging.DEBUG,
+            Event.LLM_NOT_CONFIGURED,
             label=label,
             kind=FailureKind.UNCONFIGURED.value,
         )
@@ -773,8 +775,7 @@ async def achat(
     tgt = target or default_target()
     if not tgt.ready:
         _emit_log(
-            "llm_not_configured",
-            level=logging.DEBUG,
+            Event.LLM_NOT_CONFIGURED,
             label=label,
             kind=FailureKind.UNCONFIGURED.value,
         )

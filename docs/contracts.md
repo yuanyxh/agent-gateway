@@ -18,7 +18,7 @@
 
 ## 契约清单与 manifest 顺序
 
-`contracts/` 固定包含 16 个契约文件和 1 个 `manifest.json`。每个契约文件顶层带 `contract_version: 1`，单个契约文件不得超过 256 KB（262144 字节）。`manifest.json` 按以下固定顺序列出契约名、文件名与版本：
+`contracts/` 固定包含 17 个契约文件和 1 个 `manifest.json`。每个契约文件顶层带 `contract_version: 1`，单个契约文件不得超过 256 KB（262144 字节）。`manifest.json` 按以下固定顺序列出契约名、文件名与版本：
 
 | 顺序 | 契约名 | 文件 | 主要来源 |
 | --- | --- | --- | --- |
@@ -38,6 +38,9 @@
 | 14 | `quality` | `quality.json` | `cli/quality_contract.py` |
 | 15 | `summarize` | `summarize.json` | `cli/summarize_contract.py` |
 | 16 | `mesh` | `mesh.json` | `cli/mesh_contract.py` 与 mesh 模型/路由 |
+| 17 | `observability` | `observability.json` | `core/observability.py`（渠道/事件/字段/隐私/trace/错误词表单一来源） |
+
+`observability.json` 覆盖 `server`、`llm_client`、`token_proxy`、`quality`、`graph`、`summarize_error`、`retrieval_trace`、`swift_debug_llm` 8 个渠道的事件与字段，声明普通事件禁止字段、按事件白名单的受控 trace 字段（仅内部保留，不得进入 API/工具）、`X-Trace-Id` 追踪规格与错误词表；`conventions/proxy/memory/quality/graph-protocol` 的 logging 字段由它派生，不再手写第二份表。
 
 `manifest.json` 本身不算契约文件，但随 `contracts/` 一并生成与校验。
 

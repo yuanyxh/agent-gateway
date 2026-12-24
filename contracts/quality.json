@@ -556,6 +556,14 @@
           "failed",
           "elapsed_ms"
         ]
+      },
+      "quality_warning": {
+        "fields": [
+          "msg",
+          "component",
+          "operation",
+          "error"
+        ]
       }
     },
     "trace": {

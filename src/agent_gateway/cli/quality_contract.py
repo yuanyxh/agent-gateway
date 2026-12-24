@@ -5,14 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core.config_schema import CONFIG_KEYS as _CONFIG_KEYS
+from agent_gateway.core.observability import CHANNELS, event_fields
 
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
     DOMAIN_STATUSES,
     ERROR_NAMESPACES,
     HEALTH_QUALITY_FIELDS,
-    QUALITY_BATCH_LOG_FIELDS,
-    QUALITY_SCORE_LOG_FIELDS,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
 )
@@ -263,8 +262,10 @@ def quality_contract() -> dict[str, Any]:
         "logs": {
             "status_values": list(DOMAIN_STATUSES["quality_log"]),
             "events": {
-                "quality_score": {"fields": list(QUALITY_SCORE_LOG_FIELDS)},
-                "quality_batch": {"fields": list(QUALITY_BATCH_LOG_FIELDS)},
+                name: {"fields": list(event_fields(name))}
+                for name in next(
+                    channel.events for channel in CHANNELS if channel.name == "quality"
+                )
             },
             "trace": {
                 "header": TRACE_ID_HEADER,

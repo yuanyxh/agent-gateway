@@ -14,6 +14,7 @@ validation and warnings can be added here.
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import json
 from typing import Any
 
@@ -57,7 +58,7 @@ def api_format_of(provider: dict[str, Any]) -> str:
         logger.warning(
             json.dumps(
                 {
-                    "msg": "provider_api_format_invalid",
+                    "msg": Event.PROVIDER_API_FORMAT_INVALID,
                     "provider": provider.get(KEY_NAME, ""),
                     "value": str(value),
                     "effect": "fall back to anthropic",

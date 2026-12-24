@@ -6,6 +6,7 @@ Every response is one JSON object; failures are ok:false with a stable reason.
 """
 
 from __future__ import annotations
+from agent_gateway.core.conventions import format_utc_timestamp
 
 import json
 import os
@@ -14,11 +15,11 @@ import sys
 import time
 import traceback
 import uuid
-from datetime import datetime, timezone
 from types import FrameType
 from typing import Any
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.observability import Event
 from agent_gateway.core.conventions import (
     ERROR_BAD_REQUEST,
     ERROR_CONTENT_HASH_MISMATCH,
@@ -226,7 +227,15 @@ def _skip_path(rel_path: str) -> bool:
 
 def _skipped_large(rel_path: str, size: int) -> dict[str, Any]:
     logger.warning(
-        json.dumps({"event": "skipped_large", "file": rel_path, "size": size})
+        json.dumps(
+            {
+                "ts": format_utc_timestamp(),
+                "msg": Event.SKIPPED_LARGE,
+                "event": Event.SKIPPED_LARGE,
+                "file": rel_path,
+                "size": size,
+            }
+        )
     )
     return {
         "ok": True,
@@ -429,7 +438,8 @@ def _log(
     logger.info(
         json.dumps(
             {
-                "ts": datetime.now(timezone.utc).isoformat(),
+                "ts": format_utc_timestamp(),
+                "msg": Event.GRAPH_INDEXER,
                 "trace_id": trace_id,
                 "op": req.get("op"),
                 "project": req.get("root"),
@@ -469,7 +479,16 @@ def handle_line(raw: str) -> dict[str, Any]:
             "reason": ERROR_BAD_REQUEST,
         }
     except Exception as exc:
-        logger.error(traceback.format_exc())
+        logger.error(
+            json.dumps(
+                {
+                    "ts": format_utc_timestamp(),
+                    "msg": Event.GRAPH_INTERNAL_ERROR,
+                    "error": traceback.format_exc(),
+                },
+                ensure_ascii=False,
+            )
+        )
         response = {
             "ok": False,
             "op": req.get("op"),
@@ -478,6 +497,20 @@ def handle_line(raw: str) -> dict[str, Any]:
         }
     _log(trace_id, req, response, (time.perf_counter() - started) * 1000)
     return response
+
+
+def _log_marker_error(phase: str, exc: BaseException) -> None:
+    logger.warning(
+        json.dumps(
+            {
+                "ts": format_utc_timestamp(),
+                "msg": Event.GRAPH_MARKER_ERROR,
+                "phase": phase,
+                "error": str(exc),
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 def _install_stop_handlers() -> None:
@@ -497,7 +530,7 @@ def main() -> int:
             indexer_marker.register(root)
             registered = True
         except OSError as exc:
-            logger.warning("indexer marker unavailable: %s", exc)
+            _log_marker_error("register", exc)
     _install_stop_handlers()
     try:
         for raw in sys.stdin.buffer:
@@ -514,7 +547,7 @@ def main() -> int:
             try:
                 indexer_marker.unregister(root)
             except OSError as exc:
-                logger.warning("indexer marker cleanup failed: %s", exc)
+                _log_marker_error("cleanup", exc)
     return 0
 
 

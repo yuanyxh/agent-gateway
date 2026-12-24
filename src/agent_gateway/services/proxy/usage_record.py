@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -68,7 +69,9 @@ def record_tool_outputs(
                 ],
             )
     except Exception as e:
-        logger.error(json.dumps({"msg": "tool_output_record_failed", "error": str(e)}))
+        logger.error(
+            json.dumps({"msg": Event.TOOL_OUTPUT_RECORD_FAILED, "error": str(e)})
+        )
 
 
 async def record_usage(
@@ -196,7 +199,7 @@ async def record_usage(
         logger.info(
             json.dumps(
                 {
-                    "msg": "usage_recorded",
+                    "msg": Event.USAGE_RECORDED,
                     "model": model,
                     "input_tokens": usage["input_tokens"],
                     "output_tokens": usage["output_tokens"],
@@ -218,4 +221,4 @@ async def record_usage(
                 session_key=compute_session_key(request_body),
             )
     except Exception as e:
-        logger.error(json.dumps({"msg": "usage_record_failed", "error": str(e)}))
+        logger.error(json.dumps({"msg": Event.USAGE_RECORD_FAILED, "error": str(e)}))

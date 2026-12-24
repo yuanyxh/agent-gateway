@@ -6,15 +6,16 @@ lands on the same file instead of the first one falling back to the cache.
 """
 
 from __future__ import annotations
+from agent_gateway.core.conventions import format_utc_timestamp
 
 import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
 
 from agent_gateway.core import project_paths
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 
 
 def registered_root() -> str:
@@ -61,7 +62,8 @@ def log_partial_parse(path: str) -> None:
     logging.getLogger("graph").warning(
         json.dumps(
             {
-                "ts": datetime.now(timezone.utc).isoformat(),
+                "ts": format_utc_timestamp(),
+                "msg": Event.GRAPH_PARTIAL_PARSE,
                 "op": "partial_parse",
                 "file": path,
                 "error": "tree-sitter error nodes",

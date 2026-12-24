@@ -20,6 +20,7 @@
       "format": "jsonl",
       "fields": [
         "ts",
+        "msg",
         "trace_id",
         "op",
         "project",

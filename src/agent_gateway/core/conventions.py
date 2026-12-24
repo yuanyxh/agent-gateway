@@ -466,51 +466,6 @@ DOMAIN_STATUSES: dict[str, list[str]] = {
 }
 
 
-QUALITY_SCORE_LOG_FIELDS = [
-    "msg",
-    "trace_id",
-    "profile",
-    "status",
-    "ok",
-    "score",
-    "category",
-    "types",
-    "engine",
-    "cached",
-    "truncated",
-    "error_code",
-    "elapsed_ms",
-]
-QUALITY_BATCH_LOG_FIELDS = [
-    "msg",
-    "trace_id",
-    "profile",
-    "caller",
-    "total",
-    "ok",
-    "failed",
-    "elapsed_ms",
-]
-GRAPH_INDEXER_LOG_FIELDS = [
-    "ts",
-    "trace_id",
-    "op",
-    "project",
-    "file",
-    "elapsed_ms",
-    "edge_count",
-    "unresolved_count",
-]
-SCHEDULE_RUN_LOG_FIELDS = [
-    "msg",
-    "trace_id",
-    "task",
-    "status",
-    "started_at",
-    "ended_at",
-    "elapsed_ms",
-    "error",
-]
 HEALTH_QUALITY_FIELDS = [
     "enabled",
     "profiles",
@@ -523,6 +478,8 @@ HEALTH_QUALITY_FIELDS = [
 
 
 def conventions_contract() -> dict[str, object]:
+    from agent_gateway.core.observability import legacy_logging_fields
+
     return {
         "package": PACKAGE_NAME,
         "contract_version": CONTRACT_VERSION,
@@ -717,48 +674,7 @@ def conventions_contract() -> dict[str, object]:
         "logging": {
             "text_format": "%(asctime)s [%(levelname)s] %(message)s",
             "jsonl": "one JSON object per line with ensure_ascii=false",
-            "fields": {
-                "tool_call": ["name", "ok", "elapsed_ms", "trace_id"],
-                "quality_score": list(QUALITY_SCORE_LOG_FIELDS),
-                "quality_batch": list(QUALITY_BATCH_LOG_FIELDS),
-                "graph_indexer": list(GRAPH_INDEXER_LOG_FIELDS),
-                "graph_partial_parse": ["ts", "op", "file", "error"],
-                "gateway_log": [
-                    "timestamp",
-                    "method",
-                    "path",
-                    "content_length",
-                    "status_code",
-                    "error_type",
-                    "error_message",
-                    "upstream",
-                    "latency_ms",
-                    "trace_id",
-                ],
-                "error_log": ["timestamp"],
-                "retrieval_trace": [
-                    "trace_id",
-                    "tool",
-                    "profile",
-                    "query",
-                    "status",
-                    "count",
-                    "related_count",
-                ],
-                "snapshot": [
-                    "msg",
-                    "trace_id",
-                    "operation",
-                    "status",
-                    "collections",
-                    "point_count",
-                    "payload_count",
-                    "shard_count",
-                    "elapsed_ms",
-                    "error_code",
-                ],
-                "schedule_run": list(SCHEDULE_RUN_LOG_FIELDS),
-            },
+            "fields": legacy_logging_fields(),
         },
         "health": {
             "statuses": list(HEALTH_STATUSES),

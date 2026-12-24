@@ -81,6 +81,11 @@
       "name": "mesh",
       "file": "mesh.json",
       "contract_version": 1
+    },
+    {
+      "name": "observability",
+      "file": "observability.json",
+      "contract_version": 1
     }
   ]
 }

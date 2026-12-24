@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 
-logger = setup_logging("quality")
+logger = setup_logging("quality", json_format=True)
 
 _T = TypeVar("_T")
 
@@ -92,10 +93,28 @@ class QualityStore:
             )
             if any(marker in message for marker in corrupt_markers):
                 self._move_corrupt(path)
-            logger.warning("quality store open failed: %s", exc)
+            logger.warning(
+                json.dumps(
+                    {
+                        "msg": Event.QUALITY_WARNING,
+                        "component": "store",
+                        "operation": "open",
+                        "error": str(exc),
+                    }
+                )
+            )
             self.last_error = str(exc)
         except OSError as exc:
-            logger.warning("quality store open failed: %s", exc)
+            logger.warning(
+                json.dumps(
+                    {
+                        "msg": Event.QUALITY_WARNING,
+                        "component": "store",
+                        "operation": "open",
+                        "error": str(exc),
+                    }
+                )
+            )
             self.last_error = str(exc)
         return None
 
@@ -122,7 +141,16 @@ class QualityStore:
                 self.last_error = None
                 return result
             except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
-                logger.warning("quality store operation failed: %s", exc)
+                logger.warning(
+                    json.dumps(
+                        {
+                            "msg": Event.QUALITY_WARNING,
+                            "component": "store",
+                            "operation": "operation",
+                            "error": str(exc),
+                        }
+                    )
+                )
                 self.last_error = str(exc)
                 return None
 

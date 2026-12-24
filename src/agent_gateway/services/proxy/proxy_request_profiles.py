@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core.observability import Event
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -66,10 +67,10 @@ def apply_request_policy(
         original = body.get("model", "")
         body["model"] = policy.model
         changed = True
-        logger.debug(
+        logger.info(
             json.dumps(
                 {
-                    "msg": "profile_model_override",
+                    "msg": Event.PROFILE_MODEL_OVERRIDE,
                     "profile": policy.name,
                     "from": original,
                     "to": policy.model,

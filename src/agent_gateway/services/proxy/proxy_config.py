@@ -7,6 +7,7 @@ from typing import Any
 
 import aiohttp
 from aiohttp import web
+from agent_gateway.core.observability import Event
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_provider import (
@@ -120,7 +121,7 @@ def _load_providers() -> list[dict[str, Any]]:
         parsed = json.loads(PROVIDERS_JSON)
     except json.JSONDecodeError:
         logger.warning(
-            json.dumps({"msg": "providers_json_invalid", "error": "bad JSON"})
+            json.dumps({"msg": Event.PROVIDERS_JSON_INVALID, "error": "bad JSON"})
         )
         return []
 
@@ -136,7 +137,7 @@ def _load_providers() -> list[dict[str, Any]]:
             logger.warning(
                 json.dumps(
                     {
-                        "msg": "provider_config_missing",
+                        "msg": Event.PROVIDER_CONFIG_MISSING,
                         "provider": p.get("name", ""),
                         "keys": absent,
                         "effect": "this provider may not route to the expected model",

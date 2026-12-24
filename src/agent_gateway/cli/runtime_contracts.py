@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_gateway.core.observability import event_fields
 from agent_gateway.core.conventions import (
     CONFIG_FILE_ENV,
     CONFIG_FILE_NAME,
@@ -12,7 +13,6 @@ from agent_gateway.core.conventions import (
     DEFAULT_GATEWAY_HOME,
     GATEWAY_CACHE_ENV,
     GATEWAY_HOME_ENV,
-    GRAPH_INDEXER_LOG_FIELDS,
     HEALTH_STATUSES,
     HEALTH_STATUS_OK,
     INDEXER_TRACE_PATTERN,
@@ -60,7 +60,7 @@ def graph_protocol_contract() -> dict[str, Any]:
             "log": {
                 "file": GRAPH_LOG_FILE,
                 "format": "jsonl",
-                "fields": list(GRAPH_INDEXER_LOG_FIELDS),
+                "fields": list(event_fields("graph_indexer")),
             },
         },
         "engine": {

@@ -10,11 +10,13 @@ import json
 import os
 import threading
 from collections import deque
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import PRIVACY
 from agent_gateway.core.paths import gateway_cache
 
 logger = setup_logging("server")
@@ -85,6 +87,19 @@ def record(payload: dict[str, Any]) -> None:
 def recent(limit: int = 50) -> list[dict[str, Any]]:
     with _lock:
         return list(_ring)[-limit:]
+
+
+def public_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    hidden = set(
+        PRIVACY.controlled_trace_fields.get("retrieval_trace", {}).get(
+            "retrieval_trace", ()
+        )
+    )
+    return {key: value for key, value in row.items() if key not in hidden}
+
+
+def public_recent(limit: int = 50) -> list[dict[str, Any]]:
+    return [public_row(row) for row in recent(limit)]
 
 
 def stats() -> dict[str, Any]:
