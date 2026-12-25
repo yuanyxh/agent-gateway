@@ -12,7 +12,11 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent_gateway.core import config as gateway_config
-from agent_gateway.core.auth import AuthError, authenticate_request_with_context
+from agent_gateway.core.auth import (
+    AuthError,
+    authenticate_request_with_context,
+    missing_token_error,
+)
 from agent_gateway.core.conventions import (
     ERROR_INVALID_TOKEN,
     HEALTH_STATUS_OK,
@@ -188,7 +192,13 @@ class EdgeApplication:
     ) -> tuple[TenantContext, Principal | None]:
         request = _request_context(scope)
         if not authenticate:
-            context = await asyncio.to_thread(self.resolver.resolve, request)
+            base_context = getattr(self.resolver, "base_context", None)
+            if callable(base_context):
+                context = await asyncio.to_thread(
+                    base_context, request.tenant_id, request.root
+                )
+            else:
+                context = await asyncio.to_thread(self.resolver.resolve, request)
             return context, None
 
         def load(hint: str | None) -> TenantContext:
@@ -207,9 +217,17 @@ class EdgeApplication:
                 )
             )
 
-        context, principal = await asyncio.to_thread(
-            authenticate_request_with_context, scope, load
-        )
+        try:
+            context, principal = await asyncio.to_thread(
+                authenticate_request_with_context, scope, load
+            )
+        except TenantError:
+            raw_auth = _header(scope, "authorization") or ""
+            scheme, _, token = raw_auth.partition(" ")
+            has_bearer = scheme.lower() == "bearer" and bool(token.strip())
+            if not has_bearer and self._public_health_enabled():
+                raise missing_token_error(request.tenant_id or "") from None
+            raise
         validator = getattr(self.resolver, "validate_principal", None)
         if callable(validator):
             await asyncio.to_thread(validator, context, principal)

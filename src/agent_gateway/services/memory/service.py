@@ -592,13 +592,40 @@ class MemoryService:
 
         ctx = self.context
         principal = current_principal() or Principal.local(ctx.tenant_id, ctx.user_id)
-        requested_mode = str(
-            arguments.get("scope_mode")
-            or arguments.get("retrieval_mode")
-            or config.retrieval_mode(ctx)
+        project_cfg = None
+        project_mode = ""
+        selector = str(
+            arguments.get("project_id") or arguments.get("project_path") or ""
         ).strip()
+        if selector:
+            from agent_gateway.core import project_config as project_config_module
+            from agent_gateway.core.project_registry import (
+                ProjectPathDenied,
+                resolve_project_path,
+            )
+
+            try:
+                entry = await asyncio.to_thread(resolve_project_path, ctx, selector)
+            except ProjectPathDenied as exc:
+                return {
+                    "error": "project_path_denied",
+                    "error_code": "project_path_denied",
+                    "detail": str(exc),
+                }
+            config_path = project_config_module.project_config_path(entry.root)
+            if os.path.isfile(config_path):
+                project_cfg = await asyncio.to_thread(
+                    project_config_module.load_project_config, entry.root
+                )
+                project_mode = project_cfg.retrieval_mode
+        explicit_mode = str(
+            arguments.get("scope_mode") or arguments.get("retrieval_mode") or ""
+        ).strip()
+        requested_mode = explicit_mode or project_mode or config.retrieval_mode(ctx)
         try:
-            resolved_scope_filter = resolve_retrieval_mode(requested_mode, principal)
+            resolved_scope_filter = resolve_retrieval_mode(
+                requested_mode, principal, project_cfg
+            )
         except Exception as exc:  # noqa: BLE001 - unauthorized mode fails closed
             from agent_gateway.core.principal import ScopeError
 

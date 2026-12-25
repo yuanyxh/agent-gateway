@@ -260,6 +260,68 @@ class RetrievalModesTest(unittest.TestCase):
             ["personal", "authorized", "global"],
         )
 
+    def test_tool_recall_consumes_project_retrieval_mode(self) -> None:
+        from agent_gateway.core.project_registry import register_project
+
+        project = self.root / "project"
+        (project / ".agent-gateway").mkdir(parents=True)
+        (project / ".agent-gateway" / "config.json").write_text(
+            '{"version":2,"memory":{"retrievalMode":"authorized"}}',
+            encoding="utf-8",
+        )
+        register_project(self.ctx, "proj", str(project))
+        runtime = SimpleNamespace(
+            get_hot_memory=lambda: None,
+            get_qdrant=lambda: None,
+            layout=SimpleNamespace(),
+        )
+        service = MemoryService(self.ctx, cast(Any, runtime))
+        fake = _FakePipeline()
+        with (
+            mock.patch(
+                "agent_gateway.services.memory.service.ensure_hot_memory",
+                new=mock.AsyncMock(return_value=True),
+            ),
+            mock.patch.object(service, "_build_recall_pipeline", return_value=fake),
+            mock.patch.object(config, "memory_anchors_enabled", return_value=False),
+            mock.patch.object(config, "memory_neuron_eval_freeze", return_value=True),
+            mock.patch.object(config, "retrieval_mode", return_value="personal"),
+            bind_tenant_context(self.ctx),
+        ):
+            base_ref = ScopeRef("acme", self.alice.scope_id, "alice")
+            base_filter = self._filter(self.principal, "personal")
+            with bind_identity(self.principal, base_ref, base_filter):
+                by_id = asyncio.run(
+                    service.tool_recall({"keywords": ["needle"], "project_id": "proj"})
+                )
+                by_path = asyncio.run(
+                    service.tool_recall(
+                        {"keywords": ["needle"], "project_path": str(project)}
+                    )
+                )
+                explicit = asyncio.run(
+                    service.tool_recall(
+                        {
+                            "keywords": ["needle"],
+                            "project_id": "proj",
+                            "scope_mode": "personal",
+                        }
+                    )
+                )
+                denied = asyncio.run(
+                    service.tool_recall(
+                        {"keywords": ["needle"], "project_id": "unknown"}
+                    )
+                )
+        self.assertEqual(by_id["scope_mode"], "authorized")
+        self.assertEqual(by_path["scope_mode"], "authorized")
+        self.assertEqual(explicit["scope_mode"], "personal")
+        self.assertEqual(denied["error"], "project_path_denied")
+        self.assertEqual(
+            [row.mode for row in fake.filters if row is not None],
+            ["authorized", "authorized", "personal"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

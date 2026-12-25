@@ -339,6 +339,12 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
         agent_id: Annotated[
             str, Field(description="Required when visibility=agent-specific.")
         ] = "unknown",
+        project_path: Annotated[
+            str | None, Field(description=param_text("param.recall_project_path"))
+        ] = None,
+        project_id: Annotated[
+            str | None, Field(description=param_text("param.project_id"))
+        ] = None,
         project: RecallProjectParam = None,
         ticket: RecallTicketParam = None,
         language: RecallLanguageParam = None,
@@ -361,6 +367,8 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
                     "include_superseded": include_superseded,
                     "layers": layers,
                     "agent_id": agent_id,
+                    "project_path": project_path,
+                    "project_id": project_id,
                     "project": project,
                     "ticket": ticket,
                     "language": language,

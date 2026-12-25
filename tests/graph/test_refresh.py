@@ -89,6 +89,41 @@ class RefreshTest(unittest.TestCase):
             refresh._run_refresh(str(self.root))
         self.assertEqual(refresh._TIMERS, {})
 
+    def test_refresh_binds_supplied_tenant_context(self) -> None:
+        from agent_gateway.core.tenant import (
+            TenantContext,
+            current_tenant_context,
+        )
+
+        tenant_root = self.root / "tenant"
+        tenant_root.mkdir()
+        (tenant_root / "agent-gateway.yaml").write_text(
+            "graph:\n  stateDir: custom-state\n", encoding="utf-8"
+        )
+        config_loader.reset_cache()
+        ctx = TenantContext("acme", "alice", str(tenant_root))
+        seen: list[object] = []
+
+        def fake_sync(root: str, *args: object) -> dict[str, object]:
+            seen.append(current_tenant_context())
+            return {"ok": True}
+
+        saved_dir = os.environ.pop("GATEWAY_PROJECT_DIR", None)
+        self.addCleanup(
+            lambda: (
+                os.environ.__setitem__("GATEWAY_PROJECT_DIR", saved_dir)
+                if saved_dir is not None
+                else None
+            )
+        )
+        with (
+            mock.patch.object(indexer_marker, "has_active", side_effect=[False, False]),
+            mock.patch.object(project_scan, "sync", side_effect=fake_sync),
+        ):
+            refresh._run_refresh(str(self.root), context=ctx)
+        self.assertEqual(seen, [ctx])
+        self.assertTrue((self.root / "custom-state").is_dir())
+
     def test_refresh_skips_when_another_process_holds_lock(self) -> None:
         with (
             mock.patch.object(indexer_marker, "has_active", side_effect=[False, False]),

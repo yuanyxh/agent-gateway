@@ -34,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qdrant-api-key", default="")
     parser.add_argument("--db", default="")
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--cursor", default="")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
@@ -67,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             default_user_id=user_id,
             apply=bool(args.apply) and not args.dry_run,
             limit=args.limit,
+            cursor=args.cursor or None,
             db_path=db_path if Path(db_path).is_file() else None,
         )
     finally:

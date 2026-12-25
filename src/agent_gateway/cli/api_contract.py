@@ -212,6 +212,8 @@ def _routes() -> list[dict[str, Any]]:
                     "extra_body": _field("object"),
                     "label": _field("string", default="host_chat"),
                     "background": _field("boolean", default=False),
+                    "profile": _field("string", default=""),
+                    "provider": _field("string", default=""),
                 }
             },
             response={
@@ -571,6 +573,11 @@ def _routes() -> list[dict[str, Any]]:
                     "batch_size": _field("integer", default=256, min=1, max=10000),
                     "max_points": _field("integer", min=0),
                     "time_budget_seconds": _field("number", min=0),
+                    "scope_ids": _field(
+                        "string",
+                        description='Use "all" with admin role for a full-tenant export',
+                    ),
+                    "full_tenant": _field("boolean", default=False),
                 }
             },
             response={
@@ -578,6 +585,8 @@ def _routes() -> list[dict[str, Any]]:
                 "success_envelope": True,
                 "fields": {
                     "ok": "boolean",
+                    "tenant_id": "string",
+                    "scope_ids": "string|array<string>",
                     "schema": "string",
                     "schema_version": "integer",
                     "status": "string",
