@@ -24,6 +24,7 @@ from mem0.embeddings.fastembed import FastEmbedEmbedding  # noqa: E402
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core import runtime_state as server_state  # noqa: E402
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import anchor_recall as memory_anchor_recall  # noqa: E402
@@ -118,7 +119,8 @@ class AnchorParallelTest(unittest.TestCase):
             data: dict[str, Any] = json.loads(result[0].text)
             return data
 
-        return asyncio.run(_run())
+        with bind_tenant_context(TenantContext.default_local()):
+            return asyncio.run(_run())
 
     def test_anchor_stage_starts_with_pipeline(self) -> None:
         pipeline_started = threading.Event()

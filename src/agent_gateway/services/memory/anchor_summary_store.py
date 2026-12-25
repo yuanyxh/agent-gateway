@@ -309,8 +309,29 @@ def _prompt_sha256() -> str:
 _SUMMARY_ROW_SQL = (
     "SELECT anchor_id, lang, content, facts_snapshot, facts_hash, model, "
     "prompt_sha256, fact_count, status, last_error, attempts, "
-    "next_retry_at, updated_at FROM anchor_summaries"
+    "next_retry_at, updated_at, scope_id FROM anchor_summaries"
 )
+
+
+def _bound_scope_id() -> str | None:
+    from agent_gateway.core.scope import current_scope_filter
+
+    bound = current_scope_filter()
+    return bound.active_scope_id if bound is not None else None
+
+
+def _anchor_scope(
+    connection: sqlite3.Connection, anchor_id: str, scope_id: str | None = None
+) -> str:
+    resolved = scope_id if scope_id is not None else _bound_scope_id()
+    if resolved is not None:
+        return str(resolved)
+    row = connection.execute(
+        "SELECT scope_id FROM anchors WHERE entity_id=? "
+        "ORDER BY CASE WHEN scope_id!='' THEN 0 ELSE 1 END, scope_id LIMIT 1",
+        (anchor_id,),
+    ).fetchone()
+    return str(row[0] or "") if row is not None else ""
 
 
 def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -328,30 +349,75 @@ def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
         "attempts": int(row[10] or 0),
         "next_retry_at": row[11],
         "updated_at": str(row[12] or ""),
+        "scope_id": str(row[13] or "") if len(row) > 13 else "",
     }
 
 
-def _load_row(anchor_id: str, lang: str, db_path: str | None) -> dict[str, Any] | None:
+def _load_row(
+    anchor_id: str,
+    lang: str,
+    db_path: str | None,
+    scope_id: str | None = None,
+) -> dict[str, Any] | None:
+    resolved_scope = scope_id if scope_id is not None else _bound_scope_id()
     with store.connect(db_path) as connection:
-        row = connection.execute(
+        rows = connection.execute(
             f"{_SUMMARY_ROW_SQL} WHERE anchor_id=? AND lang=?",
             (anchor_id, lang),
-        ).fetchone()
-    return _row_to_dict(row) if row is not None else None
+        ).fetchall()
+        if not rows:
+            return None
+        if resolved_scope is not None:
+            for row in rows:
+                item = _row_to_dict(row)
+                if item["scope_id"] == str(resolved_scope):
+                    return item
+            return None
+        if len(rows) == 1:
+            return _row_to_dict(rows[0])
+        scope = _anchor_scope(connection, anchor_id)
+        for row in rows:
+            item = _row_to_dict(row)
+            if item["scope_id"] == scope:
+                return item
+    return _row_to_dict(rows[0])
 
 
 def _load_rows(
-    connection: sqlite3.Connection, anchor_ids: list[str], lang: str
+    connection: sqlite3.Connection,
+    anchor_ids: list[str],
+    lang: str,
+    scope_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     rows: dict[str, dict[str, Any]] = {}
+    if scope_id is None:
+        scope_id = _bound_scope_id()
     for start in range(0, len(anchor_ids), 500):
         chunk = anchor_ids[start : start + 500]
         placeholders = ",".join("?" for _ in chunk)
+        params: list[Any] = [lang, *chunk]
+        if scope_id is not None:
+            scope_clause = " AND scope_id=?"
+            params.append(str(scope_id))
+        else:
+            from agent_gateway.core.scope import legacy_unscoped_visible
+
+            if not legacy_unscoped_visible():
+                scope_clause = " AND 1=0"
+            else:
+                scope_clause = (
+                    " AND (scope_id='' OR EXISTS (SELECT 1 FROM anchors a "
+                    "WHERE a.entity_id=anchor_summaries.anchor_id "
+                    "AND a.scope_id=anchor_summaries.scope_id) "
+                    "OR NOT EXISTS (SELECT 1 FROM anchors a WHERE a.entity_id=anchor_summaries.anchor_id))"
+                )
         for row in connection.execute(
-            f"{_SUMMARY_ROW_SQL} WHERE lang=? AND anchor_id IN ({placeholders})",
-            [lang, *chunk],
+            f"{_SUMMARY_ROW_SQL} WHERE lang=? AND anchor_id IN ({placeholders})"
+            f"{scope_clause}",
+            params,
         ).fetchall():
-            rows[str(row[0])] = _row_to_dict(row)
+            item = _row_to_dict(row)
+            rows.setdefault(item["anchor_id"], item)
     return rows
 
 
@@ -430,17 +496,19 @@ def _write_success(
     prompt_sha: str,
     fact_count: int,
     db_path: str | None,
+    scope_id: str | None = None,
 ) -> None:
     now = _utc_now().isoformat()
     content = json.dumps(
         {"sections": sections}, ensure_ascii=False, separators=(",", ":")
     )
     with store.connect(db_path) as connection:
+        scope = _anchor_scope(connection, anchor_id, scope_id)
         connection.execute(
             "INSERT INTO anchor_summaries (anchor_id, lang, content, facts_snapshot, "
             "facts_hash, model, prompt_sha256, fact_count, status, last_error, "
-            "attempts, next_retry_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', '', 0, NULL, ?) "
+            "attempts, next_retry_at, updated_at, scope_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', '', 0, NULL, ?, ?) "
             "ON CONFLICT(anchor_id, scope_id, lang) DO UPDATE SET content=excluded.content, "
             "facts_snapshot=excluded.facts_snapshot, facts_hash=excluded.facts_hash, "
             "model=excluded.model, prompt_sha256=excluded.prompt_sha256, "
@@ -456,6 +524,7 @@ def _write_success(
                 prompt_sha,
                 fact_count,
                 now,
+                scope,
             ),
         )
         connection.commit()
@@ -467,26 +536,32 @@ def _record_failure(
     existing: dict[str, Any] | None,
     error_code: str,
     db_path: str | None,
+    scope_id: str | None = None,
 ) -> int:
     attempts = int(existing["attempts"]) + 1 if existing is not None else 1
     now = _utc_now()
     next_retry = (now + timedelta(seconds=retry_delay(attempts))).isoformat()
     now_iso = now.isoformat()
     with store.connect(db_path) as connection:
+        scope = (
+            str(existing.get("scope_id") or "")
+            if existing is not None and existing.get("scope_id")
+            else _anchor_scope(connection, anchor_id, scope_id)
+        )
         if existing is None:
             connection.execute(
                 "INSERT INTO anchor_summaries (anchor_id, lang, content, facts_snapshot, "
                 "facts_hash, model, prompt_sha256, fact_count, status, last_error, "
-                "attempts, next_retry_at, updated_at) "
-                "VALUES (?, ?, NULL, '[]', '', '', '', 0, 'error', ?, ?, ?, ?)",
-                (anchor_id, lang, error_code, attempts, next_retry, now_iso),
+                "attempts, next_retry_at, updated_at, scope_id) "
+                "VALUES (?, ?, NULL, '[]', '', '', '', 0, 'error', ?, ?, ?, ?, ?)",
+                (anchor_id, lang, error_code, attempts, next_retry, now_iso, scope),
             )
         else:
             connection.execute(
                 "UPDATE anchor_summaries SET status='error', last_error=?, "
                 "attempts=?, next_retry_at=?, updated_at=? "
-                "WHERE anchor_id=? AND lang=?",
-                (error_code, attempts, next_retry, now_iso, anchor_id, lang),
+                "WHERE anchor_id=? AND lang=? AND scope_id=?",
+                (error_code, attempts, next_retry, now_iso, anchor_id, lang, scope),
             )
         connection.commit()
     return attempts
@@ -496,6 +571,7 @@ def due_for_access(
     anchor_ids: Iterable[str],
     lang: str = "",
     db_path: str | None = None,
+    scope_id: str | None = None,
 ) -> list[str]:
     ids: list[str] = []
     seen: set[str] = set()
@@ -515,10 +591,15 @@ def due_for_access(
         for start in range(0, len(ids), 500):
             chunk = ids[start : start + 500]
             placeholders = ",".join("?" for _ in chunk)
+            params: list[Any] = [resolved_lang, *chunk]
+            scope_clause = ""
+            if scope_id is not None:
+                scope_clause = " AND scope_id=?"
+                params.append(scope_id)
             for row in connection.execute(
                 "SELECT anchor_id, status, next_retry_at FROM anchor_summaries "
-                f"WHERE lang=? AND anchor_id IN ({placeholders})",
-                [resolved_lang, *chunk],
+                f"WHERE lang=? AND anchor_id IN ({placeholders}){scope_clause}",
+                params,
             ).fetchall():
                 rows[str(row[0])] = {
                     "status": str(row[1] or ""),
@@ -563,13 +644,20 @@ def _build_view(
     }
 
 
-def _current_generating(anchor_id: str, lang: str, db_path: str | None) -> bool:
+def _current_generating(
+    anchor_id: str,
+    lang: str,
+    db_path: str | None,
+    scope_id: str | None = None,
+) -> bool:
     from agent_gateway.services.memory import anchor_summary_refresh
 
     runtime = anchor_summary_refresh.current_refresh_runtime()
     if runtime is None:
         return False
-    return runtime.is_inflight(anchor_id, lang, db_path=db_path)
+    if scope_id is None:
+        return runtime.is_inflight(anchor_id, lang, db_path=db_path)
+    return runtime.is_inflight(anchor_id, lang, db_path=db_path, scope_id=scope_id)
 
 
 def summary_view(
@@ -578,16 +666,18 @@ def summary_view(
     facts: list[dict[str, Any]] | None = None,
     lang: str = "",
     db_path: str | None = None,
+    scope_id: str | None = None,
 ) -> dict[str, Any] | None:
     resolved_lang = lang or prompt_loader.current_lang()
-    row = _load_row(anchor_id, resolved_lang, db_path)
+    row = _load_row(anchor_id, resolved_lang, db_path, scope_id)
     if row is None:
         return None
     selected = facts if facts is not None else summary_facts(anchor_id, db_path=db_path)
+    scope = row.get("scope_id") or scope_id
     return _build_view(
         row,
         selected,
-        generating=_current_generating(anchor_id, resolved_lang, db_path),
+        generating=_current_generating(anchor_id, resolved_lang, db_path, scope),
         model=llm_client.model_identity(),
         prompt_sha=_prompt_sha256(),
     )
@@ -599,6 +689,7 @@ def summary_views(
     lang: str = "",
     facts_by_anchor: dict[str, list[dict[str, Any]]] | None = None,
     db_path: str | None = None,
+    scope_id: str | None = None,
 ) -> dict[str, dict[str, Any] | None]:
     ids = _unique_ids(anchor_ids)
     if not ids:
@@ -608,7 +699,7 @@ def summary_views(
     prompt_sha = _prompt_sha256()
     now_dt = datetime.now().astimezone()
     with store.connect(db_path) as connection:
-        rows = _load_rows(connection, ids, resolved_lang)
+        rows = _load_rows(connection, ids, resolved_lang, scope_id)
         if facts_by_anchor is None:
             facts_map = summary_facts_with_connection(connection, ids, now_dt)
         else:
@@ -625,7 +716,9 @@ def summary_views(
         result[anchor_id] = _build_view(
             row,
             facts_map.get(anchor_id, []),
-            generating=_current_generating(anchor_id, resolved_lang, db_path),
+            generating=_current_generating(
+                anchor_id, resolved_lang, db_path, row.get("scope_id") or scope_id
+            ),
             model=model,
             prompt_sha=prompt_sha,
         )
@@ -645,7 +738,13 @@ def preview_text(view: dict[str, Any]) -> tuple[str, bool]:
     return text[: PREVIEW_MAX_CHARS - 1].rstrip() + "…", True
 
 
-def db_summary_stats(db_path: str | None = None) -> dict[str, Any]:
+def db_summary_stats(
+    db_path: str | None = None, scope_filter: Any = None
+) -> dict[str, Any]:
+    if scope_filter is None:
+        from agent_gateway.core.scope import current_scope_filter
+
+        scope_filter = current_scope_filter()
     lang = prompt_loader.current_lang()
     model = llm_client.model_identity()
     prompt_sha = _prompt_sha256()
@@ -653,19 +752,34 @@ def db_summary_stats(db_path: str | None = None) -> dict[str, Any]:
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT anchor_id, lang, content, facts_hash, model, prompt_sha256, "
-            "status, updated_at FROM anchor_summaries"
+            "status, updated_at, scope_id FROM anchor_summaries"
         ).fetchall()
-        active_ids = sorted(
-            {
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT entity_id FROM anchors WHERE status='active'"
-                ).fetchall()
-            }
+        allowed = (
+            set(scope_filter.readable_scope_ids) if scope_filter is not None else None
         )
-        loaded = load_anchor_facts_batch(connection, active_ids, now_dt)
+        from agent_gateway.core.scope import legacy_unscoped_visible
+
+        include_empty = allowed is None or legacy_unscoped_visible()
+
+        def visible_scope(raw: Any) -> bool:
+            scope = str(raw or "")
+            return allowed is None or scope in allowed or (include_empty and not scope)
+
+        active_rows = connection.execute(
+            "SELECT entity_id, scope_id FROM anchors WHERE status='active'"
+        ).fetchall()
+        scope_by_anchor = {
+            str(row[0]): str(row[1] or "")
+            for row in active_rows
+            if visible_scope(row[1])
+        }
+        active_ids = sorted(scope_by_anchor)
+        loaded = load_anchor_facts_batch(
+            connection, active_ids, now_dt, scope_filter=scope_filter
+        )
+    rows = [row for row in rows if visible_scope(row[8])]
     by_key = {
-        (str(row[0]), str(row[1])): {
+        (str(row[0]), str(row[1]), str(row[8] or "")): {
             "content": row[2],
             "facts_hash": str(row[3] or ""),
             "model": str(row[4] or ""),
@@ -683,7 +797,7 @@ def db_summary_stats(db_path: str | None = None) -> dict[str, Any]:
         if not facts:
             continue
         snapshot_hash = facts_hash(facts_snapshot(facts))
-        row = by_key.get((anchor_id, lang))
+        row = by_key.get((anchor_id, lang, scope_by_anchor.get(anchor_id, "")))
         if row is None:
             missing += 1
             stale += 1

@@ -79,12 +79,47 @@ def _bump(current: float, delta: float) -> float:
     return min(1.0, current + delta * (1.0 - current))
 
 
-def _decay_synapses(days: float, db_path: str | None, tuning: StrengthTuning) -> int:
+def _scope_sql(
+    column: str, scope_filter: Any, *, legacy_visible: bool
+) -> tuple[str, list[Any]]:
+    if scope_filter is None:
+        return "", []
+    allowed = list(scope_filter.readable_scope_ids)
+    if not allowed:
+        return " AND 1=0", []
+    marks = ",".join("?" for _ in allowed)
+    if legacy_visible:
+        return f" AND ({column} IN ({marks}) OR {column}='')", [*allowed]
+    return f" AND {column} IN ({marks})", [*allowed]
+
+
+def _resolved_scope_filter(scope_filter: Any) -> Any:
+    if scope_filter is not None:
+        return scope_filter
+    from agent_gateway.core.scope import current_scope_filter
+
+    return current_scope_filter()
+
+
+def _decay_synapses(
+    days: float,
+    db_path: str | None,
+    tuning: StrengthTuning,
+    scope_filter: Any = None,
+) -> int:
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
     factor = math.exp(-math.log(2) * days / tuning.synapse_half_life_days)
+    scope_sql, scope_params = _scope_sql(
+        "scope_id",
+        _resolved_scope_filter(scope_filter),
+        legacy_visible=legacy_unscoped_visible(),
+    )
     with store.connect(db_path) as connection:
         return connection.execute(
-            "UPDATE synapses SET weight=MAX(0.0, weight*?) WHERE status='active'",
-            (factor,),
+            f"UPDATE synapses SET weight=MAX(0.0, weight*?) "
+            f"WHERE status='active'{scope_sql}",
+            (factor, *scope_params),
         ).rowcount
 
 
@@ -93,9 +128,11 @@ def apply_decay(
     now: datetime | None = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> dict[str, Any]:
     now = _now(now)
     tuning = _tuning(context)
+    selected = _resolved_scope_filter(scope_filter)
     last = network.get_meta("last_decay_at", db_path=db_path)
     if not last:
         network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
@@ -104,19 +141,30 @@ def apply_decay(
     if days <= 0:
         return {"memory_rows": 0, "synapse_rows": 0, "days": 0.0}
     if config.memory_brain_forgetting(context):
-        result = forgetting.apply_decay_v3(now=now, db_path=db_path, context=context)
+        result = forgetting.apply_decay_v3(
+            now=now,
+            db_path=db_path,
+            context=context,
+            scope_filter=selected,
+        )
         return {
             "memory_rows": result["rows"],
-            "synapse_rows": _decay_synapses(days, db_path, tuning),
+            "synapse_rows": _decay_synapses(days, db_path, tuning, selected),
             "days": result["days"],
         }
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
     memory_factor = math.exp(-math.log(2) * days / tuning.strength_half_life_days)
+    scope_sql, scope_params = _scope_sql(
+        "scope_id", selected, legacy_visible=legacy_unscoped_visible()
+    )
     with store.connect(db_path) as connection:
         memory_rows = connection.execute(
-            "UPDATE memory_activation SET strength=MAX(0.0, strength*?)",
-            (memory_factor,),
+            "UPDATE memory_activation SET strength=MAX(0.0, strength*?) "
+            f"WHERE 1=1{scope_sql}",
+            (memory_factor, *scope_params),
         ).rowcount
-    synapse_rows = _decay_synapses(days, db_path, tuning)
+    synapse_rows = _decay_synapses(days, db_path, tuning, selected)
     network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
     return {"memory_rows": memory_rows, "synapse_rows": synapse_rows, "days": days}
 
@@ -365,22 +413,31 @@ def unbind_weak(
     db_path: str | None = None,
     dry_run: bool = False,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> int:
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
     now = _now(now)
     tuning = _tuning(context)
     cutoff = (now - timedelta(days=tuning.unbind_days)).isoformat()
+    scope_sql, scope_params = _scope_sql(
+        "scope_id",
+        _resolved_scope_filter(scope_filter),
+        legacy_visible=legacy_unscoped_visible(),
+    )
     where = (
         "status='active' AND weight<? AND COALESCE(last_activated_at, created_at)<=?"
+        f"{scope_sql}"
     )
     with store.connect(db_path) as connection:
         if dry_run:
             return int(
                 connection.execute(
                     f"SELECT COUNT(*) FROM synapses WHERE {where}",
-                    (tuning.unbind_weight, cutoff),
+                    (tuning.unbind_weight, cutoff, *scope_params),
                 ).fetchone()[0]
             )
         return connection.execute(
             f"UPDATE synapses SET status='archived', updated_at=? WHERE {where}",
-            (now.isoformat(), tuning.unbind_weight, cutoff),
+            (now.isoformat(), tuning.unbind_weight, cutoff, *scope_params),
         ).rowcount

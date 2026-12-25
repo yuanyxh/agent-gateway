@@ -12,6 +12,11 @@ from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.scope import (
+    current_scope_filter,
+    current_scope_ref,
+    request_scope_id,
+)
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import anchor_validation, store
 from agent_gateway.services.memory import facts as fact_rules
@@ -25,8 +30,21 @@ def normalize(name: str) -> str:
     return re.sub(r"\s+", " ", str(name or "").strip()).casefold()
 
 
-def entity_id(name: str) -> str:
-    return str(uuid.uuid5(_NAMESPACE, normalize(name)))
+def _scope_id(connection: sqlite3.Connection | None = None) -> str:
+    ref = current_scope_ref()
+    if ref is not None:
+        return ref.scope_id
+    bound = current_scope_filter()
+    if bound is not None:
+        return bound.active_scope_id
+    return request_scope_id(None, connection)
+
+
+def entity_id(name: str, scope_id: str = "") -> str:
+    key = normalize(name)
+    if scope_id:
+        key = f"{scope_id}|{key}"
+    return str(uuid.uuid5(_NAMESPACE, key))
 
 
 def _anchors_module() -> Any:
@@ -41,8 +59,8 @@ def _anchor_facts_module() -> Any:
     return anchor_facts
 
 
-def _canonical_entity_id(name: str) -> str:
-    canonical: str = _anchors_module().canonical_entity_id(name)
+def _canonical_entity_id(name: str, scope_id: str = "") -> str:
+    canonical: str = _anchors_module().canonical_entity_id(name, scope_id)
     return canonical
 
 
@@ -134,6 +152,7 @@ def upsert_entities(
     changed: set[str] | None = None,
 ) -> int:
     now = now or datetime.now().isoformat()
+    scope_id = _scope_id(connection)
     written = 0
     for entry in parsed.get("entities") or []:
         name = str(entry.get("name") or "").strip()
@@ -153,7 +172,11 @@ def upsert_entities(
             else []
         )
         if self_entry:
-            key = anchor_facts.SELF_ENTITY_ID
+            key = (
+                anchor_facts.self_entity_id(scope_id)
+                if scope_id
+                else anchor_facts.SELF_ENTITY_ID
+            )
             canonical_name = anchor_facts.SELF_ENTITY_NAME
             surfaces = [
                 alias
@@ -162,7 +185,7 @@ def upsert_entities(
             ]
             connection.execute(
                 "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, '{}', ?, ?) "
+                "created_at, updated_at, scope_id) VALUES (?, ?, ?, ?, '{}', ?, ?, ?) "
                 "ON CONFLICT(entity_id) DO UPDATE SET "
                 "type=COALESCE(NULLIF(excluded.type, ''), entities.type), "
                 "aliases=CASE WHEN excluded.aliases='[]' THEN entities.aliases "
@@ -174,12 +197,14 @@ def upsert_entities(
                     json.dumps(surfaces, ensure_ascii=False),
                     now,
                     now,
+                    scope_id,
                 ),
             )
             written_aliases = anchors.record_aliases(
                 connection,
                 key,
                 surfaces,
+                scope_id=scope_id,
                 now=now,
                 role=anchors.ALIAS_ROLE_SELF_REF,
                 source=anchors.ALIAS_SOURCE_EXTRACT,
@@ -193,12 +218,12 @@ def upsert_entities(
             )
             written += 1
             continue
-        existing = entity_merge.find_exact_entity(connection, name)
-        key = existing or _canonical_entity_id(name)
+        existing = entity_merge.find_exact_entity(connection, name, scope_id=scope_id)
+        key = existing or _canonical_entity_id(name, scope_id)
         canonical_name = name
         connection.execute(
             "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, '{}', ?, ?) "
+            "created_at, updated_at, scope_id) VALUES (?, ?, ?, ?, '{}', ?, ?, ?) "
             "ON CONFLICT(entity_id) DO UPDATE SET "
             "type=COALESCE(NULLIF(excluded.type, ''), entities.type), "
             "aliases=CASE WHEN excluded.aliases='[]' THEN entities.aliases "
@@ -210,12 +235,14 @@ def upsert_entities(
                 json.dumps(aliases, ensure_ascii=False),
                 now,
                 now,
+                scope_id,
             ),
         )
         written_aliases = anchors.record_aliases(
             connection,
             key,
             [name] + aliases,
+            scope_id=scope_id,
             now=now,
             source=anchors.ALIAS_SOURCE_EXTRACT,
         )
@@ -541,30 +568,38 @@ def _ensure_entity(
     name: str,
     now: str,
     changed: set[str] | None = None,
+    *,
+    scope_id: str | None = None,
 ) -> str:
     """Return an existing entity id, inserting a bare row when the fact names it first."""
     from agent_gateway.services.memory import entity_merge
 
     anchors = _anchors_module()
     anchor_facts = _anchor_facts_module()
-    existing = entity_merge.find_exact_entity(connection, name)
+    scope = _scope_id(connection) if scope_id is None else scope_id
+    existing = entity_merge.find_exact_entity(connection, name, scope_id=scope)
     if existing is not None:
-        written = anchors.record_aliases(connection, existing, [name], now=now)
+        written = anchors.record_aliases(
+            connection, existing, [name], scope_id=scope, now=now
+        )
         if changed is not None and written:
             changed.add(existing)
         return existing
-    key = _canonical_entity_id(name)
+    self_id = (
+        anchor_facts.self_entity_id(scope) if scope else anchor_facts.SELF_ENTITY_ID
+    )
+    self_entry = anchor_facts.is_reserved_self_name(name)
+    key = self_id if self_entry else _canonical_entity_id(name, scope)
+    if key == self_id:
+        self_entry = True
     written_aliases = anchors.record_aliases(
         connection,
         key,
         [name],
+        scope_id=scope,
         now=now,
-        role=(
-            anchors.ALIAS_ROLE_SELF_LABEL if key == anchor_facts.SELF_ENTITY_ID else ""
-        ),
-        source=(
-            anchors.ALIAS_SOURCE_RESERVED if key == anchor_facts.SELF_ENTITY_ID else ""
-        ),
+        role=(anchors.ALIAS_ROLE_SELF_LABEL if self_entry else ""),
+        source=(anchors.ALIAS_SOURCE_RESERVED if self_entry else ""),
     )
     if changed is not None and written_aliases:
         changed.add(key)
@@ -573,17 +608,15 @@ def _ensure_entity(
     ).fetchone()
     if row is not None:
         return str(row[0])
-    canonical_name = (
-        anchor_facts.SELF_ENTITY_NAME if key == anchor_facts.SELF_ENTITY_ID else name
-    )
+    canonical_name = anchor_facts.SELF_ENTITY_NAME if self_entry else name
     name = str(canonical_name).strip()
     connection.execute(
         "INSERT OR IGNORE INTO entities (entity_id, name, type, aliases, metadata, "
-        "created_at, updated_at) VALUES (?, ?, '', '[]', '{}', ?, ?)",
-        (key, name, now, now),
+        "created_at, updated_at, scope_id) VALUES (?, ?, '', '[]', '{}', ?, ?, ?)",
+        (key, name, now, now, scope),
     )
     row = connection.execute(
-        "SELECT entity_id FROM entities WHERE name=?", (name,)
+        "SELECT entity_id FROM entities WHERE name=? AND scope_id=?", (name, scope)
     ).fetchone()
     return str(row[0]) if row is not None else key
 
@@ -702,15 +735,22 @@ def merge_fact(
     obj = str(fact.get("object") or "").strip()
     if not subject or not predicate or not obj:
         return "skipped"
-    left = _ensure_entity(connection, subject, now, changed)
-    right = _ensure_entity(connection, obj, now, changed)
+    scope_id = _scope_id(connection)
+    left = _ensure_entity(connection, subject, now, changed, scope_id=scope_id)
+    right = _ensure_entity(connection, obj, now, changed, scope_id=scope_id)
     evidence = str(evidence_memory_id or "").strip()
     columns = fact_rules.fact_columns(fact)
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    scope_clause = (
+        "(scope_id=? OR scope_id='')" if legacy_unscoped_visible() else "scope_id=?"
+    )
     row = connection.execute(
         "SELECT edge_id, valid_to, metadata, supports, category, slot, polarity, "
         "confidence, anchor_worthy, anchor_reason, functional FROM memory_edges "
-        "WHERE from_id=? AND to_id=? AND type='fact' AND predicate=?",
-        (left, right, predicate),
+        "WHERE from_id=? AND to_id=? AND type='fact' AND predicate=? "
+        f"AND {scope_clause}",
+        (left, right, predicate, scope_id),
     ).fetchone()
     if row is not None:
         edge_id = int(row[0])
@@ -811,8 +851,8 @@ def merge_fact(
     connection.execute(
         "INSERT INTO memory_edges (from_id, to_id, type, predicate, weight, "
         "created_at, metadata, valid_from, supports, contradicts, category, "
-        "slot, polarity, confidence, anchor_worthy, anchor_reason, functional) "
-        "VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)",
+        "slot, polarity, confidence, anchor_worthy, anchor_reason, functional, "
+        "scope_id) VALUES (?, ?, 'fact', ?, 1.0, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             left,
             right,
@@ -827,6 +867,7 @@ def merge_fact(
             columns["anchor_worthy"],
             columns["anchor_reason"],
             columns["functional"],
+            scope_id,
         ),
     )
     return "inserted"

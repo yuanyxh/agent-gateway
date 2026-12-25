@@ -38,6 +38,17 @@ def override_path(context: TenantContext | None = None) -> Path:
     return Path(root) / storage.RETRIEVAL_THRESHOLDS_FILE
 
 
+def override_key(tag: str, context: TenantContext | None = None) -> str:
+    from agent_gateway.core.scope import current_principal, current_scope_filter
+
+    principal = current_principal()
+    if principal is None or principal.mode == "local":
+        return tag
+    bound = current_scope_filter()
+    scope_id = bound.active_scope_id if bound is not None else principal.active_scope_id
+    return f"{tag}@{scope_id}" if scope_id else tag
+
+
 def _override(
     tag: str, context: TenantContext | None = None
 ) -> dict[str, float] | None:
@@ -48,7 +59,7 @@ def _override(
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    entry = data.get(tag)
+    entry = data.get(override_key(tag, context))
     if not isinstance(entry, dict):
         return None
     if any(entry.get(key) is None for key in FLOOR_KEYS):

@@ -188,7 +188,15 @@ class MemoryRuntime:
 
     @contextmanager
     def activate(self) -> Iterator[MemoryRuntime]:
-        context = self.context
+        bound = current_tenant_context()
+        if (
+            bound is not None
+            and self._context is not None
+            and bound.root == self._context.root
+        ):
+            context = bound
+        else:
+            context = self.context
         with bind_tenant_context(context), bind_runtime_slots(self.slots):
             yield self
 

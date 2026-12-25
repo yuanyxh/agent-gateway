@@ -11,7 +11,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -267,6 +267,20 @@ CREATE TABLE IF NOT EXISTS entity_merges (
 CREATE INDEX IF NOT EXISTS idx_entity_merges_source ON entity_merges(source_id);
 CREATE INDEX IF NOT EXISTS idx_entity_merges_target ON entity_merges(target_id);
 
+CREATE TABLE IF NOT EXISTS entity_merge_proposals (
+  proposal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  source_scope_id TEXT NOT NULL DEFAULT '',
+  target_scope_id TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  score REAL,
+  metadata TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_entity_merge_proposals_scope
+  ON entity_merge_proposals(source_scope_id, target_scope_id);
+
 CREATE TABLE IF NOT EXISTS fact_embeddings (
   edge_id INTEGER PRIMARY KEY,
   model TEXT NOT NULL,
@@ -361,13 +375,17 @@ NODE_FIELDS = (
     "created_at",
     "updated_at",
     "metadata",
+    "owner_scope_id",
+    "visibility_scope_id",
+    "promoted_from_scope_id",
 )
 
 _UPSERT_NODE_SQL = """
 INSERT INTO memory_nodes
   (node_id, layer, type, status, content_hash, title, source_file,
-   created_at, updated_at, metadata)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   created_at, updated_at, metadata, owner_scope_id, visibility_scope_id,
+   promoted_from_scope_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(node_id) DO UPDATE SET
   layer=excluded.layer,
   type=excluded.type,
@@ -379,7 +397,13 @@ ON CONFLICT(node_id) DO UPDATE SET
     WHEN memory_nodes.created_at != '' THEN memory_nodes.created_at
     ELSE excluded.created_at END,
   updated_at=excluded.updated_at,
-  metadata=excluded.metadata
+  metadata=excluded.metadata,
+  owner_scope_id=CASE WHEN excluded.owner_scope_id != ''
+    THEN excluded.owner_scope_id ELSE memory_nodes.owner_scope_id END,
+  visibility_scope_id=CASE WHEN excluded.visibility_scope_id != ''
+    THEN excluded.visibility_scope_id ELSE memory_nodes.visibility_scope_id END,
+  promoted_from_scope_id=CASE WHEN excluded.promoted_from_scope_id != ''
+    THEN excluded.promoted_from_scope_id ELSE memory_nodes.promoted_from_scope_id END
 """
 
 
@@ -395,23 +419,36 @@ def content_hash(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
-def cold_node_id(source_file: str, body_hash: str) -> str:
+def cold_node_id(source_file: str, body_hash: str, scope_id: str = "") -> str:
     """Deterministic id for a cold point: the same source and body map to one node."""
+    scope_prefix = f"{scope_id}|" if scope_id else ""
     return (
-        "cold:" + hashlib.sha1(f"{source_file}|{body_hash}".encode("utf-8")).hexdigest()
+        "cold:"
+        + hashlib.sha1(
+            f"{scope_prefix}{source_file}|{body_hash}".encode("utf-8")
+        ).hexdigest()
     )
 
 
 _COLD_POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/cold")
 
 
-def cold_point_id(source_file: str, content: str) -> str:
+def cold_point_id(
+    scope_id_or_source: str,
+    source_file_or_content: str = "",
+    content: str | None = None,
+) -> str:
     """Qdrant needs a UUID or an int, so the deterministic id is derived, not the sha1."""
-    return str(
-        uuid.uuid5(
-            _COLD_POINT_NAMESPACE, cold_node_id(source_file, content_hash(content))
-        )
-    )
+    if content is None:
+        scope_id = ""
+        source_file = scope_id_or_source
+        body = source_file_or_content
+    else:
+        scope_id = scope_id_or_source
+        source_file = source_file_or_content
+        body = content
+    node_id = cold_node_id(source_file, content_hash(body), scope_id)
+    return str(uuid.uuid5(_COLD_POINT_NAMESPACE, node_id))
 
 
 def table_names(connection: sqlite3.Connection) -> set[str]:
@@ -916,6 +953,17 @@ def _backfill_scope_v12(
     from agent_gateway.services.memory.scope_store import migrate_scope_v12
 
     context = current_tenant_context() or TenantContext.default_local()
+    if default_scope_id is None and context.tenant_id != "local":
+        from agent_gateway.core import config as gateway_config
+
+        if gateway_config.auth_mode(context) == "jwt":
+            _migration_event(
+                Event.LEGACY_SCOPE_BACKFILL,
+                updated=0,
+                tenant_id=context.tenant_id,
+                scope_id="",
+            )
+            return
     cursor: str | None = None
     updated = 0
     for _ in range(10_000):
@@ -1009,6 +1057,18 @@ def connect(
             )
         else:
             _repair_functional_v7(connection)
+            connection.executescript(
+                "CREATE TABLE IF NOT EXISTS entity_merge_proposals ("
+                "proposal_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "source_id TEXT NOT NULL, target_id TEXT NOT NULL,"
+                "source_scope_id TEXT NOT NULL DEFAULT '',"
+                "target_scope_id TEXT NOT NULL DEFAULT '',"
+                "reason TEXT NOT NULL DEFAULT '', score REAL, metadata TEXT,"
+                "created_at TEXT NOT NULL);"
+                "CREATE INDEX IF NOT EXISTS idx_entity_merge_proposals_scope "
+                "ON entity_merge_proposals(source_scope_id, target_scope_id);"
+            )
+            connection.commit()
         yield connection
 
 
@@ -1039,6 +1099,21 @@ def _decode(row: sqlite3.Row | tuple[Any, ...] | None) -> dict[str, Any] | None:
     return node
 
 
+def _effective_scope_filter(scope_filter: Any) -> Any:
+    if scope_filter is not None:
+        return scope_filter
+    from agent_gateway.core.scope import current_scope_filter
+
+    return current_scope_filter()
+
+
+def _default_scope_ids() -> tuple[str, str]:
+    from agent_gateway.core.scope import request_scope_id
+
+    scope_id = request_scope_id()
+    return (scope_id, scope_id) if scope_id else ("", "")
+
+
 def upsert_node(
     node_id: str,
     *,
@@ -1051,11 +1126,22 @@ def upsert_node(
     created_at: str = "",
     updated_at: str = "",
     metadata: dict[str, Any] | None = None,
+    owner_scope_id: str = "",
+    visibility_scope_id: str = "",
+    promoted_from_scope_id: str = "",
+    scope: Mapping[str, str] | None = None,
     db_path: str | None = None,
 ) -> None:
     """Insert or refresh one node; an empty created_at keeps the stored value."""
     now = updated_at or datetime.now().isoformat()
     payload = json.dumps(metadata or {}, ensure_ascii=False, sort_keys=True)
+    if scope is not None:
+        owner_scope_id = str(scope.get("owner_scope_id") or owner_scope_id)
+        visibility_scope_id = str(
+            scope.get("visibility_scope_id") or visibility_scope_id
+        )
+    if not owner_scope_id and not visibility_scope_id:
+        owner_scope_id, visibility_scope_id = _default_scope_ids()
     with connect(db_path) as connection:
         connection.execute(
             _UPSERT_NODE_SQL,
@@ -1070,6 +1156,9 @@ def upsert_node(
                 created_at or now,
                 now,
                 payload,
+                owner_scope_id,
+                visibility_scope_id,
+                promoted_from_scope_id,
             ),
         )
 
@@ -1079,8 +1168,13 @@ def upsert_nodes(nodes: list[dict[str, Any]], db_path: str | None = None) -> int
     if not nodes:
         return 0
     now = datetime.now().isoformat()
+    default_owner, default_visibility = _default_scope_ids()
     rows = []
     for node in nodes:
+        owner_scope_id = str(node.get("owner_scope_id", "") or default_owner)
+        visibility_scope_id = str(
+            node.get("visibility_scope_id", "") or default_visibility
+        )
         rows.append(
             (
                 node["node_id"],
@@ -1095,6 +1189,9 @@ def upsert_nodes(nodes: list[dict[str, Any]], db_path: str | None = None) -> int
                 json.dumps(
                     node.get("metadata") or {}, ensure_ascii=False, sort_keys=True
                 ),
+                owner_scope_id,
+                visibility_scope_id,
+                node.get("promoted_from_scope_id", ""),
             )
         )
     with connect(db_path) as connection:
@@ -1151,17 +1248,32 @@ def vacuum(db_path: str | None = None) -> None:
         logger.warning(f"[memory-store] vacuum failed: {e}")
 
 
-def get_node(node_id: str, db_path: str | None = None) -> dict[str, Any] | None:
+def get_node(
+    node_id: str,
+    db_path: str | None = None,
+    *,
+    scope_filter: Any = None,
+) -> dict[str, Any] | None:
     with connect(db_path) as connection:
         row = connection.execute(
             f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes WHERE node_id=?",
             (node_id,),
         ).fetchone()
-    return _decode(row)
+    node = _decode(row)
+    effective = _effective_scope_filter(scope_filter)
+    if node is not None and effective is not None:
+        from agent_gateway.core.scope import node_visible
+
+        if not node_visible(node, effective):
+            return None
+    return node
 
 
 def get_nodes(
-    node_ids: list[str], db_path: str | None = None
+    node_ids: list[str],
+    db_path: str | None = None,
+    *,
+    scope_filter: Any = None,
 ) -> dict[str, dict[str, Any]]:
     ids = [node_id for node_id in dict.fromkeys(node_ids) if node_id]
     if not ids:
@@ -1173,11 +1285,17 @@ def get_nodes(
             f"WHERE node_id IN ({placeholders})",
             ids,
         ).fetchall()
-    return {node["node_id"]: node for node in (_decode(row) for row in rows) if node}
+    nodes = [node for node in (_decode(row) for row in rows) if node]
+    effective = _effective_scope_filter(scope_filter)
+    if effective is not None:
+        from agent_gateway.core.scope import node_visible
+
+        nodes = [node for node in nodes if node_visible(node, effective)]
+    return {node["node_id"]: node for node in nodes}
 
 
 def find_node_by_point_id(
-    point_id: str, db_path: str | None = None
+    point_id: str, db_path: str | None = None, *, scope_filter: Any = None
 ) -> dict[str, Any] | None:
     """Cold rows are addressed by their Qdrant point id in tool results."""
     if not point_id:
@@ -1191,7 +1309,14 @@ def find_node_by_point_id(
             "WHERE json_each.value=?) LIMIT 1",
             (point_id, point_id, point_id),
         ).fetchone()
-    return _decode(row)
+    node = _decode(row)
+    effective = _effective_scope_filter(scope_filter)
+    if node is not None and effective is not None:
+        from agent_gateway.core.scope import node_visible
+
+        if not node_visible(node, effective):
+            return None
+    return node
 
 
 def find_nodes_by_metadata(
@@ -1202,6 +1327,7 @@ def find_nodes_by_metadata(
     exclude: str = "",
     limit: int = 200,
     db_path: str | None = None,
+    scope_filter: Any = None,
 ) -> list[dict[str, Any]]:
     sql = (
         f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes "
@@ -1218,7 +1344,13 @@ def find_nodes_by_metadata(
     params.append(limit)
     with connect(db_path) as connection:
         rows = connection.execute(sql, params).fetchall()
-    return [node for node in (_decode(row) for row in rows) if node]
+    nodes = [node for node in (_decode(row) for row in rows) if node]
+    effective = _effective_scope_filter(scope_filter)
+    if effective is not None:
+        from agent_gateway.core.scope import node_visible
+
+        nodes = [node for node in nodes if node_visible(node, effective)]
+    return nodes
 
 
 def list_nodes(
@@ -1229,6 +1361,7 @@ def list_nodes(
     offset: int = 0,
     readonly: bool = False,
     db_path: str | None = None,
+    scope_filter: Any = None,
 ) -> list[dict[str, Any]]:
     sql = f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes WHERE 1=1"
     params: list[object] = []
@@ -1238,13 +1371,35 @@ def list_nodes(
     if status:
         sql += " AND status=?"
         params.append(status)
+    effective = _effective_scope_filter(scope_filter)
+    if effective is not None:
+        from agent_gateway.core.scope import legacy_unscoped_visible
+
+        allowed = list(effective.readable_scope_ids)
+        marks = ",".join("?" for _ in allowed)
+        scope_cond = (
+            f"(owner_scope_id IN ({marks}) OR visibility_scope_id IN ({marks}))"
+        )
+        params.extend([*allowed, *allowed])
+        if legacy_unscoped_visible():
+            scope_cond += (
+                " OR ((owner_scope_id IS NULL OR owner_scope_id='') "
+                "AND (visibility_scope_id IS NULL OR visibility_scope_id=''))"
+            )
+        sql += f" AND ({scope_cond})"
     sql += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
     params.extend([limit, offset])
     path = db_path or str(graph_db_path())
     opener = readonly_connect if readonly else connect
     with opener(path) as connection:
         rows = connection.execute(sql, params).fetchall()
-    return [node for node in (_decode(row) for row in rows) if node]
+    nodes = [node for node in (_decode(row) for row in rows) if node]
+    effective = _effective_scope_filter(scope_filter)
+    if effective is not None:
+        from agent_gateway.core.scope import node_visible
+
+        nodes = [node for node in nodes if node_visible(node, effective)]
+    return nodes
 
 
 def count_nodes(db_path: str | None = None) -> int:

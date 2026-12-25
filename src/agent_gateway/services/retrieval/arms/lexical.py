@@ -12,6 +12,14 @@ from collections.abc import Sequence
 from typing import Any
 
 from agent_gateway.core.memory_lifecycle import visible_to
+from agent_gateway.core.principal import ScopeFilter
+from agent_gateway.core.scope import (
+    current_principal,
+    current_scope_filter,
+    legacy_unscoped_visible,
+    metadata_visible,
+    scope_filter_for_context,
+)
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval import tuning
@@ -24,7 +32,16 @@ from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedIt
 from .recall import row_dimensions
 
 _DOC_CACHE: dict[
-    tuple[str, tuple[str, ...], tuple[str, ...]],
+    tuple[
+        str,
+        str,
+        str,
+        tuple[str, ...],
+        tuple[str, ...],
+        tuple[str, ...],
+        bool,
+        tuple[str, str],
+    ],
     tuple[tuple[int, int, int, int], list[tuple[str, str, str, str, str, str]]],
 ] = {}
 
@@ -57,12 +74,14 @@ class LexicalMemoryArm:
         include_superseded: bool = False,
         layers: tuple[str, ...] = ("hot", "cold"),
         context: TenantContext | None = None,
+        scope_filter: ScopeFilter | None = None,
     ):
         self.db_path = db_path
         self._include_archived = include_archived
         self._include_superseded = include_superseded
         self._layers = tuple(layers)
         self._context = context
+        self._scope_filter = scope_filter
 
     def _statuses(self) -> tuple[str, ...]:
         statuses = ["active"]
@@ -116,30 +135,60 @@ class LexicalMemoryArm:
 
     @staticmethod
     def _serialize_row(row: Sequence[Any]) -> tuple[str, str, str, str, str, str]:
-        node_id, layer, status, title, metadata = row
+        node_id, layer, status, title, metadata = row[:5]
         title = str(title or "")
         metadata = str(metadata or "")
         haystack = f"{title} {metadata}".lower()
         return (str(node_id), str(layer), str(status), title, metadata, haystack)
 
     def _load_docs(
-        self, db_path: str, statuses: tuple[str, ...]
+        self,
+        db_path: str,
+        statuses: tuple[str, ...],
+        scope_filter: ScopeFilter,
+        context: TenantContext | None,
     ) -> tuple[list[tuple[str, str, str, str, str, str]], str | None]:
         layers = tuple(self._layers)
-        key = (db_path, statuses, layers)
+        ctx = context if context is not None else TenantContext.default_local()
+        readable = tuple(sorted(scope_filter.readable_scope_ids))
+        legacy = legacy_unscoped_visible()
+        principal = current_principal()
+        reader_scope = (
+            principal.user_id if principal is not None else "",
+            principal.mode if principal is not None else "",
+        )
+        key = (
+            db_path,
+            ctx.tenant_id,
+            ctx.root,
+            readable,
+            statuses,
+            layers,
+            legacy,
+            reader_scope,
+        )
         signature = _db_signature(db_path)
         cached = _DOC_CACHE.get(key)
         if cached is not None and cached[0] == signature:
             return cached[1], None
         marks = ",".join("?" * len(statuses))
         layer_marks = ",".join("?" * len(layers)) if layers else "''"
+        scope_marks = ",".join("?" * len(readable))
+        legacy_tail = (
+            " OR (owner_scope_id = '' AND visibility_scope_id = '')" if legacy else ""
+        )
+        scope_clause = (
+            f"(owner_scope_id IN ({scope_marks}) OR "
+            f"visibility_scope_id IN ({scope_marks}){legacy_tail})"
+        )
         try:
             with store.connect(db_path) as connection:
                 rows = connection.execute(
-                    "SELECT node_id, layer, status, title, metadata "
+                    "SELECT node_id, layer, status, title, metadata, "
+                    "owner_scope_id, visibility_scope_id "
                     f"FROM memory_nodes WHERE status IN ({marks}) "
-                    f"AND layer IN ({layer_marks})",
-                    (*statuses, *layers),
+                    f"AND layer IN ({layer_marks}) AND {scope_clause}",
+                    (*statuses, *layers, *readable, *readable),
                 ).fetchall()
         except Exception as e:  # noqa: BLE001 - lexical arm must not kill recall
             return [], str(e)
@@ -172,7 +221,14 @@ class LexicalMemoryArm:
             return ArmResult(name=self.name, items=[], stats={"unavailable": 1})
         reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
         statuses = self._statuses()
-        docs, error = self._load_docs(db_path, statuses)
+        scope_filter = (
+            self._scope_filter
+            or current_scope_filter()
+            or scope_filter_for_context(
+                context if context is not None else TenantContext.default_local()
+            )
+        )
+        docs, error = self._load_docs(db_path, statuses, scope_filter, context)
         if error is not None:
             return ArmResult(
                 name=self.name,
@@ -254,7 +310,12 @@ class LexicalMemoryArm:
                         meta = parsed
                 except (TypeError, ValueError):
                     meta = {}
-            if not visible_to(meta, reader_agent):
+            if not metadata_visible(meta, scope_filter) or not visible_to(
+                meta,
+                reader_agent,
+                reader=current_principal(),
+                scope_filter=scope_filter,
+            ):
                 hidden += 1
                 continue
             fact = str(meta.get("fact") or "")

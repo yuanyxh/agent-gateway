@@ -348,6 +348,8 @@ def _new_manifest(
     batch_size: int,
     max_points: int | None,
     time_budget_seconds: float | None,
+    tenant_id: str = "",
+    scope_ids: str | list[str] = "all",
 ) -> dict[str, JsonValue]:
     now = format_utc_timestamp(datetime.now(timezone.utc))
     total_expected = sum(
@@ -359,6 +361,9 @@ def _new_manifest(
     ]
     collections_payload: list[JsonValue] = [dict(item) for item in collections]
     names_payload: list[JsonValue] = [*names]
+    scopes_value: JsonValue = (
+        "all" if scope_ids == "all" else [str(item) for item in scope_ids]
+    )
     return {
         "package": "agent-gateway",
         "contract_version": CONTRACT_VERSION,
@@ -368,6 +373,8 @@ def _new_manifest(
         "updated_at": now,
         "status": "incomplete",
         "error_code": "",
+        "tenant_id": str(tenant_id or ""),
+        "scope_ids": scopes_value,
         "embedder": dict(embedder),
         "batch_size": batch_size,
         "max_points": max_points,
@@ -428,6 +435,35 @@ def _refresh_manifest_totals(manifest: dict[str, JsonValue]) -> None:
     )
     manifest["cursor"] = cursor
     manifest["updated_at"] = format_utc_timestamp(datetime.now(timezone.utc))
+
+
+def _payload_scope_visible(payload: Mapping[str, Any], allowed: set[str]) -> bool:
+    scopes: set[str] = set()
+    for source in (payload, payload.get("metadata")):
+        if not isinstance(source, Mapping):
+            continue
+        for key in ("scope_id", "owner_scope_id", "visibility_scope_id"):
+            value = str(source.get(key) or "")
+            if value:
+                scopes.add(value)
+    return bool(scopes & allowed)
+
+
+def _manifest_scope_filter(
+    manifest: Mapping[str, JsonValue], context: TenantContext | None
+) -> Any:
+    saved_scopes = manifest.get("scope_ids")
+    if saved_scopes == "all" or context is None or not isinstance(saved_scopes, list):
+        return None
+    from agent_gateway.core.principal import ScopeFilter
+
+    tenant = str(manifest.get("tenant_id") or context.tenant_id)
+    return ScopeFilter(
+        tenant_id=tenant,
+        readable_scope_ids=tuple(str(item) for item in saved_scopes),
+        active_scope_id=str(saved_scopes[0]),
+        mode="authorized",
+    )
 
 
 def _load_manifest(target: Path) -> dict[str, JsonValue] | None:
@@ -1011,8 +1047,24 @@ def export_snapshot(
     context: TenantContext | None = None,
     cold_collections: tuple[str, ...] | None = None,
     hot_collections: tuple[str, ...] | None = None,
+    scope_filter: Any = None,
+    full_tenant: bool = False,
 ) -> dict[str, JsonValue]:
     """Export both Qdrant stores into target_dir with resumable shards."""
+    if full_tenant and (scope_filter is not None):
+        raise SnapshotError(
+            ERROR_INVALID_REQUEST, "full_tenant conflicts with scope filter"
+        )
+    if full_tenant:
+        from agent_gateway.core.scope import current_principal
+
+        principal = current_principal()
+        if principal is not None and not (
+            principal.mode == "local" or "admin" in principal.roles
+        ):
+            raise SnapshotError(
+                ERROR_INVALID_REQUEST, "full tenant snapshot requires admin role"
+            )
     _check_batch_size(batch_size)
     if max_points is not None and (
         isinstance(max_points, bool)
@@ -1038,6 +1090,15 @@ def export_snapshot(
             ERROR_SNAPSHOT_INVALID_STATE, f"target is not a directory: {target}"
         )
     target.mkdir(parents=True, exist_ok=True)
+    resolved_context = context
+    tenant_value = str(getattr(resolved_context, "tenant_id", "") or "local")
+    requested_scopes: str | list[str]
+    if full_tenant:
+        requested_scopes = "all"
+    elif scope_filter is not None:
+        requested_scopes = list(scope_filter.readable_scope_ids)
+    else:
+        requested_scopes = "all"
     trace_id = schedule_status.start("snapshot_export")
     started = time.monotonic()
     clients: dict[str, tuple[QdrantClient | None, bool]] = {}
@@ -1051,6 +1112,24 @@ def export_snapshot(
                 raise SnapshotError(
                     ERROR_SNAPSHOT_EMBEDDER_MISMATCH,
                     "snapshot embedder identity does not match current embedder",
+                )
+            saved_tenant = str(manifest.get("tenant_id") or "")
+            if saved_tenant != tenant_value:
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST,
+                    "snapshot tenant does not match current tenant",
+                )
+            saved_scopes = manifest.get("scope_ids")
+            if isinstance(requested_scopes, str):
+                scopes_match = saved_scopes == "all"
+            else:
+                scopes_match = isinstance(saved_scopes, list) and {
+                    str(item) for item in saved_scopes
+                } == {str(item) for item in requested_scopes}
+            if not scopes_match:
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST,
+                    "snapshot scope_ids does not match export request",
                 )
             if manifest.get("status") == "complete":
                 schedule_status.finish(
@@ -1116,7 +1195,11 @@ def export_snapshot(
             total_expected = sum(
                 _int_of(item.get("expected_point_count")) for item in collections
             )
-            if max_points is not None and total_expected > max_points:
+            if (
+                max_points is not None
+                and scope_filter is None
+                and total_expected > max_points
+            ):
                 raise SnapshotError(
                     ERROR_SNAPSHOT_QUOTA_EXCEEDED,
                     f"snapshot points {total_expected} exceed max_points {max_points}",
@@ -1131,6 +1214,8 @@ def export_snapshot(
                     if time_budget_seconds is not None
                     else None
                 ),
+                tenant_id=tenant_value,
+                scope_ids=requested_scopes,
             )
             _persist_manifest(target, manifest)
 
@@ -1232,6 +1317,21 @@ def export_snapshot(
                 with tmp_path.open("w", encoding="utf-8") as handle:
                     for point in points:
                         record = _point_dict(point)
+                        if scope_filter is not None:
+                            payload_obj = record.get("payload")
+                            payload_map = (
+                                payload_obj if isinstance(payload_obj, Mapping) else {}
+                            )
+                            meta_obj = payload_map.get("metadata")
+                            combined = (
+                                {**payload_map, **meta_obj}
+                                if isinstance(meta_obj, Mapping)
+                                else payload_map
+                            )
+                            from agent_gateway.core.scope import metadata_visible
+
+                            if not metadata_visible(combined, scope_filter):
+                                continue
                         line = json.dumps(record, ensure_ascii=False) + "\n"
                         handle.write(line)
                         digest.update(line.encode("utf-8"))
@@ -1289,6 +1389,8 @@ def export_snapshot(
             _persist_manifest(target, manifest, refresh=True)
         for collection in export_collections:
             exported = _int_of(collection.get("point_count"))
+            if scope_filter is not None:
+                collection["expected_point_count"] = exported
             expected = _int_of(collection.get("expected_point_count"))
             if exported != expected:
                 _persist_manifest(
@@ -1590,6 +1692,46 @@ def validate_snapshot(
         )
         raise SnapshotError(code, f"snapshot is not complete: {status}")
     embedder = _embedder_identity(context)
+    if context is not None:
+        saved_tenant = manifest.get("tenant_id")
+        if not isinstance(saved_tenant, str) or not saved_tenant:
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST, "snapshot tenant_id is missing"
+            )
+        if saved_tenant != context.tenant_id:
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST,
+                "snapshot tenant does not match current tenant",
+            )
+        saved_scopes = manifest.get("scope_ids")
+        from agent_gateway.core.scope import (
+            current_principal,
+            current_scope_filter,
+            scope_filter_for_context,
+        )
+
+        principal = current_principal()
+        if saved_scopes == "all":
+            if principal is not None and not (
+                principal.mode == "local" or "admin" in principal.roles
+            ):
+                raise SnapshotError(
+                    ERROR_INVALID_REQUEST,
+                    "full tenant snapshot requires admin role",
+                )
+        elif isinstance(saved_scopes, list) and saved_scopes:
+            allowed = current_scope_filter() or scope_filter_for_context(context)
+            for scope in saved_scopes:
+                if not isinstance(scope, str) or not allowed.contains(scope):
+                    raise SnapshotError(
+                        ERROR_SNAPSHOT_INVALID_MANIFEST,
+                        "snapshot scope is not readable",
+                    )
+        else:
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST,
+                "snapshot scope_ids is missing or invalid",
+            )
     saved_embedder = manifest.get("embedder")
     if not isinstance(saved_embedder, dict):
         raise SnapshotError(ERROR_SNAPSHOT_INVALID_MANIFEST, "embedder missing")
@@ -1661,6 +1803,26 @@ def validate_snapshot(
             point_sum += shard_points
             payload_sum += shard_payloads
             total_shards += 1
+            manifest_scope_ids = manifest.get("scope_ids")
+            if context is not None and isinstance(manifest_scope_ids, list):
+                allowed_scopes = {str(item) for item in manifest_scope_ids}
+                shard_file = shard.get("file")
+                if isinstance(shard_file, str) and shard_file:
+                    for raw_line in (
+                        (source / shard_file).read_text(encoding="utf-8").split("\n")
+                    ):
+                        if not raw_line.strip():
+                            continue
+                        record = json.loads(raw_line)
+                        payload_obj = record.get("payload")
+                        payload_map = (
+                            payload_obj if isinstance(payload_obj, Mapping) else {}
+                        )
+                        if not _payload_scope_visible(payload_map, allowed_scopes):
+                            raise SnapshotError(
+                                ERROR_SNAPSHOT_INVALID_MANIFEST,
+                                "snapshot point scope is not readable",
+                            )
         point_count = _int_of(collection.get("point_count"))
         payload_count = _int_of(collection.get("payload_count"))
         if point_sum != point_count:
@@ -2023,6 +2185,169 @@ def _restore_remote_snapshot(
     }
 
 
+def _merge_collection(
+    manifest: Mapping[str, JsonValue],
+    source: Path,
+    store_id: str,
+    client: QdrantClient,
+    batch_size: int,
+    allowed_scopes: set[str],
+) -> list[str]:
+    raw_collections = manifest.get("collections")
+    items = (
+        [
+            item
+            for item in raw_collections
+            if isinstance(item, dict) and item.get("store") == store_id
+        ]
+        if isinstance(raw_collections, list)
+        else []
+    )
+    restored: list[str] = []
+    for collection in items:
+        name_value = collection.get("name")
+        if not isinstance(name_value, str) or not name_value:
+            raise SnapshotError(
+                ERROR_SNAPSHOT_INVALID_MANIFEST, "invalid collection name"
+            )
+        name = name_value
+        if not _remote_collection_present(client, name):
+            _create_collection(client, name, collection)
+        pending: list[dict[str, Any]] = []
+        expected_ids: list[Any] = []
+        for shard in _manifest_object_list(
+            collection.get("shards"), "collection.shards"
+        ):
+            shard_file = shard.get("file")
+            if not isinstance(shard_file, str) or not shard_file:
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_INVALID_MANIFEST, "shard file must be string"
+                )
+            shard_path = source / shard_file
+            for raw_line in shard_path.read_text(encoding="utf-8").split("\n"):
+                if not raw_line.strip():
+                    continue
+                record = json.loads(raw_line)
+                payload_obj = record.get("payload")
+                payload_map = payload_obj if isinstance(payload_obj, Mapping) else {}
+                if not _payload_scope_visible(payload_map, allowed_scopes):
+                    raise SnapshotError(
+                        ERROR_SNAPSHOT_INVALID_MANIFEST,
+                        "snapshot point scope is not readable",
+                    )
+                pending.append(record)
+                expected_ids.append(record.get("id"))
+                if len(pending) >= batch_size:
+                    _upsert_points(client, name, pending)
+                    pending = []
+        if pending:
+            _upsert_points(client, name, pending)
+        for start in range(0, len(expected_ids), 256):
+            chunk = expected_ids[start : start + 256]
+            found = client.retrieve(
+                collection_name=name,
+                ids=chunk,
+                with_payload=False,
+                with_vectors=False,
+            )
+            if len(found) != len(chunk):
+                raise SnapshotError(
+                    ERROR_SNAPSHOT_POINT_MISMATCH,
+                    f"restored collection {name} missing points",
+                )
+        actual = int(client.count(name, exact=True).count)
+        expected = _int_of(collection.get("point_count"))
+        if actual < expected:
+            raise SnapshotError(
+                ERROR_SNAPSHOT_POINT_MISMATCH,
+                f"restored collection {name} count {actual} < {expected}",
+            )
+        restored.append(name)
+    return restored
+
+
+def _restore_local_merge(
+    manifest: Mapping[str, JsonValue],
+    source: Path,
+    cold_path: Path,
+    hot_path: Path,
+    batch_size: int,
+    allowed_scopes: set[str],
+) -> dict[str, Any]:
+    cold_path.mkdir(parents=True, exist_ok=True)
+    hot_path.mkdir(parents=True, exist_ok=True)
+    cold_collections: list[str] = []
+    hot_collections: list[str] = []
+    cold_client = QdrantClient(
+        path=str(cold_path), force_disable_check_same_thread=True
+    )
+    try:
+        cold_collections = _merge_collection(
+            manifest, source, "cold", cold_client, batch_size, allowed_scopes
+        )
+    finally:
+        _close_quietly(cold_client)
+    hot_client = QdrantClient(path=str(hot_path), force_disable_check_same_thread=True)
+    try:
+        hot_collections = _merge_collection(
+            manifest, source, "hot", hot_client, batch_size, allowed_scopes
+        )
+    finally:
+        _close_quietly(hot_client)
+    return {
+        "status": "restored",
+        "source_dir": str(source),
+        "cold_path": str(cold_path),
+        "hot_path": str(hot_path),
+        "collections": cold_collections + hot_collections,
+        "cold_collections": cold_collections,
+        "hot_collections": hot_collections,
+        "point_count": _int_of(manifest.get("point_count")),
+        "payload_count": _int_of(manifest.get("payload_count")),
+        "shard_count": _int_of(manifest.get("shard_count")),
+        "backups": [],
+        "mode": "scoped_merge",
+    }
+
+
+def _restore_remote_merge(
+    manifest: Mapping[str, JsonValue],
+    source: Path,
+    layout: StorageLayout,
+    batch_size: int,
+    allowed_scopes: set[str],
+) -> dict[str, Any]:
+    _validate_remote_scope(manifest, layout)
+    client = QdrantClient(
+        url=layout.qdrant_url,
+        api_key=layout.qdrant_api_key or None,
+        force_disable_check_same_thread=True,
+    )
+    try:
+        cold_collections = _merge_collection(
+            manifest, source, "cold", client, batch_size, allowed_scopes
+        )
+        hot_collections = _merge_collection(
+            manifest, source, "hot", client, batch_size, allowed_scopes
+        )
+    finally:
+        _close_quietly(client)
+    return {
+        "status": "restored",
+        "source_dir": str(source),
+        "cold_path": "remote",
+        "hot_path": "remote",
+        "collections": cold_collections + hot_collections,
+        "cold_collections": cold_collections,
+        "hot_collections": hot_collections,
+        "point_count": _int_of(manifest.get("point_count")),
+        "payload_count": _int_of(manifest.get("payload_count")),
+        "shard_count": _int_of(manifest.get("shard_count")),
+        "backups": [],
+        "mode": "scoped_merge",
+    }
+
+
 def restore_snapshot(
     source_dir: str,
     *,
@@ -2037,6 +2362,22 @@ def restore_snapshot(
     try:
         manifest = validate_snapshot(source_dir, context=context)
         source = Path(os.path.abspath(os.path.expanduser(str(source_dir))))
+        scope_filter = _manifest_scope_filter(manifest, context)
+        if scope_filter is not None:
+            allowed_scopes = set(scope_filter.readable_scope_ids)
+            layout = StorageLayout.from_config(context) if context is not None else None
+            if layout is not None and layout.qdrant_remote:
+                result = _restore_remote_merge(
+                    manifest, source, layout, batch_size, allowed_scopes
+                )
+            else:
+                cold = Path(os.path.abspath(os.path.expanduser(str(cold_path))))
+                hot = Path(os.path.abspath(os.path.expanduser(str(hot_path))))
+                result = _restore_local_merge(
+                    manifest, source, cold, hot, batch_size, allowed_scopes
+                )
+            schedule_status.finish("snapshot_restore", "ok", result=result)
+            return result
         if context is not None:
             layout = StorageLayout.from_config(context)
             if layout.qdrant_remote:

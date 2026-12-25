@@ -14,12 +14,17 @@ from agent_gateway.core.config import memory_neuron_eval_freeze, rank_signal_wei
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import visible_to
 from agent_gateway.core.runtime_state import get_hot_memory
+from agent_gateway.core.scope import (
+    current_scope_filter,
+    metadata_visible,
+    scope_filter_for_context,
+)
 from agent_gateway.core.settings import (
     STATUS_DELETED,
     STATUS_SUPERSEDED,
     StorageLayout,
 )
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import TenantContext, require_tenant_context
 from agent_gateway.services.mcp import server_memory
 from agent_gateway.services.mcp.server_tool_schema import (
     DEFAULT_CATCH_UP_LIMIT,
@@ -96,6 +101,25 @@ def _recall_dimensions(
     )
 
 
+def _reader_agent_id(arguments: dict[str, Any]) -> str:
+    from agent_gateway.core.scope import current_principal
+
+    principal = current_principal()
+    if principal is not None and principal.mode == "jwt":
+        return str(principal.agent_id or "unknown")
+    return str(arguments.get("agent_id") or "unknown")
+
+
+def _request_scope_filter(context: TenantContext | None = None) -> Any:
+    bound = current_scope_filter()
+    if bound is not None:
+        return bound
+    try:
+        return scope_filter_for_context(context or require_tenant_context())
+    except Exception:  # noqa: BLE001 - legacy unbound handlers keep compatibility
+        return None
+
+
 @register("recall")
 async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
     keywords = _recall_keywords(arguments)
@@ -144,12 +168,13 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
             cold_enabled=cold_enabled,
             include_archived=include_archived,
             include_superseded=include_superseded,
+            scope_filter=_request_scope_filter(),
         )
         return pipeline.run_query(
             request,
             limit,
             {
-                "reader_agent_id": str(arguments.get("agent_id") or "unknown"),
+                "reader_agent_id": _reader_agent_id(arguments),
                 "include_archived": include_archived,
             },
             "recall",
@@ -166,10 +191,10 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
         meta: dict[str, Any] = {}
         skipped = False
         try:
-            context = TenantContext.default_local()
+            context = require_tenant_context()
             user_id = context.user_id
             memory_anchors.ensure_default_anchors(user_id, context=context)
-            anchor_limit = config.memory_anchors_recall_max_chars()
+            anchor_limit = config.memory_anchors_recall_max_chars(context)
             anchor_budget = (
                 min(anchor_limit, max_chars // 4) if max_chars > 0 else anchor_limit
             )
@@ -178,12 +203,12 @@ async def _handle_recall(arguments: dict[str, Any]) -> list[TextContent]:
                 payload, _ = memory_anchor_recall.recall_anchors(
                     anchor_text,
                     user_id=user_id,
-                    limit=config.memory_anchors_recall_max_anchors(),
-                    max_related=config.memory_anchors_recall_max_related(),
+                    limit=config.memory_anchors_recall_max_anchors(context),
+                    max_related=config.memory_anchors_recall_max_related(context),
                     max_chars=anchor_budget,
-                    fuzzy=config.memory_anchors_fuzzy_match(),
-                    fuzzy_floor=config.memory_anchors_fuzzy_floor(),
-                    touch=not memory_neuron_eval_freeze(),
+                    fuzzy=config.memory_anchors_fuzzy_match(context),
+                    fuzzy_floor=config.memory_anchors_fuzzy_floor(context),
+                    touch=not memory_neuron_eval_freeze(context),
                     query_text=anchor_text,
                     meta=meta,
                 )
@@ -393,10 +418,14 @@ def _build_recall_pipeline(
     include_archived: bool = False,
     include_superseded: bool = False,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> Pipeline:
     # Floors are measured for the active embedder; a constant calibrated on one
     # model silently discards another model's hits.
     resolved = context if context is not None else TenantContext.default_local()
+    resolved_scope = (
+        scope_filter or current_scope_filter() or scope_filter_for_context(resolved)
+    )
     layout = StorageLayout.from_config(resolved)
     floors = floors_for(layout.embedder_spec.tag, resolved)
     arms: list[Any] = []
@@ -412,6 +441,7 @@ def _build_recall_pipeline(
                 include_archived=include_archived,
                 include_superseded=include_superseded,
                 context=resolved,
+                scope_filter=resolved_scope,
             )
         )
     if cold_enabled:
@@ -419,6 +449,8 @@ def _build_recall_pipeline(
             ColdMemoryArm(
                 min_score=floors["cold"],
                 include_archived=include_archived,
+                context=resolved,
+                scope_filter=resolved_scope,
             )
         )
     layers = tuple(
@@ -433,6 +465,7 @@ def _build_recall_pipeline(
                 include_superseded=include_superseded,
                 layers=layers,
                 context=resolved,
+                scope_filter=resolved_scope,
             )
         )
     arms.extend(memory_arms)
@@ -440,7 +473,7 @@ def _build_recall_pipeline(
     if memory_arms:
         stages.append(Stage(name="memory", arms=memory_arms))
     if config.memory_brain_semantic(resolved):
-        semantic_arm = SemanticArm(context=resolved)
+        semantic_arm = SemanticArm(context=resolved, scope_filter=resolved_scope)
         arms.append(semantic_arm)
         stages.append(Stage(name="semantic", arms=[semantic_arm]))
     notes_arm = NotesArm(
@@ -464,11 +497,16 @@ def _build_recall_pipeline(
         gate=LayerPresenceGate(),
         reranker=get_reranker() if _recall_rerank_enabled() else None,
         expander=lambda query, items, filters: expand_episodes(
-            query, items, filters, context=resolved
+            query,
+            items,
+            filters,
+            context=resolved,
+            scope_filter=resolved_scope,
         ),
         stages=stages,
         layered=True,
         context=resolved,
+        scope_filter=resolved_scope,
     )
 
 
@@ -516,14 +554,14 @@ async def _handle_catch_up(arguments: dict[str, Any]) -> list[TextContent]:
         return server_memory._hot_not_ready_response()
     since_days = arguments.get("since_days", 3)
     include_superseded = bool(arguments.get("include_superseded", False))
-    agent_id = str(arguments.get("agent_id") or "unknown")
+    agent_id = _reader_agent_id(arguments)
     limit = max(1, min(int_arg(arguments, "limit", DEFAULT_CATCH_UP_LIMIT), 500))
     offset = max(0, int_arg(arguments, "offset", 0))
     max_chars = int_arg(arguments, "max_chars", DEFAULT_CATCH_UP_MAX_CHARS)
     if max_chars < 0:
         max_chars = DEFAULT_CATCH_UP_MAX_CHARS
     try:
-        user_id = TenantContext.default_local().user_id
+        user_id = require_tenant_context().user_id
         data = get_hot_memory().get_all(filters={"user_id": user_id}, top_k=5000)
         if isinstance(data, dict):
             data = data.get("results", [])
@@ -531,11 +569,13 @@ async def _handle_catch_up(arguments: dict[str, Any]) -> list[TextContent]:
         logger.warning(f"Hot layer catch_up failed: {e}")
         data = []
     since_ts = (datetime.now() - timedelta(days=since_days)).timestamp()
+    scope_filter = _request_scope_filter()
     data = [
         m
         for m in data
         if datetime.fromisoformat(m.get("created_at", "")).timestamp() >= since_ts
         and visible_to(m.get("metadata"), agent_id)
+        and (scope_filter is None or metadata_visible(m.get("metadata"), scope_filter))
         and _memory_status(m.get("metadata")) != STATUS_DELETED
         and (
             include_superseded or _memory_status(m.get("metadata")) != STATUS_SUPERSEDED

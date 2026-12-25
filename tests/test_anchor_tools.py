@@ -22,7 +22,7 @@ async def _resolve(awaitable: Awaitable[_T]) -> _T:
 import asyncio  # noqa: E402
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
-from agent_gateway.core.tenant import TenantContext  # noqa: E402
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
@@ -113,7 +113,8 @@ class AnchorToolTests(unittest.TestCase):
         handler: Callable[[dict[str, Any]], Awaitable[list[TextContent]]],
         arguments: dict[str, Any],
     ) -> Any:
-        blocks = asyncio.run(_resolve(handler(arguments)))
+        with bind_tenant_context(TenantContext.default_local()):
+            blocks = asyncio.run(_resolve(handler(arguments)))
         return json.loads(blocks[0].text)
 
     def test_anchor_get_by_alias_returns_full_profile(self) -> None:

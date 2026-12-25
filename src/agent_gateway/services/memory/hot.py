@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import hashlib
+import json
 import os
 import time
 import uuid
@@ -27,6 +28,15 @@ from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import (
     OWNER_AGENT_FIELD,
     VISIBILITY_FIELD,
+)
+from agent_gateway.core.scope import (
+    OWNER_SCOPE_FIELD,
+    SCOPE_FIELD,
+    VISIBILITY_SCOPE_FIELD,
+    current_principal,
+    current_scope_filter,
+    metadata_visible,
+    scope_filter_for_context,
 )
 from agent_gateway.services.memory.dimensions import (
     INTERACTION_TYPES,
@@ -445,6 +455,12 @@ def _inherit_episode_id(
         try:
             row, _ = _read_memory_row(sid)
             meta = (row or {}).get("metadata") or {}
+            if row and not metadata_visible(
+                meta,
+                current_scope_filter()
+                or scope_filter_for_context(_resolve_context(context)),
+            ):
+                meta = {}
         except Exception:
             meta = {}
         inherited = str(meta.get(EPISODE_FIELD) or "").strip()
@@ -495,6 +511,10 @@ def _cold_episode_id(
     closest, closest_score = "", -1.0
     for point in points:
         payload = point.payload or {}
+        if not metadata_visible(
+            payload, scope_filter_for_context(_resolve_context(context))
+        ):
+            continue
         episode_id = str(payload.get(EPISODE_FIELD) or "").strip()
         if not episode_id:
             continue
@@ -549,15 +569,60 @@ def _dimensions_of(src: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _effective_agent_id(raw: Any, context: TenantContext | None = None) -> str:
+    argued = str(raw or "unknown")
+    principal = current_principal()
+    if (
+        principal is not None
+        and principal.tenant_id == _resolve_context(context).tenant_id
+    ):
+        if principal.mode == "jwt":
+            return principal.agent_id or "unknown"
+        if argued != "unknown":
+            from agent_gateway.core.conventions import format_utc_timestamp
+
+            logger.warning(
+                json.dumps(
+                    {
+                        "ts": format_utc_timestamp(),
+                        "msg": "agent_id_unverified",
+                        "event": "agent_id_unverified",
+                        "tenant_id": principal.tenant_id,
+                        "agent_id": argued,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+    return argued
+
+
+def _write_scope_ids(context: TenantContext | None = None) -> tuple[str, str]:
+    ctx = _resolve_context(context)
+    sf = current_scope_filter()
+    if sf is not None:
+        active = sf.active_scope_id
+    else:
+        from agent_gateway.core.scope import request_scope_id
+
+        active = request_scope_id(ctx)
+    if not active:
+        return "", ""
+    return active, active
+
+
 def _build_metadata(
     src: dict[str, Any], now_iso: str, context: TenantContext | None = None
 ) -> dict[str, Any]:
     tuning = _tuning(context)
+    owner_scope, visibility_scope = _write_scope_ids(context)
     return {
         # mem0 owns the agent scope; identity keys in metadata are dropped, so the
         # owner is mirrored under a non-identity key for read-side filtering.
-        OWNER_AGENT_FIELD: str(src.get("agent_id") or "unknown"),
+        OWNER_AGENT_FIELD: _effective_agent_id(src.get("agent_id"), context),
         VISIBILITY_FIELD: src.get("visibility", "all"),
+        OWNER_SCOPE_FIELD: owner_scope,
+        VISIBILITY_SCOPE_FIELD: visibility_scope,
+        SCOPE_FIELD: owner_scope,
         "tags": src.get("tags", []),
         EPISODE_FIELD: str(src.get("episode_id") or ""),
         "confidence": src.get("confidence", 1.0),
@@ -637,6 +702,13 @@ def _active_similar(
         row_visibility = str(meta.get(VISIBILITY_FIELD) or "all")
         if row_visibility != visibility:
             continue
+        scope_filter = scope_filter_for_context(_resolve_context(context))
+        if meta.get(OWNER_SCOPE_FIELD) or meta.get(VISIBILITY_SCOPE_FIELD):
+            active_scope = scope_filter.active_scope_id
+            if str(meta.get(OWNER_SCOPE_FIELD) or "") != active_scope:
+                continue
+        if not metadata_visible(meta, scope_filter):
+            continue
         if visibility != "all":
             row_owner = str(meta.get(OWNER_AGENT_FIELD) or "unknown")
             if row_owner != agent_id:
@@ -712,6 +784,13 @@ def _touch_hot_access(results: list[dict[str, Any]]) -> None:
             logger.warning(f"[recall] access touch failed for {memory_id}: {e}")
 
 
+def _row_visible(meta: dict[str, Any], context: TenantContext | None = None) -> bool:
+    scope_filter = current_scope_filter() or scope_filter_for_context(
+        _resolve_context(context)
+    )
+    return metadata_visible(meta, scope_filter)
+
+
 def _mark_superseded(
     old_ids: list[str],
     new_id: str,
@@ -731,7 +810,7 @@ def _mark_superseded(
         return [], list(old_ids)
     for sid in old_ids:
         old, in_archive = _read_memory_row(sid)
-        if not old:
+        if not old or not _row_visible(old.get("metadata") or {}, context):
             failed.append(sid)
             continue
         meta = dict(old.get("metadata") or {})
@@ -843,7 +922,7 @@ def _write_memory(
     """Dedupe, persist one memory, then soft-supersede the ids it replaces."""
     tuning = _tuning(context)
     content = item["content"]
-    agent_id = str(item.get("agent_id") or "unknown")
+    agent_id = _effective_agent_id(item.get("agent_id"), context)
     visibility = str(item.get("visibility") or "all")
     if visibility == "agent-specific" and agent_id == "unknown":
         return {
@@ -1013,6 +1092,8 @@ def _write_memory(
             old = row or {}
         except Exception:
             old = {}
+        if old and not _row_visible(old.get("metadata") or {}, context):
+            old = {}
         old_rev = int((old.get("metadata") or {}).get(REVISION_FIELD, 1) or 1)
         revision = max(revision, old_rev + 1)
     metadata[SUPERSES_FIELD] = supersedes
@@ -1122,16 +1203,23 @@ def _write_memory(
 def _entity_resolution_maps(
     entries: list[tuple[str, str]], entity_merge_module: Any
 ) -> tuple[dict[str, str], dict[str, str]]:
+    from agent_gateway.core.scope import request_scope_id
     from agent_gateway.services.memory import store as memory_store
 
+    scope_value = request_scope_id()
     name_map: dict[str, str] = {}
     kind_map: dict[str, str] = {}
     with memory_store.connect() as connection:
         for name, kind in entries:
-            eid = entity_merge_module.find_exact_entity(connection, name)
+            eid = entity_merge_module.find_exact_entity(
+                connection, name, scope_id=scope_value
+            )
             if eid is None:
-                eid = memory_anchors.canonical_entity_id(name)
-            if str(eid) == memory_anchor_facts.SELF_ENTITY_ID:
+                eid = memory_anchors.canonical_entity_id(name, scope_value)
+            if str(eid) in (
+                memory_anchor_facts.SELF_ENTITY_ID,
+                memory_anchor_facts.self_entity_id(scope_value),
+            ):
                 continue
             name_map[eid] = name
             kind_map[eid] = kind
@@ -1180,11 +1268,22 @@ async def _persist_semantics(
                         continue
                     names.append(str(fact.get("subject") or "").strip())
                     names.append(str(fact.get("object") or "").strip())
+                from agent_gateway.core.scope import request_scope_id
+
+                scope_value = request_scope_id()
                 ids = sorted(
-                    {memory_anchors.canonical_entity_id(name) for name in names if name}
+                    {
+                        memory_anchors.canonical_entity_id(name, scope_value)
+                        for name in names
+                        if name
+                    }
                 )
                 if ids:
-                    await asyncio.to_thread(memory_anchors.auto_promote, ids)
+                    await asyncio.to_thread(
+                        memory_anchors.auto_promote,
+                        ids,
+                        scope_filter=current_scope_filter(),
+                    )
         except Exception as e:  # noqa: BLE001 - anchor promotion is best-effort
             logger.warning(f"[anchors] auto promote failed: {e}")
     if llm_client.is_configured():
@@ -1352,7 +1451,14 @@ def _mark_hot_disputed(
         return False
 
 
-def set_processed_bit(memory_id: str, bit: int, value: int) -> bool:
+def set_processed_bit(
+    memory_id: str,
+    bit: int,
+    value: int,
+    *,
+    context: TenantContext | None = None,
+    scope_filter: Any = None,
+) -> bool:
     """Set or reset one bit of metadata['processed'] in the stored payload."""
     if not get_hot_memory():
         return False
@@ -1363,6 +1469,9 @@ def set_processed_bit(memory_id: str, bit: int, value: int) -> bool:
         if not old:
             return False
         meta = dict(old.get("metadata", {}) or {})
+        filt = scope_filter or scope_filter_for_context(_resolve_context(context))
+        if not metadata_visible(meta, filt):
+            return False
         flags = int(meta.get(PROCESSED_FIELD, 0) or 0)
         mask = 1 << bit
         meta[PROCESSED_FIELD] = flags | mask if value else flags & ~mask
@@ -1386,6 +1495,7 @@ def set_memory_status(
     db_path: str | None = None,
     cold_stale_all_sources: bool = False,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> dict[str, Any]:
     """Set lifecycle status in place. Retiring keeps bit0 and adds the retired bit.
 
@@ -1408,12 +1518,16 @@ def set_memory_status(
     now_iso = datetime.now().isoformat()
     updated, failed, retired, updated_ids, hot_written_ids = 0, [], [], [], []
     intents: dict[str, write_sync.WriteIntent] = {}
+    active_filter = scope_filter or scope_filter_for_context(_resolve_context(context))
     for mid in memory_ids:
         old, in_archive = _read_memory_row(mid)
         if not old:
             failed.append(mid)
             continue
         meta = dict(old.get("metadata") or {})
+        if not metadata_visible(meta, active_filter):
+            failed.append(mid)
+            continue
         meta[STATUS_FIELD] = status
         flags = int(meta.get(PROCESSED_FIELD, 0) or 0)
         if status == STATUS_ACTIVE:
@@ -1585,12 +1699,14 @@ def _contradiction_band(
 ) -> list[dict[str, Any]]:
     """Active neighbours inside the band: closer is a duplicate, farther is unrelated."""
     tuning = _tuning(context)
+    filt = current_scope_filter() or scope_filter_for_context(_resolve_context(context))
     return [
         row
         for row in rows
         if isinstance(row, dict)
         and row.get("id") != memory_id
         and _memory_status(row.get("metadata")) == STATUS_ACTIVE
+        and metadata_visible(row.get("metadata"), filt)
         and tuning.contradiction_similarity_min
         <= float(row.get("score") or 0)
         <= tuning.contradiction_similarity_max
@@ -1693,15 +1809,48 @@ async def contradiction_check_cold(
         if vector is None:
             return
         vec = vector.tolist()
-        resp = get_qdrant().query_points(
-            collection_name=layout.cold_collection,
-            query=vec,
-            limit=tuning.contradiction_top_k,
+        filt = current_scope_filter() or scope_filter_for_context(
+            _resolve_context(context)
         )
+        query_kwargs: dict[str, Any] = {
+            "collection_name": layout.cold_collection,
+            "query": vec,
+            "limit": tuning.contradiction_top_k,
+        }
+        try:
+            from qdrant_client.models import FieldCondition, Filter, MatchAny
+
+            query_kwargs["query_filter"] = Filter(
+                must=[
+                    FieldCondition(
+                        key=SCOPE_FIELD,
+                        match=MatchAny(any=list(filt.readable_scope_ids)),
+                    )
+                ]
+            )
+        except Exception:  # noqa: BLE001 - optional server-side narrowing
+            pass
+        try:
+            resp = get_qdrant().query_points(**query_kwargs)
+        except TypeError:
+            query_kwargs.pop("query_filter", None)
+            resp = get_qdrant().query_points(**query_kwargs)
+
+        def _cold_meta(row: Any) -> dict[str, Any]:
+            payload = dict(getattr(row, "payload", None) or {})
+            nested = payload.get("metadata")
+            if isinstance(nested, dict):
+                merged = dict(nested)
+                for key, value in payload.items():
+                    merged.setdefault(key, value)
+                return merged
+            return payload
+
         band = [
             r
             for r in resp.points
             if r.id != point_id
+            and metadata_visible(_cold_meta(r), filt)
             and tuning.contradiction_similarity_min
             <= float(r.score or 0)
             <= tuning.contradiction_similarity_max

@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from agent_gateway.core.config_defaults import RETRIEVAL_DEFAULTS
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.scope import bind_scope_filter, current_scope_filter
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.retrieval import trace as trace_mod
 from agent_gateway.services.retrieval import tuning
@@ -98,9 +99,11 @@ class Pipeline:
         semantic_fusion: Any = None,
         layered: bool = False,
         context: TenantContext | None = None,
+        scope_filter: Any = None,
     ):
         self.name = name
         self._context = context
+        self.scope_filter = scope_filter
         self.arms = arms
         self.fusion = fusion
         self.gate = gate
@@ -129,10 +132,12 @@ class Pipeline:
         query: Query,
         arm_limit: int,
         filters: dict[str, Any] | None,
+        scope_filter: Any = None,
     ) -> ArmResult:
         started = time.perf_counter()
         try:
-            partial = arm.retrieve(query, arm_limit, filters)
+            with bind_scope_filter(scope_filter):
+                partial = arm.retrieve(query, arm_limit, filters)
         except Exception as e:  # noqa: BLE001 - one arm must not kill the call
             return ArmResult(
                 name=arm.name,
@@ -150,7 +155,11 @@ class Pipeline:
         )
 
     def _retrieve(
-        self, query: Query, limit: int, filters: dict[str, Any] | None
+        self,
+        query: Query,
+        limit: int,
+        filters: dict[str, Any] | None,
+        scope_filter: Any = None,
     ) -> list[ArmResult]:
         """Walk the tiers until `limit` distinct items are held or tiers run out."""
         # Over-fetch covers the per-arm default, but a caller asking for more
@@ -170,7 +179,8 @@ class Pipeline:
             if stage.only_if_empty and seen:
                 break
             results = [
-                self._run_arm(arm, query, arm_limit, filters) for arm in stage.arms
+                self._run_arm(arm, query, arm_limit, filters, scope_filter)
+                for arm in stage.arms
             ]
             collected.extend(results)
             for result in results:
@@ -236,10 +246,11 @@ class Pipeline:
         limit: int = 5,
         filters: dict[str, Any] | None = None,
         tool: str = "",
+        scope_filter: Any = None,
     ) -> dict[str, Any]:
         """Convenience entry for callers with only a string."""
         query = Query(text=text, language=detect_language(text), root_text=text)
-        return self.run_query(query, limit, filters, tool)
+        return self.run_query(query, limit, filters, tool, scope_filter=scope_filter)
 
     def run_query(
         self,
@@ -247,9 +258,11 @@ class Pipeline:
         limit: int = 5,
         filters: dict[str, Any] | None = None,
         tool: str = "",
+        scope_filter: Any = None,
     ) -> dict[str, Any]:
         started = time.perf_counter()
         latency: dict[str, float] = {}
+        resolved_scope = scope_filter or self.scope_filter or current_scope_filter()
         if not query.language or query.language == "unknown":
             query = Query(
                 text=query.text,
@@ -264,13 +277,17 @@ class Pipeline:
         retrieve_started = time.perf_counter()
         passes: list[tuple[str, list[ArmResult]]] = []
         for label, variant in self._query_variants(query):
-            passes.append((label, self._retrieve(variant, limit, filters)))
+            passes.append(
+                (label, self._retrieve(variant, limit, filters, resolved_scope))
+            )
         # Each extra pass costs an embedding round trip, so terms only run when
         # the base passes leave the result short.
         seen_ids = {item.id for _, arms in passes for arm in arms for item in arm.items}
         if len(seen_ids) < limit:
             for label, variant in self._term_variants(query):
-                passes.append((label, self._retrieve(variant, limit, filters)))
+                passes.append(
+                    (label, self._retrieve(variant, limit, filters, resolved_scope))
+                )
         latency["retrieve"] = round((time.perf_counter() - retrieve_started) * 1000, 2)
 
         # Narrowing runs before fusion truncates, or a matching row ranked below
@@ -465,7 +482,11 @@ class Pipeline:
             top = items[:limit]
 
         expand_started = time.perf_counter()
-        related = self.expander(query, expander_input, filters) if self.expander else []
+        if self.expander:
+            with bind_scope_filter(resolved_scope):
+                related = self.expander(query, expander_input, filters)
+        else:
+            related = []
         latency["expand"] = round((time.perf_counter() - expand_started) * 1000, 2)
         related = self._narrow(query, related)
 

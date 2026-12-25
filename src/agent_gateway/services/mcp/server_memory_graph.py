@@ -14,8 +14,13 @@ from typing import Any
 from mcp.types import TextContent
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.scope import (
+    current_scope_filter,
+    metadata_visible,
+    node_visible,
+)
 from agent_gateway.core.settings import NotesSettings, StorageLayout
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import require_tenant_context
 from agent_gateway.core.runtime_state import get_hot_memory, get_qdrant
 from agent_gateway.services.mcp.server_tool_schema import DEFAULT_GRAPH_LIMIT
 from agent_gateway.services.mcp.server_utils import dumps, int_arg
@@ -53,18 +58,30 @@ def _cold_content(node: dict[str, Any]) -> str:
     qdrant = get_qdrant()
     if not qdrant or not point_id:
         return ""
-    layout = StorageLayout.from_config(TenantContext.default_local())
+    layout = StorageLayout.from_config(require_tenant_context())
     points = qdrant.retrieve(
         collection_name=layout.cold_collection, ids=[point_id], with_payload=True
     )
     if not points:
         return ""
-    return str((points[0].payload or {}).get("content") or "")
+    payload = dict(points[0].payload or {})
+    filt = current_scope_filter()
+    if filt is not None:
+        meta = dict(payload.get("metadata") or {})
+        for key in ("owner_scope_id", "visibility_scope_id", "scope_id"):
+            if key in payload and key not in meta:
+                meta[key] = payload[key]
+        if any(
+            meta.get(k) for k in ("owner_scope_id", "visibility_scope_id", "scope_id")
+        ):
+            if not metadata_visible(meta, filt):
+                return ""
+    return str(payload.get("content") or "")
 
 
 def _note_content(node: dict[str, Any]) -> str:
     rel = str(node.get("source_file") or "")
-    notes_dir = NotesSettings.from_config(TenantContext.default_local()).notes_dir
+    notes_dir = NotesSettings.from_config(require_tenant_context()).notes_dir
     if not rel or not notes_dir:
         return ""
     root = os.path.realpath(notes_dir)
@@ -91,7 +108,34 @@ def read_node_content(node: dict[str, Any]) -> str:
 
 def _resolve(node_id: str) -> dict[str, Any] | None:
     """A tool caller may hand back the Qdrant point id instead of the node id."""
-    return store.get_node(node_id) or store.find_node_by_point_id(node_id)
+    node = store.get_node(node_id) or store.find_node_by_point_id(node_id)
+    if node is None:
+        return None
+    filt = current_scope_filter()
+    if filt is not None and not node_visible(node, filt):
+        return None
+    return node
+
+
+def _node_visible(node_id: str, scope_filter: Any) -> bool:
+    if scope_filter is None:
+        return True
+    return store.get_node(node_id, scope_filter=scope_filter) is not None
+
+
+def _neuron_visible(neuron_id: str, scope_filter: Any) -> bool:
+    if scope_filter is None:
+        return True
+    try:
+        members = network.members_of(neuron_id, limit=50)
+    except Exception:
+        return False
+    if members:
+        return all(
+            _node_visible(str(member.get("node_id") or ""), scope_filter)
+            for member in members
+        )
+    return _node_visible(neuron_id, scope_filter)
 
 
 async def handle_memory_get(arguments: dict[str, Any]) -> list[TextContent]:
@@ -132,6 +176,17 @@ async def handle_memory_expand(arguments: dict[str, Any]) -> list[TextContent]:
     result = await asyncio.to_thread(
         index.expand, neuron_id, hops=hops, limit=limit, budget=budget
     )
+    scope_filter = current_scope_filter()
+    if scope_filter is not None:
+        result = dict(result)
+        result["neurons"] = [
+            item
+            for item in result.get("neurons") or []
+            if all(
+                _neuron_visible(str(path_id), scope_filter)
+                for path_id in item.get("path") or []
+            )
+        ]
     return _reply(
         {"node_id": canonical, "neuron_id": neuron_id, "found": True, **result}
     )
@@ -168,11 +223,14 @@ async def handle_memory_graph(arguments: dict[str, Any]) -> list[TextContent]:
             return _reply(
                 {"found": True, "node_id": canonical, "group": "", "links": []}
             )
+        scope_filter = current_scope_filter()
         if edge == "synapse":
             links = []
             for link in await asyncio.to_thread(
                 network.synapses_of, group, limit=limit
             ):
+                if not _neuron_visible(str(link["other"]), scope_filter):
+                    continue
                 other = await asyncio.to_thread(network.get_neuron, link["other"])
                 links.append(
                     {
@@ -198,6 +256,18 @@ async def handle_memory_graph(arguments: dict[str, Any]) -> list[TextContent]:
             [{"memory_id": canonical, "neuron_id": group, "activation": 1.0}],
             visited_cap=limit,
         )
+        if scope_filter is not None:
+            result = dict(result)
+            result["activated"] = [
+                item
+                for item in result.get("activated") or []
+                if _neuron_visible(str(item.get("neuron_id") or ""), scope_filter)
+                and all(
+                    _neuron_visible(str(step.get("neuron") or ""), scope_filter)
+                    for step in item.get("path") or []
+                    if isinstance(step, dict)
+                )
+            ]
         no_neighbor = all(
             item.get("neuron_id") == group for item in result["activated"]
         )
@@ -212,10 +282,14 @@ async def handle_memory_graph(arguments: dict[str, Any]) -> list[TextContent]:
                 "no_neighbor": no_neighbor,
             }
         )
+    scope_filter = current_scope_filter()
     try:
         if edge == "derived_from":
             result = await asyncio.to_thread(
-                graph.walk_sources, canonical, max_nodes=limit
+                graph.walk_sources,
+                canonical,
+                max_nodes=limit,
+                scope_filter=scope_filter,
             )
         else:
             result = await asyncio.to_thread(
@@ -224,6 +298,7 @@ async def handle_memory_graph(arguments: dict[str, Any]) -> list[TextContent]:
                 edge,
                 direction=direction,
                 max_nodes=limit,
+                scope_filter=scope_filter,
             )
     except ValueError as e:
         return _reply({"error": str(e)})

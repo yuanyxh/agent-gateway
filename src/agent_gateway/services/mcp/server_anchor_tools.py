@@ -10,7 +10,7 @@ from mcp.types import TextContent
 from agent_gateway.core import config
 from agent_gateway.core.conventions import ERROR_ANCHOR_NOT_FOUND
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import require_tenant_context
 from agent_gateway.services.mcp.server_utils import dumps, int_arg, register
 from agent_gateway.services.memory import anchor_summary_refresh, anchor_summary_store
 from agent_gateway.services.memory import anchors as memory_anchors
@@ -28,17 +28,18 @@ async def _handle_anchor_get(arguments: dict[str, Any]) -> list[TextContent]:
                 text=dumps({"ok": False, "error_code": ERROR_ANCHOR_NOT_FOUND}),
             )
         ]
-    user_id = TenantContext.default_local().user_id
+    context = require_tenant_context()
+    user_id = context.user_id
     await asyncio.to_thread(
         memory_anchors.ensure_default_anchors,
         user_id,
-        context=TenantContext.default_local(),
+        context=context,
     )
     profile = await asyncio.to_thread(
         memory_anchors.anchor_profile,
         anchor,
         user_id=user_id,
-        max_related=config.memory_anchors_recall_max_related(),
+        max_related=config.memory_anchors_recall_max_related(context),
         include_related_profiles=True,
     )
     if profile is None:
@@ -106,10 +107,11 @@ async def _handle_anchor_list(arguments: dict[str, Any]) -> list[TextContent]:
     query = str(arguments.get("query") or "")
     limit = max(1, min(int_arg(arguments, "limit", 20), 100))
     include_implicit = bool(arguments.get("include_implicit", False))
+    context = require_tenant_context()
     await asyncio.to_thread(
         memory_anchors.ensure_default_anchors,
-        TenantContext.default_local().user_id,
-        context=TenantContext.default_local(),
+        context.user_id,
+        context=context,
     )
     rows = await asyncio.to_thread(
         memory_anchors.list_anchors,

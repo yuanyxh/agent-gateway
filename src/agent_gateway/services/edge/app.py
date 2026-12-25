@@ -16,6 +16,7 @@ from agent_gateway.core.auth import AuthError, authenticate_request_with_context
 from agent_gateway.core.conventions import ERROR_INVALID_TOKEN, error_envelope
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.principal import Principal, ScopeError
+from agent_gateway.core.scope import bind_identity, resolve_scope, scope_filter_for
 from agent_gateway.core.tenant import (
     LocalTenantResolver,
     RequestContext,
@@ -186,10 +187,15 @@ class EdgeApplication:
             return context, None
 
         def load(hint: str | None) -> TenantContext:
+            tenant_id = hint or request.tenant_id
+            base_context = getattr(self.resolver, "base_context", None)
+            if callable(base_context):
+                resolved_context: TenantContext = base_context(tenant_id, request.root)
+                return resolved_context
             return self.resolver.resolve(
                 RequestContext(
-                    tenant_id=hint or request.tenant_id,
-                    user_id=None,
+                    tenant_id=tenant_id,
+                    user_id=request.user_id,
                     root=request.root,
                     request_id=request.request_id,
                     trace_id=request.trace_id,
@@ -199,6 +205,9 @@ class EdgeApplication:
         context, principal = await asyncio.to_thread(
             authenticate_request_with_context, scope, load
         )
+        validator = getattr(self.resolver, "validate_principal", None)
+        if callable(validator):
+            await asyncio.to_thread(validator, context, principal)
         return context, principal
 
     async def _send_error(
@@ -252,12 +261,39 @@ class EdgeApplication:
                 await response(scope, receive, send)
                 return
             raise
-        with bind_tenant_context(context), self.mesh_runtime.bind(context):
+        scope_ref = None
+        scope_filter = None
+        if principal is not None:
+            try:
+                from agent_gateway.services.memory import store as memory_store
+
+                with bind_tenant_context(context):
+                    with memory_store.connect() as connection:
+                        scope_filter = scope_filter_for(
+                            principal, "authorized", connection
+                        )
+                        scope_ref = resolve_scope(
+                            principal, scope_filter.active_scope_id, connection
+                        )
+            except ScopeError:
+                if kind in ("http", "websocket"):
+                    response = JSONResponse(
+                        error_envelope(ERROR_INVALID_TOKEN), status_code=401
+                    )
+                    await response(scope, receive, send)
+                    return
+                raise
+        with (
+            bind_tenant_context(context),
+            bind_identity(principal, scope_ref, scope_filter),
+            self.mesh_runtime.bind(context),
+        ):
             state = scope.setdefault("state", {})
             if isinstance(state, dict):
                 state["tenant"] = context
                 if principal is not None:
                     state["principal"] = principal
+                    state["scope"] = scope_ref
             if mesh_path:
                 mesh_app = self._mesh_app(context)
                 if mesh_app is None:

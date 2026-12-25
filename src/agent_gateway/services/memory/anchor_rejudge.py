@@ -149,7 +149,11 @@ def fact_rows(
 
 
 def pending_fact_rows(
-    connection: sqlite3.Connection, *, now: float, limit: int
+    connection: sqlite3.Connection,
+    *,
+    now: float,
+    limit: int,
+    scope_filter: Any = None,
 ) -> list[dict[str, Any]]:
     cols = _columns(connection, "memory_edges")
     has_v6 = {"category", "slot", "polarity", "confidence"} <= cols
@@ -168,6 +172,16 @@ def pending_fact_rows(
         f"CAST(json_extract(me.metadata, '$.{RETRY_NEXT_AT_KEY}') AS REAL), 0"
         ") ELSE 0 END"
     )
+    scope_sql = ""
+    scope_params: list[Any] = []
+    if scope_filter is not None:
+        from agent_gateway.core.scope import legacy_unscoped_visible
+
+        scopes = list(scope_filter.readable_scope_ids)
+        placeholders = ",".join("?" for _ in scopes)
+        legacy_tail = " OR me.scope_id=''" if legacy_unscoped_visible() else ""
+        scope_sql = f"AND (me.scope_id IN ({placeholders}){legacy_tail}) "
+        scope_params = [*scopes]
     rows = connection.execute(
         "SELECT me.edge_id, COALESCE(fe.name, me.from_id), me.predicate, "
         f"COALESCE(te.name, me.to_id), {category_expr}, {slot_expr}, me.metadata, "
@@ -176,9 +190,9 @@ def pending_fact_rows(
         "LEFT JOIN entities fe ON fe.entity_id=me.from_id "
         "LEFT JOIN entities te ON te.entity_id=me.to_id "
         "WHERE me.type='fact' AND me.valid_to IS NULL "
-        f"AND me.anchor_worthy IS NULL AND ({next_at_expr} <= ?) "
+        f"AND me.anchor_worthy IS NULL AND ({next_at_expr} <= ?) {scope_sql}"
         f"ORDER BY {attempts_expr} ASC, {next_at_expr} ASC, me.edge_id ASC LIMIT ?",
-        (float(now), max(1, int(limit))),
+        (float(now), *scope_params, max(1, int(limit))),
     ).fetchall()
     return [_row_dict(row) for row in rows]
 
@@ -403,9 +417,16 @@ def _auto_summary() -> dict[str, int]:
     }
 
 
-def _load_pending(db_path: str | None, now: float, limit: int) -> list[dict[str, Any]]:
+def _load_pending(
+    db_path: str | None,
+    now: float,
+    limit: int,
+    scope_filter: Any = None,
+) -> list[dict[str, Any]]:
     with store.connect(db_path) as connection:
-        rows = pending_fact_rows(connection, now=now, limit=limit)
+        rows = pending_fact_rows(
+            connection, now=now, limit=limit, scope_filter=scope_filter
+        )
         if rows:
             load_source_texts(connection, rows)
         return rows
@@ -527,15 +548,22 @@ async def run_auto_rejudge(
     limit: int = AUTO_REJUDGE_MAX_EDGES,
     batch_size: int = AUTO_REJUDGE_BATCH_SIZE,
     concurrency: int = AUTO_REJUDGE_CONCURRENCY,
+    scope_filter: Any = None,
 ) -> dict[str, Any]:
     summary = _auto_summary()
     if not llm_client.is_configured():
         return {"skipped": "llm_unavailable", **summary}
+    if scope_filter is None:
+        from agent_gateway.core.scope import current_scope_filter
+
+        scope_filter = current_scope_filter()
     now_ts = time.time() if now is None else float(now)
     bounded_limit = max(1, min(int(limit), AUTO_REJUDGE_MAX_EDGES))
     bounded_batch = max(1, min(int(batch_size), AUTO_REJUDGE_BATCH_SIZE))
     bounded_concurrency = max(1, min(int(concurrency), AUTO_REJUDGE_CONCURRENCY))
-    rows = await asyncio.to_thread(_load_pending, db_path, now_ts, bounded_limit)
+    rows = await asyncio.to_thread(
+        _load_pending, db_path, now_ts, bounded_limit, scope_filter
+    )
     summary["examined"] = len(rows)
     if not rows:
         return summary

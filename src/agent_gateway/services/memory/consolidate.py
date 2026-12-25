@@ -134,7 +134,7 @@ def _cosine(a: Any, b: Any) -> float:
 
 def _similarity_floor(context: TenantContext | None = None) -> float:
     layout = StorageLayout.from_config(_ctx(context))
-    return floors_for(layout.embedder_spec.tag)["expanded"]
+    return floors_for(layout.embedder_spec.tag, context=context)["expanded"]
 
 
 def _hot_rows(

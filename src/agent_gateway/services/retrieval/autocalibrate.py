@@ -21,6 +21,11 @@ from datetime import datetime
 from typing import Any, Callable
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.scope import (
+    current_scope_filter,
+    metadata_visible,
+    scope_filter_for_context,
+)
 from agent_gateway.core.settings import StorageLayout
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.retrieval.gate import calibrate as knobs
@@ -78,6 +83,7 @@ def _scan_samples(
     label: str,
     query_filter: Any = None,
     required_user_id: str | None = None,
+    scope_filter: Any = None,
 ) -> list[tuple[str, str]]:
     samples: list[tuple[str, str]] = []
     offset = None
@@ -100,6 +106,8 @@ def _scan_samples(
                 and payload.get("user_id") != required_user_id
             ):
                 continue
+            if scope_filter is not None and not _payload_visible(payload, scope_filter):
+                continue
             text = str(payload.get(text_key) or "")
             if len(text.strip()) >= MIN_RECORD_CHARS:
                 samples.append((str(point.id), text))
@@ -115,6 +123,36 @@ def _scored_pairs(items: list[Any]) -> list[tuple[str, float]]:
 
 def _ctx(context: TenantContext | None) -> TenantContext:
     return context if context is not None else TenantContext.default_local()
+
+
+def _resolved_scope_filter(context: TenantContext | None) -> Any:
+    bound = current_scope_filter()
+    return bound if bound is not None else scope_filter_for_context(_ctx(context))
+
+
+def _payload_visible(payload: Any, scope_filter: Any) -> bool:
+    if not isinstance(payload, dict):
+        return metadata_visible(None, scope_filter)
+    nested = payload.get("metadata")
+    combined = (
+        {**nested, **{k: v for k, v in payload.items() if k != "metadata"}}
+        if isinstance(nested, dict)
+        else payload
+    )
+    return metadata_visible(combined, scope_filter)
+
+
+def _cold_scope_filter(scope_filter: Any) -> Any:
+    from qdrant_client.models import FieldCondition, Filter, MatchAny
+
+    return Filter(
+        must=[
+            FieldCondition(
+                key="scope_id",
+                match=MatchAny(any=list(scope_filter.readable_scope_ids)),
+            )
+        ]
+    )
 
 
 def _hot_samples(context: TenantContext | None = None) -> list[tuple[str, str]]:
@@ -140,6 +178,7 @@ def _hot_samples(context: TenantContext | None = None) -> list[tuple[str, str]]:
         label="hot",
         query_filter=query_filter,
         required_user_id=user_id if query_filter is None else None,
+        scope_filter=_resolved_scope_filter(context),
     )
 
 
@@ -169,7 +208,13 @@ def _hot_search(
     except Exception as e:  # noqa: BLE001 - one failed probe must not stop calibration
         logger.warning(f"[calibrate] hot probe failed: {e}")
         return []
-    return _scored_pairs(hits)
+    scope_filter = _resolved_scope_filter(context)
+    filtered = [
+        hit
+        for hit in hits
+        if _payload_visible(getattr(hit, "payload", None), scope_filter)
+    ]
+    return _scored_pairs(filtered)
 
 
 def _cold_samples(context: TenantContext | None = None) -> list[tuple[str, str]]:
@@ -181,11 +226,14 @@ def _cold_samples(context: TenantContext | None = None) -> list[tuple[str, str]]
     client = get_client()
     if client is None:
         return []
+    scope_filter = _resolved_scope_filter(context)
     return _scan_samples(
         client,
         layout.cold_collection,
         text_key="content",
         label="cold",
+        query_filter=_cold_scope_filter(scope_filter),
+        scope_filter=scope_filter,
     )
 
 
@@ -203,13 +251,25 @@ def _cold_search(
     vector = server_embed.embed_query(probe, layout)
     if client is None or vector is None:
         return []
-    resp = client.query_points(
-        collection_name=layout.cold_collection,
-        query=vector.tolist(),
-        limit=SEARCH_LIMIT,
-        with_payload=False,
+    scope_filter = _resolved_scope_filter(context)
+    try:
+        resp = client.query_points(
+            collection_name=layout.cold_collection,
+            query=vector.tolist(),
+            limit=SEARCH_LIMIT,
+            with_payload=True,
+            query_filter=_cold_scope_filter(scope_filter),
+        )
+    except TypeError:
+        logger.warning("[calibrate] cold probe filter unsupported; skipping")
+        return []
+    return _scored_pairs(
+        [
+            point
+            for point in resp.points
+            if _payload_visible(getattr(point, "payload", None), scope_filter)
+        ]
     )
-    return _scored_pairs(resp.points)
 
 
 def _token_budget(
@@ -386,6 +446,9 @@ def write(
     }
     entry = {key: floors[key] for key in FLOOR_KEYS}
     path = override_path(context)
+    from agent_gateway.services.retrieval.gate.thresholds import override_key
+
+    storage_key = override_key(tag, context)
     data: dict[str, Any] = {}
     if path.is_file():
         try:
@@ -394,13 +457,15 @@ def write(
                 data = loaded
         except (OSError, ValueError):
             data = {}
-    previous = data.get(tag) if isinstance(data.get(tag), dict) else None
-    data[tag] = entry
+    previous = (
+        data.get(storage_key) if isinstance(data.get(storage_key), dict) else None
+    )
+    data[storage_key] = entry
     meta = data.setdefault("_meta", {})
     if not isinstance(meta, dict):
         meta = {}
         data["_meta"] = meta
-    meta[tag] = {
+    meta[storage_key] = {
         "measured_at": datetime.now().isoformat(timespec="seconds"),
         "probe": "full-text",
         "samples": measured.get("hot_samples"),

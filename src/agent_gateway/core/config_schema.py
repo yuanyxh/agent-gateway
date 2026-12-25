@@ -1244,6 +1244,14 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     )
     add(
         _key(
+            "server.auth.members",
+            {},
+            type_="object",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(
+        _key(
             "retrieval.mode",
             "personal",
             type_="string",

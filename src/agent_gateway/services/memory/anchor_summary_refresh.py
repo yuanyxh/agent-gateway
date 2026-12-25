@@ -25,7 +25,7 @@ logger = setup_logging("server")
 REFRESH_QUEUE_MAX = 64
 REFRESH_CONCURRENCY = 2
 
-_Key = tuple[str, str, str]
+_Key = tuple[str, str, str, str]
 _CURRENT_RUNTIME: contextvars.ContextVar[AnchorSummaryRefreshRuntime | None] = (
     contextvars.ContextVar("anchor_summary_refresh_runtime", default=None)
 )
@@ -35,12 +35,16 @@ def _db_key(db_path: str | None) -> str:
     return os.path.abspath(str(db_path) if db_path else str(store.graph_db_path()))
 
 
-def _job_key(anchor_id: str, lang: str, db_path: str | None) -> _Key:
-    return (_db_key(db_path), str(anchor_id), str(lang))
+def _job_key(
+    anchor_id: str, lang: str, db_path: str | None, scope_id: str | None = None
+) -> _Key:
+    return (_db_key(db_path), str(anchor_id), str(lang), str(scope_id or ""))
 
 
 def _active_anchor_ids(
-    entity_ids: Iterable[str], db_path: str | None = None
+    entity_ids: Iterable[str],
+    db_path: str | None = None,
+    scope_id: str | None = None,
 ) -> list[str]:
     ids = sorted({str(item) for item in entity_ids if str(item)})
     if not ids:
@@ -49,10 +53,15 @@ def _active_anchor_ids(
     with store.connect(db_path) as connection:
         for chunk in anchors._sql_chunks(ids):
             placeholders = ",".join("?" for _ in chunk)
+            params: list[Any] = list(chunk)
+            scope_clause = ""
+            if scope_id is not None:
+                scope_clause = " AND scope_id=?"
+                params.append(scope_id)
             rows = connection.execute(
                 f"SELECT entity_id FROM anchors WHERE status='active' "
-                f"AND entity_id IN ({placeholders})",
-                chunk,
+                f"AND entity_id IN ({placeholders}){scope_clause}",
+                params,
             ).fetchall()
             active.extend(str(row[0]) for row in rows)
     return sorted(set(active))
@@ -132,6 +141,7 @@ class AnchorSummaryRefreshRuntime:
         trigger: str = "access",
         force: bool = False,
         db_path: str | None = None,
+        scope_id: str | None = None,
     ) -> int:
         with self._lock:
             loop = self._loop
@@ -139,13 +149,14 @@ class AnchorSummaryRefreshRuntime:
         if loop is None or queue is None or not loop.is_running():
             return 0
         resolved_lang = lang or self._lang_provider()
-        active = _active_anchor_ids(anchor_ids, db_path)
+        active = _active_anchor_ids(anchor_ids, db_path, scope_id)
         return self._enqueue_active(
             active,
             lang=resolved_lang,
             trigger=trigger,
             force=force,
             db_path=db_path,
+            scope_id=scope_id,
         )
 
     def _enqueue_active(
@@ -156,6 +167,7 @@ class AnchorSummaryRefreshRuntime:
         trigger: str,
         force: bool,
         db_path: str | None,
+        scope_id: str | None = None,
     ) -> int:
         with self._lock:
             loop = self._loop
@@ -164,7 +176,7 @@ class AnchorSummaryRefreshRuntime:
             return 0
         enqueued = 0
         for anchor_id in active:
-            key = _job_key(anchor_id, lang, db_path)
+            key = _job_key(anchor_id, lang, db_path, scope_id)
             upgraded = False
             deduped = False
             with self._lock:
@@ -204,6 +216,7 @@ class AnchorSummaryRefreshRuntime:
                 "trigger": trigger,
                 "force": force,
                 "db_path": db_path,
+                "scope_id": scope_id,
             }
             try:
                 loop.call_soon_threadsafe(self._enqueue_job, job, key, generation)
@@ -223,6 +236,7 @@ class AnchorSummaryRefreshRuntime:
         lang: str = "",
         trigger: str = "access",
         db_path: str | None = None,
+        scope_id: str | None = None,
     ) -> int:
         with self._lock:
             loop = self._loop
@@ -230,10 +244,10 @@ class AnchorSummaryRefreshRuntime:
         if loop is None or queue is None or not loop.is_running():
             return 0
         resolved_lang = lang or self._lang_provider()
-        active = _active_anchor_ids(anchor_ids, db_path)
+        active = _active_anchor_ids(anchor_ids, db_path, scope_id)
         if not active:
             return 0
-        due = due_for_access(active, resolved_lang, db_path)
+        due = due_for_access(active, resolved_lang, db_path, scope_id)
         skipped = len(active) - len(due)
         if skipped:
             with self._lock:
@@ -246,31 +260,43 @@ class AnchorSummaryRefreshRuntime:
             trigger=trigger,
             force=False,
             db_path=db_path,
+            scope_id=scope_id,
         )
 
     def notify_changed(
-        self, entity_ids: Iterable[str], *, db_path: str | None = None
+        self,
+        entity_ids: Iterable[str],
+        *,
+        db_path: str | None = None,
+        scope_id: str | None = None,
     ) -> None:
         ids = [str(item) for item in entity_ids if str(item)]
         if not ids:
             return
         try:
-            self.schedule(ids, trigger="write", db_path=db_path)
+            self.schedule(ids, trigger="write", db_path=db_path, scope_id=scope_id)
         except Exception as exc:  # noqa: BLE001 - write hooks must never fail the caller
             logger.warning(f"[anchor_summary] write trigger failed: {exc}")
 
     def is_inflight(
-        self, anchor_id: str, lang: str = "", db_path: str | None = None
+        self,
+        anchor_id: str,
+        lang: str = "",
+        db_path: str | None = None,
+        scope_id: str | None = None,
     ) -> bool:
         resolved_lang = lang or self._lang_provider()
-        key = _job_key(anchor_id, resolved_lang, db_path)
+        key = _job_key(anchor_id, resolved_lang, db_path, scope_id)
         with self._lock:
             return key in self._inflight or key in self._queued
 
-    def status(self) -> dict[str, Any]:
+    def status(self, allowed_scopes: set[str] | None = None) -> dict[str, Any]:
         with self._lock:
             stats = dict(self._stats)
-            inflight = sorted({key[1] for key in self._inflight})
+            keys = self._inflight
+            if allowed_scopes is not None:
+                keys = {key for key in keys if str(key[3] or "") in allowed_scopes}
+            inflight = sorted({key[1] for key in keys})
             queued = len(self._queued)
             queue = self._queue
         return {
@@ -323,7 +349,7 @@ class AnchorSummaryRefreshRuntime:
             job = await queue.get()
             anchor_id = str(job["anchor_id"])
             lang = str(job["lang"])
-            key = _job_key(anchor_id, lang, job.get("db_path"))
+            key = _job_key(anchor_id, lang, job.get("db_path"), job.get("scope_id"))
             await semaphore.acquire()
             with self._lock:
                 if generation != self._generation:
@@ -364,20 +390,24 @@ class AnchorSummaryRefreshRuntime:
         force = bool(job.get("force"))
         trigger = str(job.get("trigger") or "access")
         db_path = job.get("db_path")
+        scope_id = job.get("scope_id")
 
         def runner() -> None:
             result: dict[str, Any] | None = None
             failure: BaseException | None = None
 
             def _execute() -> dict[str, Any]:
+                kwargs: dict[str, Any] = {
+                    "force": force,
+                    "trigger": trigger,
+                    "db_path": db_path,
+                }
+                if scope_id is not None:
+                    kwargs["scope_id"] = scope_id
                 if self._context is None:
-                    return generate_summary(
-                        anchor_id, force=force, trigger=trigger, db_path=db_path
-                    )
+                    return generate_summary(anchor_id, **kwargs)
                 with bind_tenant_context(self._context):
-                    return generate_summary(
-                        anchor_id, force=force, trigger=trigger, db_path=db_path
-                    )
+                    return generate_summary(anchor_id, **kwargs)
 
             try:
                 result = context.run(_execute)

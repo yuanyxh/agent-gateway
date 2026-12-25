@@ -113,9 +113,34 @@ def _decode_synapse(row: Any) -> dict[str, Any]:
 
 _NEURON_INSERT_COLUMNS = (
     "(neuron_id, episode_id, title, summary, centroid, member_count, "
-    "tier, status, heat, importance, created_at, updated_at, metadata)"
+    "tier, status, heat, importance, created_at, updated_at, metadata, scope_id)"
 )
-_NEURON_INSERT_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_NEURON_INSERT_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+
+
+def _request_scope() -> str:
+    from agent_gateway.core.scope import request_scope_id
+
+    return request_scope_id()
+
+
+def _node_scope(connection: Any, node_id: str) -> str:
+    row = connection.execute(
+        "SELECT owner_scope_id, visibility_scope_id FROM memory_nodes WHERE node_id=?",
+        (node_id,),
+    ).fetchone()
+    if row is None:
+        return ""
+    return str(row[0] or "") or str(row[1] or "")
+
+
+def _neuron_scope(connection: Any, neuron_id: str) -> str:
+    row = connection.execute(
+        "SELECT scope_id FROM neurons WHERE neuron_id=?", (neuron_id,)
+    ).fetchone()
+    if row is not None and str(row[0] or ""):
+        return str(row[0])
+    return _request_scope()
 
 
 def _neuron_params(neuron: dict[str, Any]) -> tuple[Any, ...] | None:
@@ -140,6 +165,7 @@ def _neuron_params(neuron: dict[str, Any]) -> tuple[Any, ...] | None:
         str(neuron.get("created_at") or now),
         now,
         _payload(neuron.get("metadata")),
+        str(neuron.get("scope_id") or "") or _request_scope(),
     )
 
 
@@ -164,7 +190,9 @@ def upsert_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
               heat=excluded.heat,
               importance=excluded.importance,
               updated_at=excluded.updated_at,
-              metadata=excluded.metadata
+              metadata=excluded.metadata,
+              scope_id=CASE WHEN excluded.scope_id != ''
+                THEN excluded.scope_id ELSE neurons.scope_id END
             """,
             params,
         )
@@ -448,13 +476,14 @@ def upsert_synapse(link: dict[str, Any], db_path: str | None = None) -> bool:
     weight = _float(link.get("weight"), 0.0)
     now = datetime.now().isoformat()
     with store.connect(db_path) as connection:
+        scope_id = str(link.get("scope_id") or "") or _neuron_scope(connection, left)
         connection.execute(
             """
             INSERT INTO synapses
               (from_neuron, to_neuron, weight, base_weight, relation, directed,
                status, last_activated_at, activation_count, decay_rate,
-               reinforce_rate, created_at, updated_at, metadata)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               reinforce_rate, created_at, updated_at, metadata, scope_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(from_neuron, to_neuron) DO UPDATE SET
               weight=MAX(synapses.weight, excluded.weight),
               base_weight=MAX(synapses.base_weight, excluded.base_weight),
@@ -464,7 +493,9 @@ def upsert_synapse(link: dict[str, Any], db_path: str | None = None) -> bool:
               metadata=json_patch(
                 COALESCE(NULLIF(synapses.metadata, ''), '{}'),
                 excluded.metadata
-              )
+              ),
+              scope_id=CASE WHEN excluded.scope_id != ''
+                THEN excluded.scope_id ELSE synapses.scope_id END
             """,
             (
                 left,
@@ -481,6 +512,7 @@ def upsert_synapse(link: dict[str, Any], db_path: str | None = None) -> bool:
                 str(link.get("created_at") or now),
                 now,
                 _payload(link.get("metadata")),
+                scope_id,
             ),
         )
     return True
@@ -596,12 +628,13 @@ def upsert_activation(
         if key in patch:
             current[key] = patch[key]
     with store.connect(db_path) as connection:
+        scope_id = _node_scope(connection, node_id) or _request_scope()
         connection.execute(
             """
             INSERT INTO memory_activation
               (node_id, strength, tier, last_activated_at, activation_count,
-               tier_changed_at, purge_after, metadata)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               tier_changed_at, purge_after, metadata, scope_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(node_id) DO UPDATE SET
               strength=excluded.strength,
               tier=excluded.tier,
@@ -609,7 +642,9 @@ def upsert_activation(
               activation_count=excluded.activation_count,
               tier_changed_at=excluded.tier_changed_at,
               purge_after=excluded.purge_after,
-              metadata=excluded.metadata
+              metadata=excluded.metadata,
+              scope_id=CASE WHEN excluded.scope_id != ''
+                THEN excluded.scope_id ELSE memory_activation.scope_id END
             """,
             (
                 node_id,
@@ -620,6 +655,7 @@ def upsert_activation(
                 current.get("tier_changed_at"),
                 current.get("purge_after"),
                 _payload(current.get("metadata")),
+                scope_id,
             ),
         )
     return True

@@ -15,8 +15,15 @@ import numpy as np
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.settings import StorageLayout
+from agent_gateway.core.scope import (
+    active_scope_id,
+    current_principal,
+    current_scope_filter,
+    current_scope_ref,
+)
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.types import parse_json_object
+from agent_gateway.core.principal import ScopeFilter, ScopeRef
 from agent_gateway.services.memory import entities as entity_store
 from agent_gateway.services.memory import store
 from agent_gateway.services.memory.anchor_embeddings import (
@@ -34,6 +41,7 @@ from agent_gateway.services.memory.anchor_facts import (
     load_anchor_facts,
     normalize_alias,
     resolve_anchor_row,
+    self_entity_id,
 )
 from agent_gateway.services.memory.anchor_relations import (
     RELATED_FACTS_PER_ANCHOR,
@@ -62,6 +70,56 @@ def _ctx(context: TenantContext | None) -> TenantContext:
     return context if context is not None else TenantContext.default_local()
 
 
+def _bound_scope_id(
+    context: TenantContext | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> str:
+    ref = current_scope_ref()
+    if ref is not None:
+        return ref.scope_id
+    bound = current_scope_filter()
+    if bound is not None:
+        return bound.active_scope_id
+    return active_scope_id(context, connection)
+
+
+def _scope_filter(
+    scope_filter: ScopeFilter | None = None,
+    context: TenantContext | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> ScopeFilter | None:
+    if scope_filter is not None:
+        return scope_filter
+    bound = current_scope_filter()
+    if bound is not None:
+        return bound
+    return None
+
+
+def _scope_filter_from_id(scope_id: str | None) -> ScopeFilter | None:
+    text = str(scope_id or "").strip()
+    if not text:
+        return None
+    tenant = "local"
+    if text.startswith("tenant_public:"):
+        tenant = text.split(":", 1)[1]
+    elif text.startswith("tenant:"):
+        tenant = text.split(":", 1)[1]
+    elif text.startswith("personal:"):
+        rest = text.split(":", 1)[1]
+        if ":" in rest:
+            tenant = rest.split(":", 1)[0]
+    try:
+        return ScopeFilter(
+            tenant_id=tenant,
+            readable_scope_ids=(text,),
+            active_scope_id=text,
+            mode="personal",
+        )
+    except Exception:  # noqa: BLE001 - scope strings come from stored rows
+        return None
+
+
 def _layout(context: TenantContext | None) -> StorageLayout:
     return StorageLayout.from_config(_ctx(context))
 
@@ -71,10 +129,10 @@ def _sql_chunks(items: list[str], size: int = SQLITE_CHUNK) -> Iterator[list[str
         yield items[start : start + size]
 
 
-def canonical_entity_id(name: str) -> str:
+def canonical_entity_id(name: str, scope_id: str = "") -> str:
     if is_reserved_self_name(name):
-        return SELF_ENTITY_ID
-    return entity_store.entity_id(name)
+        return self_entity_id(scope_id) if scope_id else SELF_ENTITY_ID
+    return entity_store.entity_id(name, scope_id)
 
 
 def _now() -> str:
@@ -87,6 +145,7 @@ def record_aliases(
     aliases: Iterable[str] | None,
     *,
     scope: str = "",
+    scope_id: str = "",
     now: str | None = None,
     role: str = "",
     source: str = "",
@@ -100,9 +159,9 @@ def record_aliases(
             continue
         cursor = connection.execute(
             "INSERT OR IGNORE INTO entity_aliases "
-            "(alias_key, scope, entity_id, alias, created_at, role, source) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (key, scope, str(entity_id), alias, now, role, source),
+            "(alias_key, scope, scope_id, entity_id, alias, created_at, role, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (key, scope, scope_id, str(entity_id), alias, now, role, source),
         )
         written += cursor.rowcount
         if role or source:
@@ -110,8 +169,8 @@ def record_aliases(
                 "UPDATE entity_aliases SET "
                 "role=CASE WHEN ?!='' THEN ? ELSE role END, "
                 "source=CASE WHEN ?!='' THEN ? ELSE source END "
-                "WHERE alias_key=? AND scope=? AND entity_id=?",
-                (role, role, source, source, key, scope, str(entity_id)),
+                "WHERE alias_key=? AND scope=? AND scope_id=? AND entity_id=?",
+                (role, role, source, source, key, scope, scope_id, str(entity_id)),
             )
     return written
 
@@ -124,6 +183,7 @@ def record_self_alias(
     role: str,
     source: str,
     scope: str = "",
+    scope_id: str = "",
     now: str | None = None,
 ) -> bool:
     alias = str(alias or "").strip()
@@ -133,15 +193,15 @@ def record_self_alias(
     now = now or _now()
     row = connection.execute(
         "SELECT entity_id, alias, role, source FROM entity_aliases "
-        "WHERE alias_key=? AND scope=?",
-        (key, scope),
+        "WHERE alias_key=? AND scope=? AND scope_id=?",
+        (key, scope, scope_id),
     ).fetchone()
     if row is None:
         connection.execute(
             "INSERT INTO entity_aliases "
-            "(alias_key, scope, entity_id, alias, created_at, role, source) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (key, scope, str(entity_id), alias, now, role, source),
+            "(alias_key, scope, scope_id, entity_id, alias, created_at, role, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (key, scope, scope_id, str(entity_id), alias, now, role, source),
         )
         return True
     if str(row[0]) != str(entity_id):
@@ -154,8 +214,8 @@ def record_self_alias(
         return False
     connection.execute(
         "UPDATE entity_aliases SET alias=?, role=?, source=? "
-        "WHERE alias_key=? AND scope=? AND entity_id=?",
-        (alias, role, source, key, scope, str(entity_id)),
+        "WHERE alias_key=? AND scope=? AND scope_id=? AND entity_id=?",
+        (alias, role, source, key, scope, scope_id, str(entity_id)),
     )
     return True
 
@@ -164,7 +224,7 @@ def _sync_entity_aliases(
     connection: sqlite3.Connection, entity_id: str, now: str
 ) -> int:
     row = connection.execute(
-        "SELECT name, aliases FROM entities WHERE entity_id=?", (entity_id,)
+        "SELECT name, aliases, scope_id FROM entities WHERE entity_id=?", (entity_id,)
     ).fetchone()
     if row is None:
         return 0
@@ -175,33 +235,76 @@ def _sync_entity_aliases(
         parsed = []
     if isinstance(parsed, list):
         names.extend(str(item).strip() for item in parsed if str(item).strip())
-    return record_aliases(connection, entity_id, names, now=now)
+    return record_aliases(
+        connection, entity_id, names, scope_id=str(row[2] or ""), now=now
+    )
 
 
 def ensure_default_anchors(
-    user_id: str,
+    user_id: str | sqlite3.Connection = "",
+    scope: ScopeRef | None = None,
     *,
     db_path: str | None = None,
     now: str | None = None,
     refresh_embedding: bool = True,
     context: TenantContext | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> str:
     now = now or _now()
-    canonical = SELF_ENTITY_ID
-    scope = str(user_id or "")
-    alias_key = normalize_alias(SELF_ENTITY_NAME)
-    with store.connect(db_path) as connection:
-        entity = connection.execute(
-            "SELECT 1 FROM entities WHERE entity_id=?", (canonical,)
+    explicit = connection
+    if isinstance(user_id, sqlite3.Connection):
+        explicit = user_id
+        user = scope.user_id if scope is not None else str(_ctx(context).user_id)
+    else:
+        user = str(user_id or _ctx(context).user_id or "")
+    canonical_id: str = self_entity_id("")
+    embedding_missing = True
+    scope_value = ""
+    legacy_ctx = context
+    if legacy_ctx is None:
+        from agent_gateway.core.tenant import current_tenant_context
+
+        legacy_ctx = current_tenant_context()
+    unscoped_local = legacy_ctx is None or (
+        str(getattr(legacy_ctx, "tenant_id", "") or "") == "local"
+        and not str(getattr(legacy_ctx, "user_id", "") or "").strip()
+    )
+    legacy = (
+        scope is None
+        and explicit is None
+        and unscoped_local
+        and current_scope_ref() is None
+        and current_scope_filter() is None
+        and current_principal() is None
+    )
+
+    def _ensure(conn: sqlite3.Connection) -> None:
+        nonlocal canonical_id, embedding_missing, scope_value
+        if legacy:
+            scope_value = ""
+            label = user or ""
+            canonical_id = SELF_ENTITY_ID
+        elif scope is not None:
+            scope_value = scope.scope_id
+            label = scope.user_id or user
+            canonical_id = self_entity_id(scope_value)
+        else:
+            scope_value = _bound_scope_id(context, conn)
+            label = user or scope_value
+            canonical_id = self_entity_id(scope_value)
+        alias_key = normalize_alias(SELF_ENTITY_NAME)
+        entity = conn.execute(
+            "SELECT 1 FROM entities WHERE entity_id=?", (canonical_id,)
         ).fetchone()
-        anchor = connection.execute(
+        anchor = conn.execute(
             "SELECT status, protected, implicit, scope, kind, priority, embedding, "
-            "role FROM anchors WHERE entity_id=?",
-            (canonical,),
+            "role FROM anchors WHERE entity_id=? AND scope_id=?",
+            (canonical_id, scope_value),
         ).fetchone()
-        canonical_alias = connection.execute(
-            "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=?",
-            (alias_key, scope),
+        canonical_alias = conn.execute(
+            "SELECT entity_id FROM entity_aliases "
+            "WHERE alias_key=? AND scope=? AND scope_id=?",
+            (alias_key, label, scope_value),
         ).fetchone()
         complete = (
             entity is not None
@@ -209,74 +312,84 @@ def ensure_default_anchors(
             and str(anchor[0] or "") == "active"
             and bool(anchor[1])
             and bool(anchor[2])
-            and str(anchor[3] or "") == scope
+            and str(anchor[3] or "") == label
             and str(anchor[4] or "") == "person"
             and int(anchor[5] or 0) >= 10
             and is_self_role(anchor[7])
             and canonical_alias is not None
-            and str(canonical_alias[0]) == canonical
+            and str(canonical_alias[0]) == canonical_id
         )
         embedding_missing = anchor is None or anchor[6] is None
-        if not complete:
-            connection.execute(
-                "INSERT OR IGNORE INTO entities "
-                "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
-                "VALUES (?, ?, 'person', '[]', '{}', ?, ?)",
-                (canonical, SELF_ENTITY_NAME, now, now),
-            )
-            connection.execute(
-                "INSERT INTO anchors "
-                "(entity_id, kind, scope, priority, status, protected, implicit, "
-                "role, use_count, created_at, updated_at, metadata) "
-                "VALUES (?, 'person', ?, 10, 'active', 1, 1, ?, 0, ?, ?, '{}') "
-                "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
-                "kind=CASE WHEN anchors.kind='' THEN 'person' ELSE anchors.kind END, "
-                "scope=excluded.scope, priority=MAX(anchors.priority, 10), "
-                "status='active', protected=1, implicit=1, role=?, "
-                "updated_at=excluded.updated_at",
-                (canonical, scope, SELF_ROLE, now, now, SELF_ROLE),
-            )
-            connection.execute(
+        if complete:
+            return
+        conn.execute(
+            "INSERT OR IGNORE INTO entities "
+            "(entity_id, name, type, aliases, metadata, created_at, updated_at, "
+            "scope_id) VALUES (?, ?, 'person', '[]', '{}', ?, ?, ?)",
+            (canonical_id, SELF_ENTITY_NAME, now, now, scope_value),
+        )
+        conn.execute(
+            "INSERT INTO anchors "
+            "(entity_id, kind, scope, priority, status, protected, implicit, "
+            "role, use_count, created_at, updated_at, metadata, scope_id) "
+            "VALUES (?, 'person', ?, 10, 'active', 1, 1, ?, 0, ?, ?, '{}', ?) "
+            "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
+            "kind=CASE WHEN anchors.kind='' THEN 'person' ELSE anchors.kind END, "
+            "scope=excluded.scope, priority=MAX(anchors.priority, 10), "
+            "status='active', protected=1, implicit=1, role=?, "
+            "updated_at=excluded.updated_at",
+            (canonical_id, label, SELF_ROLE, now, now, scope_value, SELF_ROLE),
+        )
+        conn.execute(
+            "INSERT INTO entity_aliases "
+            "(alias_key, scope, scope_id, entity_id, alias, created_at, role, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(alias_key, scope_id, scope) DO UPDATE SET "
+            "entity_id=excluded.entity_id, alias=excluded.alias, "
+            "role=excluded.role, source=excluded.source",
+            (
+                alias_key,
+                label,
+                scope_value,
+                canonical_id,
+                SELF_ENTITY_NAME,
+                now,
+                ALIAS_ROLE_SELF_LABEL,
+                ALIAS_SOURCE_RESERVED,
+            ),
+        )
+        if label:
+            conn.execute(
                 "INSERT INTO entity_aliases "
-                "(alias_key, scope, entity_id, alias, created_at, role, source) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "(alias_key, scope, scope_id, entity_id, alias, created_at, role, "
+                "source) VALUES (?, '', ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(alias_key, scope_id, scope) DO UPDATE SET "
                 "entity_id=excluded.entity_id, alias=excluded.alias, "
                 "role=excluded.role, source=excluded.source",
                 (
                     alias_key,
-                    scope,
-                    canonical,
+                    scope_value,
+                    canonical_id,
                     SELF_ENTITY_NAME,
                     now,
                     ALIAS_ROLE_SELF_LABEL,
                     ALIAS_SOURCE_RESERVED,
                 ),
             )
-            if scope:
-                connection.execute(
-                    "INSERT INTO entity_aliases "
-                    "(alias_key, scope, entity_id, alias, created_at, role, source) "
-                    "VALUES (?, '', ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(alias_key, scope_id, scope) DO UPDATE SET "
-                    "entity_id=excluded.entity_id, alias=excluded.alias, "
-                    "role=excluded.role, source=excluded.source",
-                    (
-                        alias_key,
-                        canonical,
-                        SELF_ENTITY_NAME,
-                        now,
-                        ALIAS_ROLE_SELF_LABEL,
-                        ALIAS_SOURCE_RESERVED,
-                    ),
-                )
+
+    if explicit is not None:
+        _ensure(explicit)
+    else:
+        with store.connect(db_path) as opened:
+            _ensure(opened)
     if (
         refresh_embedding
+        and (explicit is None or db_path is not None)
         and config.memory_anchors_fuzzy_match(context)
         and embedding_missing
     ):
-        _maybe_refresh_embedding(canonical, db_path=db_path, context=context)
-    return canonical
+        _maybe_refresh_embedding(canonical_id, db_path=db_path, context=context)
+    return canonical_id
 
 
 def _entity_metrics(
@@ -382,10 +495,11 @@ def promote_entity(
         return False
     with store.connect(db_path) as connection:
         exists = connection.execute(
-            "SELECT 1 FROM entities WHERE entity_id=?", (entity_id,)
+            "SELECT scope_id FROM entities WHERE entity_id=?", (entity_id,)
         ).fetchone()
         if exists is None:
             return False
+        entity_scope = str(exists[0] or "")
         if not explicit:
             metric = _entity_metrics(connection, {entity_id}).get(entity_id)
             if not metric or not _meets_threshold(metric, context):
@@ -394,15 +508,23 @@ def promote_entity(
         connection.execute(
             "INSERT INTO anchors "
             "(entity_id, kind, scope, priority, status, protected, implicit, "
-            "use_count, created_at, updated_at, metadata) "
-            "VALUES (?, ?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}') "
+            "use_count, created_at, updated_at, metadata, scope_id) "
+            "VALUES (?, ?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}', ?) "
             "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
             "kind=COALESCE(NULLIF(excluded.kind, ''), anchors.kind), "
             "scope=CASE WHEN excluded.scope!='' THEN excluded.scope "
             "ELSE anchors.scope END, "
             "priority=MAX(anchors.priority, excluded.priority), "
             "status='active', updated_at=excluded.updated_at",
-            (entity_id, kind, str(scope or ""), int(priority), now, now),
+            (
+                entity_id,
+                kind,
+                str(scope or ""),
+                int(priority),
+                now,
+                now,
+                entity_scope,
+            ),
         )
     if refresh_embedding:
         refresh_anchor_embedding(entity_id, db_path=db_path, now=now, context=context)
@@ -424,21 +546,42 @@ def auto_promote(
     now: str | None = None,
     refresh_embedding: bool = True,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> dict[str, Any]:
     now = now or _now()
     promoted_ids: list[str] = []
     self_id = SELF_ENTITY_ID
+    effective_scope = _scope_filter(scope_filter, context)
+    if (
+        effective_scope is None
+        and current_scope_filter() is None
+        and current_principal() is None
+    ):
+        effective_scope = None
+    elif effective_scope is None:
+        active = _bound_scope_id(context)
+        effective_scope = _scope_filter_from_id(active)
+    allowed = (
+        set(effective_scope.readable_scope_ids) if effective_scope is not None else None
+    )
     with store.connect(db_path) as connection:
         rows = connection.execute(
-            "SELECT entity_id, status, protected, implicit FROM anchors"
+            "SELECT entity_id, status, protected, implicit, scope_id FROM anchors"
         ).fetchall()
         anchors = {
             str(row[0]): {
                 "status": str(row[1] or ""),
                 "protected": bool(row[2]),
                 "implicit": bool(row[3]),
+                "scope_id": str(row[4] or ""),
             }
             for row in rows
+            if allowed is None or str(row[4] or "") in allowed
+        }
+        entity_scopes = {
+            str(row[0]): str(row[1] or "")
+            for row in connection.execute("SELECT entity_id, scope_id FROM entities")
+            if allowed is None or str(row[1] or "") in allowed
         }
         existing_active = {
             eid
@@ -449,11 +592,20 @@ def auto_promote(
         }
         if entity_ids is None:
             metrics = _entity_metrics(connection)
-            candidates = set(metrics)
+            candidates = {eid for eid in metrics if eid in entity_scopes}
         else:
-            candidates = {str(i) for i in entity_ids if i}
+            candidates = {str(i) for i in entity_ids if i and str(i) in entity_scopes}
             metrics = _entity_metrics(connection, candidates | existing_active)
-        candidates.discard(self_id)
+        self_ids = {self_id}
+        self_ids.update(
+            str(row[0])
+            for row in connection.execute(
+                "SELECT entity_id FROM anchors WHERE role='self' "
+                "UNION SELECT entity_id FROM entities "
+                "WHERE lower(name) IN ('self', '用户')"
+            )
+        )
+        candidates -= self_ids
         examined = len(candidates)
         eligible: list[tuple[float, str]] = []
         for eid in candidates:
@@ -486,27 +638,44 @@ def auto_promote(
             if eid not in keep:
                 continue
             _sync_entity_aliases(connection, eid, now)
+            scope_value = entity_scopes.get(eid, "")
             connection.execute(
                 "INSERT INTO anchors "
                 "(entity_id, kind, scope, priority, status, protected, implicit, "
-                "use_count, created_at, updated_at, metadata) "
-                "VALUES (?, '', '', 5, 'active', 0, 0, 0, ?, ?, '{}') "
+                "use_count, created_at, updated_at, metadata, scope_id) "
+                "VALUES (?, '', '', 5, 'active', 0, 0, 0, ?, ?, '{}', ?) "
                 "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
                 "status='active', updated_at=excluded.updated_at",
-                (eid, now, now),
+                (eid, now, now, scope_value),
             )
             promoted += 1
             promoted_ids.append(eid)
         demoted = 0
         for eid in existing_active - keep:
-            connection.execute(
-                "UPDATE anchors SET status='inactive', updated_at=? WHERE entity_id=?",
-                (now, eid),
-            )
+            if allowed is None:
+                connection.execute(
+                    "UPDATE anchors SET status='inactive', updated_at=? WHERE entity_id=?",
+                    (now, eid),
+                )
+            else:
+                marks = ",".join("?" for _ in allowed)
+                connection.execute(
+                    f"UPDATE anchors SET status='inactive', updated_at=? "
+                    f"WHERE entity_id=? AND scope_id IN ({marks})",
+                    (now, eid, *sorted(allowed)),
+                )
             demoted += 1
-        active = connection.execute(
-            "SELECT COUNT(*) FROM anchors WHERE status='active' AND implicit=0"
-        ).fetchone()[0]
+        if allowed is None:
+            active = connection.execute(
+                "SELECT COUNT(*) FROM anchors WHERE status='active' AND implicit=0"
+            ).fetchone()[0]
+        else:
+            marks = ",".join("?" for _ in allowed)
+            active = connection.execute(
+                f"SELECT COUNT(*) FROM anchors WHERE status='active' AND implicit=0 "
+                f"AND scope_id IN ({marks})",
+                tuple(sorted(allowed)),
+            ).fetchone()[0]
     if refresh_embedding:
         for eid in promoted_ids:
             refresh_anchor_embedding(eid, db_path=db_path, now=now, context=context)
@@ -575,27 +744,56 @@ def merge_anchors(
 
 
 def _fetch_alias_rows(
-    connection: sqlite3.Connection, user_id: str
+    connection: sqlite3.Connection,
+    user_id: str,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[tuple[Any, ...]]:
-    rows: list[tuple[Any, ...]] = connection.execute(
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    legacy = legacy_unscoped_visible()
+    clauses = ["a.status='active'"]
+    params: list[Any] = []
+    if scope_filter is not None:
+        allowed = list(scope_filter.readable_scope_ids)
+        marks = ",".join("?" for _ in allowed)
+        legacy_tail = " OR a.scope_id=''" if legacy else ""
+        clauses.append(f"(a.scope_id IN ({marks}){legacy_tail})")
+        params.extend(allowed)
+        alias_tail = " OR ea.scope_id=''" if legacy else ""
+        alias_clause = f"(ea.scope_id IN ({marks}){alias_tail})"
+        params.extend(allowed)
+    else:
+        clauses.append("(a.scope='' OR a.scope=?)")
+        params.append(str(user_id or ""))
+        alias_clause = "1=1"
+    alias_match = (
+        "(ea.scope_id='' OR a.scope_id='' OR ea.scope_id=a.scope_id)"
+        if legacy
+        else "ea.scope_id=a.scope_id"
+    )
+    entity_match = (
+        "(e.scope_id='' OR a.scope_id='' OR e.scope_id=a.scope_id)"
+        if legacy
+        else "e.scope_id=a.scope_id"
+    )
+    limit = max(
+        1,
+        int(config.yaml_value("memory.anchors.aliasScanLimit", ALIAS_SCAN_LIMIT)),
+    )
+    sql = (
         "SELECT ea.alias_key, ea.alias, ea.entity_id, e.name, a.kind, "
         "a.priority, a.use_count, a.implicit, a.role, ea.role "
         "FROM entity_aliases ea "
         "JOIN anchors a ON a.entity_id=ea.entity_id "
+        f"AND {alias_match} "
         "JOIN entities e ON e.entity_id=a.entity_id "
-        "WHERE a.status='active' AND (a.scope='' OR a.scope=?) "
+        f"AND {entity_match} "
+        f"WHERE {' AND '.join(clauses)} AND {alias_clause} "
         "ORDER BY a.priority DESC, a.use_count DESC, ea.entity_id ASC "
-        "LIMIT ?",
-        (
-            str(user_id or ""),
-            max(
-                1,
-                int(
-                    config.yaml_value("memory.anchors.aliasScanLimit", ALIAS_SCAN_LIMIT)
-                ),
-            ),
-        ),
-    ).fetchall()
+        "LIMIT ?"
+    )
+    params.append(limit)
+    rows: list[tuple[Any, ...]] = connection.execute(sql, params).fetchall()
     return rows
 
 
@@ -676,6 +874,7 @@ def resolve_anchors(
     recall: bool = False,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[dict[str, Any]]:
     if fuzzy_floor is None:
         fuzzy_floor = config.memory_anchors_fuzzy_floor(context)
@@ -685,8 +884,9 @@ def resolve_anchors(
     limit = max(1, min(20, int(limit)))
     normalized = normalize_alias(raw)
     best: dict[str, dict[str, Any]] = {}
+    effective_scope = _scope_filter(scope_filter)
     with store.connect(db_path) as connection:
-        rows = _fetch_alias_rows(connection, user_id)
+        rows = _fetch_alias_rows(connection, user_id, effective_scope)
         for (
             alias_key,
             alias,
@@ -748,6 +948,7 @@ def resolve_anchors(
                     fuzzy_floor,
                     recall=recall,
                     context=context,
+                    scope_filter=effective_scope,
                 )
             )
     for item in results:
@@ -765,6 +966,7 @@ def _fuzzy_matches(
     *,
     recall: bool = False,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[dict[str, Any]]:
     try:
         from agent_gateway.core import embedder as server_embed
@@ -787,14 +989,32 @@ def _fuzzy_matches(
             )
         ),
     )
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    legacy = legacy_unscoped_visible()
+    fuzzy_clauses = ["a.status='active'", "a.embedding IS NOT NULL"]
+    fuzzy_params: list[Any] = []
+    if scope_filter is not None:
+        allowed = list(scope_filter.readable_scope_ids)
+        marks = ",".join("?" for _ in allowed)
+        legacy_tail = " OR a.scope_id=''" if legacy else ""
+        fuzzy_clauses.append(f"(a.scope_id IN ({marks}){legacy_tail})")
+        fuzzy_params.extend(allowed)
+    fuzzy_params.append(candidate_limit)
+    entity_match = (
+        "(e.scope_id='' OR a.scope_id='' OR e.scope_id=a.scope_id)"
+        if legacy
+        else "e.scope_id=a.scope_id"
+    )
     rows = connection.execute(
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.use_count, "
         "a.embedding, a.embedding_model, a.implicit, a.role FROM anchors a "
         "JOIN entities e ON e.entity_id=a.entity_id "
-        "WHERE a.status='active' AND a.embedding IS NOT NULL "
+        f"AND {entity_match} "
+        f"WHERE {' AND '.join(fuzzy_clauses)} "
         "ORDER BY a.priority DESC, a.use_count DESC, a.entity_id ASC "
         "LIMIT ?",
-        (candidate_limit,),
+        fuzzy_params,
     ).fetchall()
     scored: list[dict[str, Any]] = []
     mismatched = 0
@@ -860,7 +1080,9 @@ def _fuzzy_matches(
 
 
 def anchor_profile(
-    anchor: str,
+    anchor: str | sqlite3.Connection,
+    anchor_id: str | None = None,
+    scope_filter: ScopeFilter | None = None,
     *,
     user_id: str = "",
     max_related: int = 3,
@@ -869,9 +1091,28 @@ def anchor_profile(
     related_max_hops: int = RELATED_MAX_HOPS,
     related_max_facts_per_anchor: int = RELATED_FACTS_PER_ANCHOR,
     db_path: str | None = None,
+    scope_id: str | None = None,
 ) -> dict[str, Any] | None:
-    with store.connect(db_path) as connection:
-        row = resolve_anchor_row(connection, anchor, user_id)
+    explicit: sqlite3.Connection | None = None
+    target = str(anchor)
+    if isinstance(anchor, sqlite3.Connection):
+        explicit = anchor
+        target = str(anchor_id or "")
+        if scope_filter is None and isinstance(anchor_id, ScopeFilter):
+            scope_filter = anchor_id
+            target = ""
+    if scope_filter is None and scope_id is not None:
+        scope_filter = _scope_filter_from_id(scope_id)
+    effective_scope = _scope_filter(scope_filter)
+
+    def _run(connection: sqlite3.Connection) -> dict[str, Any] | None:
+        row = resolve_anchor_row(
+            connection,
+            target,
+            user_id,
+            scope_filter=effective_scope,
+            scope_id=scope_id,
+        )
         if row is None:
             return None
         entity_id, name, kind, priority = (
@@ -885,15 +1126,18 @@ def anchor_profile(
             str(row[2] or ""),
             int(row[3] or 0),
         )
-        related: list[dict[str, Any]] = []
+        anchor_scope = str(row[7] or "") if len(row) > 7 else str(scope_id or "")
         now_dt = datetime.now().astimezone()
         facts, evidence, unjudged_count, non_anchor_count = load_anchor_facts(
-            connection, entity_id, now_dt
+            connection,
+            entity_id,
+            now_dt,
+            scope_id=anchor_scope or None,
         )
         seen_related: set[tuple[str, str]] = set()
         limit_related = max(0, int(max_related))
         valid_related: list[dict[str, Any]] = []
-        for edge in iter_neighbor_edges(connection, entity_id, now_dt):
+        for edge in iter_neighbor_edges(connection, entity_id, now_dt, effective_scope):
             rel_id = str(edge["neighbor_id"])
             predicate = str(edge["predicate"])
             key = (rel_id, predicate)
@@ -914,8 +1158,8 @@ def anchor_profile(
                 }
             )
         related_total = len(valid_related)
-        related = valid_related[:limit_related] if limit_related else []
-        related_truncated = related_total > len(related)
+        related_items = valid_related[:limit_related] if limit_related else []
+        related_truncated = related_total > len(related_items)
         memories: list[dict[str, Any]] = []
         if evidence:
             nodes = []
@@ -942,51 +1186,81 @@ def anchor_profile(
         if touch:
             connection.execute(
                 "UPDATE anchors SET use_count=use_count+1, last_used_at=? "
-                "WHERE entity_id=?",
-                (_now(), entity_id),
+                "WHERE entity_id=? AND scope_id=?",
+                (_now(), entity_id, anchor_scope),
             )
-    profile: dict[str, Any] = {
-        "entity_id": entity_id,
-        "name": name,
-        "kind": kind,
-        "priority": priority,
-        "facts": facts,
-        "memories": memories,
-        "related": related,
-        "unjudged_count": unjudged_count,
-        "non_anchor_count": non_anchor_count,
-        "truncated": related_truncated,
-    }
-    if related_truncated:
-        profile["related_truncated"] = True
-        profile["related_remaining"] = max(0, related_total - len(related))
-    if include_related_profiles:
-        expanded = related_anchor_profiles(
-            entity_id,
-            max_anchors=limit_related,
-            max_hops=related_max_hops,
-            max_facts_per_anchor=related_max_facts_per_anchor,
-            db_path=db_path,
-        )
-        profile["related_profiles"] = expanded["profiles"]
-        profile["related_profiles_truncated"] = bool(expanded["truncated"])
-        profile["related_profiles_remaining"] = int(expanded["remaining"])
-    return profile
+        profile: dict[str, Any] = {
+            "entity_id": entity_id,
+            "name": name,
+            "kind": kind,
+            "priority": priority,
+            "facts": facts,
+            "memories": memories,
+            "related": related_items,
+            "unjudged_count": unjudged_count,
+            "non_anchor_count": non_anchor_count,
+            "truncated": related_truncated,
+        }
+        if related_truncated:
+            profile["related_truncated"] = True
+            profile["related_remaining"] = max(0, related_total - len(related_items))
+        if include_related_profiles:
+            expanded = related_anchor_profiles(
+                entity_id,
+                max_anchors=limit_related,
+                max_hops=related_max_hops,
+                max_facts_per_anchor=related_max_facts_per_anchor,
+                db_path=db_path,
+                scope_filter=effective_scope,
+                scope_id=anchor_scope or None,
+                connection=connection,
+            )
+            profile["related_profiles"] = expanded["profiles"]
+            profile["related_profiles_truncated"] = bool(expanded["truncated"])
+            profile["related_profiles_remaining"] = int(expanded["remaining"])
+        return profile
+
+    if explicit is not None:
+        return _run(explicit)
+    with store.connect(db_path) as connection:
+        return _run(connection)
 
 
 def list_anchors(
-    query: str = "",
+    query: str | sqlite3.Connection = "",
+    scope_filter: ScopeFilter | None = None,
     *,
     limit: int = 20,
     include_implicit: bool = False,
     db_path: str | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> list[dict[str, Any]]:
+    explicit = connection
+    if isinstance(query, sqlite3.Connection):
+        explicit = query
+        text = str(scope_filter) if isinstance(scope_filter, str) else ""
+        if isinstance(scope_filter, ScopeFilter):
+            pass
+    else:
+        text = str(query or "")
+    effective_scope = _scope_filter(
+        scope_filter if isinstance(scope_filter, ScopeFilter) else None
+    )
     limit = max(1, min(100, int(limit)))
     filters = ["a.status='active'"]
     params: list[object] = []
     if not include_implicit:
         filters.append("a.implicit=0")
-    text = str(query or "").strip()
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    legacy = legacy_unscoped_visible()
+    if effective_scope is not None:
+        allowed = list(effective_scope.readable_scope_ids)
+        marks = ",".join("?" for _ in allowed)
+        legacy_tail = " OR a.scope_id=''" if legacy else ""
+        filters.append(f"(a.scope_id IN ({marks}){legacy_tail})")
+        params.extend(allowed)
+    text = text.strip()
     if text:
         key = f"%{normalize_alias(text)}%"
         filters.append(
@@ -994,6 +1268,11 @@ def list_anchors(
             "WHERE ea.entity_id=a.entity_id AND ea.alias_key LIKE ?))"
         )
         params.extend([key, key])
+    entity_match = (
+        "(e.scope_id='' OR a.scope_id='' OR e.scope_id=a.scope_id)"
+        if legacy
+        else "e.scope_id=a.scope_id"
+    )
     sql = (
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.implicit, a.use_count, "
         "a.last_used_at, "
@@ -1006,15 +1285,19 @@ def list_anchors(
         "ON n.node_id=em.memory_id AND n.status='active' WHERE em.entity_id=a.entity_id), "
         "(SELECT COUNT(*) FROM memory_edges me WHERE me.type='fact' "
         "AND me.valid_to IS NULL AND (me.from_id=a.entity_id OR me.to_id=a.entity_id) "
-        "AND me.anchor_worthy IS NULL), a.role "
+        "AND me.anchor_worthy IS NULL), a.role, a.scope_id "
         "FROM anchors a JOIN entities e ON e.entity_id=a.entity_id "
+        f"AND {entity_match} "
         f"WHERE {' AND '.join(filters)} "
         "ORDER BY a.priority DESC, a.use_count DESC, e.name ASC, a.entity_id ASC "
         "LIMIT ?"
     )
     params.append(limit)
-    with store.connect(db_path) as connection:
-        rows = connection.execute(sql, params).fetchall()
+    if explicit is not None:
+        rows = explicit.execute(sql, params).fetchall()
+    else:
+        with store.connect(db_path) as connection:
+            rows = connection.execute(sql, params).fetchall()
     from agent_gateway.services.memory import (
         anchor_facts,
         anchor_summary_refresh,
@@ -1029,9 +1312,18 @@ def list_anchors(
             facts_by_anchor = anchor_facts.summary_facts_batch(
                 anchor_ids, db_path=db_path
             )
-            views = anchor_summary_store.summary_views(
-                anchor_ids, facts_by_anchor=facts_by_anchor, db_path=db_path
-            )
+            by_scope: dict[str, list[str]] = {}
+            for row in rows:
+                by_scope.setdefault(str(row[12] or ""), []).append(str(row[0]))
+            for scope_value, ids in by_scope.items():
+                views.update(
+                    anchor_summary_store.summary_views(
+                        ids,
+                        facts_by_anchor=facts_by_anchor,
+                        db_path=db_path,
+                        scope_id=scope_value,
+                    )
+                )
         except Exception:
             views = {anchor_id: None for anchor_id in anchor_ids}
     result: list[dict[str, Any]] = []
@@ -1081,5 +1373,14 @@ def list_anchors(
     if stale_ids:
         runtime = anchor_summary_refresh.current_refresh_runtime()
         if runtime is not None:
-            runtime.schedule_access(stale_ids, trigger="access", db_path=db_path)
+            runtime.schedule_access(
+                stale_ids,
+                trigger="access",
+                db_path=db_path,
+                scope_id=(
+                    effective_scope.active_scope_id
+                    if effective_scope is not None
+                    else None
+                ),
+            )
     return result

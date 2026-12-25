@@ -9,12 +9,19 @@ calls are exported without the leading underscore.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from typing import Any
 
 from mcp.types import TextContent
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
+from agent_gateway.core.scope import (
+    SCOPE_FIELD,
+    metadata_visible,
+    scope_filter_for_context,
+)
 from agent_gateway.core.settings import (
     COLD_STALE_FIELD,
     ERR_HOT_LAYER_NOT_READY,
@@ -27,7 +34,7 @@ from agent_gateway.core.settings import (
     StorageLayout,
     err_bit_out_of_range,
 )
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import require_tenant_context
 from agent_gateway.core.runtime_state import (
     get_qdrant,
 )
@@ -96,7 +103,7 @@ _MERGE_TASKS = _hot_MERGE_TASKS
 
 def _hot_not_ready_response() -> list[TextContent]:
     cooldown = MemoryTuning.from_config(
-        TenantContext.default_local()
+        require_tenant_context()
     ).hot_init_runtime_cooldown
     return [
         TextContent(
@@ -233,8 +240,58 @@ async def _handle_forget(arguments: dict[str, Any]) -> list[TextContent]:
             result["success"] = False
         else:
             try:
-                ctx = TenantContext.default_local()
+                ctx = require_tenant_context()
                 layout = StorageLayout.from_config(ctx)
+                from agent_gateway.core.scope import current_scope_filter
+
+                filt = current_scope_filter() or scope_filter_for_context(ctx)
+                points = await asyncio.to_thread(
+                    get_qdrant().retrieve,
+                    collection_name=layout.cold_collection,
+                    ids=[point_id],
+                    with_payload=True,
+                )
+                if isinstance(points, (list, tuple)) and points:
+                    payload = dict(points[0].payload or {})
+                    scope_id = str(
+                        payload.get(SCOPE_FIELD) or payload.get("scope_id") or ""
+                    )
+                    nested = payload.get("metadata")
+                    visible = (
+                        metadata_visible(
+                            {**nested, **payload}
+                            if isinstance(nested, dict)
+                            else payload,
+                            filt,
+                        )
+                        if scope_id
+                        else str(payload.get("user_id") or "") == ctx.user_id
+                    )
+                    if not visible:
+                        from agent_gateway.core.conventions import (
+                            format_utc_timestamp,
+                        )
+
+                        logger.warning(
+                            json.dumps(
+                                {
+                                    "ts": format_utc_timestamp(),
+                                    "msg": str(Event.CROSS_SCOPE_DENIED),
+                                    "event": str(Event.CROSS_SCOPE_DENIED),
+                                    "reason": "forget_cold",
+                                    "tenant_id": ctx.tenant_id,
+                                    "scope_id": filt.active_scope_id,
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        result["cold"] = {
+                            "success": False,
+                            "point_id": point_id,
+                            "error": "not_found",
+                        }
+                        result["success"] = False
+                        return [TextContent(type="text", text=dumps(result))]
                 intent = await asyncio.to_thread(
                     write_sync.begin,
                     ctx,
@@ -253,7 +310,9 @@ async def _handle_forget(arguments: dict[str, Any]) -> list[TextContent]:
                     write_sync.fail(intent, e)
                     raise
                 node = await asyncio.to_thread(
-                    memory_store.find_node_by_point_id, point_id
+                    memory_store.find_node_by_point_id,
+                    point_id,
+                    scope_filter=filt,
                 )
                 node_updated = False
                 if node is not None:

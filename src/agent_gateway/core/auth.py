@@ -611,6 +611,21 @@ def authenticate_request_with_context(
             _denied("local_non_loopback", context.tenant_id)
             raise AuthError("local mode requires loopback", code=ERROR_UNAUTHORIZED)
         agent_id = _header(handler, "x-agent-id")
+        if agent_id:
+            from agent_gateway.core.conventions import format_utc_timestamp
+
+            logger.warning(
+                json.dumps(
+                    {
+                        "ts": format_utc_timestamp(),
+                        "msg": "agent_id_unverified",
+                        "event": "agent_id_unverified",
+                        "tenant_id": context.tenant_id,
+                        "agent_id": agent_id,
+                    },
+                    ensure_ascii=False,
+                )
+            )
         principal = Principal.local(
             context.tenant_id, context.user_id, agent_id=agent_id
         )
@@ -620,7 +635,12 @@ def authenticate_request_with_context(
             scope_id=principal.active_scope_id,
             scope_count=len(principal.readable_scope_ids),
         )
-        return context, principal
+        subject = TenantContext(
+            tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+            root=context.root,
+        )
+        return subject, principal
     if not token:
         _denied("missing_token", context.tenant_id)
         raise AuthError("missing bearer token", code=ERROR_UNAUTHORIZED)
@@ -642,7 +662,10 @@ def authenticate_request_with_context(
         scope_id=principal.active_scope_id,
         scope_count=len(principal.readable_scope_ids),
     )
-    return context, principal
+    subject = TenantContext(
+        tenant_id=principal.tenant_id, user_id=principal.user_id, root=context.root
+    )
+    return subject, principal
 
 
 def authenticate_request(

@@ -62,6 +62,22 @@ def _user_id(context: TenantContext | None = None) -> str:
     return _resolve_context(context).user_id
 
 
+def _scope_visible(payload: dict[str, Any] | None, scope_filter: Any = None) -> bool:
+    from agent_gateway.core.scope import current_scope_filter, metadata_visible
+
+    filt = scope_filter if scope_filter is not None else current_scope_filter()
+    if filt is None:
+        return True
+    data = dict(payload or {})
+    nested = data.get("metadata")
+    if isinstance(nested, dict):
+        merged = dict(nested)
+        for key, value in data.items():
+            merged.setdefault(key, value)
+        data = merged
+    return metadata_visible(data, filt)
+
+
 ARCHIVE_COLLECTION_SUFFIX = "_archive"
 RELOCATE_BATCH_SIZE = 100
 _MEM0_CORE_PAYLOAD_KEYS = {
@@ -246,6 +262,7 @@ def _transfer_points(
     item_error: str,
     delete_error: str,
     verify_error: str,
+    scope_filter: Any = None,
 ) -> tuple[int, int]:
     moved = 0
     failed = 0
@@ -272,6 +289,8 @@ def _transfer_points(
         for point in points:
             payload = dict(point.payload or {})
             if require_archived and not _is_archived_payload(payload):
+                continue
+            if not _scope_visible(payload, scope_filter):
                 continue
             try:
                 existing = (
@@ -325,7 +344,7 @@ def _transfer_points(
     return moved, failed
 
 
-def relocate_archived_points(hot: Any) -> dict[str, int]:
+def relocate_archived_points(hot: Any, scope_filter: Any = None) -> dict[str, int]:
     """Copy archived hot points into the archive collection, verify, then delete."""
     stats = {"relocated": 0, "failed": 0}
     client, hot_name, archive_name = _hot_store(hot)
@@ -347,6 +366,7 @@ def relocate_archived_points(hot: Any) -> dict[str, int]:
         item_error="Archive relocate failed for",
         delete_error="Archive hot delete failed",
         verify_error="archive copy verification failed",
+        scope_filter=scope_filter,
     )
     stats["relocated"] += relocated
     stats["failed"] += failed
@@ -502,15 +522,34 @@ def rollback_relocated(hot: Any) -> dict[str, int]:
     return stats
 
 
-def archive_status(hot: Any) -> dict[str, int]:
+def archive_status(hot: Any, scope_filter: Any = None) -> dict[str, int]:
     hot_archived = 0
     archived_points = 0
     client, hot_name, archive_name = _hot_store(hot)
+    from agent_gateway.core.scope import (
+        current_scope_filter,
+        legacy_unscoped_visible,
+    )
+
+    effective = scope_filter or current_scope_filter()
+    scope_condition = None
+    if effective is not None and not legacy_unscoped_visible():
+        match = MatchAny(any=list(effective.readable_scope_ids))
+        scope_condition = Filter(
+            should=[
+                FieldCondition(key="owner_scope_id", match=match),
+                FieldCondition(key="visibility_scope_id", match=match),
+                FieldCondition(key="scope_id", match=match),
+            ]
+        )
     if client and hot_name:
+        hot_filter = _archived_filter()
+        if scope_condition is not None:
+            hot_filter = Filter(must=[_archived_filter(), scope_condition])
         try:
             result = client.count(
                 collection_name=hot_name,
-                count_filter=_archived_filter(),
+                count_filter=hot_filter,
                 exact=True,
             )
             hot_archived = int(result.count)
@@ -520,7 +559,11 @@ def archive_status(hot: Any) -> dict[str, int]:
             try:
                 if client.collection_exists(archive_name):
                     archived_points = int(
-                        client.count(collection_name=archive_name, exact=True).count
+                        client.count(
+                            collection_name=archive_name,
+                            count_filter=scope_condition,
+                            exact=True,
+                        ).count
                     )
             except Exception as e:
                 logger.warning(f"Archive status archive count failed: {e}")
@@ -537,6 +580,7 @@ def _mark_cold_stale_for(
     require_all_sources: bool = False,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> int:
     if not memory_ids or qdrant is None:
         return 0
@@ -564,6 +608,11 @@ def _mark_cold_stale_for(
             points.extend(batch or [])
             if offset is None:
                 break
+        points = [
+            point
+            for point in points
+            if _scope_visible(getattr(point, "payload", None) or {}, scope_filter)
+        ]
         if not points:
             return 0
         if not require_all_sources:
@@ -627,6 +676,25 @@ def _archive_payload(
     return patch
 
 
+def _hot_scope_filter(scope_filter: Any, context: TenantContext | None, vs: Any) -> Any:
+    if scope_filter is None:
+        return vs._create_filter({"user_id": _user_id(context)})
+    from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
+
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    scopes = list(scope_filter.readable_scope_ids)
+    should: list[Any] = [
+        FieldCondition(key=key, match=MatchAny(any=scopes))
+        for key in ("owner_scope_id", "visibility_scope_id", "scope_id")
+    ]
+    if legacy_unscoped_visible():
+        should.append(
+            FieldCondition(key="user_id", match=MatchValue(value=_user_id(context)))
+        )
+    return Filter(should=should)
+
+
 def run_archive_sync_impl(
     hot_memory: Any,
     qdrant: Any,
@@ -635,7 +703,12 @@ def run_archive_sync_impl(
     db_path: str | None = None,
     meta: dict[str, Any] | None = None,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> tuple[int, int, int]:
+    from agent_gateway.core.scope import current_scope_filter
+
+    if scope_filter is None:
+        scope_filter = current_scope_filter()
     now = now or datetime.now()
     now_iso = now.isoformat()
     tuning = _tuning(context)
@@ -660,7 +733,7 @@ def run_archive_sync_impl(
     if hot_memory:
         try:
             vs = hot_memory.vector_store
-            qfilter = vs._create_filter({"user_id": _user_id(context)})
+            qfilter = _hot_scope_filter(scope_filter, context, vs)
             while True:
                 scroll_result = vs.client.scroll(
                     collection_name=vs.collection_name,
@@ -679,6 +752,8 @@ def run_archive_sync_impl(
                 hot_scanned += len(points or [])
                 for point in points or []:
                     payload = point.payload or {}
+                    if not _scope_visible(payload, scope_filter):
+                        continue
                     nested = payload.get("metadata")
                     nested_protected = isinstance(nested, dict) and nested.get(
                         "protected"
@@ -769,14 +844,18 @@ def run_archive_sync_impl(
                 memory_entities.record_pending_reconcile(
                     archived_ids, reason=STATUS_ARCHIVED, db_path=db_path
                 )
-            _mark_cold_stale_for(
-                archived_ids,
-                qdrant,
-                require_all_sources=True,
-                db_path=db_path,
-                context=context,
-            )
-        relocated = relocate_archived_points(hot_memory)
+            stale_kwargs: dict[str, Any] = {
+                "require_all_sources": True,
+                "db_path": db_path,
+                "context": context,
+            }
+            if scope_filter is not None:
+                stale_kwargs["scope_filter"] = scope_filter
+            _mark_cold_stale_for(archived_ids, qdrant, **stale_kwargs)
+        if scope_filter is None:
+            relocated = relocate_archived_points(hot_memory)
+        else:
+            relocated = relocate_archived_points(hot_memory, scope_filter=scope_filter)
         if meta is not None:
             meta["relocated"] = relocated["relocated"]
             meta["relocate_failed"] = relocated["failed"]
@@ -798,6 +877,8 @@ def run_archive_sync_impl(
                 for point in batch:
                     cold_processed += 1
                     payload = point.payload or {}
+                    if not _scope_visible(payload, scope_filter):
+                        continue
                     last_access = payload.get("last_accessed_at", "")
                     heat_score = payload.get("heat_score", tuning.default_heat_score)
                     stale_and_old = payload.get(COLD_STALE_FIELD) and (

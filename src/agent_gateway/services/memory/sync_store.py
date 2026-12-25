@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS memory_projection_outbox (
   job_id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL DEFAULT '',
   layer TEXT NOT NULL,
   source_id TEXT NOT NULL,
   operation TEXT NOT NULL,
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS memory_projection_tombstones (
   tombstone_id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL DEFAULT '',
   layer TEXT NOT NULL,
   source_id TEXT NOT NULL,
   node_id TEXT NOT NULL DEFAULT '',
@@ -71,6 +73,7 @@ CREATE TABLE IF NOT EXISTS memory_projection_scans (
   scan_id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'running',
   cursor TEXT NOT NULL DEFAULT '',
   page_size INTEGER NOT NULL DEFAULT 256,
@@ -96,6 +99,7 @@ CREATE TABLE IF NOT EXISTS memory_projection_scan_seen (
 );
 
 CREATE TABLE IF NOT EXISTS memory_projection_orphans (
+  scope_id TEXT NOT NULL DEFAULT '',
   layer TEXT NOT NULL,
   source_id TEXT NOT NULL,
   tenant_id TEXT NOT NULL,
@@ -108,7 +112,7 @@ CREATE TABLE IF NOT EXISTS memory_projection_orphans (
   last_missing_at REAL NOT NULL,
   isolated_at REAL,
   metadata TEXT NOT NULL DEFAULT '{}',
-  PRIMARY KEY (layer, source_id)
+  PRIMARY KEY (scope_id, layer, source_id)
 );
 
 CREATE TABLE IF NOT EXISTS memory_projection_state (
@@ -147,6 +151,15 @@ class SyncStore:
         self.lease_s = float(lease_s)
         self.trash_root = trash_root
 
+    def _scope_id(self) -> str:
+        from agent_gateway.core.principal import personal_scope_id
+        from agent_gateway.core.scope import request_scope_id
+
+        bound = request_scope_id(self.context)
+        if bound:
+            return bound
+        return personal_scope_id(self.tenant_id, self.user_id)
+
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
         with durable_connection(
@@ -156,7 +169,90 @@ class SyncStore:
             trash_root=self.trash_root,
         ) as connection:
             connection.row_factory = sqlite3.Row
+            self._ensure_scope_columns(connection)
             yield connection
+
+    def _legacy_scope_migration_allowed(self) -> bool:
+        if self.tenant_id == "local":
+            return True
+        from agent_gateway.core.scope import current_principal
+
+        principal = current_principal()
+        return principal is not None and principal.mode == "local"
+
+    def _ensure_scope_columns(self, connection: sqlite3.Connection) -> None:
+        tables = (
+            "memory_projection_outbox",
+            "memory_projection_tombstones",
+            "memory_projection_scans",
+        )
+        migration_allowed = self._legacy_scope_migration_allowed()
+        fallback_scope = self._scope_id() if migration_allowed else ""
+        changed = False
+        for table in tables:
+            columns = {
+                str(row[1])
+                for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            if columns and "scope_id" not in columns:
+                connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN scope_id TEXT NOT NULL DEFAULT ''"
+                )
+                changed = True
+            if columns and fallback_scope:
+                connection.execute(
+                    f"UPDATE {table} SET scope_id=? WHERE scope_id=''",
+                    (fallback_scope,),
+                )
+                changed = True
+        orphan_cols = {
+            str(row[1])
+            for row in connection.execute(
+                "PRAGMA table_info(memory_projection_orphans)"
+            ).fetchall()
+        }
+        if orphan_cols and "scope_id" not in orphan_cols:
+            connection.commit()
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "ALTER TABLE memory_projection_orphans RENAME TO _orphans_old"
+            )
+            connection.execute(
+                """
+                CREATE TABLE memory_projection_orphans (
+                  scope_id TEXT NOT NULL DEFAULT '',
+                  layer TEXT NOT NULL,
+                  source_id TEXT NOT NULL,
+                  tenant_id TEXT NOT NULL,
+                  user_id TEXT NOT NULL,
+                  status TEXT NOT NULL DEFAULT 'candidate',
+                  rounds INTEGER NOT NULL DEFAULT 0,
+                  first_scan_id TEXT NOT NULL DEFAULT '',
+                  last_scan_id TEXT NOT NULL DEFAULT '',
+                  first_missing_at REAL NOT NULL,
+                  last_missing_at REAL NOT NULL,
+                  isolated_at REAL,
+                  metadata TEXT NOT NULL DEFAULT '{}',
+                  PRIMARY KEY (scope_id, layer, source_id)
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO memory_projection_orphans SELECT ?, layer, source_id, "
+                "tenant_id, user_id, status, rounds, first_scan_id, last_scan_id, "
+                "first_missing_at, last_missing_at, isolated_at, metadata "
+                "FROM _orphans_old",
+                (fallback_scope,),
+            )
+            connection.execute("DROP TABLE _orphans_old")
+            changed = True
+        elif orphan_cols and fallback_scope:
+            cursor = connection.execute(
+                "UPDATE memory_projection_orphans SET scope_id=? WHERE scope_id=''",
+                (fallback_scope,),
+            )
+            changed = changed or cursor.rowcount > 0
+        connection.commit()
 
     def enqueue_intent(
         self,
@@ -176,13 +272,15 @@ class SyncStore:
             cursor = connection.execute(
                 """
                 INSERT INTO memory_projection_outbox
-                  (tenant_id, user_id, layer, source_id, operation, generation,
-                   payload_digest, state, attempts, next_attempt_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)
+                  (tenant_id, user_id, scope_id, layer, source_id, operation,
+                   generation, payload_digest, state, attempts, next_attempt_at,
+                   created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)
                 """,
                 (
                     self.tenant_id,
                     self.user_id,
+                    self._scope_id(),
                     layer,
                     source_id,
                     operation,
@@ -233,6 +331,9 @@ class SyncStore:
         lease = float(self.lease_s if lease_s is None else lease_s)
         lease_owner = owner or f"pid:{os.getpid()}"
         claimed: list[dict[str, Any]] = []
+        legacy_filter = (
+            "" if self._legacy_scope_migration_allowed() else "AND scope_id != ''"
+        )
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
@@ -250,12 +351,13 @@ class SyncStore:
                 (now, MAX_ATTEMPTS, now),
             )
             rows = connection.execute(
-                """
+                f"""
                 SELECT job_id FROM memory_projection_outbox
                 WHERE state IN ('pending','leased')
                   AND next_attempt_at <= ?
                   AND (state='pending' OR lease_until IS NULL OR lease_until <= ?)
                   AND attempts < ?
+                  {legacy_filter}
                 ORDER BY job_id LIMIT ?
                 """,
                 (now, now, MAX_ATTEMPTS, int(limit)),
@@ -433,9 +535,12 @@ class SyncStore:
             connection.commit()
         return int(count)
 
-    def queue_stats(self) -> dict[str, Any]:
+    def queue_stats(self, scope_filter: Any = None) -> dict[str, Any]:
+        from agent_gateway.core.scope import current_scope_filter
+
+        selected = scope_filter or current_scope_filter()
         with self._connection() as connection:
-            return _queue_stats(connection, float(self.now_fn()))
+            return _queue_stats(connection, float(self.now_fn()), selected)
 
     def record_tombstone(
         self,
@@ -447,6 +552,7 @@ class SyncStore:
         generation: int = 0,
         reason: str = "",
         payload_digest: str = "",
+        scope_id: str | None = None,
     ) -> int:
         layer = str(layer or "").strip().lower()
         source_id = str(source_id or "").strip()
@@ -454,15 +560,16 @@ class SyncStore:
             raise ValueError("layer and source_id are required")
         now = float(self.now_fn())
         graph_node = str(node_id or source_id)
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 """
                 SELECT tombstone_id FROM memory_projection_tombstones
-                WHERE layer=? AND source_id=? AND status='pending'
+                WHERE scope_id=? AND layer=? AND source_id=? AND status='pending'
                 ORDER BY tombstone_id DESC LIMIT 1
                 """,
-                (layer, source_id),
+                (resolved_scope, layer, source_id),
             ).fetchone()
             if existing is not None:
                 tombstone_id = int(existing["tombstone_id"])
@@ -495,14 +602,15 @@ class SyncStore:
                 cursor = connection.execute(
                     """
                     INSERT INTO memory_projection_tombstones
-                      (tenant_id, user_id, layer, source_id, node_id, point_id,
-                       generation, payload_digest, reason, status, primary_deleted,
-                       created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
+                      (tenant_id, user_id, scope_id, layer, source_id, node_id,
+                       point_id, generation, payload_digest, reason, status,
+                       primary_deleted, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)
                     """,
                     (
                         self.tenant_id,
                         self.user_id,
+                        resolved_scope,
                         layer,
                         source_id,
                         graph_node,
@@ -565,27 +673,34 @@ class SyncStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
-    def pending_tombstone(self, layer: str, source_id: str) -> dict[str, Any] | None:
+    def pending_tombstone(
+        self, layer: str, source_id: str, *, scope_id: str | None = None
+    ) -> dict[str, Any] | None:
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             row = connection.execute(
                 """
                 SELECT * FROM memory_projection_tombstones
-                WHERE layer=? AND source_id=? AND status='pending'
+                WHERE scope_id=? AND layer=? AND source_id=? AND status='pending'
                 ORDER BY tombstone_id DESC LIMIT 1
                 """,
-                (str(layer), str(source_id)),
+                (resolved_scope, str(layer), str(source_id)),
             ).fetchone()
         return dict(row) if row is not None else None
 
     def has_pending_tombstone(self, layer: str, source_id: str) -> bool:
         return self.pending_tombstone(layer, source_id) is not None
 
-    def latest_tombstone(self, layer: str, source_id: str) -> dict[str, Any] | None:
+    def latest_tombstone(
+        self, layer: str, source_id: str, *, scope_id: str | None = None
+    ) -> dict[str, Any] | None:
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             row = connection.execute(
                 "SELECT * FROM memory_projection_tombstones "
-                "WHERE layer=? AND source_id=? ORDER BY tombstone_id DESC LIMIT 1",
-                (str(layer), str(source_id)),
+                "WHERE scope_id=? AND layer=? AND source_id=? "
+                "ORDER BY tombstone_id DESC LIMIT 1",
+                (resolved_scope, str(layer), str(source_id)),
             ).fetchone()
         return dict(row) if row is not None else None
 
@@ -593,6 +708,18 @@ class SyncStore:
         self, layer: str, source_id: str, *, max_generation: int | None = None
     ) -> int:
         now = float(self.now_fn())
+        resolved_scope = self._scope_id()
+        scope_sql = " AND scope_id=?" if resolved_scope else ""
+        params: list[Any] = [
+            now,
+            str(layer),
+            str(source_id),
+            max_generation,
+            max_generation,
+            max_generation,
+        ]
+        if resolved_scope:
+            params.append(resolved_scope)
         with self._connection() as connection:
             cursor = connection.execute(
                 """
@@ -603,33 +730,39 @@ class SyncStore:
                   AND operation IN ('delete','purge','remove')
                   AND state IN ('pending','leased')
                   AND (? IS NULL OR ? <= 0 OR generation <= ?)
-                """,
-                (
-                    now,
-                    str(layer),
-                    str(source_id),
-                    max_generation,
-                    max_generation,
-                    max_generation,
-                ),
+                """
+                + scope_sql,
+                params,
             )
             return int(cursor.rowcount)
 
+    def tombstone_scope(self, tombstone_id: int) -> dict[str, Any] | None:
+        return self.get_tombstone(tombstone_id)
+
     def list_tombstones(
-        self, *, status: str = "pending", limit: int = 1000
+        self,
+        *,
+        status: str = "pending",
+        limit: int = 1000,
+        scope_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
+        clauses: list[str] = []
+        params: list[Any] = []
+        if status:
+            clauses.append("status=?")
+            params.append(status)
+        if resolved_scope:
+            clauses.append("scope_id=?")
+            params.append(resolved_scope)
+        where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        params.append(int(limit))
         with self._connection() as connection:
-            if status:
-                rows = connection.execute(
-                    "SELECT * FROM memory_projection_tombstones WHERE status=? "
-                    "ORDER BY tombstone_id LIMIT ?",
-                    (status, int(limit)),
-                ).fetchall()
-            else:
-                rows = connection.execute(
-                    "SELECT * FROM memory_projection_tombstones ORDER BY tombstone_id LIMIT ?",
-                    (int(limit),),
-                ).fetchall()
+            rows = connection.execute(
+                "SELECT * FROM memory_projection_tombstones "
+                f"{where}ORDER BY tombstone_id LIMIT ?",
+                params,
+            ).fetchall()
         return [dict(row) for row in rows]
 
     def create_scan(
@@ -644,14 +777,15 @@ class SyncStore:
             connection.execute(
                 """
                 INSERT OR IGNORE INTO memory_projection_scans
-                  (scan_id, tenant_id, user_id, status, cursor, page_size, layers,
-                   started_at, updated_at)
-                VALUES (?, ?, ?, 'running', '', ?, ?, ?, ?)
+                  (scan_id, tenant_id, user_id, scope_id, status, cursor, page_size,
+                   layers, started_at, updated_at)
+                VALUES (?, ?, ?, ?, 'running', '', ?, ?, ?, ?)
                 """,
                 (
                     scan_id,
                     self.tenant_id,
                     self.user_id,
+                    self._scope_id(),
                     int(page_size),
                     ",".join(layers),
                     now,
@@ -659,37 +793,44 @@ class SyncStore:
                 ),
             )
             row = connection.execute(
-                "SELECT * FROM memory_projection_scans WHERE scan_id=?",
-                (scan_id,),
+                "SELECT * FROM memory_projection_scans WHERE scan_id=? AND scope_id=?",
+                (scan_id, self._scope_id()),
             ).fetchone()
-        assert row is not None
+        if row is None:
+            raise ValueError("scan_id already exists for another scope")
         return _scan_dict(row)
 
     def get_scan(self, scan_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT * FROM memory_projection_scans WHERE scan_id=?",
-                (scan_id,),
+                "SELECT * FROM memory_projection_scans WHERE scan_id=? AND scope_id=?",
+                (scan_id, self._scope_id()),
             ).fetchone()
         return _scan_dict(row) if row is not None else None
 
     def get_active_scan(self) -> dict[str, Any] | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT * FROM memory_projection_scans WHERE status='running' "
-                "ORDER BY updated_at DESC, started_at DESC LIMIT 1"
+                "SELECT * FROM memory_projection_scans "
+                "WHERE status='running' AND scope_id=? "
+                "ORDER BY updated_at DESC, started_at DESC LIMIT 1",
+                (self._scope_id(),),
             ).fetchone()
         return _scan_dict(row) if row is not None else None
 
     def prune_history(self, *, keep_days: float = 7.0) -> dict[str, int]:
         now = float(self.now_fn())
         cutoff = now - max(0.0, float(keep_days)) * 86400.0
+        scope = self._scope_id()
+        legacy = self._legacy_scope_migration_allowed()
+        scan_scope = "scope_id=?" + (" OR scope_id=''" if legacy else "")
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             old_scans = connection.execute(
                 "SELECT scan_id FROM memory_projection_scans "
-                "WHERE status='complete' AND completed_at IS NOT NULL AND completed_at < ?",
-                (cutoff,),
+                f"WHERE status='complete' AND completed_at IS NOT NULL AND completed_at < ? "
+                f"AND ({scan_scope})",
+                (cutoff, scope),
             ).fetchall()
             scan_ids = [str(row[0]) for row in old_scans]
             seen_deleted = 0
@@ -706,10 +847,11 @@ class SyncStore:
                     scan_ids,
                 )
                 scans_deleted = int(cursor.rowcount)
+            outbox_scope = "scope_id=?" + (" OR scope_id=''" if legacy else "")
             cursor = connection.execute(
                 "DELETE FROM memory_projection_outbox "
-                "WHERE state='done' AND updated_at < ?",
-                (cutoff,),
+                f"WHERE state='done' AND updated_at < ? AND ({outbox_scope})",
+                (cutoff, scope),
             )
             outbox_deleted = int(cursor.rowcount)
             connection.commit()
@@ -727,26 +869,28 @@ class SyncStore:
         upsert: Sequence[tuple[str, str, str, int]] = (),
         orphan_candidates: int = 0,
         isolated_orphans: int = 0,
+        scope_id: str | None = None,
     ) -> None:
         now = float(self.now_fn())
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             for layer, source_id in resolve:
                 connection.execute(
                     "DELETE FROM memory_projection_orphans "
-                    "WHERE layer=? AND source_id=?",
-                    (layer, source_id),
+                    "WHERE scope_id=? AND layer=? AND source_id=?",
+                    (resolved_scope, layer, source_id),
                 )
             for layer, source_id, status, rounds in upsert:
                 isolated_at = now if status == "isolated" else None
                 connection.execute(
                     """
                     INSERT INTO memory_projection_orphans
-                      (layer, source_id, tenant_id, user_id, status, rounds,
+                      (scope_id, layer, source_id, tenant_id, user_id, status, rounds,
                        first_scan_id, last_scan_id, first_missing_at, last_missing_at,
                        isolated_at, metadata)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')
-                    ON CONFLICT(layer, source_id) DO UPDATE SET
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')
+                    ON CONFLICT(scope_id, layer, source_id) DO UPDATE SET
                       status=excluded.status,
                       rounds=excluded.rounds,
                       last_scan_id=excluded.last_scan_id,
@@ -755,6 +899,7 @@ class SyncStore:
                                        THEN excluded.isolated_at ELSE isolated_at END
                     """,
                     (
+                        resolved_scope,
                         layer,
                         source_id,
                         self.tenant_id,
@@ -771,13 +916,14 @@ class SyncStore:
             connection.execute(
                 "UPDATE memory_projection_scans SET status='complete', cursor='', "
                 "orphan_candidates=?, isolated_orphans=?, completed_at=?, updated_at=? "
-                "WHERE scan_id=?",
+                "WHERE scan_id=? AND scope_id=?",
                 (
                     int(orphan_candidates),
                     int(isolated_orphans),
                     now,
                     now,
                     scan_id,
+                    resolved_scope,
                 ),
             )
             connection.commit()
@@ -822,14 +968,16 @@ class SyncStore:
             fields.append("isolated_orphans=?")
             params.append(int(isolated_orphans))
         params.append(scan_id)
+        params.append(self._scope_id())
         with self._connection() as connection:
             connection.execute(
-                f"UPDATE memory_projection_scans SET {', '.join(fields)} WHERE scan_id=?",
+                f"UPDATE memory_projection_scans SET {', '.join(fields)} "
+                "WHERE scan_id=? AND scope_id=?",
                 params,
             )
             row = connection.execute(
-                "SELECT * FROM memory_projection_scans WHERE scan_id=?",
-                (scan_id,),
+                "SELECT * FROM memory_projection_scans WHERE scan_id=? AND scope_id=?",
+                (scan_id, self._scope_id()),
             ).fetchone()
         return _scan_dict(row) if row is not None else None
 
@@ -862,11 +1010,15 @@ class SyncStore:
             ).fetchall()
         return {(str(row["layer"]), str(row["source_id"])) for row in rows}
 
-    def get_orphan(self, layer: str, source_id: str) -> dict[str, Any] | None:
+    def get_orphan(
+        self, layer: str, source_id: str, *, scope_id: str | None = None
+    ) -> dict[str, Any] | None:
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT * FROM memory_projection_orphans WHERE layer=? AND source_id=?",
-                (layer, source_id),
+                "SELECT * FROM memory_projection_orphans "
+                "WHERE scope_id=? AND layer=? AND source_id=?",
+                (resolved_scope, layer, source_id),
             ).fetchone()
         return dict(row) if row is not None else None
 
@@ -878,18 +1030,20 @@ class SyncStore:
         status: str,
         rounds: int,
         scan_id: str,
+        scope_id: str | None = None,
     ) -> dict[str, Any]:
         now = float(self.now_fn())
         isolated_at = now if status == "isolated" else None
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO memory_projection_orphans
-                  (layer, source_id, tenant_id, user_id, status, rounds,
+                  (scope_id, layer, source_id, tenant_id, user_id, status, rounds,
                    first_scan_id, last_scan_id, first_missing_at, last_missing_at,
                    isolated_at, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')
-                ON CONFLICT(layer, source_id) DO UPDATE SET
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')
+                ON CONFLICT(scope_id, layer, source_id) DO UPDATE SET
                   status=excluded.status,
                   rounds=excluded.rounds,
                   last_scan_id=excluded.last_scan_id,
@@ -898,6 +1052,7 @@ class SyncStore:
                                    THEN excluded.isolated_at ELSE isolated_at END
                 """,
                 (
+                    resolved_scope,
                     layer,
                     source_id,
                     self.tenant_id,
@@ -912,35 +1067,46 @@ class SyncStore:
                 ),
             )
             row = connection.execute(
-                "SELECT * FROM memory_projection_orphans WHERE layer=? AND source_id=?",
-                (layer, source_id),
+                "SELECT * FROM memory_projection_orphans "
+                "WHERE scope_id=? AND layer=? AND source_id=?",
+                (resolved_scope, layer, source_id),
             ).fetchone()
         assert row is not None
         return dict(row)
 
-    def resolve_orphan(self, layer: str, source_id: str) -> bool:
+    def resolve_orphan(
+        self, layer: str, source_id: str, *, scope_id: str | None = None
+    ) -> bool:
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             cursor = connection.execute(
-                "DELETE FROM memory_projection_orphans WHERE layer=? AND source_id=?",
-                (layer, source_id),
+                "DELETE FROM memory_projection_orphans "
+                "WHERE scope_id=? AND layer=? AND source_id=?",
+                (resolved_scope, layer, source_id),
             )
             return cursor.rowcount > 0
 
     def list_orphans(
-        self, *, status: str = "", limit: int = 1000
+        self,
+        *,
+        status: str = "",
+        limit: int = 1000,
+        scope_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        resolved_scope = self._scope_id() if scope_id is None else scope_id
         with self._connection() as connection:
             if status:
                 rows = connection.execute(
-                    "SELECT * FROM memory_projection_orphans WHERE status=? "
+                    "SELECT * FROM memory_projection_orphans "
+                    "WHERE scope_id=? AND status=? "
                     "ORDER BY layer, source_id LIMIT ?",
-                    (status, int(limit)),
+                    (resolved_scope, status, int(limit)),
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT * FROM memory_projection_orphans "
+                    "SELECT * FROM memory_projection_orphans WHERE scope_id=? "
                     "ORDER BY layer, source_id LIMIT ?",
-                    (int(limit),),
+                    (resolved_scope, int(limit)),
                 ).fetchall()
         return [dict(row) for row in rows]
 
@@ -1079,9 +1245,24 @@ def _scan_dict(row: sqlite3.Row) -> dict[str, Any]:
     return data
 
 
-def _queue_stats(connection: sqlite3.Connection, now: float) -> dict[str, Any]:
+def _queue_stats(
+    connection: sqlite3.Connection, now: float, scope_filter: Any = None
+) -> dict[str, Any]:
+    scope_sql = ""
+    scope_params: list[Any] = []
+    if scope_filter is not None:
+        from agent_gateway.core.scope import legacy_unscoped_visible
+
+        if not legacy_unscoped_visible():
+            scopes = list(scope_filter.readable_scope_ids)
+            marks = ",".join("?" for _ in scopes)
+            scope_sql = f"scope_id IN ({marks})"
+            scope_params = [*scopes]
+    where = f" WHERE {scope_sql}" if scope_sql else ""
     rows = connection.execute(
-        "SELECT state, COUNT(*) AS count FROM memory_projection_outbox GROUP BY state"
+        "SELECT state, COUNT(*) AS count FROM memory_projection_outbox"
+        f"{where} GROUP BY state",
+        scope_params,
     ).fetchall()
     counts = {str(row["state"]): int(row["count"]) for row in rows}
     pending = counts.get("pending", 0)
@@ -1089,9 +1270,11 @@ def _queue_stats(connection: sqlite3.Connection, now: float) -> dict[str, Any]:
     quarantined = counts.get("quarantined", 0)
     done = counts.get("done", 0)
     remaining = pending + leased
+    oldest_where = f"WHERE {scope_sql} AND " if scope_sql else "WHERE "
     oldest_row = connection.execute(
         "SELECT MIN(created_at) FROM memory_projection_outbox "
-        "WHERE state IN ('pending','leased')"
+        f"{oldest_where}state IN ('pending','leased')",
+        scope_params,
     ).fetchone()
     oldest = float(oldest_row[0]) if oldest_row and oldest_row[0] is not None else None
     oldest_age = max(0.0, now - oldest) if oldest is not None else 0.0
@@ -1121,12 +1304,21 @@ def readonly_connection(path: str) -> sqlite3.Connection | None:
     return connection
 
 
-def readonly_queue_stats(path: str, *, now: float | None = None) -> dict[str, Any]:
+def readonly_queue_stats(
+    path: str, *, now: float | None = None, scope_filter: Any = None
+) -> dict[str, Any]:
     connection = readonly_connection(path)
     if connection is None:
         return _queue_stats_empty()
     try:
-        return _queue_stats(connection, now if now is not None else time.time())
+        from agent_gateway.core.scope import current_scope_filter
+
+        selected = scope_filter or current_scope_filter()
+        return _queue_stats(
+            connection,
+            now if now is not None else time.time(),
+            selected,
+        )
     finally:
         connection.close()
 

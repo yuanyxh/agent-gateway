@@ -10,6 +10,12 @@ from agent_gateway.core.memory_lifecycle import (
     STATUS_ACTIVE,
     visible_to,
 )
+from agent_gateway.core.scope import (
+    current_principal,
+    current_scope_filter,
+    metadata_visible,
+    scope_filter_for_context,
+)
 from agent_gateway.core import embedder as server_embed, runtime_state as server_state
 from agent_gateway.core.settings import (
     EPISODE_FIELD,
@@ -90,11 +96,15 @@ def soft_seeds(
         return []
     rows = raw if isinstance(raw, list) else raw.get("results", [])
     out: list[dict[str, Any]] = []
+    scope_filter = current_scope_filter() or scope_filter_for_context(_ctx(context))
     for row in rows:
         if isinstance(row, str):
             continue
         memory_id = str(row.get("id") or "")
         if not memory_id or memory_id in exclude:
+            continue
+        meta = row.get("metadata") or {}
+        if not metadata_visible(meta, scope_filter):
             continue
         semantic = (row.get("score_details") or {}).get("semantic_score")
         try:
@@ -264,6 +274,7 @@ def score_members(
     activations = network.activations(member_ids, db_path=db_path)
     out: dict[str, RetrievedItem] = {}
     penalties = tier_penalty(context)
+    scope_filter = current_scope_filter() or scope_filter_for_context(_ctx(context))
     for item in activated:
         for member in by_neuron.get(item["neuron_id"], []):
             member_id = member["node_id"]
@@ -275,7 +286,14 @@ def score_members(
             payload = entry["payload"]
             if payload.get("archived") or memory_status(payload) != STATUS_ACTIVE:
                 continue
-            if not visible_to(payload, reader_agent):
+            if not metadata_visible(payload, scope_filter):
+                continue
+            if not visible_to(
+                payload,
+                reader_agent,
+                reader=current_principal(),
+                scope_filter=scope_filter,
+            ):
                 continue
             activation = activations.get(member_id) or {}
             tier = str(activation.get("tier") or "active")
@@ -367,7 +385,7 @@ def associative_expand(
         return []
     from agent_gateway.services.retrieval.gate.thresholds import floors_for
 
-    min_score = floors_for(layout.embedder_spec.tag)["expanded"]
+    min_score = floors_for(layout.embedder_spec.tag, context=context)["expanded"]
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
     known = {item.id for item in items}
     seeds: list[dict[str, Any]] = []
