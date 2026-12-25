@@ -42,8 +42,58 @@ def current_or_new() -> str:
     return trace_context.current() or new_trace_id()
 
 
-def trace_dir() -> str:
+def trace_dir(context: Any = None) -> str:
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = context if context is not None else current_tenant_context()
+    if ctx is not None:
+        role = os.environ.get("GATEWAY_LOG_ROLE") or "retrieval"
+        return os.path.join(str(ctx.root), "trace", role)
     return os.path.join(str(gateway_cache()), "retrieval")
+
+
+def _scope_key() -> tuple[str, str]:
+    from agent_gateway.core.scope import current_scope_ref
+    from agent_gateway.core.tenant import current_tenant_context
+
+    from agent_gateway.core.scope import current_scope_filter
+
+    ctx = current_tenant_context()
+    scope_ref = current_scope_ref()
+    scope_id = str(scope_ref.scope_id) if scope_ref is not None else ""
+    if not scope_id:
+        filt = current_scope_filter()
+        scope_id = str(filt.active_scope_id) if filt is not None else ""
+    return (str(ctx.tenant_id) if ctx is not None else "", scope_id)
+
+
+def _allowed_scopes(scope_filter: Any) -> set[str] | None:
+    if scope_filter is None:
+        from agent_gateway.core.scope import current_scope_filter
+
+        scope_filter = current_scope_filter()
+    if scope_filter is None:
+        return None
+    raw = getattr(scope_filter, "readable_scope_ids", scope_filter)
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return {str(item) for item in raw}
+    return None
+
+
+def _visible(
+    entry: Mapping[str, Any], tenant_id: str = "", scopes: set[str] | None = None
+) -> bool:
+    if tenant_id:
+        entry_tenant = str(entry.get("tenant_id") or "")
+        if entry_tenant and entry_tenant != tenant_id:
+            return False
+    if scopes is not None:
+        entry_scope = str(entry.get("scope_id") or "")
+        if entry_scope and entry_scope not in scopes:
+            return False
+        if not entry_scope and tenant_id and tenant_id != "local":
+            return False
+    return True
 
 
 def _prune(directory: str) -> None:
@@ -66,6 +116,11 @@ def record(payload: dict[str, Any]) -> None:
         current = trace_context.current()
         if current:
             payload["trace_id"] = current
+    tenant_id, scope_id = _scope_key()
+    if tenant_id:
+        payload.setdefault("tenant_id", tenant_id)
+    if scope_id:
+        payload.setdefault("scope_id", scope_id)
     with _lock:
         _ring.append(payload)
     if not _ENABLED:
@@ -84,9 +139,16 @@ def record(payload: dict[str, Any]) -> None:
             logger.warning(f"[retrieval-trace] write failed ({_write_errors}): {e}")
 
 
-def recent(limit: int = 50) -> list[dict[str, Any]]:
+def recent(limit: int = 50, scope_filter: Any = None) -> list[dict[str, Any]]:
+    tenant_id, _ = _scope_key()
+    scopes = _allowed_scopes(scope_filter)
     with _lock:
-        return list(_ring)[-limit:]
+        entries = [
+            entry
+            for entry in _ring
+            if _visible(entry, tenant_id=tenant_id, scopes=scopes)
+        ]
+    return entries[-limit:]
 
 
 def public_row(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -98,13 +160,19 @@ def public_row(row: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in row.items() if key not in hidden}
 
 
-def public_recent(limit: int = 50) -> list[dict[str, Any]]:
-    return [public_row(row) for row in recent(limit)]
+def public_recent(limit: int = 50, scope_filter: Any = None) -> list[dict[str, Any]]:
+    return [public_row(row) for row in recent(limit, scope_filter=scope_filter)]
 
 
-def stats() -> dict[str, Any]:
+def stats(scope_filter: Any = None) -> dict[str, Any]:
+    tenant_id, _ = _scope_key()
+    scopes = _allowed_scopes(scope_filter)
     with _lock:
-        entries = list(_ring)
+        entries = [
+            entry
+            for entry in _ring
+            if _visible(entry, tenant_id=tenant_id, scopes=scopes)
+        ]
     by_status: dict[str, int] = {}
     by_tool: dict[str, int] = {}
     latencies: list[float] = []

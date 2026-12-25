@@ -584,6 +584,27 @@ class MemoryService:
         hot_enabled = "hot" in layer_set
         cold_enabled = "cold" in layer_set
         await ensure_hot_memory(self.context)
+        from agent_gateway.core.principal import Principal
+        from agent_gateway.core.scope import (
+            current_principal,
+            resolve_retrieval_mode,
+        )
+
+        ctx = self.context
+        principal = current_principal() or Principal.local(ctx.tenant_id, ctx.user_id)
+        requested_mode = str(
+            arguments.get("scope_mode")
+            or arguments.get("retrieval_mode")
+            or config.retrieval_mode(ctx)
+        ).strip()
+        try:
+            resolved_scope_filter = resolve_retrieval_mode(requested_mode, principal)
+        except Exception as exc:  # noqa: BLE001 - unauthorized mode fails closed
+            from agent_gateway.core.principal import ScopeError
+
+            if isinstance(exc, ScopeError):
+                return {"error": "scope_invalid", "detail": str(exc)}
+            raise
         dimension_filters, dimension_boost = _recall_dimensions(arguments)
         request = Query(
             text=text,
@@ -597,21 +618,23 @@ class MemoryService:
         )
 
         def _run() -> dict[str, Any]:
-            pipeline = self._build_recall_pipeline(
-                hot_enabled=hot_enabled,
-                cold_enabled=cold_enabled,
-                include_archived=include_archived,
-                include_superseded=include_superseded,
-            )
-            return pipeline.run_query(
-                request,
-                limit,
-                {
-                    "reader_agent_id": str(arguments.get("agent_id") or "unknown"),
-                    "include_archived": include_archived,
-                },
-                "recall",
-            )
+            with bind_scope_filter(resolved_scope_filter):
+                pipeline = self._build_recall_pipeline(
+                    hot_enabled=hot_enabled,
+                    cold_enabled=cold_enabled,
+                    include_archived=include_archived,
+                    include_superseded=include_superseded,
+                    scope_filter=resolved_scope_filter,
+                )
+                return pipeline.run_query(
+                    request,
+                    limit,
+                    {
+                        "reader_agent_id": str(arguments.get("agent_id") or "unknown"),
+                        "include_archived": include_archived,
+                    },
+                    "recall",
+                )
 
         anchors_payload: list[dict[str, Any]] = []
         anchors_truncated = False
@@ -796,6 +819,8 @@ class MemoryService:
             "rerank_rejected_count": int(out.get("rerank_rejected_count") or 0),
             "errors": out.get("errors") or [],
             "trace_id": out.get("trace_id") or "",
+            "scope_id": resolved_scope_filter.active_scope_id,
+            "scope_mode": resolved_scope_filter.mode,
         }
         anchor_relevance = anchor_meta.get("relevance")
         payload["anchors_relevance"] = (
@@ -850,11 +875,12 @@ class MemoryService:
         cold_enabled: bool = True,
         include_archived: bool = False,
         include_superseded: bool = False,
+        scope_filter: Any = None,
     ) -> Pipeline:
         ctx = self.context
         layout = self.layout
         floors = floors_for(layout.embedder_spec.tag, ctx)
-        scope_filter = self._scope_filter()
+        scope_filter = scope_filter or self._scope_filter()
         arms: list[Any] = []
         memory_arms: list[Any] = []
         if hot_enabled:
@@ -1851,11 +1877,14 @@ class MemoryService:
         return ServiceResponse(200, dict(rebuild.status(self.context)))
 
     async def retrieval_stats(self, limit: int = 50) -> ServiceResponse:
+        scope_filter = self._scope_filter()
         return ServiceResponse(
             200,
             {
-                "stats": retrieval_trace.stats(),
-                "recent": retrieval_trace.public_recent(limit),
+                "stats": retrieval_trace.stats(scope_filter=scope_filter),
+                "recent": retrieval_trace.public_recent(
+                    limit, scope_filter=scope_filter
+                ),
             },
         )
 

@@ -13,7 +13,12 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent_gateway.core import config as gateway_config
 from agent_gateway.core.auth import AuthError, authenticate_request_with_context
-from agent_gateway.core.conventions import ERROR_INVALID_TOKEN, error_envelope
+from agent_gateway.core.conventions import (
+    ERROR_INVALID_TOKEN,
+    HEALTH_STATUS_OK,
+    MCP_SERVICE_NAME,
+    error_envelope,
+)
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.principal import Principal, ScopeError
 from agent_gateway.core.scope import bind_identity, resolve_scope, scope_filter_for
@@ -217,6 +222,25 @@ class EdgeApplication:
         response = JSONResponse(error_envelope(code, detail=detail), status_code=status)
         await response(scope, receive, send)
 
+    def _public_health_enabled(self) -> bool:
+        contexts = getattr(self.resolver, "contexts", ()) or ()
+        for context in contexts:
+            try:
+                if gateway_config.auth_mode(context) == "jwt":
+                    return True
+            except Exception:  # noqa: BLE001 - unresolved context stays protected
+                continue
+        return False
+
+    def _is_public_health(self, scope: Scope, path: str) -> bool:
+        if scope.get("type") != "http" or path != "/health":
+            return False
+        if str(scope.get("method") or "GET").upper() != "GET":
+            return False
+        if _header(scope, "authorization"):
+            return False
+        return self._public_health_enabled()
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope.get("type")
         if kind == "lifespan":
@@ -224,6 +248,15 @@ class EdgeApplication:
             return
         path = str(scope.get("path") or "")
         mesh_path = edge_routes.is_mesh_path(path)
+        if self._is_public_health(scope, path):
+            payload = {
+                "status": HEALTH_STATUS_OK,
+                "service": MCP_SERVICE_NAME,
+                "ready": True,
+                "components": {"gateway_edge": {"status": HEALTH_STATUS_OK}},
+            }
+            await JSONResponse(payload)(scope, receive, send)
+            return
         principal: Principal | None = None
         try:
             context, principal = await self._resolve(scope, authenticate=not mesh_path)

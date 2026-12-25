@@ -1266,7 +1266,11 @@ def _process_job(
                     store_obj.fail(job_id, "primary still present", owner=owner)
                     return "failed"
                 _delete_graph_node(scope, db_path, confirmed, job_scope_id)
-                store_obj.ack(job_id, owner=owner)
+                if not store_obj.ack(job_id, owner=owner):
+                    logger.warning(
+                        f"[projection] ack rejected for job {job_id}: lease lost"
+                    )
+                    return "failed"
                 return "succeeded"
             present = _primary_presence(scope, layer, source_id, payload_provider)
             if present:
@@ -1275,12 +1279,16 @@ def _process_job(
             _delete_graph_node(scope, db_path, tombstone, job_scope_id)
             store_obj.mark_primary_deleted(int(tombstone["tombstone_id"]))
             store_obj.confirm_tombstone(int(tombstone["tombstone_id"]))
+            if not store_obj.ack(job_id, owner=owner):
+                logger.warning(
+                    f"[projection] ack rejected for job {job_id}: lease lost"
+                )
+                return "failed"
             store_obj.ack_delete_jobs(
                 layer,
                 source_id,
                 max_generation=int(tombstone.get("generation") or 0),
             )
-            store_obj.ack(job_id, owner=owner)
             return "succeeded"
         payload = _resolve_payload(scope, layer, source_id, payload_provider)
         if payload is None:
@@ -1290,7 +1298,9 @@ def _process_job(
             scope, layer, payload, generation=int(job["generation"])
         )
         apply_record(scope, record, connection=connection)
-        store_obj.ack(job_id, owner=owner)
+        if not store_obj.ack(job_id, owner=owner):
+            logger.warning(f"[projection] ack rejected for job {job_id}: lease lost")
+            return "failed"
         return "succeeded"
     except PrimaryUnavailable as exc:
         store_obj.fail(job_id, str(exc), owner=owner)
@@ -1359,9 +1369,6 @@ def drain_queue(
                     db_path,
                     lease_s,
                 )
-            lost = getattr(heartbeat, "lost", None)
-            if lost is not None and lost.is_set() and outcome == "succeeded":
-                outcome = "failed"
             if outcome == "succeeded":
                 succeeded += 1
             else:

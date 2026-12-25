@@ -394,6 +394,31 @@ class EdgeAuthIntegrationTests(AuthFixture):
             )
             self.assertEqual(ok.status_code, 200)
 
+    def test_jwt_edge_health_is_public_without_tenant_context(self) -> None:
+        from agent_gateway.core.tenant import StaticTenantResolver
+
+        app = build_asgi(
+            memory_client=_FakeMemoryClient(),
+            resolver=StaticTenantResolver([self.context]),
+            port=9001,
+        )
+        with self._client(app) as client:
+            health = client.get("/health")
+            self.assertEqual(health.status_code, 200)
+            payload = health.json()
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["components"]["gateway_edge"]["status"], "ok")
+            self.assertNotIn("tenant_id", payload)
+            self.assertNotIn("memory_network", payload)
+            bad = client.get(
+                "/health",
+                headers={
+                    "x-tenant-id": "acme",
+                    "authorization": "Bearer forged",
+                },
+            )
+            self.assertEqual(bad.status_code, 401)
+
     def test_local_edge_rejects_non_loopback_client(self) -> None:
         self._write_config("server:\n  auth:\n    mode: local\n")
         from agent_gateway.core.tenant import StaticTenantResolver

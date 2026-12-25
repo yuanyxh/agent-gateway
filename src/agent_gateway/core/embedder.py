@@ -282,25 +282,41 @@ def embed_texts(
         ]
 
 
-_query_caches: dict[LayoutKey, OrderedDict[str, np.ndarray]] = {}
+_query_caches: dict[tuple[LayoutKey, str, str], OrderedDict[str, np.ndarray]] = {}
 _query_cache_lock = threading.Lock()
 
 
 def _query_cache_size() -> int:
     try:
-        return max(0, int(os.environ.get("EMBED_QUERY_CACHE_SIZE", "64")))
+        return max(0, int(os.environ.get("EMBED_QUERY_CACHE_SIZE", "128")))
     except ValueError:
-        return 64
+        return 128
+
+
+def _query_scope_key() -> tuple[str, str]:
+    from agent_gateway.core.scope import current_scope_filter, current_scope_ref
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = current_tenant_context()
+    scope_ref = current_scope_ref()
+    filt = current_scope_filter()
+    tenant_id = str(ctx.tenant_id) if ctx is not None else "local"
+    scope_id = str(scope_ref.scope_id) if scope_ref is not None else ""
+    if not scope_id and filt is not None:
+        scope_id = str(filt.active_scope_id or "")
+    if not scope_id and ctx is not None:
+        scope_id = f"personal:{tenant_id}:{ctx.user_id}"
+    return tenant_id, scope_id
 
 
 def embed_query(text: str, layout: StorageLayout | None = None) -> np.ndarray | None:
-    """Embed a single query string with a layout-scoped LRU cache."""
+    """Embed a single query string with a tenant/scope-scoped LRU cache."""
     resolved = _resolve_layout(layout)
-    key = _layout_key(resolved)
+    cache_key = (_layout_key(resolved), *_query_scope_key())
     size = _query_cache_size()
-    cache = _query_caches.setdefault(key, OrderedDict())
-    if size > 0:
-        with _query_cache_lock:
+    with _query_cache_lock:
+        cache = _query_caches.setdefault(cache_key, OrderedDict())
+        if size > 0:
             hit = cache.get(text)
             if hit is not None:
                 cache.move_to_end(text)
@@ -314,6 +330,7 @@ def embed_query(text: str, layout: StorageLayout | None = None) -> np.ndarray | 
 
     if size > 0:
         with _query_cache_lock:
+            cache = _query_caches.setdefault(cache_key, OrderedDict())
             cache[text] = vec
             cache.move_to_end(text)
             while len(cache) > size:

@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 372,
+  "key_count": 373,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -3359,6 +3359,23 @@
         "max": 1.0
       },
       "description": ""
+    },
+    "memory.scopes": {
+      "path": "memory.scopes",
+      "type": "array",
+      "default": [],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "Configurable rule consolidation scope levels"
     },
     "summary.memoryDays": {
       "path": "summary.memoryDays",
@@ -7234,7 +7251,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 211,
+      "count": 212,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7323,6 +7340,7 @@
         "memory.retention.midDays",
         "memory.retention.midQuality",
         "memory.retention.recencyWindowDays",
+        "memory.scopes",
         "memory.strength.accessReinforce",
         "memory.strength.coactivateInitialFactor",
         "memory.strength.coactivateReinforce",

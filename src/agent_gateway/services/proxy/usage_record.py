@@ -148,6 +148,12 @@ async def record_usage(
 
     try:
         trace_id = trace_context.current() or None
+        from agent_gateway.core.scope import current_principal, current_scope_ref
+
+        principal = current_principal()
+        scope_ref = current_scope_ref()
+        scope_id = scope_ref.scope_id if scope_ref is not None else ""
+        agent_id = principal.agent_id if principal is not None else ""
         with dbconn(db_path(ctx)) as conn:
             cursor = conn.execute(
                 "INSERT INTO api_usage "
@@ -157,8 +163,8 @@ async def record_usage(
                 "output_tokens, cache_read_tokens, cache_write_tokens, "
                 "latency_ms, api_format, request_level, tool_name, tool_names, parent_id, "
                 "route_tier, route_reason, route_detail, error_message, trace_id, "
-                "tenant_id, user_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "tenant_id, user_id, scope_id, agent_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     record["timestamp"],
                     record["request_type"],
@@ -189,6 +195,8 @@ async def record_usage(
                     trace_id,
                     ctx.tenant_id,
                     ctx.user_id,
+                    scope_id,
+                    agent_id,
                 ),
             )
             record_id = cursor.lastrowid

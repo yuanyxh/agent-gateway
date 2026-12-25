@@ -111,23 +111,38 @@ def apply_decay_v3(
     db_path: str | None = None,
     context: TenantContext | None = None,
     scope_filter: Any = None,
+    network_scope: Any = None,
 ) -> dict[str, int | float]:
     now = as_utc(now) if now else datetime.now(timezone.utc)
     tuning = _tuning(context)
-    last = network.get_meta("last_decay_at", db_path=db_path)
+    resolved_network = (
+        network.resolve_network_scope(network_scope)
+        if network_scope is not None
+        else None
+    )
+    meta_key = (
+        f"last_decay_at:{resolved_network.network_id}"
+        if resolved_network is not None
+        else "last_decay_at"
+    )
+    last = network.get_meta(meta_key, db_path=db_path)
     if not last:
-        network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
+        network.set_meta(meta_key, now.isoformat(), db_path=db_path)
         return {"rows": 0, "days": 0.0}
     days = days_between(last, now)
     if days <= 0:
         return {"rows": 0, "days": 0.0}
     from agent_gateway.core.scope import node_visible
 
+    clause, clause_params = network._network_filter(resolved_network, alias="a")
+    network_sql = f" WHERE {clause}" if clause else ""
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT a.node_id, a.strength, a.stability, n.owner_scope_id, "
             "n.visibility_scope_id, n.metadata FROM memory_activation a "
             "LEFT JOIN memory_nodes n ON n.node_id=a.node_id"
+            f"{network_sql}",
+            clause_params,
         ).fetchall()
         updates = []
         for node_id, strength, stability, owner, visibility, raw_meta in rows:
@@ -147,5 +162,5 @@ def apply_decay_v3(
             connection.executemany(
                 "UPDATE memory_activation SET strength=? WHERE node_id=?", updates
             )
-    network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
+    network.set_meta(meta_key, now.isoformat(), db_path=db_path)
     return {"rows": len(updates), "days": days}

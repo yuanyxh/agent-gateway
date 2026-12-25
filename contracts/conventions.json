@@ -587,7 +587,9 @@
         "cached",
         "truncated",
         "error_code",
-        "elapsed_ms"
+        "elapsed_ms",
+        "tenant_id",
+        "scope_id"
       ],
       "quality_batch": [
         "msg",
@@ -597,7 +599,9 @@
         "total",
         "ok",
         "failed",
-        "elapsed_ms"
+        "elapsed_ms",
+        "tenant_id",
+        "scope_id"
       ],
       "graph_indexer": [
         "ts",

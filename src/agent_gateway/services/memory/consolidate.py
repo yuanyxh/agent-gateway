@@ -15,7 +15,8 @@ import asyncio
 import json
 import random
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,7 +25,6 @@ from typing import Any
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core import storage
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.core.memory_lifecycle import is_public
 from agent_gateway.core.settings import MemoryTuning, StorageLayout
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.llm import client as llm_client
@@ -111,6 +111,39 @@ def _tuning(context: TenantContext | None) -> ConsolidateTuning:
 
 def _memory_tuning(context: TenantContext | None) -> MemoryTuning:
     return MemoryTuning.from_config(_ctx(context))
+
+
+@contextmanager
+def _scope_guard(
+    scope: Any = None,
+    scope_filter: Any = None,
+    context: TenantContext | None = None,
+) -> Iterator[None]:
+    from agent_gateway.core.principal import ScopeFilter, ScopeRef
+    from agent_gateway.core.scope import bind_scope, bind_scope_filter
+
+    if scope_filter is not None:
+        with bind_scope_filter(scope_filter):
+            if isinstance(scope, ScopeRef):
+                with bind_scope(scope):
+                    yield
+            else:
+                yield
+        return
+    if isinstance(scope, ScopeRef):
+        filt = ScopeFilter(
+            tenant_id=scope.tenant_id,
+            readable_scope_ids=(scope.scope_id,),
+            active_scope_id=scope.scope_id,
+            mode="authorized",
+        )
+        with bind_scope(scope), bind_scope_filter(filt):
+            yield
+        return
+    if context is not None:
+        yield
+        return
+    yield
 
 
 CONSOLIDATION_TAG = "consolidated"
@@ -237,10 +270,8 @@ def sample_relations(
     resolved_sample = (
         tuning.relation_pair_sample if sample_size is None else sample_size
     )
-    # Shared summaries are public, so scoped memories never enter the sample.
-    nodes = [
-        node for node in active_hot(db_path, context) if is_public(node.get("metadata"))
-    ]
+    # Only nodes visible to the active scope/target take part in sampling.
+    nodes = active_hot(db_path, context)
     rows = _hot_rows([node["node_id"] for node in nodes], context)
     # Consolidation output is excluded: the candidate set must stay the same across
     # reruns, or each new summary reshuffles the sample and invents new clusters.
@@ -302,6 +333,9 @@ def _uncovered_members(members: list[str], db_path: str | None) -> list[str]:
     A cluster that partly overlaps an earlier summary keeps only its new
     members, so different member combinations cannot re-summarize the same facts.
     """
+    from agent_gateway.core.scope import current_scope_filter, node_visible
+
+    scope_filter = current_scope_filter()
     uncovered = []
     for member in members:
         covered = False
@@ -311,6 +345,7 @@ def _uncovered_members(members: list[str], db_path: str | None) -> list[str]:
             parent = store.get_node(edge["from_id"], db_path=db_path)
             if (
                 parent
+                and (scope_filter is None or node_visible(parent, scope_filter))
                 and (parent.get("metadata") or {}).get("generated_by") == GENERATED_BY
             ):
                 covered = True
@@ -321,6 +356,27 @@ def _uncovered_members(members: list[str], db_path: str | None) -> list[str]:
 
 
 async def compress_clusters(
+    clusters: list[list[str]],
+    rows: dict[str, dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
+    scope: Any = None,
+    scope_filter: Any = None,
+    target_scope: Any = None,
+) -> int:
+    with _scope_guard(target_scope or scope, scope_filter, context):
+        return await _compress_clusters_impl(
+            clusters,
+            rows,
+            now=now,
+            db_path=db_path,
+            context=context,
+        )
+
+
+async def _compress_clusters_impl(
     clusters: list[list[str]],
     rows: dict[str, dict[str, Any]],
     *,
@@ -470,6 +526,22 @@ async def merge_summaries(
     db_path: str | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
+    scope: Any = None,
+    scope_filter: Any = None,
+) -> int:
+    with _scope_guard(scope, scope_filter, context):
+        return await _merge_summaries_impl(
+            db_path=db_path,
+            now=now,
+            context=context,
+        )
+
+
+async def _merge_summaries_impl(
+    *,
+    db_path: str | None = None,
+    now: datetime | None = None,
+    context: TenantContext | None = None,
 ) -> int:
     """Fold over-budget summaries into higher-level ones, one per bucket."""
     ctx = _ctx(context)
@@ -590,6 +662,26 @@ async def _merge_group(
 
 
 async def run_daily(
+    *,
+    now: datetime | None = None,
+    db_path: str | None = None,
+    sample_size: int | None = None,
+    since: str = "",
+    context: TenantContext | None = None,
+    scope: Any = None,
+    scope_filter: Any = None,
+) -> dict[str, Any]:
+    with _scope_guard(scope, scope_filter, context):
+        return await _run_daily_impl(
+            now=now,
+            db_path=db_path,
+            sample_size=sample_size,
+            since=since,
+            context=context,
+        )
+
+
+async def _run_daily_impl(
     *,
     now: datetime | None = None,
     db_path: str | None = None,
@@ -759,6 +851,26 @@ async def _sweep_orphans(
 
 
 async def detect_contradictions(
+    *,
+    db_path: str | None = None,
+    now: datetime | None = None,
+    sample_size: int | None = None,
+    dry_run: bool = False,
+    context: TenantContext | None = None,
+    scope: Any = None,
+    scope_filter: Any = None,
+) -> dict[str, Any]:
+    with _scope_guard(scope, scope_filter, context):
+        return await _detect_contradictions_impl(
+            db_path=db_path,
+            now=now,
+            sample_size=sample_size,
+            dry_run=dry_run,
+            context=context,
+        )
+
+
+async def _detect_contradictions_impl(
     *,
     db_path: str | None = None,
     now: datetime | None = None,
@@ -1000,6 +1112,26 @@ def forget_expired(
 
 
 async def run_weekly(
+    *,
+    now: datetime | None = None,
+    db_path: str | None = None,
+    sample_size: int | None = None,
+    dry_run: bool = False,
+    context: TenantContext | None = None,
+    scope: Any = None,
+    scope_filter: Any = None,
+) -> dict[str, Any]:
+    with _scope_guard(scope, scope_filter, context):
+        return await _run_weekly_impl(
+            now=now,
+            db_path=db_path,
+            sample_size=sample_size,
+            dry_run=dry_run,
+            context=context,
+        )
+
+
+async def _run_weekly_impl(
     *,
     now: datetime | None = None,
     db_path: str | None = None,

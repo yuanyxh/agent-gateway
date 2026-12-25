@@ -1101,7 +1101,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "error_code",
                 "elapsed_ms",
             ],
-            optional_fields=[],
+            optional_fields=["tenant_id", "scope_id"],
             controlled_fields=[],
         )
     )
@@ -1121,7 +1121,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "failed",
                 "elapsed_ms",
             ],
-            optional_fields=[],
+            optional_fields=["tenant_id", "scope_id"],
             controlled_fields=[],
         )
     )
@@ -1132,7 +1132,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "component", "operation", "error"],
-            optional_fields=[],
+            optional_fields=["tenant_id", "scope_id"],
             controlled_fields=[],
         )
     )

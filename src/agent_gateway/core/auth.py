@@ -197,6 +197,10 @@ def _validate_jwt_config(config: AuthConfig) -> None:
 
 
 def _header(handler: Any, name: str) -> str:
+    headers = getattr(handler, "headers", None)
+    if headers is not None and hasattr(headers, "get"):
+        value = headers.get(name, "")
+        return str(value or "").strip()
     scope = handler if isinstance(handler, Mapping) else getattr(handler, "scope", None)
     if isinstance(scope, Mapping):
         raw = scope.get("headers") or []
@@ -219,22 +223,21 @@ def _header(handler: Any, name: str) -> str:
                     value.decode("latin-1") if isinstance(value, bytes) else str(value)
                 )
                 return text.strip()
-        return ""
-    headers = getattr(handler, "headers", None)
-    if headers is not None and hasattr(headers, "get"):
-        value = headers.get(name, "")
-        return str(value or "").strip()
     return ""
 
 
 def _client_host(handler: Any) -> str:
     scope = handler if isinstance(handler, Mapping) else getattr(handler, "scope", None)
-    if not isinstance(scope, Mapping):
-        return ""
-    client = scope.get("client")
-    if isinstance(client, (list, tuple)) and client:
-        return str(client[0] or "")
-    return ""
+    if isinstance(scope, Mapping):
+        client = scope.get("client")
+        if isinstance(client, (list, tuple)) and client:
+            return str(client[0] or "")
+    remote = getattr(handler, "remote", None)
+    if remote:
+        return str(remote)
+    client_obj = getattr(handler, "client", None)
+    host = getattr(client_obj, "host", "")
+    return str(host or "")
 
 
 def is_loopback_handler(handler: Any) -> bool:

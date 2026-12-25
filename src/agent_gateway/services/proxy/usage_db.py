@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 from agent_gateway.core import trace_context
@@ -20,6 +21,22 @@ from agent_gateway.services.proxy.usage_constants import (
     tool_output_db_path,
     TOOL_OUTPUT_RETENTION_DAYS,
 )
+
+
+_ready_lock = threading.Lock()
+_ready: set[tuple[str, str]] = set()
+
+
+def ensure_usage_db(context: TenantContext | None = None) -> None:
+    """Initialize one tenant's usage databases once per process."""
+    ctx = context if context is not None else TenantContext.default_local()
+    key = (ctx.tenant_id, ctx.root)
+    with _ready_lock:
+        if key in _ready:
+            return
+        init_db(ctx)
+        init_tool_output_db(ctx)
+        _ready.add(key)
 
 
 def init_db(context: TenantContext | None = None) -> None:
@@ -56,7 +73,9 @@ def init_db(context: TenantContext | None = None) -> None:
             profile_hash TEXT,
             trace_id TEXT,
             tenant_id TEXT,
-            user_id TEXT
+            user_id TEXT,
+            scope_id TEXT,
+            agent_id TEXT
         );
         CREATE TABLE IF NOT EXISTS usage_field_cache (
             provider TEXT NOT NULL,
@@ -86,7 +105,9 @@ def init_db(context: TenantContext | None = None) -> None:
             latency_ms INTEGER,
             trace_id TEXT,
             tenant_id TEXT,
-            user_id TEXT
+            user_id TEXT,
+            scope_id TEXT,
+            agent_id TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_gateway_log_timestamp ON gateway_log(timestamp);
         CREATE INDEX IF NOT EXISTS idx_api_usage_timestamp ON api_usage(timestamp);
@@ -145,6 +166,10 @@ def init_db(context: TenantContext | None = None) -> None:
         if tenant_column not in columns:
             conn.execute(f"ALTER TABLE api_usage ADD COLUMN {tenant_column} TEXT")
             conn.commit()
+    for scope_column in ("scope_id", "agent_id"):
+        if scope_column not in columns:
+            conn.execute(f"ALTER TABLE api_usage ADD COLUMN {scope_column} TEXT")
+            conn.commit()
 
     gateway_columns = [
         row[1] for row in conn.execute("PRAGMA table_info(gateway_log)").fetchall()
@@ -158,6 +183,10 @@ def init_db(context: TenantContext | None = None) -> None:
     for tenant_column in ("tenant_id", "user_id"):
         if tenant_column not in gateway_columns:
             conn.execute(f"ALTER TABLE gateway_log ADD COLUMN {tenant_column} TEXT")
+            conn.commit()
+    for scope_column in ("scope_id", "agent_id"):
+        if scope_column not in gateway_columns:
+            conn.execute(f"ALTER TABLE gateway_log ADD COLUMN {scope_column} TEXT")
             conn.commit()
 
     # Migration: remove three deprecated fields (session_id/project_path/estimated_cost_usd)
@@ -272,6 +301,8 @@ def record_gateway_log(
     latency_ms: int,
     upstream: str | None = None,
     context: TenantContext | None = None,
+    scope_id: str = "",
+    agent_id: str = "",
 ) -> None:
     """Write the gateway log for non-2xx responses and oversized requests."""
     global _gateway_log_write_count
@@ -283,8 +314,8 @@ def record_gateway_log(
             c.execute(
                 "INSERT INTO gateway_log (timestamp, method, path, content_length, status_code, "
                 "error_type, error_message, upstream, latency_ms, trace_id, "
-                "tenant_id, user_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "tenant_id, user_id, scope_id, agent_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     datetime.now(timezone.utc).isoformat(),
                     method,
@@ -298,6 +329,8 @@ def record_gateway_log(
                     trace_context.current() or None,
                     ctx.tenant_id,
                     ctx.user_id,
+                    scope_id,
+                    agent_id,
                 ),
             )
             _gateway_log_write_count += 1

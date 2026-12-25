@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import threading
@@ -204,6 +205,11 @@ def _emit(
                 }
             )
         )
+    from agent_gateway.core.scope import current_scope_ref
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = current_tenant_context()
+    scope_ref = current_scope_ref()
     logger.info(
         json.dumps(
             {
@@ -220,6 +226,12 @@ def _emit(
                 "truncated": bool(result.get("truncated")),
                 "error_code": result.get("error_code"),
                 "elapsed_ms": result.get("elapsed_ms"),
+                "tenant_id": (
+                    str(ctx.tenant_id)
+                    if ctx is not None
+                    else (str(scope_ref.tenant_id) if scope_ref is not None else "")
+                ),
+                "scope_id": str(scope_ref.scope_id) if scope_ref is not None else "",
             },
             ensure_ascii=False,
         )
@@ -265,8 +277,15 @@ def _cache_key(
         model = ""
     dims = "|".join(f"{d.name}:{d.weight}" for d in profile.dimensions)
     engines = ",".join(profile.resolved_engines(cfg.pipeline))
+    from agent_gateway.core.scope import current_scope_ref
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = current_tenant_context()
+    scope_ref = current_scope_ref()
     raw = "\x1f".join(
         [
+            str(ctx.tenant_id) if ctx is not None else "",
+            str(scope_ref.scope_id) if scope_ref is not None else "",
             profile.name,
             profile.prompt,
             _prompt_fingerprint(profile.prompt),
@@ -689,7 +708,10 @@ def score_batch(
 
     results: list[dict[str, object] | None] = [None] * len(items)
     with ThreadPoolExecutor(max_workers=min(width, len(items))) as pool:
-        futures = [pool.submit(work, i, item) for i, item in enumerate(items)]
+        futures = []
+        for index, item in enumerate(items):
+            copied = contextvars.copy_context()
+            futures.append(pool.submit(copied.run, work, index, item))
         for index, future in enumerate(futures):
             try:
                 results[index] = future.result()
@@ -748,9 +770,11 @@ def score_batch(
 
 def stats(days: int = 7, context: TenantContext | None = None) -> dict[str, object]:
     clamped = max(1, min(90, int(days))) if isinstance(days, (int, float)) else 7
+    from agent_gateway.core.scope import current_scope_filter
+
     cfg = quality_config.load_quality_config(context)
     store = _store_for(cfg)
-    payload = store.stats(days=clamped)
+    payload = store.stats(days=clamped, scope_filter=current_scope_filter())
     if store.last_error:
         payload["store_error"] = store.last_error
     return payload

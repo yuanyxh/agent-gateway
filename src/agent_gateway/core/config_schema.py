@@ -873,6 +873,15 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         high=1.0,
         owner=OWNER_GATEWAY,
     )
+    add(
+        _key(
+            "memory.scopes",
+            [],
+            type_="array",
+            owner=OWNER_GATEWAY,
+            description="Configurable rule consolidation scope levels",
+        )
+    )
 
     for path, default, typ, constraints in (
         ("summary.memoryDays", 3, "integer", {"min": 0}),

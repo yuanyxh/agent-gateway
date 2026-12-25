@@ -25,6 +25,8 @@ from mem0 import Memory
 from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.conventions import format_utc_timestamp
+from agent_gateway.core.observability import Event
 from agent_gateway.core.memory_lifecycle import (
     OWNER_AGENT_FIELD,
     VISIBILITY_FIELD,
@@ -1663,6 +1665,12 @@ def _memory_created_at(memory_id: str, db_path: str | None = None) -> str:
     return created
 
 
+def _node_scope_value(node: dict[str, Any] | None) -> str:
+    if not node:
+        return ""
+    return str(node.get("owner_scope_id") or node.get("visibility_scope_id") or "")
+
+
 def _supersede_older(
     current_id: str,
     other_id: str,
@@ -1672,6 +1680,27 @@ def _supersede_older(
 ) -> None:
     """Retire the older side of a confirmed contradiction; never both."""
     if not current_id or not other_id or current_id == other_id:
+        return
+    current_node = memory_store.get_node(current_id, db_path=db_path)
+    other_node = memory_store.get_node(other_id, db_path=db_path)
+    current_scope = _node_scope_value(current_node)
+    other_scope = _node_scope_value(other_node)
+    if current_scope != other_scope:
+        logger.warning(
+            json.dumps(
+                {
+                    "ts": format_utc_timestamp(),
+                    "msg": str(Event.CROSS_SCOPE_DENIED),
+                    "event": str(Event.CROSS_SCOPE_DENIED),
+                    "reason": "supersede_cross_scope",
+                    "tenant_id": str(
+                        getattr(current_tenant_context(), "tenant_id", "") or ""
+                    ),
+                    "scope_id": current_scope or other_scope,
+                },
+                ensure_ascii=False,
+            )
+        )
         return
     created = _memory_created_at(current_id, db_path)
     other_created = _memory_created_at(other_id, db_path)

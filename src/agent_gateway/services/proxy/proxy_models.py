@@ -16,6 +16,45 @@ from agent_gateway.services.proxy.proxy_config import get_proxy_config, logger
 _MODEL_CREATED_EPOCH = 1767225600
 
 
+def _usage_context(request: web.Request) -> TenantContext:
+    from agent_gateway.core.tenant import current_tenant_context
+
+    stored = request.get("tenant")
+    if isinstance(stored, TenantContext):
+        return stored
+    bound = current_tenant_context()
+    if bound is not None:
+        return bound
+    app = getattr(request, "app", None)
+    app_context = app.get("tenant") if app is not None and hasattr(app, "get") else None
+    if isinstance(app_context, TenantContext):
+        return app_context
+    return TenantContext.default_local()
+
+
+def _usage_scope_sql(request: web.Request) -> tuple[str, list[object], TenantContext]:
+    from agent_gateway.core.scope import current_principal, current_scope_filter
+
+    ctx = _usage_context(request)
+    principal = request.get("principal") or current_principal()
+    scope_filter = request.get("scope_filter") or current_scope_filter()
+    if principal is None or principal.mode == "local":
+        return "", [], ctx
+    scopes = list(
+        scope_filter.readable_scope_ids
+        if scope_filter is not None
+        else principal.readable_scope_ids
+    )
+    if not scopes:
+        return "1=0", [], ctx
+    marks = ",".join("?" for _ in scopes)
+    sql = (
+        f"tenant_id=? AND (scope_id IN ({marks}) "
+        "OR (COALESCE(scope_id, '') = '' AND user_id=?))"
+    )
+    return sql, [ctx.tenant_id, *scopes, ctx.user_id], ctx
+
+
 def _models_schema_for(request: web.Request) -> str:
     """The protocol format of the model-discovery response. The criterion is taken from
     **protocol-level request headers**, not the UA:
@@ -114,8 +153,13 @@ async def handle_health(request: web.Request) -> web.Response:
 async def handle_usage_summary(request: web.Request) -> web.Response:
     """Today's usage summary (for Swift to query)."""
     try:
-        with dbconn(db_path(TenantContext.default_local())) as conn:
-            row = conn.execute("""
+        scope_sql, scope_params, ctx = _usage_scope_sql(request)
+        where = "timestamp >= date('now', 'start of day')"
+        if scope_sql:
+            where += f" AND {scope_sql}"
+        with dbconn(db_path(ctx)) as conn:
+            row = conn.execute(
+                f"""
                 SELECT
                     COALESCE(SUM(input_tokens), 0),
                     COALESCE(SUM(output_tokens), 0),
@@ -123,8 +167,10 @@ async def handle_usage_summary(request: web.Request) -> web.Response:
                     COUNT(*),
                     SUM(CASE WHEN response_valid = 0 THEN 1 ELSE 0 END)
                 FROM api_usage
-                WHERE timestamp >= date('now', 'start of day')
-            """).fetchone()
+                WHERE {where}
+                """,
+                scope_params,
+            ).fetchone()
 
         return web.json_response(
             {
@@ -170,19 +216,21 @@ async def handle_usage_tools(request: web.Request) -> web.Response:
     try:
         days = _usage_days(request)
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        with dbconn(db_path(TenantContext.default_local())) as conn:
+        scope_sql, scope_params, ctx = _usage_scope_sql(request)
+        scope_clause = f" AND {scope_sql}" if scope_sql else ""
+        with dbconn(db_path(ctx)) as conn:
             rows = conn.execute(
-                """
+                f"""
                 WITH calls AS (
                     SELECT je.value AS name, 0 AS legacy
                     FROM api_usage,
                          json_each(CASE WHEN tool_names IS NOT NULL AND tool_names != ''
                                         THEN tool_names ELSE '[]' END) AS je
-                    WHERE timestamp >= ?
+                    WHERE timestamp >= ?{scope_clause}
                     UNION ALL
                     SELECT tool_name AS name, 1 AS legacy
                     FROM api_usage
-                    WHERE timestamp >= ?
+                    WHERE timestamp >= ?{scope_clause}
                       AND (tool_names IS NULL OR tool_names = '')
                       AND tool_name IS NOT NULL AND tool_name != ''
                 )
@@ -192,7 +240,7 @@ async def handle_usage_tools(request: web.Request) -> web.Response:
                 GROUP BY name
                 ORDER BY calls DESC
                 """,
-                (cutoff, cutoff),
+                (cutoff, *scope_params, cutoff, *scope_params),
             ).fetchall()
 
         tools = [{"name": r[0], "calls": r[1], "legacy_calls": r[2] or 0} for r in rows]
@@ -214,20 +262,22 @@ async def handle_usage_layers(request: web.Request) -> web.Response:
         level = request.query.get("level", "core")
         limit = int(request.query.get("limit", "50"))
         offset = int(request.query.get("offset", "0"))
+        scope_sql, scope_params, ctx = _usage_scope_sql(request)
+        extra = f" AND {scope_sql}" if scope_sql else ""
 
-        with dbconn(db_path(TenantContext.default_local())) as conn:
+        with dbconn(db_path(ctx)) as conn:
             if level == "core":
                 # query only end_turn (core exchange)
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT id, timestamp, actual_user_input, input_preview, output_preview,
                            input_tokens, output_tokens, stop_reason, latency_ms, model
                     FROM api_usage
-                    WHERE stop_reason = 'end_turn'
+                    WHERE stop_reason = 'end_turn'{extra}
                     ORDER BY timestamp DESC
                     LIMIT ? OFFSET ?
                 """,
-                    (limit, offset),
+                    (*scope_params, limit, offset),
                 ).fetchall()
 
                 result = []
@@ -251,15 +301,15 @@ async def handle_usage_layers(request: web.Request) -> web.Response:
             elif level == "process":
                 # query tool_use process records
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT id, timestamp, tool_name, input_tokens, output_tokens,
                            latency_ms, parent_id, tool_names
                     FROM api_usage
-                    WHERE stop_reason = 'tool_use'
+                    WHERE stop_reason = 'tool_use'{extra}
                     ORDER BY timestamp DESC
                     LIMIT ? OFFSET ?
                 """,
-                    (limit, offset),
+                    (*scope_params, limit, offset),
                 ).fetchall()
 
                 result = []
@@ -278,16 +328,17 @@ async def handle_usage_layers(request: web.Request) -> web.Response:
                     )
             else:
                 # query all
+                where = f"WHERE {scope_sql} " if scope_sql else ""
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT id, timestamp, request_level, input_preview, output_preview,
                            input_tokens, output_tokens, stop_reason, latency_ms, tool_name,
                            tool_names
                     FROM api_usage
-                    ORDER BY timestamp DESC
+                    {where}ORDER BY timestamp DESC
                     LIMIT ? OFFSET ?
                 """,
-                    (limit, offset),
+                    (*scope_params, limit, offset),
                 ).fetchall()
 
                 result = []

@@ -27,6 +27,15 @@ from agent_gateway.core.config import (
 )
 
 
+def _require_tenant_user(context: TenantContext | None) -> None:
+    if context is None or context.tenant_id == "local":
+        return
+    if not context.user_id.strip():
+        from agent_gateway.core.tenant import TenantError
+
+        raise TenantError("GATEWAY_USER_ID is required for named tenants")
+
+
 def config_root(context: TenantContext | None = None) -> Path:
     return Path(context.root) if context is not None else paths.gateway_home()
 
@@ -45,6 +54,7 @@ def _dumps(value: Any) -> str:
 
 
 def mcp_environment(port: int, context: TenantContext | None = None) -> dict[str, str]:
+    _require_tenant_user(context)
     root = config_root(context)
     env = {
         "MCP_PORT": str(port),
@@ -133,6 +143,7 @@ class _ProxyPayloads:
 
 
 def worker_environment(context: TenantContext | None = None) -> dict[str, str]:
+    _require_tenant_user(context)
     root = config_root(context)
     env = {
         "GATEWAY_HOME": str(root),
@@ -161,6 +172,7 @@ def worker_environment(context: TenantContext | None = None) -> dict[str, str]:
 def proxy_environment(
     port: int, context: TenantContext | None = None
 ) -> dict[str, str]:
+    _require_tenant_user(context)
     env = {
         "MODEL_PROXY_PORT": str(port),
         "GATEWAY_HOME": str(config_root(context)),

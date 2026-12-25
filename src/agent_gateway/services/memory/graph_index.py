@@ -86,14 +86,30 @@ class GraphIndex:
 
     @classmethod
     def load(
-        cls, db_path: str | None = None, *, max_edges: int = MAX_EDGES
+        cls,
+        db_path: str | None = None,
+        *,
+        max_edges: int = MAX_EDGES,
+        network_scope: Any = None,
     ) -> "GraphIndex":
         position: dict[str, int] = {}
         nodes: list[str] = []
+        where = "status='active'"
+        params: list[Any] = []
+        scope = network_scope
+        if scope is not None:
+            from agent_gateway.services.memory import network
+
+            clause, clause_params = network._network_filter(scope)
+            if clause:
+                cross_sql, cross_params = network._cross_scope_filter()
+                where += f" AND ({clause} OR ({cross_sql}))"
+                params.extend(clause_params)
+                params.extend(cross_params)
         with store.connect(db_path) as connection:
             total_edges = int(
                 connection.execute(
-                    "SELECT COUNT(*) FROM synapses WHERE status='active'"
+                    f"SELECT COUNT(*) FROM synapses WHERE {where}", params
                 ).fetchone()[0]
             )
         total_edges = min(total_edges, max_edges)
@@ -107,8 +123,8 @@ class GraphIndex:
         with store.connect(db_path) as connection:
             cursor = connection.execute(
                 "SELECT from_neuron, to_neuron, weight, COALESCE(polarity, 1), "
-                "synapse_id FROM synapses WHERE status='active' LIMIT ?",
-                (max_edges,),
+                f"synapse_id FROM synapses WHERE {where} LIMIT ?",
+                (*params, max_edges),
             )
             for left, right, link_weight, sign, synapse_id in cursor:
                 if used + 2 > len(source):
@@ -263,16 +279,31 @@ REBUILD_SECONDS = 30.0
 _cache: dict[str, tuple[float, GraphIndex]] = {}
 
 
-def current(db_path: str | None = None) -> GraphIndex:
+def current(db_path: str | None = None, network_scope: Any = None) -> GraphIndex:
     """Rebuild at most once per REBUILD_SECONDS; unrelated table writes never count."""
+    from agent_gateway.core.scope import current_scope_filter
+    from agent_gateway.core.tenant import current_tenant_context
+    from agent_gateway.services.memory import network
+
     path = db_path or str(store.graph_db_path())
-    cached = _cache.get(path)
+    ctx = current_tenant_context()
+    filt = current_scope_filter()
+    scope_key = ",".join(filt.readable_scope_ids) if filt is not None else ""
+    tenant_key = str(ctx.tenant_id) if ctx is not None else ""
+    resolved = (
+        network.resolve_network_scope(network_scope)
+        if network_scope is not None
+        else None
+    )
+    network_key = resolved.network_id if resolved is not None else ""
+    cache_key = f"{path}|{tenant_key}|{scope_key}|{network_key}"
+    cached = _cache.get(cache_key)
     if cached is not None:
         index = cached[1]
         if time.monotonic() - index.built_at < REBUILD_SECONDS:
             return index
-    index = GraphIndex.load(db_path)
-    _cache[path] = (time.monotonic(), index)
+    index = GraphIndex.load(db_path, network_scope=resolved)
+    _cache[cache_key] = (time.monotonic(), index)
     return index
 
 

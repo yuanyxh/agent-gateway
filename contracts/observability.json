@@ -1317,7 +1317,10 @@
           "error_code",
           "elapsed_ms"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -1334,7 +1337,10 @@
           "failed",
           "elapsed_ms"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -1347,7 +1353,10 @@
           "operation",
           "error"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       }

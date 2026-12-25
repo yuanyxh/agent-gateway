@@ -9,7 +9,7 @@ from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.tenant import TenantContext
-from agent_gateway.services.memory import store
+from agent_gateway.services.memory import network, store
 
 
 @dataclass(frozen=True)
@@ -69,42 +69,62 @@ def writeback(
     now: datetime | None = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> int:
     now = now or datetime.now()
     settings = _settings(context)
+    scope = network.resolve_network_scope(network_scope, context=context)
     written = 0
     with store.connect(db_path) as connection:
+        network._ensure_network_connection(connection, scope)
         for item in items:
             neuron_id = str(item.get("neuron_id") or "")
             activation = float(item.get("activation") or 0.0)
             if not neuron_id or activation <= 0:
                 continue
             connection.execute(
-                "INSERT INTO activation_buffer (neuron_id, activation, updated_at) "
-                "VALUES (?, ?, ?) ON CONFLICT(neuron_id) DO UPDATE SET "
+                "INSERT INTO activation_buffer (neuron_id, activation, updated_at, "
+                "scope_id, network_id) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(neuron_id) DO UPDATE SET "
                 "activation=MAX(activation_buffer.activation, excluded.activation), "
                 "updated_at=excluded.updated_at",
-                (neuron_id, min(1.0, activation), now.isoformat()),
+                (
+                    neuron_id,
+                    min(1.0, activation),
+                    now.isoformat(),
+                    scope.scope_id,
+                    scope.network_id,
+                ),
             )
             written += 1
-        _trim(connection, now, settings)
+        _trim(connection, now, settings, scope)
     return written
 
 
 def _trim(
-    connection: sqlite3.Connection, now: datetime, settings: BufferSettings
+    connection: sqlite3.Connection,
+    now: datetime,
+    settings: BufferSettings,
+    network_scope: network.NetworkScope | None = None,
 ) -> int:
     cutoff = (now - timedelta(minutes=settings.ttl_minutes)).isoformat()
+    clause, clause_params = network._network_filter(network_scope)
+    network_sql = f" AND {clause}" if clause else ""
     removed = connection.execute(
-        "DELETE FROM activation_buffer WHERE updated_at < ?", (cutoff,)
+        f"DELETE FROM activation_buffer WHERE updated_at < ?{network_sql}",
+        (cutoff, *clause_params),
     ).rowcount
-    total = connection.execute("SELECT COUNT(*) FROM activation_buffer").fetchone()[0]
+    total = connection.execute(
+        f"SELECT COUNT(*) FROM activation_buffer WHERE 1=1{network_sql}",
+        clause_params,
+    ).fetchone()[0]
     if total > settings.max_rows:
         removed += connection.execute(
             "DELETE FROM activation_buffer WHERE neuron_id IN ("
             "SELECT neuron_id FROM activation_buffer "
+            f"WHERE 1=1{network_sql} "
             "ORDER BY activation ASC, updated_at ASC LIMIT ?)",
-            (total - settings.max_rows,),
+            (*clause_params, total - settings.max_rows),
         ).rowcount
     return removed
 
@@ -115,13 +135,19 @@ def read(
     limit: int | None = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> dict[str, float]:
     now = now or datetime.now()
     settings = _settings(context)
+    scope = network.resolve_network_scope(network_scope, context=context)
+    clause, clause_params = network._network_filter(scope)
+    network_sql = f" AND {clause}" if clause else ""
     resolved_limit = settings.max_rows if limit is None else limit
     with store.connect(db_path) as connection:
         rows = connection.execute(
-            "SELECT neuron_id, activation, updated_at FROM activation_buffer"
+            "SELECT neuron_id, activation, updated_at FROM activation_buffer "
+            f"WHERE 1=1{network_sql}",
+            clause_params,
         ).fetchall()
     out = {}
     for neuron_id, activation, updated_at in rows:
