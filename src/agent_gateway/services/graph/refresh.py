@@ -12,6 +12,7 @@ import logging
 import os
 import threading
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core import project_paths
 from agent_gateway.services.graph import indexer_marker
@@ -30,29 +31,81 @@ def _lock_path(root: str) -> Path:
     return project_paths.project_state_dir(root) / REFRESH_LOCK_NAME
 
 
+def _timer_key(root: str, entry: Any | None = None) -> str:
+    if entry is None:
+        return root
+    return (
+        f"{getattr(entry, 'tenant_id', '')}:{getattr(entry, 'project_id', '')}:{root}"
+    )
+
+
 def schedule_project_graph_refresh(
-    root: str, delay: float = REFRESH_DELAY_SECONDS
+    root: str,
+    delay: float = REFRESH_DELAY_SECONDS,
+    *,
+    context: Any | None = None,
 ) -> bool:
     """Schedule a rebuild unless an indexer or an existing timer is active."""
+    from agent_gateway.core.project_registry import (
+        ProjectPathDenied,
+        resolve_project_path,
+    )
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = context if context is not None else current_tenant_context()
+    entry = None
+    if ctx is not None:
+        try:
+            entry = resolve_project_path(ctx, root)
+        except ProjectPathDenied:
+            return False
+        root = entry.root
     root = os.path.realpath(root)
     if not os.path.isdir(root):
         return False
     if indexer_marker.has_active(root):
         return False
+    key = _timer_key(root, entry)
     with _TIMERS_LOCK:
-        timer = _TIMERS.get(root)
+        timer = _TIMERS.get(key)
         if timer is not None and timer.is_alive():
             return False
-        timer = threading.Timer(delay, _run_refresh, args=(root,))
+        timer = threading.Timer(
+            delay,
+            _run_refresh,
+            args=(root,),
+            kwargs={
+                "context": ctx,
+                "project_id": entry.project_id if entry is not None else "",
+            },
+        )
         timer.daemon = True
-        _TIMERS[root] = timer
+        _TIMERS[key] = timer
         timer.start()
     return True
 
 
-def _run_refresh(root: str) -> None:
+def _run_refresh(
+    root: str,
+    *,
+    context: Any | None = None,
+    project_id: str = "",
+) -> None:
     lock_handle = None
+    timer_key = root
     try:
+        if context is not None and project_id:
+            from agent_gateway.core.project_registry import (
+                ProjectPathDenied,
+                resolve_project_path,
+            )
+
+            try:
+                entry = resolve_project_path(context, project_id)
+            except ProjectPathDenied:
+                return
+            root = entry.root
+            timer_key = _timer_key(root, entry)
         if indexer_marker.has_active(root):
             return
         project_paths.ensure_state_dir(root)
@@ -76,4 +129,5 @@ def _run_refresh(root: str) -> None:
                 pass
             lock_handle.close()
         with _TIMERS_LOCK:
+            _TIMERS.pop(timer_key, None)
             _TIMERS.pop(root, None)

@@ -87,6 +87,12 @@
 - schema v12：`scopes`/`networks` 与复合唯一/主键（`entities(scope_id,name)`、`anchors(entity_id,scope_id)`、`entity_aliases(alias_key,scope_id,scope)`、`anchor_summaries(anchor_id,scope_id,lang)`）；升级前 `pre-v12` 与 `pre-scope` 备份；`scripts/migrate_memory_scope.py` 支持 dry-run/apply/limit/cursor；事件 `migration_*`/`legacy_scope_backfill`。
 - 观测：`/health` 含 `auth_mode`，`/metrics` 含 `agent_gateway_auth_denied_total{reason}`、`agent_gateway_jwks_age_seconds`、`agent_gateway_scope_backfill_remaining`（禁止租户/用户高基数标签）。
 
+## 多租户阶段 3（项目与 LLM）
+
+- 项目注册表：`core/project_registry.py` 读写租户 `<root>/projects.json`（flock，损坏移入废纸篓并拒绝），合并租户配置 `projects`；`resolve_project_path` 拒绝未登记、相对路径、`..`、符号链接越界（`project_path_denied`）。`project_lookup`/`project_impact`、memory 图工具、`graph/refresh` 统一走白名单，MCP 支持 `project_id`，定时器键含 tenant/project。
+- LLM profile：`llm.profiles.<name>.{baseURL,model,apiFormat,apiKey,apiKeyEnv}` 与 `llm.defaultProfile`；`resolve_llm_target(context, profile, project)` 顺序为显式 profile > 项目 `llm.providerProfile` > `llm.defaultProfile` > `llm.*`，`apiKeyEnv` 优先；日志 `llm_profile_resolved` 脱敏。`/api/llm/chat` 接受 `profile`/`provider`，token-proxy provider 支持 `profile`，路由顺序 `X-Gateway-Profile`/项目配置 > `body.model` > 默认 provider。
+- 跨仓契约 `contracts/{config,tools,observability}.json` 已同步 utility 副本与生成文件；配置、工具、事件变更须重导并运行双仓契约检查。
+
 ## Mesh（服务间通信）
 
 - 实现在 `services/mesh/`，参考 A2A 的 Card/Message 概念，不实现 JWS/OAuth/JSON-RPC

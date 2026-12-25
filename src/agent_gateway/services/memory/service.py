@@ -1345,6 +1345,10 @@ class MemoryService:
 
     async def tool_project_lookup(self, arguments: dict[str, Any]) -> dict[str, Any]:
         from agent_gateway.core.graph_defaults import LOOKUP_DEFAULT_LIMIT
+        from agent_gateway.core.project_registry import (
+            ProjectPathDenied,
+            resolve_project_path,
+        )
         from agent_gateway.services.graph.refresh import schedule_project_graph_refresh
         from agent_gateway.services.graph.tools import (
             _graph_db_path,
@@ -1356,7 +1360,22 @@ class MemoryService:
         from agent_gateway.services.retrieval.fusion.score import MaxScoreFusion
         from agent_gateway.services.retrieval.gate.relevance import PassThroughGate
 
-        path = arguments["path"]
+        selector = str(
+            arguments.get("project_id") or arguments.get("path") or ""
+        ).strip()
+        try:
+            entry = await asyncio.to_thread(
+                resolve_project_path, self.context, selector
+            )
+        except ProjectPathDenied as exc:
+            return {
+                "status": "error",
+                "error": "project_path_denied",
+                "error_code": "project_path_denied",
+                "detail": str(exc),
+                "query": str(arguments.get("query", "")).strip(),
+            }
+        path = entry.root
         query = str(arguments.get("query", "")).strip()
         kind = arguments.get("kind", "")
         file_path = arguments.get("file_path", "")
@@ -1418,10 +1437,29 @@ class MemoryService:
             IMPACT_DEFAULT_DEPTH,
             IMPACT_DEFAULT_LIMIT,
         )
+        from agent_gateway.core.project_registry import (
+            ProjectPathDenied,
+            resolve_project_path,
+        )
         from agent_gateway.services.graph.refresh import schedule_project_graph_refresh
         from agent_gateway.services.graph.tools import tool_project_impact
 
-        path = arguments["path"]
+        selector = str(
+            arguments.get("project_id") or arguments.get("path") or ""
+        ).strip()
+        try:
+            entry = await asyncio.to_thread(
+                resolve_project_path, self.context, selector
+            )
+        except ProjectPathDenied as exc:
+            return {
+                "status": "error",
+                "error": "project_path_denied",
+                "error_code": "project_path_denied",
+                "detail": str(exc),
+                "target": str(arguments.get("target", "")).strip(),
+            }
+        path = entry.root
         try:
             await asyncio.to_thread(schedule_project_graph_refresh, path)
         except Exception as exc:

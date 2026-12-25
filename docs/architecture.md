@@ -58,6 +58,11 @@ Gateway 由四个独立角色组成，由宿主 `GatewayProcessSupervisor` 按�
 - `scripts/reconcile_memory_projection.py` 在需要主存储操作时初始化对应租户的 `MemoryRuntime`；`--apply` 遇错误或失败任务返回非零退出码。
 - CLI 只能解析本地租户或通过 `GATEWAY_TENANT_ID`/`GATEWAY_TENANT_ROOT` 显式声明的租户，不再由 tenant id 推断目录。
 
+## 项目注册与 LLM 路由
+
+- `core/project_registry.py` 是项目白名单的唯一入口：租户 `projects.json` 与配置 `projects` 列表合并，路径经 `realpath` 与 `commonpath` 校验；`project_lookup`/`project_impact`、记忆图工具与 `services/graph/refresh.py` 统一经 `resolve_project_path`，定时器键含 tenant/project。
+- `llm/client.py` 的 `resolve_llm_target(context, profile, project)` 统一解析显式 profile、项目 `llm_provider_profile`、`llm.defaultProfile` 与 `llm.*`；token-proxy 的 provider `profile`、`X-Gateway-Profile` 与项目配置决定上游 provider，凭据仅经配置/env 解析且日志脱敏。
+
 ## 已知边界
 
 - token-proxy、quality、summarize 与 CLI 配置已按租户上下文解析，usage/quality 状态按租户存储隔离；共享 Qdrant 部署下每个租户使用带命名空间的独立 collection。

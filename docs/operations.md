@@ -65,6 +65,20 @@ python3 scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cu
 - 快照导出/恢复路径必须位于当前租户根目录内；恢复前会完整校验 manifest、embedder 与分片。共享 Qdrant 模式下快照只能包含当前租户 collection，恢复后自动执行投影对账，恢复结果仍成功时 `reconcile` 字段记录对账结果或错误码。
 - 调度状态由 scheduler-worker 写入租户 `data/scheduler_state.sqlite` 的 `schedule_status`；只读 `/api/memory/schedules` 合并 memory-worker 进程内状态与该持久化快照。
 
+## 项目注册与 LLM Profile
+
+- 项目登记写入租户 `projects.json`（`project_id`/`root`/`scope_id`/`tenant_id`），读写经 `flock`；也可由租户配置 `projects` 列表提供。注册表损坏时移动到 `~/.Trash/projects.json.<tenant>.corrupt-<stamp>` 并拒绝项目请求。
+- `project_lookup`/`project_impact`、memory 图工具与自动建图只接受 `project_id` 或登记根目录内的真实路径；未登记、相对路径、`..` 与符号链接越界统一返回 `project_path_denied` 并记录同事件日志（不含路径正文）。
+- LLM profile 在 `agent-gateway.yaml` 的 `llm.profiles.<name>` 定义，`apiKeyEnv` 优先于内联 `apiKey`；解析顺序为显式 profile > 项目 `llm.providerProfile` > `llm.defaultProfile` > `llm.*`。日志 `llm_profile_resolved` 仅含 profile、tenant 与 model。
+
+## 多租户部署、迁移与回滚
+
+1. 升级前停止角色进程，备份 `agent-gateway.yaml`、`<tenant_root>/projects.json`、`memory_graph.sqlite`、`data/` 与 Qdrant 存储（或执行记忆快照导出）。
+2. 启动新版本完成 schema v12 与 scope 回填；如迁移中断，按日志 `migration_*`/`legacy_scope_backfill` 与 `scripts/migrate_memory_scope.py --cursor` 续跑。
+3. 命名租户需显式设置 `server.auth.mode: jwt` 或 `local`；JWT 配置 `server.auth.jwt.{issuer,audience,jwksUrl,jwksFile,algorithms,clockSkewSeconds,tenantClaim,userClaim,agentClaim,scopeClaim}`，无状态鉴权由企业网关签发，网关仅验签与作用域校验。
+4. 项目与 profile 配置先写入租户配置/项目配置，再校验 `--check-config-schema`；`projects.json` 由 `register_project` 原子写入，避免手工并发编辑。
+5. 回滚：停止新版本，恢复上一步备份文件，切回旧 wheel/宿主版本；迁移后的数据库不能直接被旧版本读取，必须使用升级前备份。回滚后检查 `git status` 与运行日志确认无残留临时文件。
+
 ## 告警与排障
 
 | 现象 | 检查 |

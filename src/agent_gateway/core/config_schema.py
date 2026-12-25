@@ -1169,6 +1169,15 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     add(_key("llm.defaultProfile", "", type_="string", owner=OWNER_HOST))
     add(
         _key(
+            "projects",
+            [],
+            type_="array",
+            owner=OWNER_GATEWAY,
+            description="Registered project entries for this tenant",
+        )
+    )
+    add(
+        _key(
             "server.auth.mode",
             "local",
             type_="string",
