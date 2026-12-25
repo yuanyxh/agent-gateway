@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextvars
 import os
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 import numpy as np
-from qdrant_client.models import FieldCondition, Filter, MatchValue
+from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import (
@@ -20,6 +21,16 @@ from agent_gateway.core.memory_lifecycle import (
     STATUS_SUPERSEDED,
     VISIBILITY_FIELD,
     visible_to,
+)
+from agent_gateway.core.principal import ScopeFilter
+from agent_gateway.core.scope import (
+    bind_scope_filter,
+    current_principal,
+    current_scope_filter,
+    legacy_unscoped_visible,
+    metadata_visible,
+    node_visible,
+    scope_filter_for_context,
 )
 from agent_gateway.services.memory.dimensions import GROUPING_DIMENSIONS, language_of
 from agent_gateway.core.settings import (
@@ -73,6 +84,35 @@ def _hot_memory() -> Any:
 def _qdrant_client() -> Any:
     getter: Callable[[], Any] = server_state.get_qdrant
     return getter()
+
+
+def _scope_filter(
+    context: TenantContext | None, explicit: ScopeFilter | None = None
+) -> ScopeFilter:
+    return explicit or current_scope_filter() or scope_filter_for_context(_ctx(context))
+
+
+def _payload_scope_visible(
+    payload: dict[str, Any], scope_filter: ScopeFilter, context: TenantContext | None
+) -> bool:
+    nested = payload.get("metadata")
+    source = (
+        {**nested, **{k: v for k, v in payload.items() if k != "metadata"}}
+        if isinstance(nested, dict)
+        else payload
+    )
+    scope_id = str(
+        source.get("scope_id")
+        or source.get("owner_scope_id")
+        or source.get("visibility_scope_id")
+        or ""
+    )
+    if scope_id:
+        return metadata_visible(source, scope_filter)
+    owner_user = str(source.get("user_id") or source.get("owner_user_id") or "")
+    if owner_user:
+        return owner_user == _ctx(context).user_id
+    return legacy_unscoped_visible()
 
 
 #: Decision fields only; timestamps, heat and access counters live in the trace.
@@ -198,11 +238,13 @@ class HotMemoryArm:
         include_superseded: bool = False,
         literal_coverage: float | None = None,
         context: TenantContext | None = None,
+        scope_filter: ScopeFilter | None = None,
     ):
         self._min_score = min_score
         self._include_archived = include_archived
         self._include_superseded = include_superseded
         self._context = context
+        self._scope_filter = scope_filter
         if literal_coverage is None:
             literal_coverage = tuning.float_value(
                 "recall.hotLiteralCoverage", 0.5, context=context
@@ -220,12 +262,16 @@ class HotMemoryArm:
         stats = {"raw": 0, "hidden": 0, "floor_rejected": 0, "literal": 0}
         reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
         needles = split_terms(query.root_text or query.text)
+        scope_filter = _scope_filter(self._context, self._scope_filter)
         try:
             # No score gate inside mem0: it filters on the semantic score before
             # hybrid scoring, so a memory that literally contains the query terms
             # is dropped there and never reaches this arm. The floor is applied
             # below, where a verbatim hit can override it.
-            search_filters: dict[str, Any] = {"user_id": _user_id(self._context)}
+            bound = current_scope_filter()
+            search_filters: dict[str, Any] = {}
+            if bound is None or scope_filter.mode == "personal":
+                search_filters["user_id"] = _user_id(self._context)
             if not self._include_archived:
                 # Keep archived rows out of the top_k slots instead of fetching
                 # them and dropping them afterwards.
@@ -246,6 +292,9 @@ class HotMemoryArm:
                     continue
                 meta = row.get("metadata") or {}
                 if not visible_to(meta, reader_agent):
+                    stats["hidden"] += 1
+                    continue
+                if not metadata_visible(meta, scope_filter):
                     stats["hidden"] += 1
                     continue
                 # Archive writes land on the top-level payload as well as metadata,
@@ -370,10 +419,12 @@ class ColdMemoryArm:
         min_score: float,
         include_archived: bool = False,
         context: TenantContext | None = None,
+        scope_filter: ScopeFilter | None = None,
     ):
         self._min_score = min_score
         self._include_archived = include_archived
         self._context = context
+        self._scope_filter = scope_filter
 
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
@@ -389,6 +440,7 @@ class ColdMemoryArm:
         items: list[RetrievedItem] = []
         weak: list[RetrievedItem] = []
         stats = {"raw": 0, "floor_rejected": 0}
+        scope_filter = _scope_filter(self._context, self._scope_filter)
         try:
             must_not: list[Any] = [
                 FieldCondition(key=COLD_STALE_FIELD, match=MatchValue(value=True))
@@ -397,11 +449,17 @@ class ColdMemoryArm:
                 must_not.append(
                     FieldCondition(key="archived", match=MatchValue(value=True))
                 )
+            must: list[Any] = [
+                FieldCondition(
+                    key="scope_id",
+                    match=MatchAny(any=list(scope_filter.readable_scope_ids)),
+                )
+            ]
             resp = client.query_points(
                 collection_name=layout.cold_collection,
                 query=query_vec.tolist(),
                 limit=max(limit * 4, limit + 10),
-                query_filter=Filter(must_not=must_not),
+                query_filter=Filter(must=must, must_not=must_not),
                 score_threshold=None,
             )
             stats["raw"] = len(resp.points)
@@ -411,6 +469,10 @@ class ColdMemoryArm:
                 if hit.score is None:
                     continue
                 payload = hit.payload or {}
+                if not _payload_scope_visible(payload, scope_filter, self._context):
+                    stats.setdefault("hidden", 0)
+                    stats["hidden"] += 1
+                    continue
                 item = RetrievedItem(
                     id=str(hit.id),
                     kind="memory",
@@ -613,18 +675,27 @@ def _edge_expand_per_seed(context: TenantContext | None = None) -> int:
 _EXPAND_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="recall-expand")
 
 
+def _submit_expand(func: Any, *args: Any, **kwargs: Any) -> Any:
+    copied = contextvars.copy_context()
+    return _EXPAND_POOL.submit(copied.run, func, *args, **kwargs)
+
+
 def _associative_expand(
     query: Query,
     items: list[RetrievedItem],
     filters: dict[str, Any] | None,
     context: TenantContext | None = None,
+    *,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[RetrievedItem]:
     try:
         from agent_gateway.services.retrieval.arms.associative import (
             associative_expand,
         )
 
-        return associative_expand(query, items, filters, context=context)
+        resolved = _scope_filter(context, scope_filter)
+        with bind_scope_filter(resolved):
+            return associative_expand(query, items, filters, context=context)
     except Exception as e:  # noqa: BLE001 - association is optional context
         logger.warning(f"Associative expansion failed: {e}")
         return []
@@ -635,43 +706,64 @@ def expand_episodes(
     items: list[RetrievedItem],
     filters: dict[str, Any] | None = None,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[RetrievedItem]:
     """Same-episode siblings plus one-hop graph neighbours."""
     if not items:
         return []
     layout = _layout(context)
     memory_tuning = _tuning(context)
+    resolved_scope = _scope_filter(context, scope_filter)
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
     query_vec = server_embed.embed_query(query.text, layout)
-    min_score = floors_for(layout.embedder_spec.tag)["expanded"]
+    min_score = floors_for(layout.embedder_spec.tag, context=context)["expanded"]
     hot_future = (
-        _EXPAND_POOL.submit(
+        _submit_expand(
             _expand_hot,
             items,
             query_vec,
             min_score,
             reader_agent,
             context=context,
+            scope_filter=resolved_scope,
         )
         if server_state.get_hot_memory()
         else None
     )
     cold_future = (
-        _EXPAND_POOL.submit(_expand_cold, items, query_vec, min_score, context=context)
+        _submit_expand(
+            _expand_cold,
+            items,
+            query_vec,
+            min_score,
+            context=context,
+            scope_filter=resolved_scope,
+        )
         if server_state.get_qdrant()
         else None
     )
-    edges_future = _EXPAND_POOL.submit(
-        _expand_edges, items, query_vec, min_score, reader_agent, context=context
+    edges_future = _submit_expand(
+        _expand_edges,
+        items,
+        query_vec,
+        min_score,
+        reader_agent,
+        context=context,
+        scope_filter=resolved_scope,
     )
-    associated_future = _EXPAND_POOL.submit(
-        _associative_expand, query, items, filters, context
+    associated_future = _submit_expand(
+        _associative_expand,
+        query,
+        items,
+        filters,
+        context,
+        scope_filter=resolved_scope,
     )
     hot = hot_future.result() if hot_future is not None else []
     cold = cold_future.result() if cold_future is not None else []
     edges = edges_future.result()
     associated = associated_future.result()
-    combined = hot + cold + edges + associated
+    combined: list[RetrievedItem] = hot + cold + edges + associated
     base = tuning.float_value("recall.heatBase", 0.8, context=context)
     weight = tuning.float_value("recall.heatWeight", 0.2, context=context)
     combined.sort(
@@ -695,11 +787,13 @@ def _expand_edges(
     reader_agent: str = "unknown",
     *,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[RetrievedItem]:
     """One-hop neighbours from the edge table, excluding episode (already walked)."""
     if query_vec is None:
         return []
     memory_tuning = _tuning(context)
+    resolved_scope = _scope_filter(context, scope_filter)
     seeds = [
         item
         for item in items[: memory_tuning.episode_expand_top_n]
@@ -723,7 +817,12 @@ def _expand_edges(
                 pairs.append((seed, other, edge["type"]))
     if not pairs:
         return []
-    nodes = memory_store.get_nodes(list({other for _, other, _ in pairs}))
+    nodes = memory_store.get_nodes(
+        list({other for _, other, _ in pairs}), scope_filter=resolved_scope
+    )
+    nodes = {
+        nid: node for nid, node in nodes.items() if node_visible(node, resolved_scope)
+    }
     hot_points = _hot_points(
         [nid for nid, node in nodes.items() if node["layer"] == "hot"],
         context,
@@ -731,12 +830,22 @@ def _expand_edges(
     lookup = {
         nid: entry
         for nid, entry in hot_points.items()
-        if visible_to(entry, reader_agent)
+        if visible_to(
+            entry,
+            reader_agent,
+            reader=current_principal(),
+            scope_filter=resolved_scope,
+        )
+        and metadata_visible(entry.get("metadata"), resolved_scope)
     }
     lookup.update(
-        _cold_points(
-            [node for node in nodes.values() if node["layer"] == "cold"], context
-        )
+        {
+            nid: entry
+            for nid, entry in _cold_points(
+                [node for node in nodes.values() if node["layer"] == "cold"], context
+            ).items()
+            if _payload_scope_visible(entry, resolved_scope, context)
+        }
     )
     out: list[RetrievedItem] = []
     for seed, other, edge_type in pairs:
@@ -803,6 +912,10 @@ def _hot_points(
             "episode_id": payload.get(EPISODE_FIELD, ""),
             VISIBILITY_FIELD: payload.get(VISIBILITY_FIELD),
             OWNER_AGENT_FIELD: payload.get(OWNER_AGENT_FIELD),
+            "metadata": payload.get("metadata")
+            if isinstance(payload.get("metadata"), dict)
+            else payload,
+            "scope_id": payload.get("scope_id") or "",
         }
     return out
 
@@ -846,8 +959,21 @@ def _cold_points(
             "content": str(payload.get("content") or ""),
             "heat_score": payload.get("heat_score", default_heat),
             "episode_id": payload.get(EPISODE_FIELD, ""),
+            "scope_id": payload.get("scope_id") or "",
+            "user_id": payload.get("user_id") or "",
         }
     return out
+
+
+def _scope_filter_conditions(scope_filter: ScopeFilter) -> list[Any]:
+    values = list(scope_filter.readable_scope_ids)
+    keys = (
+        "scope_id",
+        "owner_scope_id",
+        "metadata.scope_id",
+        "metadata.owner_scope_id",
+    )
+    return [FieldCondition(key=key, match=MatchAny(any=values)) for key in keys]
 
 
 def _expand_episode_layer(
@@ -863,8 +989,10 @@ def _expand_episode_layer(
     extra_fields: Callable[[dict[str, Any], str], dict[str, Any]],
     warning: str,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[RetrievedItem]:
     memory_tuning = _tuning(context)
+    resolved_scope = _scope_filter(context, scope_filter)
     seeds = [i for i in items if i.layer == layer and i.extra.get("episode_id")][
         : memory_tuning.episode_expand_top_n
     ]
@@ -882,7 +1010,8 @@ def _expand_episode_layer(
                         FieldCondition(
                             key=EPISODE_FIELD, match=MatchValue(value=episode_id)
                         )
-                    ]
+                    ],
+                    should=_scope_filter_conditions(resolved_scope),
                 ),
                 limit=memory_tuning.episode_expand_per_group + len(known),
                 with_payload=True,
@@ -895,6 +1024,8 @@ def _expand_episode_layer(
         for point in points:
             payload = point.payload or {}
             if point.id in known or payload.get("archived"):
+                continue
+            if not _payload_scope_visible(payload, resolved_scope, context):
                 continue
             if not accept(payload):
                 continue
@@ -943,9 +1074,12 @@ def _expand_hot(
     reader_agent: str = "unknown",
     *,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[RetrievedItem]:
     if min_score is None:
-        min_score = floors_for(_layout(context).embedder_spec.tag)["expanded"]
+        min_score = floors_for(_layout(context).embedder_spec.tag, context=context)[
+            "expanded"
+        ]
     default_heat = _tuning(context).default_heat_score
     hot_memory = _hot_memory()
     client = hot_memory.vector_store.client if hot_memory is not None else None
@@ -971,6 +1105,7 @@ def _expand_hot(
         },
         warning="Episode expansion failed",
         context=context,
+        scope_filter=scope_filter,
     )
 
 
@@ -980,10 +1115,11 @@ def _expand_cold(
     min_score: float | None = None,
     *,
     context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
 ) -> list[RetrievedItem]:
     layout = _layout(context)
     if min_score is None:
-        min_score = floors_for(layout.embedder_spec.tag)["expanded"]
+        min_score = floors_for(layout.embedder_spec.tag, context=context)["expanded"]
     default_heat = _tuning(context).default_heat_score
     return _expand_episode_layer(
         items,
@@ -1003,4 +1139,5 @@ def _expand_cold(
         },
         warning="Cold episode expansion failed",
         context=context,
+        scope_filter=scope_filter,
     )

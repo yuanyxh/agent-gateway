@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.principal import Principal, ScopeError, ScopeRef
+from agent_gateway.core.scope import (
+    bind_identity,
+    readable_scopes,
+    resolve_scope,
+    scope_filter_for,
+)
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.services.ipc.errors import (
     IPC_CANCELLED,
     IPC_INTERNAL,
@@ -48,6 +55,26 @@ ProgressCallback = Callable[[int, int, str], Awaitable[None] | None]
 MethodHandler = Callable[
     [TenantContext, dict[str, Any], ProgressCallback], Awaitable[Any] | Any
 ]
+
+
+def _scope_connection(tenant: TenantContext) -> Any:
+    import sqlite3
+    from pathlib import Path
+
+    from agent_gateway.core import storage
+
+    path = Path(tenant.root) / storage.MEMORY_GRAPH_DB
+    if not path.is_file():
+        return None
+    return sqlite3.connect(str(path))
+
+
+def _close_scope_connection(connection: Any) -> None:
+    if connection is not None:
+        try:
+            connection.close()
+        except Exception:
+            pass
 
 
 @dataclass(frozen=True)
@@ -208,16 +235,47 @@ class IpcServer:
         self._http_site: Any = None
         self.started = False
 
-    def _validate_tenant(self, context: TenantContext) -> None:
+    def _validate_tenant(
+        self,
+        context: TenantContext | RpcRequest,
+        principal: Principal | None = None,
+        scope: ScopeRef | None = None,
+    ) -> None:
+        if isinstance(context, RpcRequest):
+            request = context
+            tenant = request.tenant
+            principal = request.principal
+            scope = request.scope
+        else:
+            tenant = context
+        if not isinstance(tenant, TenantContext):
+            raise IpcError(IPC_TENANT_INVALID, "tenant envelope is required")
+        if not tenant.user_id or not tenant.user_id.strip():
+            raise IpcError(IPC_TENANT_INVALID, "user_id is required")
+        if principal is None or scope is None:
+            raise IpcError(IPC_TENANT_INVALID, "principal and scope are required")
+        if principal.tenant_id != tenant.tenant_id:
+            raise IpcError(IPC_TENANT_INVALID, "principal tenant mismatch")
+        if principal.user_id != tenant.user_id:
+            raise IpcError(IPC_TENANT_INVALID, "principal user mismatch")
+        if scope.tenant_id != tenant.tenant_id:
+            raise IpcError(IPC_TENANT_INVALID, "scope tenant mismatch")
+        if scope.user_id and scope.user_id != tenant.user_id:
+            raise IpcError(IPC_TENANT_INVALID, "scope user mismatch")
+        connection = _scope_connection(tenant)
+        try:
+            readable = readable_scopes(principal, connection)
+        finally:
+            _close_scope_connection(connection)
+        if scope.scope_id not in readable:
+            raise IpcError(IPC_TENANT_INVALID, "scope is not readable")
         if self._allowed is None:
             return
-        expected = self._allowed.get(context.tenant_id)
+        expected = self._allowed.get(tenant.tenant_id)
         if expected is None:
             raise IpcError(IPC_TENANT_INVALID, "unknown tenant")
-        if expected.root != context.root:
+        if expected.root != tenant.root:
             raise IpcError(IPC_TENANT_INVALID, "tenant root mismatch")
-        if context.user_id and expected.user_id and context.user_id != expected.user_id:
-            raise IpcError(IPC_TENANT_INVALID, "tenant user mismatch")
 
     def _remaining_timeout(self, deadline_ms: int | None) -> float | None:
         if deadline_ms is None:
@@ -244,7 +302,7 @@ class IpcServer:
             )
             return
         try:
-            self._validate_tenant(request.tenant)
+            self._validate_tenant(request.tenant, request.principal, request.scope)
         except IpcError as exc:
             await send(error_frame(request.request_id, exc))
             return
@@ -275,11 +333,49 @@ class IpcServer:
             coro = self.dispatcher.dispatch(
                 request.method, request.tenant, request.params, on_progress
             )
-            result = (
-                await asyncio.wait_for(coro, timeout=timeout)
-                if timeout is not None
-                else await coro
-            )
+            principal = request.principal
+            assert principal is not None
+            connection = _scope_connection(request.tenant)
+            scope_error: str | None = None
+            scope_filter = None
+            scope_ref = None
+            try:
+                requested = request.scope.scope_id if request.scope else None
+                scope_filter = scope_filter_for(
+                    principal,
+                    "authorized",
+                    connection,
+                    active_scope_id=requested,
+                )
+                scope_ref = (
+                    resolve_scope(principal, request.scope.scope_id, connection)
+                    if request.scope
+                    else None
+                )
+            except ScopeError as exc:
+                scope_error = str(exc) or "scope is not readable"
+            except Exception as exc:
+                logger.warning("[ipc] scope resolution failed: %s", type(exc).__name__)
+                scope_error = "scope resolution failed"
+            finally:
+                _close_scope_connection(connection)
+            if scope_error is not None or scope_filter is None:
+                await send(
+                    error_frame(
+                        request.request_id,
+                        IpcError(IPC_TENANT_INVALID, scope_error or "scope_invalid"),
+                    )
+                )
+                return
+            with (
+                bind_tenant_context(request.tenant),
+                bind_identity(principal, scope_ref, scope_filter),
+            ):
+                result = (
+                    await asyncio.wait_for(coro, timeout=timeout)
+                    if timeout is not None
+                    else await coro
+                )
             await send(
                 RpcResponse(
                     request.request_id, result, trace_id=request.trace_id

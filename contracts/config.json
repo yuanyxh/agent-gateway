@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 371,
+  "key_count": 372,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -7193,6 +7193,23 @@
       "constraints": {},
       "description": ""
     },
+    "server.auth.members": {
+      "path": "server.auth.members",
+      "type": "object",
+      "default": {},
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
     "retrieval.mode": {
       "path": "retrieval.mode",
       "type": "string",
@@ -7217,7 +7234,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 210,
+      "count": 211,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7402,6 +7419,7 @@
         "server.auth.jwt.scopeClaim",
         "server.auth.jwt.tenantClaim",
         "server.auth.jwt.userClaim",
+        "server.auth.members",
         "server.auth.mode",
         "summary.aggregateBatchSize",
         "summary.aggregateBatchThreshold",

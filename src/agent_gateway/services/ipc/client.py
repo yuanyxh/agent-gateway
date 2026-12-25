@@ -9,10 +9,12 @@ from typing import Any
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.principal import Principal, ScopeRef
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.ipc.errors import (
     IPC_PAYLOAD_TOO_LARGE,
     IPC_PROTOCOL_ERROR,
+    IPC_TENANT_INVALID,
     IPC_TIMEOUT,
     IPC_WORKER_UNAVAILABLE,
     IpcError,
@@ -36,6 +38,35 @@ from agent_gateway.services.ipc.transport import parse_ndjson_line, write_frame
 logger = setup_logging("server")
 
 ProgressCallback = Callable[[int, int, str], Awaitable[None] | None]
+
+
+def _identity_for(
+    context: TenantContext,
+) -> tuple[TenantContext, Principal, ScopeRef]:
+    from agent_gateway.core.scope import current_principal, current_scope_ref
+
+    normalized = context
+    if not context.user_id and context.tenant_id == "local":
+        normalized = TenantContext(context.tenant_id, "local", context.root)
+    principal = current_principal()
+    scope = current_scope_ref()
+    if (
+        principal is not None
+        and principal.tenant_id == normalized.tenant_id
+        and principal.user_id == normalized.user_id
+    ):
+        if scope is None or scope.scope_id not in principal.readable_scope_ids:
+            scope = ScopeRef(
+                normalized.tenant_id, principal.active_scope_id, principal.user_id
+            )
+        return normalized, principal, scope
+    if normalized.tenant_id != "local" and not normalized.user_id:
+        raise IpcError(IPC_TENANT_INVALID, "request identity is missing")
+    principal = Principal.local(normalized.tenant_id, normalized.user_id)
+    scope = ScopeRef(
+        normalized.tenant_id, principal.active_scope_id, normalized.user_id
+    )
+    return normalized, principal, scope
 
 
 class IpcClient:
@@ -224,13 +255,16 @@ class IpcClient:
                 method, params, context, timeout, trace_id, on_progress
             )
         request_id = new_request_id()
+        identity_context, principal, scope = _identity_for(context)
         request = RpcRequest(
             request_id=request_id,
             trace_id=self._trace_id(trace_id),
-            tenant=context,
+            tenant=identity_context,
             method=method,
             params=dict(params),
             deadline_ms=int((time.time() + timeout) * 1000),
+            principal=principal,
+            scope=scope,
         )
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
@@ -282,13 +316,16 @@ class IpcClient:
             return
         request_id = new_request_id()
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        identity_context, principal, scope = _identity_for(context)
         request = RpcRequest(
             request_id=request_id,
             trace_id=self._trace_id(trace_id),
-            tenant=context,
+            tenant=identity_context,
             method=method,
             params=dict(params),
             deadline_ms=int((time.time() + timeout) * 1000),
+            principal=principal,
+            scope=scope,
         )
         self._queues[request_id] = queue
         try:
@@ -352,13 +389,16 @@ class IpcClient:
         on_progress: ProgressCallback | None,
     ) -> Any:
         request_id = new_request_id()
+        identity_context, principal, scope = _identity_for(context)
         request = RpcRequest(
             request_id=request_id,
             trace_id=self._trace_id(trace_id),
-            tenant=context,
+            tenant=identity_context,
             method=method,
             params=dict(params),
             deadline_ms=int((time.time() + timeout) * 1000),
+            principal=principal,
+            scope=scope,
         )
         result: Any = None
         found = False
@@ -393,13 +433,16 @@ class IpcClient:
         trace_id: str | None,
     ) -> AsyncIterator[RpcProgress | RpcResponse]:
         request_id = new_request_id()
+        identity_context, principal, scope = _identity_for(context)
         request = RpcRequest(
             request_id=request_id,
             trace_id=self._trace_id(trace_id),
-            tenant=context,
+            tenant=identity_context,
             method=method,
             params=dict(params),
             deadline_ms=int((time.time() + timeout) * 1000),
+            principal=principal,
+            scope=scope,
         )
         async for frame in self._http_frames(request.to_frame(), request_id, timeout):
             kind = frame.get("type")

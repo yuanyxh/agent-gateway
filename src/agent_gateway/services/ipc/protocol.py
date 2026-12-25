@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_gateway.core.principal import Principal, ScopeError, ScopeRef
 from agent_gateway.services.ipc.errors import (
     IPC_PAYLOAD_TOO_LARGE,
     IPC_PROTOCOL_ERROR,
@@ -77,18 +78,46 @@ class RpcRequest:
     method: str
     params: dict[str, Any] = field(default_factory=dict)
     deadline_ms: int | None = None
+    principal: Principal | None = None
+    scope: ScopeRef | None = None
 
-    def to_frame(self) -> dict[str, Any]:
+    def _identity(self) -> tuple[Any, Principal, ScopeRef]:
+        from agent_gateway.core.scope import (
+            current_principal,
+            current_scope_ref,
+        )
         from agent_gateway.core.tenant import TenantContext
 
         tenant = self.tenant
         if not isinstance(tenant, TenantContext):
             raise IpcError(IPC_TENANT_INVALID, "tenant must be TenantContext")
+        principal = self.principal or current_principal()
+        scope = self.scope or current_scope_ref()
+        if principal is None:
+            raise IpcError(IPC_TENANT_INVALID, "principal is required")
+        if scope is None:
+            scope = ScopeRef(
+                tenant_id=principal.tenant_id,
+                scope_id=principal.active_scope_id,
+                user_id=principal.user_id,
+            )
+        if principal.tenant_id != tenant.tenant_id:
+            raise IpcError(IPC_TENANT_INVALID, "principal tenant mismatch")
+        if principal.user_id != tenant.user_id:
+            raise IpcError(IPC_TENANT_INVALID, "principal user mismatch")
+        if scope.tenant_id != tenant.tenant_id:
+            raise IpcError(IPC_TENANT_INVALID, "scope tenant mismatch")
+        if not principal.has_scope(scope.scope_id):
+            raise IpcError(IPC_TENANT_INVALID, "scope is not readable")
+        return tenant, principal, scope
+
+    def to_frame(self) -> dict[str, Any]:
+        tenant, principal, scope = self._identity()
         frame: dict[str, Any] = {
             "type": FRAME_REQUEST,
             "request_id": self.request_id,
             "trace_id": self.trace_id,
-            "tenant": tenant_to_dict(tenant),
+            "tenant": tenant_to_dict(tenant, principal, scope),
             "method": self.method,
             "params": self.params,
         }
@@ -131,28 +160,120 @@ class RpcResponse:
         return frame
 
 
-def tenant_to_dict(tenant: Any) -> dict[str, str]:
+def principal_to_dict(principal: Principal) -> dict[str, Any]:
+    return {
+        "tenant_id": principal.tenant_id,
+        "user_id": principal.user_id,
+        "agent_id": principal.agent_id,
+        "actor_id": principal.actor_id,
+        "run_id": principal.run_id,
+        "roles": list(principal.roles),
+        "readable_scope_ids": list(principal.readable_scope_ids),
+        "active_scope_id": principal.active_scope_id,
+        "issuer": principal.issuer,
+        "token_id": principal.token_id,
+        "mode": principal.mode,
+    }
+
+
+def principal_from_dict(payload: object) -> Principal:
+    if not isinstance(payload, Mapping):
+        raise IpcError(IPC_TENANT_INVALID, "principal is required")
+    raw_roles = payload.get("roles", [])
+    raw_scopes = payload.get("readable_scope_ids", [])
+    if not isinstance(raw_roles, list) or not isinstance(raw_scopes, list):
+        raise IpcError(IPC_TENANT_INVALID, "principal claims must be lists")
+    mode = str(payload.get("mode") or "local")
+    if mode not in ("local", "jwt"):
+        raise IpcError(IPC_TENANT_INVALID, "principal mode is invalid")
+    try:
+        return Principal(
+            tenant_id=str(payload.get("tenant_id") or ""),
+            user_id=str(payload.get("user_id") or ""),
+            agent_id=str(payload.get("agent_id") or ""),
+            actor_id=str(payload.get("actor_id") or ""),
+            run_id=str(payload.get("run_id") or ""),
+            roles=tuple(str(item) for item in raw_roles),
+            readable_scope_ids=tuple(str(item) for item in raw_scopes),
+            active_scope_id=str(payload.get("active_scope_id") or ""),
+            issuer=str(payload.get("issuer") or ""),
+            token_id=str(payload.get("token_id") or ""),
+            mode="jwt" if mode == "jwt" else "local",
+        )
+    except ScopeError as exc:
+        raise IpcError(IPC_TENANT_INVALID, str(exc)) from exc
+
+
+def scope_ref_to_dict(scope: ScopeRef) -> dict[str, str]:
+    return {
+        "tenant_id": scope.tenant_id,
+        "scope_id": scope.scope_id,
+        "user_id": scope.user_id,
+    }
+
+
+def scope_ref_from_dict(payload: object) -> ScopeRef:
+    if not isinstance(payload, Mapping):
+        raise IpcError(IPC_TENANT_INVALID, "scope is required")
+    try:
+        return ScopeRef(
+            tenant_id=str(payload.get("tenant_id") or ""),
+            scope_id=str(payload.get("scope_id") or ""),
+            user_id=str(payload.get("user_id") or ""),
+        )
+    except ScopeError as exc:
+        raise IpcError(IPC_TENANT_INVALID, str(exc)) from exc
+
+
+def tenant_to_dict(
+    tenant: Any,
+    principal: Principal | None = None,
+    scope: ScopeRef | None = None,
+) -> dict[str, Any]:
     return {
         "tenant_id": str(tenant.tenant_id),
         "user_id": str(tenant.user_id),
         "root": str(tenant.root),
+        "principal": principal_to_dict(principal) if principal is not None else None,
+        "scope": scope_ref_to_dict(scope) if scope is not None else None,
     }
 
 
-def tenant_from_payload(payload: object) -> Any:
+def tenant_identity_from_payload(
+    payload: object,
+) -> tuple[Any, Principal, ScopeRef]:
     from agent_gateway.core.tenant import TenantContext, TenantError, validate_tenant_id
 
     if not isinstance(payload, Mapping):
         raise IpcError(IPC_TENANT_INVALID, "tenant envelope is required")
-    user_id = payload.get("user_id", "")
+    user_id = payload.get("user_id")
     root = payload.get("root")
-    if not isinstance(user_id, str) or not isinstance(root, str):
-        raise IpcError(IPC_TENANT_INVALID, "tenant fields must be strings")
+    if not isinstance(user_id, str) or not user_id.strip() or not isinstance(root, str):
+        raise IpcError(IPC_TENANT_INVALID, "tenant fields are invalid")
+    if "principal" not in payload or "scope" not in payload:
+        raise IpcError(IPC_TENANT_INVALID, "principal and scope are required")
+    principal = principal_from_dict(payload.get("principal"))
+    scope = scope_ref_from_dict(payload.get("scope"))
     try:
         tenant_id = validate_tenant_id(payload.get("tenant_id"))
-        return TenantContext(tenant_id=tenant_id, user_id=user_id, root=root)
+        context = TenantContext(tenant_id=tenant_id, user_id=user_id.strip(), root=root)
     except TenantError as exc:
         raise IpcError(IPC_TENANT_INVALID, str(exc)) from exc
+    if principal.tenant_id != context.tenant_id:
+        raise IpcError(IPC_TENANT_INVALID, "principal tenant mismatch")
+    if principal.user_id != context.user_id:
+        raise IpcError(IPC_TENANT_INVALID, "principal user mismatch")
+    if scope.tenant_id != context.tenant_id:
+        raise IpcError(IPC_TENANT_INVALID, "scope tenant mismatch")
+    if not principal.has_scope(scope.scope_id):
+        raise IpcError(IPC_TENANT_INVALID, "scope is not readable")
+    if scope.user_id and scope.user_id != context.user_id:
+        raise IpcError(IPC_TENANT_INVALID, "scope user mismatch")
+    return context, principal, scope
+
+
+def tenant_from_payload(payload: object) -> Any:
+    return tenant_identity_from_payload(payload)[0]
 
 
 def encode_frame(frame: Mapping[str, Any]) -> bytes:
@@ -204,7 +325,7 @@ def parse_request(frame: Mapping[str, Any]) -> RpcRequest:
         if isinstance(deadline, bool) or not isinstance(deadline, (int, float)):
             raise IpcError(IPC_PROTOCOL_ERROR, "deadline_ms must be a number")
         deadline_ms = int(deadline)
-    tenant = tenant_from_payload(frame.get("tenant"))
+    tenant, principal, scope = tenant_identity_from_payload(frame.get("tenant"))
     return RpcRequest(
         request_id=request_id,
         trace_id=trace_id,
@@ -212,6 +333,8 @@ def parse_request(frame: Mapping[str, Any]) -> RpcRequest:
         method=method,
         params=dict(params),
         deadline_ms=deadline_ms,
+        principal=principal,
+        scope=scope,
     )
 
 

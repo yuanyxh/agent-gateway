@@ -180,6 +180,7 @@ class Event(StrEnum):
     USAGE_SCOPE_MISSING = "usage_scope_missing"
     LLM_PROFILE_RESOLVED = "llm_profile_resolved"
     SCOPE_REBUILD = "scope_rebuild"
+    AGENT_ID_UNVERIFIED = "agent_id_unverified"
 
 
 FORBIDDEN_FIELDS: tuple[str, ...] = (
@@ -1300,6 +1301,11 @@ def _build_specs() -> tuple[EventSpec, ...]:
             ["ts", "msg", "event", "tenant_id", "scope_id", "scope_count"],
             [],
         ),
+        (
+            "agent_id_unverified",
+            ["ts", "msg", "event", "agent_id"],
+            ["tenant_id"],
+        ),
         ("scope_invalid", ["ts", "msg", "event", "reason"], ["tenant_id"]),
         (
             "cross_scope_denied",
@@ -1473,6 +1479,7 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "jwks_fetch_failed",
             "jwks_stale",
             "scope_resolved",
+            "agent_id_unverified",
             "scope_invalid",
             "cross_scope_denied",
             "migration_started",

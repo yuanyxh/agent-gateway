@@ -19,7 +19,7 @@ from mcp.types import TextContent
 from starlette.requests import Request
 
 from agent_gateway.core.settings import STATUS_ARCHIVED, STATUS_DELETED
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.services.memory import (
     archive,
     entities,
@@ -97,7 +97,8 @@ def _request(payload: dict[str, Any]) -> Request:
 
 
 async def _forget(arguments: dict[str, Any]) -> list[TextContent]:
-    return await server_memory._handle_forget(arguments)
+    with bind_tenant_context(TenantContext.default_local()):
+        return await server_memory._handle_forget(arguments)
 
 
 class HotWriteRecoveryTest(unittest.TestCase):

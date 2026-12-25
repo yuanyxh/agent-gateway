@@ -18,6 +18,12 @@ from typing import Any
 
 from agent_gateway.core import runtime_state, storage
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.principal import personal_scope_id
+from agent_gateway.core.scope import (
+    OWNER_SCOPE_FIELD,
+    SCOPE_FIELD,
+    VISIBILITY_SCOPE_FIELD,
+)
 from agent_gateway.core.settings import EPISODE_FIELD, StorageLayout
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.core.memory_lifecycle import (
@@ -149,6 +155,8 @@ class ProjectedRecord:
     partial: bool = False
     replace_owned_edges: bool = True
     owned_edge_types: tuple[str, ...] = ()
+    owner_scope_id: str = ""
+    visibility_scope_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -170,6 +178,21 @@ type PointChecker = Callable[[str, str], bool]
 
 def next_generation() -> int:
     return time.time_ns()
+
+
+def _record_scope_ids(scope: TenantContext, meta: dict[str, Any]) -> tuple[str, str]:
+    del scope
+    owner = str(meta.get(OWNER_SCOPE_FIELD) or meta.get(SCOPE_FIELD) or "")
+    visibility = str(meta.get(VISIBILITY_SCOPE_FIELD) or owner)
+    return owner, visibility
+
+
+def _item_scope_visible(item: dict[str, Any], scope_filter: Any) -> bool:
+    from agent_gateway.core.scope import metadata_visible
+
+    nested = item.get("metadata")
+    combined = {**item, **nested} if isinstance(nested, dict) else dict(item)
+    return metadata_visible(combined, scope_filter)
 
 
 def _canonical_digest(value: Any) -> str:
@@ -326,6 +349,7 @@ def _project_hot(
     created_at = str(raw.get("created_at") or meta.get("created_at") or "")
     supersedes = _string_list(raw.get("supersedes") or meta.get(SUPERSES_FIELD))
     title, title_truncated = _title(content)
+    owner_scope, visibility_scope = _record_scope_ids(scope, meta)
     node_meta = dict(meta)
     node_meta.update(
         {
@@ -358,6 +382,9 @@ def _project_hot(
             "confidence": _float(meta.get("confidence"), 1.0),
             VISIBILITY_FIELD: str(meta.get(VISIBILITY_FIELD) or "all"),
             OWNER_AGENT_FIELD: str(meta.get(OWNER_AGENT_FIELD) or "unknown"),
+            OWNER_SCOPE_FIELD: owner_scope,
+            VISIBILITY_SCOPE_FIELD: visibility_scope,
+            SCOPE_FIELD: owner_scope,
         }
     )
     edges: list[ProjectedEdge] = [
@@ -414,6 +441,8 @@ def _project_hot(
         partial=False,
         replace_owned_edges=True,
         owned_edge_types=HOT_OWNED_EDGE_TYPES,
+        owner_scope_id=owner_scope,
+        visibility_scope_id=visibility_scope,
     )
 
 
@@ -433,10 +462,11 @@ def _project_cold(
     )
     source_file = str(raw.get("source_file") or meta.get("source_file") or "")
     content_hash = store.content_hash(content)
+    owner_scope, visibility_scope = _record_scope_ids(scope, meta)
     node_id = str(
         raw.get("node_id")
         or meta.get("node_id")
-        or store.cold_node_id(source_file, content_hash)
+        or store.cold_node_id(source_file, content_hash, owner_scope)
     ).strip()
     if not node_id:
         raise ProjectionError("cold payload missing node_id")
@@ -460,6 +490,7 @@ def _project_cold(
     )
     title, title_truncated = _title(content)
     legacy_ids = _string_list(meta.get("legacy_ids") or raw.get("legacy_ids"))
+    owner_scope, visibility_scope = _record_scope_ids(scope, meta)
     node_meta = dict(meta)
     node_meta.update(
         {
@@ -473,6 +504,9 @@ def _project_cold(
             "importance": _int(meta.get("importance"), 5),
             "importance_source": str(meta.get("importance_source") or "default"),
             "title_truncated": title_truncated,
+            OWNER_SCOPE_FIELD: owner_scope,
+            VISIBILITY_SCOPE_FIELD: visibility_scope,
+            SCOPE_FIELD: owner_scope,
         }
     )
     edges = [
@@ -515,6 +549,8 @@ def _project_cold(
         partial=False,
         replace_owned_edges=True,
         owned_edge_types=COLD_OWNED_EDGE_TYPES,
+        owner_scope_id=owner_scope,
+        visibility_scope_id=visibility_scope,
     )
 
 
@@ -580,7 +616,8 @@ def _decode_metadata(raw: object) -> dict[str, Any]:
 def _fetch_node(connection: sqlite3.Connection, node_id: str) -> dict[str, Any] | None:
     row = connection.execute(
         "SELECT node_id, layer, status, content_hash, title, source_file, "
-        "created_at, updated_at, metadata FROM memory_nodes WHERE node_id=?",
+        "created_at, updated_at, metadata, owner_scope_id, visibility_scope_id "
+        "FROM memory_nodes WHERE node_id=?",
         (node_id,),
     ).fetchone()
     if row is None:
@@ -595,6 +632,8 @@ def _fetch_node(connection: sqlite3.Connection, node_id: str) -> dict[str, Any] 
         "created_at": str(row[6] or ""),
         "updated_at": str(row[7] or ""),
         "metadata": _decode_metadata(row[8]),
+        "owner_scope_id": str(row[9] or ""),
+        "visibility_scope_id": str(row[10] or ""),
     }
     return data
 
@@ -602,8 +641,9 @@ def _fetch_node(connection: sqlite3.Connection, node_id: str) -> dict[str, Any] 
 _UPSERT_NODE_SQL = """
 INSERT INTO memory_nodes
   (node_id, layer, type, status, content_hash, title, source_file,
-   created_at, updated_at, metadata)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+   created_at, updated_at, metadata, owner_scope_id, visibility_scope_id,
+   promoted_from_scope_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(node_id) DO UPDATE SET
   layer=excluded.layer,
   type=excluded.type,
@@ -615,7 +655,13 @@ ON CONFLICT(node_id) DO UPDATE SET
     WHEN memory_nodes.created_at != '' THEN memory_nodes.created_at
     ELSE excluded.created_at END,
   updated_at=excluded.updated_at,
-  metadata=excluded.metadata
+  metadata=excluded.metadata,
+  owner_scope_id=CASE WHEN excluded.owner_scope_id != ''
+    THEN excluded.owner_scope_id ELSE memory_nodes.owner_scope_id END,
+  visibility_scope_id=CASE WHEN excluded.visibility_scope_id != ''
+    THEN excluded.visibility_scope_id ELSE memory_nodes.visibility_scope_id END,
+  promoted_from_scope_id=CASE WHEN excluded.promoted_from_scope_id != ''
+    THEN excluded.promoted_from_scope_id ELSE memory_nodes.promoted_from_scope_id END
 """
 
 
@@ -632,6 +678,9 @@ def _episode_edges(
     params: list[object] = [episode, record.node_id]
     if record.layer == "hot":
         sql += " AND layer='hot'"
+    if record.owner_scope_id:
+        sql += " AND (owner_scope_id=? OR visibility_scope_id=?)"
+        params.extend([record.owner_scope_id, record.owner_scope_id])
     sql += " LIMIT 200"
     rows = connection.execute(sql, params).fetchall()
     return [
@@ -664,8 +713,9 @@ def _insert_edges(
     connection: sqlite3.Connection,
     edges: Sequence[ProjectedEdge],
     now_iso: str,
+    scope_id: str = "",
 ) -> int:
-    rows: list[tuple[str, str, str, float, str, str]] = []
+    rows: list[tuple[str, str, str, float, str, str, str]] = []
     for edge in edges:
         if edge.type not in store.CONTROLLED_EDGE_TYPES:
             raise ValueError(f"unknown edge type: {edge.type}")
@@ -678,6 +728,7 @@ def _insert_edges(
                 float(edge.weight),
                 now_iso,
                 payload,
+                scope_id,
             )
         )
     if not rows:
@@ -685,11 +736,13 @@ def _insert_edges(
     connection.executemany(
         """
         INSERT INTO memory_edges
-          (from_id, to_id, type, predicate, weight, created_at, metadata)
-        VALUES (?, ?, ?, '', ?, ?, ?)
+          (from_id, to_id, type, predicate, weight, created_at, metadata, scope_id)
+        VALUES (?, ?, ?, '', ?, ?, ?, ?)
         ON CONFLICT(from_id, to_id, type, predicate) DO UPDATE SET
           weight=excluded.weight,
-          metadata=excluded.metadata
+          metadata=excluded.metadata,
+          scope_id=CASE WHEN excluded.scope_id != ''
+            THEN excluded.scope_id ELSE memory_edges.scope_id END
         """,
         rows,
     )
@@ -780,7 +833,7 @@ def _apply_in_transaction(
                 "DELETE FROM memory_edges WHERE to_id=? AND type='supersedes'",
                 (record.node_id,),
             )
-        _insert_edges(connection, edges, now_iso)
+        _insert_edges(connection, edges, now_iso, record.owner_scope_id)
         return True
     previous_source = set(_string_list(existing_meta.get(PROJECTION_SOURCE_KEYS_KEY)))
     merged = {
@@ -823,6 +876,9 @@ def _apply_in_transaction(
             created_at,
             now_iso,
             json.dumps(merged, ensure_ascii=False, sort_keys=True),
+            record.owner_scope_id,
+            record.visibility_scope_id,
+            "",
         ),
     )
     episode_edges = _episode_edges(connection, record)
@@ -841,7 +897,7 @@ def _apply_in_transaction(
             "DELETE FROM memory_edges WHERE to_id=? AND type='supersedes'",
             (record.node_id,),
         )
-    _insert_edges(connection, edges, now_iso)
+    _insert_edges(connection, edges, now_iso, record.owner_scope_id)
     return True
 
 
@@ -1022,6 +1078,7 @@ def _delete_graph_node(
     scope: TenantContext,
     db_path: str | None,
     tombstone: dict[str, Any],
+    scope_id: str = "",
 ) -> bool:
     path = _graph_db_path(scope, db_path)
     source_id = str(tombstone.get("source_id") or "")
@@ -1043,6 +1100,19 @@ def _delete_graph_node(
                 node_id = str(row[0])
         if not node_id:
             return False
+        owner_row = connection.execute(
+            "SELECT owner_scope_id, visibility_scope_id FROM memory_nodes "
+            "WHERE node_id=?",
+            (node_id,),
+        ).fetchone()
+        if owner_row is not None:
+            owner = str(owner_row[0] or "")
+            visibility = str(owner_row[1] or "")
+            if owner or visibility:
+                if not scope_id or scope_id not in (owner, visibility):
+                    return False
+            elif scope.tenant_id != "local":
+                return False
         connection.execute(
             "DELETE FROM fact_embeddings WHERE edge_id IN ("
             "SELECT edge_id FROM memory_edges WHERE from_id=? OR to_id=?)",
@@ -1086,6 +1156,7 @@ class _LeaseHeartbeat:
         self.lease_s = float(lease_s)
         self.interval_s = max(0.01, float(interval_s))
         self._stop = threading.Event()
+        self.lost = threading.Event()
         self._thread: threading.Thread | None = None
 
     def _run(self) -> None:
@@ -1094,6 +1165,7 @@ class _LeaseHeartbeat:
                 if not self.store_obj.renew(
                     self.job_id, self.owner, lease_s=self.lease_s
                 ):
+                    self.lost.set()
                     return
             except Exception as exc:  # noqa: BLE001 - heartbeat retries next tick
                 logger.warning(
@@ -1102,6 +1174,14 @@ class _LeaseHeartbeat:
                 )
 
     def __enter__(self) -> _LeaseHeartbeat:
+        try:
+            if not self.store_obj.renew(self.job_id, self.owner, lease_s=self.lease_s):
+                self.lost.set()
+        except Exception as exc:  # noqa: BLE001 - heartbeat starts on next tick
+            logger.warning(
+                f"[projection] lease renew error for job {self.job_id}: "
+                f"{type(exc).__name__}"
+            )
         self._thread = threading.Thread(
             target=self._run,
             name=f"projection-lease-{self.job_id}",
@@ -1114,6 +1194,111 @@ class _LeaseHeartbeat:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=self.interval_s + 1.0)
+
+
+def _job_identity(
+    base: TenantContext, job: dict[str, Any]
+) -> tuple[TenantContext, Any, Any, Any]:
+    from agent_gateway.core.principal import Principal, ScopeRef
+    from agent_gateway.core.scope import scope_filter_for
+
+    scope_id_value = str(job.get("scope_id") or "")
+    user_id = str(job.get("user_id") or base.user_id)
+    tenant_id = str(job.get("tenant_id") or base.tenant_id)
+    if tenant_id != base.tenant_id:
+        tenant_id = base.tenant_id
+    if not scope_id_value:
+        scope_id_value = personal_scope_id(tenant_id, user_id)
+    scope_id_value = str(scope_id_value)
+    principal = Principal(
+        tenant_id=tenant_id,
+        user_id=user_id or "unknown",
+        readable_scope_ids=(scope_id_value,),
+        active_scope_id=scope_id_value,
+        mode="local" if tenant_id == "local" else "jwt",
+    )
+    scope_ref = ScopeRef(
+        tenant_id=tenant_id, scope_id=scope_id_value, user_id=principal.user_id
+    )
+    job_scope = TenantContext(
+        tenant_id=tenant_id,
+        user_id=principal.user_id,
+        root=base.root,
+    )
+    return (
+        job_scope,
+        principal,
+        scope_ref,
+        scope_filter_for(principal, "authorized", None),
+    )
+
+
+def _process_job(
+    job: dict[str, Any],
+    scope: TenantContext,
+    store_obj: SyncStore,
+    owner: str,
+    connection: sqlite3.Connection,
+    payload_provider: PayloadProvider | None,
+    db_path: str | None,
+    lease_s: float,
+) -> str:
+    job_id = int(job["job_id"])
+    layer = str(job["layer"])
+    source_id = str(job["source_id"])
+    operation = str(job["operation"]).lower()
+    job_scope_id = str(job.get("scope_id") or "") or personal_scope_id(
+        scope.tenant_id, scope.user_id
+    )
+    if not store_obj.renew(job_id, owner, lease_s=lease_s):
+        return "failed"
+    try:
+        tombstone = store_obj.pending_tombstone(layer, source_id, scope_id=job_scope_id)
+        if operation in DELETE_OPERATIONS:
+            if tombstone is None:
+                confirmed = store_obj.latest_tombstone(
+                    layer, source_id, scope_id=job_scope_id
+                )
+                if confirmed is None or confirmed.get("status") != "confirmed":
+                    store_obj.fail(job_id, "tombstone missing", owner=owner)
+                    return "failed"
+                if _primary_presence(scope, layer, source_id, payload_provider):
+                    store_obj.fail(job_id, "primary still present", owner=owner)
+                    return "failed"
+                _delete_graph_node(scope, db_path, confirmed, job_scope_id)
+                store_obj.ack(job_id, owner=owner)
+                return "succeeded"
+            present = _primary_presence(scope, layer, source_id, payload_provider)
+            if present:
+                store_obj.fail(job_id, "primary still present", owner=owner)
+                return "failed"
+            _delete_graph_node(scope, db_path, tombstone, job_scope_id)
+            store_obj.mark_primary_deleted(int(tombstone["tombstone_id"]))
+            store_obj.confirm_tombstone(int(tombstone["tombstone_id"]))
+            store_obj.ack_delete_jobs(
+                layer,
+                source_id,
+                max_generation=int(tombstone.get("generation") or 0),
+            )
+            store_obj.ack(job_id, owner=owner)
+            return "succeeded"
+        payload = _resolve_payload(scope, layer, source_id, payload_provider)
+        if payload is None:
+            store_obj.fail(job_id, "primary payload missing", owner=owner)
+            return "failed"
+        record = project_payload(
+            scope, layer, payload, generation=int(job["generation"])
+        )
+        apply_record(scope, record, connection=connection)
+        store_obj.ack(job_id, owner=owner)
+        return "succeeded"
+    except PrimaryUnavailable as exc:
+        store_obj.fail(job_id, str(exc), owner=owner)
+        return "failed"
+    except Exception as exc:  # noqa: BLE001 - one job must not stop the batch
+        logger.warning(f"[projection] job {job_id} failed: {exc}")
+        store_obj.fail(job_id, str(exc), owner=owner)
+        return "failed"
 
 
 def drain_queue(
@@ -1143,77 +1328,44 @@ def drain_queue(
     )
     with connection_cm as connection:
         for job in jobs:
+            assert connection is not None
             job_id = int(job["job_id"])
-            layer = str(job["layer"])
-            source_id = str(job["source_id"])
-            operation = str(job["operation"]).lower()
             processed += 1
-            with _LeaseHeartbeat(store_obj, job_id, owner, lease_s, interval):
-                if not store_obj.renew(job_id, owner, lease_s=lease_s):
-                    failed += 1
-                    continue
-                try:
-                    tombstone = store_obj.pending_tombstone(layer, source_id)
-                    if operation in DELETE_OPERATIONS:
-                        if tombstone is None:
-                            confirmed = store_obj.latest_tombstone(layer, source_id)
-                            if (
-                                confirmed is None
-                                or confirmed.get("status") != "confirmed"
-                            ):
-                                store_obj.fail(job_id, "tombstone missing", owner=owner)
-                                failed += 1
-                                continue
-                            if _primary_presence(
-                                scope, layer, source_id, payload_provider
-                            ):
-                                store_obj.fail(
-                                    job_id, "primary still present", owner=owner
-                                )
-                                failed += 1
-                                continue
-                            _delete_graph_node(scope, db_path, confirmed)
-                            store_obj.ack(job_id, owner=owner)
-                            succeeded += 1
-                            continue
-                        present = _primary_presence(
-                            scope, layer, source_id, payload_provider
-                        )
-                        if present:
-                            store_obj.fail(job_id, "primary still present", owner=owner)
-                            failed += 1
-                            continue
-                        _delete_graph_node(scope, db_path, tombstone)
-                        store_obj.mark_primary_deleted(int(tombstone["tombstone_id"]))
-                        store_obj.confirm_tombstone(int(tombstone["tombstone_id"]))
-                        store_obj.ack_delete_jobs(
-                            layer,
-                            source_id,
-                            max_generation=int(tombstone.get("generation") or 0),
-                        )
-                        store_obj.ack(job_id, owner=owner)
-                        succeeded += 1
-                        continue
-                    payload = _resolve_payload(
-                        scope, layer, source_id, payload_provider
-                    )
-                    if payload is None:
-                        store_obj.fail(job_id, "primary payload missing", owner=owner)
-                        failed += 1
-                        continue
-                    record = project_payload(
-                        scope, layer, payload, generation=int(job["generation"])
-                    )
-                    apply_record(scope, record, connection=connection)
-                    store_obj.ack(job_id, owner=owner)
-                    succeeded += 1
-                except PrimaryUnavailable as exc:
-                    store_obj.fail(job_id, str(exc), owner=owner)
-                    failed += 1
-                except Exception as exc:  # noqa: BLE001 - one job must not stop the batch
-                    logger.warning(f"[projection] job {job_id} failed: {exc}")
-                    store_obj.fail(job_id, str(exc), owner=owner)
-                    failed += 1
+            try:
+                job_scope, principal, scope_ref, scope_filter = _job_identity(
+                    scope, job
+                )
+            except Exception as exc:  # noqa: BLE001 - poison job must not stall batch
+                logger.warning(f"[projection] job {job_id} invalid identity: {exc}")
+                store_obj.fail(job_id, f"invalid job identity: {exc}", owner=owner)
+                failed += 1
+                continue
+            from agent_gateway.core.scope import bind_identity
+            from agent_gateway.core.tenant import bind_tenant_context
+
+            heartbeat = _LeaseHeartbeat(store_obj, job_id, owner, lease_s, interval)
+            with (
+                bind_tenant_context(job_scope),
+                bind_identity(principal, scope_ref, scope_filter),
+                heartbeat,
+            ):
+                outcome = _process_job(
+                    job,
+                    job_scope,
+                    store_obj,
+                    owner,
+                    connection,
+                    payload_provider,
+                    db_path,
+                    lease_s,
+                )
+            lost = getattr(heartbeat, "lost", None)
+            if lost is not None and lost.is_set() and outcome == "succeeded":
+                outcome = "failed"
+            if outcome == "succeeded":
+                succeeded += 1
+            else:
+                failed += 1
     stats = store_obj.queue_stats()
     remaining = int(stats["remaining"])
     return {
@@ -1277,12 +1429,27 @@ def _finalize_orphans(
     seen = store_obj.scan_seen(scan_id)
     graph_path = _graph_db_path(scope, db_path)
     layer_placeholders = ",".join("?" for _ in layers)
+    from agent_gateway.core.scope import current_scope_filter
+
+    filt = current_scope_filter()
     graph_nodes: list[tuple[str, str]] = []
     with store.connect(graph_path) as connection:
-        rows = connection.execute(
-            f"SELECT layer, node_id FROM memory_nodes WHERE layer IN ({layer_placeholders})",
-            list(layers),
-        ).fetchall()
+        if filt is not None:
+            allowed_scopes = tuple(filt.readable_scope_ids)
+            scope_marks = ",".join("?" for _ in allowed_scopes)
+            rows = connection.execute(
+                f"SELECT layer, node_id FROM memory_nodes "
+                f"WHERE layer IN ({layer_placeholders}) "
+                f"AND (owner_scope_id IN ({scope_marks}) "
+                f"OR visibility_scope_id IN ({scope_marks}))",
+                [*layers, *allowed_scopes, *allowed_scopes],
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                f"SELECT layer, node_id FROM memory_nodes "
+                f"WHERE layer IN ({layer_placeholders})",
+                list(layers),
+            ).fetchall()
         graph_nodes = [(str(row[0]), str(row[1])) for row in rows]
     candidates = 0
     isolated = 0
@@ -1582,9 +1749,16 @@ def _scan_primary_locked(
             store_obj, active_id, raw_cursor, str(exc), processed_total, pages_total
         )
     layer_records: list[ProjectedRecord] = []
+    from agent_gateway.core.scope import current_scope_filter
+
+    item_filter = current_scope_filter()
     try:
         with store.connect(_graph_db_path(scope, db_path)) as connection:
             for item in page.items:
+                if item_filter is not None and not _item_scope_visible(
+                    item, item_filter
+                ):
+                    continue
                 record = project_payload(
                     scope, layer, item, generation=next_generation()
                 )
@@ -1762,7 +1936,12 @@ def _scan_dry_run(
             "error": str(exc),
         }
     processed = 0
+    from agent_gateway.core.scope import current_scope_filter
+
+    item_filter = current_scope_filter()
     for item in page.items:
+        if item_filter is not None and not _item_scope_visible(item, item_filter):
+            continue
         try:
             project_payload(scope, layer, item, generation=0)
         except ProjectionError:

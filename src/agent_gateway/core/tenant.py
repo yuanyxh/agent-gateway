@@ -7,10 +7,11 @@ import os
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from agent_gateway.core import paths
 from agent_gateway.core.conventions import GATEWAY_HOME_ENV
+from agent_gateway.core.principal import Principal, ScopeRef
 
 LOCAL_TENANT_ID = "local"
 TENANT_INVALID = "tenant_invalid"
@@ -23,6 +24,13 @@ _CURRENT_CONTEXT: contextvars.ContextVar[TenantContext | None] = contextvars.Con
 def current_tenant_context() -> TenantContext | None:
     """Return the tenant context bound to the current execution context, if any."""
     return _CURRENT_CONTEXT.get()
+
+
+def require_tenant_context() -> TenantContext:
+    context = current_tenant_context()
+    if context is None:
+        raise TenantError("tenant context is not bound")
+    return context
 
 
 @contextmanager
@@ -155,6 +163,8 @@ class RequestContext:
     root: str | None = None
     request_id: str = ""
     trace_id: str = ""
+    principal: Principal | None = None
+    scope: ScopeRef | None = None
 
 
 @runtime_checkable
@@ -172,6 +182,18 @@ class LocalTenantResolver:
 
     def local_context(self) -> TenantContext:
         return self._local if self._local is not None else TenantContext.default_local()
+
+    def base_context(
+        self, tenant_id: str | None = None, root: str | None = None
+    ) -> TenantContext:
+        local = self.local_context()
+        if tenant_id not in (None, "", local.tenant_id):
+            raise _tenant_invalid("unknown tenant for local resolver")
+        if root not in (None, ""):
+            requested_root = validate_tenant_root(root)
+            if requested_root != local.root:
+                raise _tenant_invalid("tenant root does not match local tenant")
+        return TenantContext(local.tenant_id, local.user_id, local.root)
 
     def resolve(self, request: RequestContext) -> TenantContext:
         local = self.local_context()
@@ -218,6 +240,19 @@ class StaticTenantResolver:
     def contexts(self) -> tuple[TenantContext, ...]:
         return tuple(self._contexts.values())
 
+    def base_context(
+        self, tenant_id: str | None = None, root: str | None = None
+    ) -> TenantContext:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise _tenant_invalid("tenant_id is required")
+        context = self._contexts.get(tenant_id.strip())
+        if context is None:
+            raise _tenant_invalid("unknown tenant")
+        if root not in (None, ""):
+            if validate_tenant_root(root) != context.root:
+                raise _tenant_invalid("tenant root does not match tenant")
+        return context
+
     def resolve(self, request: RequestContext) -> TenantContext:
         tenant_id = request.tenant_id
         if not isinstance(tenant_id, str) or not tenant_id.strip():
@@ -232,6 +267,86 @@ class StaticTenantResolver:
         if request.user_id is not None and request.user_id.strip() != context.user_id:
             raise _tenant_invalid("user_id does not match tenant")
         return context
+
+
+class MembershipResolver(StaticTenantResolver):
+    """Tenant resolver allowing declared members within a tenant."""
+
+    def _members(self, context: TenantContext) -> tuple[str, ...]:
+        try:
+            from agent_gateway.core import config as gateway_config
+        except Exception:
+            return ()
+        for key in ("server.auth.members",):
+            raw = gateway_config.raw(key, None, context=context)
+            if isinstance(raw, str):
+                items = [part.strip() for part in raw.split(",") if part.strip()]
+                if items:
+                    return tuple(items)
+            elif isinstance(raw, list):
+                items = [str(part).strip() for part in raw if str(part).strip()]
+                if items:
+                    return tuple(items)
+            elif isinstance(raw, dict):
+                raw_value = raw.get(context.tenant_id)
+                if isinstance(raw_value, str):
+                    raw_value = [
+                        part.strip() for part in raw_value.split(",") if part.strip()
+                    ]
+                if isinstance(raw_value, list):
+                    items = [
+                        str(part).strip() for part in raw_value if str(part).strip()
+                    ]
+                    if items:
+                        return tuple(items)
+        return ()
+
+    def _check_member(self, context: TenantContext, user_id: str) -> None:
+        members = self._members(context)
+        if members and user_id not in members and "*" not in members:
+            raise _tenant_invalid("user is not a member of tenant")
+
+    def validate_principal(self, context: TenantContext, principal: Any) -> None:
+        if principal.tenant_id != context.tenant_id:
+            raise _tenant_invalid("principal tenant mismatch")
+        user_id = str(getattr(principal, "user_id", "") or "").strip()
+        if not user_id:
+            raise _tenant_invalid("user_id is required")
+        self._check_member(context, user_id)
+
+    def resolve(self, request: RequestContext) -> TenantContext:
+        if not isinstance(request.tenant_id, str) or not request.tenant_id.strip():
+            raise _tenant_invalid("tenant_id is required")
+        context = self._contexts.get(request.tenant_id.strip())
+        if context is None:
+            raise _tenant_invalid("unknown tenant")
+        user_id = request.user_id
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise _tenant_invalid("user_id is required")
+        user_id = user_id.strip()
+        if request.root not in (None, ""):
+            if validate_tenant_root(request.root) != context.root:
+                raise _tenant_invalid("tenant root does not match tenant")
+        self._check_member(context, user_id)
+        principal = request.principal
+        if principal is not None:
+            if principal.tenant_id != context.tenant_id:
+                raise _tenant_invalid("principal tenant mismatch")
+            if principal.user_id != user_id:
+                raise _tenant_invalid("principal user mismatch")
+        scope = request.scope
+        if scope is not None:
+            if scope.tenant_id != context.tenant_id:
+                raise _tenant_invalid("scope tenant mismatch")
+            if (
+                scope.scope_id not in principal.readable_scope_ids
+                if principal
+                else False
+            ):
+                raise _tenant_invalid("scope is not readable")
+        return TenantContext(
+            tenant_id=context.tenant_id, user_id=user_id, root=context.root
+        )
 
 
 def tenant_from_env() -> TenantContext:

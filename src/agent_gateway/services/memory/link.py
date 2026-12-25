@@ -111,7 +111,12 @@ def record_cold_memory(
 ) -> str:
     """Register a cold point and link it back to the hot memories it came from."""
     body_hash = store.content_hash(content)
-    node_id = store.cold_node_id(source_file, body_hash)
+    from agent_gateway.core.scope import current_scope_filter, request_scope_id
+
+    resolved = _scope(context)
+    filt = current_scope_filter()
+    scope_id = filt.active_scope_id if filt is not None else request_scope_id(resolved)
+    node_id = store.cold_node_id(source_file, body_hash, scope_id)
     payload = {
         "node_id": node_id,
         "point_id": point_id,
@@ -124,6 +129,9 @@ def record_cold_memory(
             **dict(dimensions or {}),
             "importance": int(importance),
             "importance_source": importance_source,
+            "scope_id": scope_id,
+            "owner_scope_id": scope_id,
+            "visibility_scope_id": scope_id,
         },
     }
     projection.project_one(_scope(context), "cold", payload, db_path=db_path)

@@ -15,6 +15,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.services.mcp import server_memory_graph  # noqa: E402
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     entities,
     graph,
@@ -29,6 +30,9 @@ class _GraphCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.db = os.path.join(self._tmp.name, "graph.sqlite")
+        self._ctx_bind = bind_tenant_context(TenantContext.default_local())
+        self._ctx_bind.__enter__()
+        self.addCleanup(self._ctx_bind.__exit__, None, None, None)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()

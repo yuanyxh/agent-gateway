@@ -19,8 +19,16 @@ StatusProvider = Callable[[TenantContext], dict[str, Any]]
 class _ActiveService:
     """Proxy that binds the tenant runtime around each async service call."""
 
-    def __init__(self, service: Any) -> None:
+    def __init__(
+        self,
+        service: Any,
+        *,
+        context: TenantContext | None = None,
+        maintenance: bool = False,
+    ) -> None:
         self._service = service
+        self._context = context
+        self._maintenance = maintenance
 
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self._service, name)
@@ -29,6 +37,14 @@ class _ActiveService:
 
         async def _run(*args: Any, **kwargs: Any) -> Any:
             async with self._service.active():
+                if self._maintenance and self._context is not None:
+                    from agent_gateway.core.scope import (
+                        bind_scope_filter,
+                        tenant_wide_scope_filter,
+                    )
+
+                    with bind_scope_filter(tenant_wide_scope_filter(self._context)):
+                        return await attr(*args, **kwargs)
                 return await attr(*args, **kwargs)
 
         return _run
@@ -95,6 +111,9 @@ def register_memory_methods(
 ) -> None:
     def lookup(context: TenantContext) -> Any:
         return _ActiveService(raw_lookup(context))
+
+    def maintenance_lookup(context: TenantContext) -> Any:
+        return _ActiveService(raw_lookup(context), context=context, maintenance=True)
 
     async def _health(
         context: TenantContext, _params: dict[str, Any], _progress: Any
@@ -250,13 +269,13 @@ def register_memory_methods(
     async def _archive_job(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
-        return await _result(lookup(context).maintenance_archive())
+        return await _result(maintenance_lookup(context).maintenance_archive())
 
     async def _consolidation_job(
         context: TenantContext, params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
         return await _result(
-            lookup(context).maintenance_consolidation(
+            maintenance_lookup(context).maintenance_consolidation(
                 str(params.get("job") or "daily"), bool(params.get("dry_run", False))
             )
         )
@@ -264,33 +283,35 @@ def register_memory_methods(
     async def _pending_reconcile(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
-        return await _result(lookup(context).maintenance_pending_reconcile())
+        return await _result(
+            maintenance_lookup(context).maintenance_pending_reconcile()
+        )
 
     async def _warm_hot(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
-        return await _result(lookup(context).maintenance_warm_hot())
+        return await _result(maintenance_lookup(context).maintenance_warm_hot())
 
     async def _auto_calibrate(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
-        return await _result(lookup(context).maintenance_auto_calibrate())
+        return await _result(maintenance_lookup(context).maintenance_auto_calibrate())
 
     async def _anchor_refresh(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
-        return await _result(lookup(context).maintenance_anchor_refresh())
+        return await _result(maintenance_lookup(context).maintenance_anchor_refresh())
 
     async def _auto_rejudge(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
-        return await _result(lookup(context).maintenance_auto_rejudge())
+        return await _result(maintenance_lookup(context).maintenance_auto_rejudge())
 
     async def _drain(
         context: TenantContext, params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
         return await _result(
-            lookup(context).maintenance_projection_drain(
+            maintenance_lookup(context).maintenance_projection_drain(
                 _int(params.get("limit", 100), 100)
             )
         )
@@ -302,14 +323,14 @@ def register_memory_methods(
         limit = int(raw_limit) if isinstance(raw_limit, (int, float)) else None
         pages = _int(params.get("pages", 5), 5)
         return await _result(
-            lookup(context).maintenance_projection_scan(limit, pages=pages)
+            maintenance_lookup(context).maintenance_projection_scan(limit, pages=pages)
         )
 
     async def _reconcile(
         context: TenantContext, params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
         return await _result(
-            lookup(context).maintenance_projection_reconcile(
+            maintenance_lookup(context).maintenance_projection_reconcile(
                 _int(params.get("limit", 500), 500)
             )
         )
@@ -317,7 +338,7 @@ def register_memory_methods(
     async def _rss_sample(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
-        return await _result(lookup(context).maintenance_rss_sample())
+        return await _result(maintenance_lookup(context).maintenance_rss_sample())
 
     maintenance_handlers: dict[str, Callable[..., Awaitable[dict[str, Any]]]] = {
         "maintenance.archive": _archive_job,

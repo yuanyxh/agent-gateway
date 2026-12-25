@@ -18,7 +18,7 @@ from mcp.types import TextContent  # noqa: E402
 
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
-from agent_gateway.core.tenant import TenantContext  # noqa: E402
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.edge.app import build_mcp_server  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
@@ -237,7 +237,8 @@ class ModuleConvergenceBaselineTest(unittest.TestCase):
         handler: Any,
         arguments: dict[str, Any],
     ) -> Any:
-        blocks: list[TextContent] = asyncio.run(handler(arguments))
+        with bind_tenant_context(TenantContext.default_local()):
+            blocks: list[TextContent] = asyncio.run(handler(arguments))
         return json.loads(blocks[0].text)
 
     def test_import_smoke(self) -> None:

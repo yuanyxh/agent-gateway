@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
@@ -17,6 +18,12 @@ SELF_ROLE = "self"
 SELF_ENTITY_NAME = "self"
 LEGACY_SELF_ENTITY_NAME = "用户"
 SELF_ENTITY_ID = entity_store.entity_id(LEGACY_SELF_ENTITY_NAME)
+_SELF_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/self")
+
+
+def self_entity_id(scope_id: str) -> str:
+    return str(uuid.uuid5(_SELF_NAMESPACE, str(scope_id or "")))
+
 
 _FACT_SQL = (
     "SELECT me.from_id, me.edge_id, me.to_id, me.predicate, me.supports, "
@@ -70,23 +77,73 @@ def is_current(valid_from: Any, valid_to: Any, now_dt: datetime | None = None) -
 
 
 def resolve_anchor_row(
-    connection: sqlite3.Connection, anchor: str, user_id: str
+    connection: sqlite3.Connection,
+    anchor: str,
+    user_id: str,
+    *,
+    scope_filter: Any = None,
+    scope_id: str | None = None,
 ) -> tuple[Any, ...] | None:
     text = str(anchor or "").strip()
     if not text:
         return None
     key = normalize_alias(text)
-    row: tuple[Any, ...] | None = connection.execute(
+    clauses = ["a.status='active'"]
+    clause_params: list[Any] = []
+    alias_params: list[Any] = []
+    allowed: list[str] = []
+    if scope_filter is not None:
+        allowed = list(scope_filter.readable_scope_ids)
+    elif scope_id:
+        allowed = [scope_id]
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    legacy = legacy_unscoped_visible()
+    if allowed:
+        marks = ",".join("?" for _ in allowed)
+        if legacy:
+            clauses.append(
+                f"(a.scope_id IN ({marks}) OR (a.scope_id='' AND e.scope_id IN ({marks})))"
+            )
+            clause_params.extend(allowed)
+            clause_params.extend(allowed)
+            alias_scope = f"(ea.scope_id IN ({marks}) OR ea.scope_id='')"
+        else:
+            clauses.append(f"a.scope_id IN ({marks})")
+            clause_params.extend(allowed)
+            alias_scope = f"ea.scope_id IN ({marks})"
+        alias_params.extend(allowed)
+    else:
+        alias_scope = "1=1"
+        if str(user_id or ""):
+            clauses.append("(a.scope='' OR a.scope=?)")
+            clause_params.append(str(user_id))
+    entity_match = (
+        "(a.scope_id='' OR e.scope_id='' OR a.scope_id=e.scope_id)"
+        if legacy
+        else "a.scope_id=e.scope_id"
+    )
+    sql = (
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.status, "
-        "a.role, a.implicit FROM anchors a "
-        "JOIN entities e ON e.entity_id=a.entity_id WHERE a.status='active' AND ("
+        "a.role, a.implicit, a.scope_id FROM anchors a "
+        f"JOIN entities e ON e.entity_id=a.entity_id AND {entity_match} "
+        f"WHERE {' AND '.join(clauses)} AND ("
         "a.entity_id=? OR e.name=? COLLATE NOCASE OR EXISTS ("
         "SELECT 1 FROM entity_aliases ea WHERE ea.entity_id=a.entity_id "
-        "AND ea.alias_key=? AND (ea.scope='' OR ea.scope=?))) "
+        f"AND ea.alias_key=? AND (ea.scope='' OR ea.scope=?) AND {alias_scope})) "
         "ORDER BY CASE WHEN a.entity_id=? THEN 0 ELSE 1 END, "
-        "a.priority DESC, a.use_count DESC, a.entity_id ASC LIMIT 1",
-        (text, text, key, str(user_id or ""), text),
-    ).fetchone()
+        "a.priority DESC, a.use_count DESC, a.entity_id ASC LIMIT 1"
+    )
+    params = [
+        *clause_params,
+        text,
+        text,
+        key,
+        str(user_id or ""),
+        *alias_params,
+        text,
+    ]
+    row: tuple[Any, ...] | None = connection.execute(sql, params).fetchone()
     return row
 
 
@@ -160,15 +217,36 @@ def _sort_facts(facts: list[dict[str, Any]]) -> None:
 
 
 def load_anchor_facts(
-    connection: sqlite3.Connection, entity_id: str, now_dt: datetime
+    connection: sqlite3.Connection,
+    entity_id: str,
+    now_dt: datetime,
+    *,
+    scope_id: str | None = None,
+    scope_ids: Iterable[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], int, int]:
     facts: list[dict[str, Any]] = []
     evidence: list[str] = []
     unjudged_count = 0
     non_anchor_count = 0
-    rows: list[tuple[Any, ...]] = connection.execute(
-        _FACT_SQL.format(placeholders="?"), (entity_id,)
-    ).fetchall()
+    allowed = list(scope_ids) if scope_ids is not None else []
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    legacy_tail = " OR me.scope_id=''" if legacy_unscoped_visible() else ""
+    rows: list[tuple[Any, ...]]
+    if allowed:
+        marks = ",".join("?" for _ in allowed)
+        sql = (
+            _FACT_SQL.format(placeholders="?")
+            + f" AND (me.scope_id IN ({marks}){legacy_tail})"
+        )
+        rows = connection.execute(sql, (entity_id, *allowed)).fetchall()
+    elif scope_id is None:
+        rows = connection.execute(
+            _FACT_SQL.format(placeholders="?"), (entity_id,)
+        ).fetchall()
+    else:
+        sql = _FACT_SQL.format(placeholders="?") + f" AND (me.scope_id=?{legacy_tail})"
+        rows = connection.execute(sql, (entity_id, scope_id)).fetchall()
     for row in rows:
         kind, fact, ev = _decode_fact_row(row[1:], now_dt)
         if kind == "unjudged":
@@ -187,10 +265,31 @@ def load_anchor_facts(
     return facts, evidence, unjudged_count, non_anchor_count
 
 
+def _fact_scope_sql(
+    column: str, scope_filter: Any = None, scope_id: str | None = None
+) -> tuple[str, list[Any]]:
+    allowed: list[str] = []
+    if scope_filter is not None:
+        allowed = list(scope_filter.readable_scope_ids)
+    elif scope_id:
+        allowed = [str(scope_id)]
+    if not allowed:
+        return "", []
+    marks = ",".join("?" for _ in allowed)
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    if legacy_unscoped_visible():
+        return f" AND ({column} IN ({marks}) OR {column}='')", [*allowed]
+    return f" AND {column} IN ({marks})", [*allowed]
+
+
 def load_anchor_facts_batch(
     connection: sqlite3.Connection,
     entity_ids: Iterable[str],
     now_dt: datetime,
+    *,
+    scope_filter: Any = None,
+    scope_id: str | None = None,
 ) -> dict[str, tuple[list[dict[str, Any]], list[str], int, int]]:
     ids: list[str] = []
     seen: set[str] = set()
@@ -205,11 +304,13 @@ def load_anchor_facts_batch(
     non_anchor_by_id: dict[str, int] = {item: 0 for item in ids}
     if not ids:
         return {}
+    scope_sql, scope_params = _fact_scope_sql("me.scope_id", scope_filter, scope_id)
     for start in range(0, len(ids), _BATCH_CHUNK):
         chunk = ids[start : start + _BATCH_CHUNK]
         placeholders = ",".join("?" for _ in chunk)
         rows: list[tuple[Any, ...]] = connection.execute(
-            _FACT_SQL.format(placeholders=placeholders), chunk
+            _FACT_SQL.format(placeholders=placeholders) + scope_sql,
+            [*chunk, *scope_params],
         ).fetchall()
         for row in rows:
             entity_id = str(row[0])
@@ -241,7 +342,11 @@ def load_anchor_facts_batch(
 
 
 def _resolve_active_ids(
-    connection: sqlite3.Connection, tokens: list[str]
+    connection: sqlite3.Connection,
+    tokens: list[str],
+    *,
+    scope_filter: Any = None,
+    scope_id: str | None = None,
 ) -> dict[str, str]:
     texts: list[str] = []
     seen: set[str] = set()
@@ -252,6 +357,26 @@ def _resolve_active_ids(
             texts.append(text)
     if not texts:
         return {}
+    allowed: list[str] = []
+    if scope_filter is not None:
+        allowed = list(scope_filter.readable_scope_ids)
+    elif scope_id:
+        allowed = [str(scope_id)]
+    scope_sql = ""
+    scope_params: list[object] = []
+    if allowed:
+        marks = ",".join("?" for _ in allowed)
+        from agent_gateway.core.scope import legacy_unscoped_visible
+
+        if legacy_unscoped_visible():
+            scope_sql = (
+                f" AND (a.scope_id IN ({marks}) OR (a.scope_id='' "
+                f"AND (e.scope_id IN ({marks}) OR e.scope_id='')))"
+            )
+            scope_params = [*allowed, *allowed]
+        else:
+            scope_sql = f" AND a.scope_id IN ({marks})"
+            scope_params = [*allowed]
     resolved_by_text: dict[str, str] = {}
     for start in range(0, len(texts), _RESOLVE_CHUNK):
         chunk = texts[start : start + _RESOLVE_CHUNK]
@@ -259,14 +384,15 @@ def _resolve_active_ids(
         params: list[object] = []
         for index, text in enumerate(chunk):
             params.extend([index, text, normalize_alias(text), ""])
+        params.extend(scope_params)
         rows = connection.execute(
             f"WITH tokens(tid, text, key, scope) AS (VALUES {values}) "
             "SELECT t.tid, a.entity_id FROM tokens t "
             "JOIN anchors a ON a.status='active' "
             "JOIN entities e ON e.entity_id=a.entity_id "
-            "WHERE a.entity_id=t.text OR e.name=t.text COLLATE NOCASE OR EXISTS ("
+            "WHERE (a.entity_id=t.text OR e.name=t.text COLLATE NOCASE OR EXISTS ("
             "SELECT 1 FROM entity_aliases ea WHERE ea.entity_id=a.entity_id "
-            "AND ea.alias_key=t.key AND (ea.scope='' OR ea.scope=t.scope)) "
+            f"AND ea.alias_key=t.key AND (ea.scope='' OR ea.scope=t.scope))){scope_sql} "
             "ORDER BY t.tid ASC, CASE WHEN a.entity_id=t.text THEN 0 ELSE 1 END, "
             "a.priority DESC, a.use_count DESC, a.entity_id ASC",
             params,
@@ -288,6 +414,9 @@ def summary_facts_with_connection(
     connection: sqlite3.Connection,
     anchor_ids: Iterable[str],
     now_dt: datetime,
+    *,
+    scope_filter: Any = None,
+    scope_id: str | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     tokens: list[str] = []
     seen: set[str] = set()
@@ -298,8 +427,16 @@ def summary_facts_with_connection(
             tokens.append(value)
     if not tokens:
         return {}
-    resolved = _resolve_active_ids(connection, tokens)
-    loaded = load_anchor_facts_batch(connection, resolved.values(), now_dt)
+    resolved = _resolve_active_ids(
+        connection, tokens, scope_filter=scope_filter, scope_id=scope_id
+    )
+    loaded = load_anchor_facts_batch(
+        connection,
+        resolved.values(),
+        now_dt,
+        scope_filter=scope_filter,
+        scope_id=scope_id,
+    )
     result: dict[str, list[dict[str, Any]]] = {}
     for token in tokens:
         entity_id = resolved.get(token)
@@ -316,12 +453,17 @@ def summary_facts_with_connection(
 def summary_facts_batch(
     anchor_ids: Iterable[str], *, db_path: str | None = None
 ) -> dict[str, list[dict[str, Any]]]:
+    from agent_gateway.core.scope import current_scope_filter
+
     tokens = list(anchor_ids)
     if not tokens:
         return {}
     now_dt = datetime.now().astimezone()
+    scope_filter = current_scope_filter()
     with store.connect(db_path) as connection:
-        return summary_facts_with_connection(connection, tokens, now_dt)
+        return summary_facts_with_connection(
+            connection, tokens, now_dt, scope_filter=scope_filter
+        )
 
 
 def summary_facts(

@@ -162,6 +162,11 @@ def migrate_network(
                         ),
                         default=now.isoformat(),
                     ),
+                    "scope_id": str(
+                        members[0].get("owner_scope_id")
+                        or members[0].get("visibility_scope_id")
+                        or ""
+                    ),
                 },
                 db_path=db_path,
             )
@@ -370,24 +375,37 @@ def _try_hot() -> Any:
 
 
 def _group_nodes(db_path: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    from agent_gateway.core.scope import current_scope_filter, node_visible
+
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    scope_filter = current_scope_filter()
     with store.connect(db_path) as connection:
         rows = connection.execute(
-            "SELECT m.neuron_id, n.node_id, n.title, n.metadata, n.created_at, n.layer "
+            "SELECT m.neuron_id, n.node_id, n.title, n.metadata, n.created_at, "
+            "n.layer, n.owner_scope_id, n.visibility_scope_id "
             "FROM neuron_members m JOIN memory_nodes n ON n.node_id=m.memory_id "
             "WHERE n.status='active' ORDER BY m.neuron_id"
         ).fetchall()
-    for neuron_id, node_id, title, metadata, created_at, layer in rows:
-        groups[str(neuron_id)].append(
+    for row in rows:
+        if scope_filter is not None and not node_visible(
             {
-                "node_id": str(node_id),
-                "title": str(title or ""),
-                "metadata": _metadata(metadata),
-                "created_at": str(created_at or ""),
-                "layer": str(layer or "hot"),
+                "owner_scope_id": row[6],
+                "visibility_scope_id": row[7],
+                "metadata": row[3],
+            },
+            scope_filter,
+        ):
+            continue
+        groups[str(row[0])].append(
+            {
+                "node_id": str(row[1]),
+                "title": str(row[2] or ""),
+                "metadata": _metadata(row[3]),
+                "created_at": str(row[4] or ""),
+                "layer": str(row[5] or "hot"),
             }
         )
-    return dict(groups)
+    return {key: value for key, value in groups.items() if value}
 
 
 def group_centroids(
@@ -1312,16 +1330,27 @@ def write_bridges(bridges: list[dict[str, Any]], *, db_path: str | None = None) 
         for item in bridges:
             left, right = sorted((item["left_group"], item["right_group"]))
             weight = float(item.get("final_weight") or 0.0)
+            scope_id = network._neuron_scope(connection, left)
             cursor = connection.execute(
                 "INSERT INTO synapses (from_neuron, to_neuron, weight, "
-                "base_weight, relation, kind, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?) "
+                "base_weight, relation, kind, status, created_at, updated_at, scope_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?) "
                 "ON CONFLICT(from_neuron, to_neuron) DO UPDATE SET "
                 "status='active', weight=MAX(synapses.weight, excluded.weight), "
                 "base_weight=MAX(synapses.base_weight, excluded.base_weight), "
                 "updated_at=excluded.updated_at "
                 "WHERE synapses.status!='active'",
-                (left, right, weight, weight, BRIDGE_KIND, BRIDGE_KIND, now, now),
+                (
+                    left,
+                    right,
+                    weight,
+                    weight,
+                    BRIDGE_KIND,
+                    BRIDGE_KIND,
+                    now,
+                    now,
+                    scope_id,
+                ),
             )
             written += cursor.rowcount
     return written
@@ -1334,11 +1363,27 @@ def enforce_degree_cap(
     dry_run: bool = False,
     context: TenantContext | None = None,
 ) -> int:
+    from agent_gateway.core.scope import current_scope_filter, legacy_unscoped_visible
+
     resolved_cap = _settings(context).max_synapse_degree if cap is None else cap
+    scope_filter = current_scope_filter()
+    scope_sql = ""
+    scope_params: list[Any] = []
+    if scope_filter is not None:
+        allowed = list(scope_filter.readable_scope_ids)
+        if not allowed:
+            return 0
+        marks = ",".join("?" for _ in allowed)
+        if legacy_unscoped_visible():
+            scope_sql = f" AND (scope_id IN ({marks}) OR scope_id='')"
+        else:
+            scope_sql = f" AND scope_id IN ({marks})"
+        scope_params = [*allowed]
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT synapse_id, from_neuron, to_neuron FROM synapses "
-            "WHERE status='active' ORDER BY weight DESC, synapse_id"
+            f"WHERE status='active'{scope_sql} ORDER BY weight DESC, synapse_id",
+            scope_params,
         ).fetchall()
         kept: dict[str, int] = defaultdict(int)
         archive: list[int] = []

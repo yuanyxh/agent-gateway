@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core import settings as core_settings  # noqa: E402
-from agent_gateway.core.tenant import TenantContext  # noqa: E402
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.core.models import (  # noqa: E402
     configured_model_id,
     index_name,
@@ -999,6 +999,9 @@ class ArchiveAndForgetTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self._ctx_bind = bind_tenant_context(TenantContext.default_local())
+        self._ctx_bind.__enter__()
+        self.addCleanup(self._ctx_bind.__exit__, None, None, None)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()

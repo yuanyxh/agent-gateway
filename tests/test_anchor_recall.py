@@ -19,7 +19,10 @@ from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core.models import model_spec  # noqa: E402
 from agent_gateway.core.settings import StorageLayout  # noqa: E402
-from agent_gateway.core.tenant import TenantContext  # noqa: E402
+from agent_gateway.core.tenant import (  # noqa: E402
+    TenantContext,
+    bind_tenant_context,
+)
 
 DEFAULT_USER_ID = TenantContext.default_local().user_id
 EMBEDDER_SPEC = StorageLayout.from_config(TenantContext.default_local()).embedder_spec
@@ -200,9 +203,10 @@ class AnchorRecallTest(unittest.TestCase):
                 server_recall_tools, "memory_neuron_eval_freeze", return_value=True
             ),
         ):
-            blocks = asyncio.run(
-                _resolve(server_recall_tools._handle_recall(arguments))
-            )
+            with bind_tenant_context(TenantContext.default_local()):
+                blocks = asyncio.run(
+                    _resolve(server_recall_tools._handle_recall(arguments))
+                )
         return json.loads(blocks[0].text)
 
     def test_recall_injects_self_and_place_anchors(self) -> None:
@@ -320,9 +324,10 @@ class AnchorRecallTest(unittest.TestCase):
             ),
             mock.patch.object(store, "graph_db_path", return_value=Path(self.db)),
         ):
-            blocks = asyncio.run(
-                _resolve(server_anchor_tools._handle_anchor_get({"anchor": "self"}))
-            )
+            with bind_tenant_context(TenantContext.default_local()):
+                blocks = asyncio.run(
+                    _resolve(server_anchor_tools._handle_anchor_get({"anchor": "self"}))
+                )
         payload = json.loads(blocks[0].text)
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["anchor"]["name"], "self")

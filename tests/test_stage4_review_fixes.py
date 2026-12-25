@@ -30,7 +30,7 @@ from starlette.testclient import TestClient
 from agent_gateway.core import config, settings as core_settings
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.services.mcp import server_memory
 from agent_gateway.services.edge import routes as server_app
 from agent_gateway.services.memory import service as memory_service_module
@@ -1243,7 +1243,8 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
                     {"keywords": ["x"], "max_chars": 24000}
                 )
 
-            blocks = asyncio.run(call_recall())
+            with bind_tenant_context(TenantContext.default_local()):
+                blocks = asyncio.run(call_recall())
         payload = json.loads(blocks[0].text)
         self.assertEqual(payload["truncated_by"], "limit,relevance")
         self.assertEqual(payload["remaining"], 1)

@@ -72,12 +72,49 @@ def add_edge(
     return add_edges([(from_id, to_id, type, weight, metadata)], db_path=db_path) > 0
 
 
+def _node_scopes(
+    connection: sqlite3.Connection, node_ids: set[str]
+) -> dict[str, tuple[str, str]]:
+    if not node_ids:
+        return {}
+    marks = ",".join("?" for _ in node_ids)
+    rows = connection.execute(
+        f"SELECT node_id, owner_scope_id, visibility_scope_id FROM memory_nodes "
+        f"WHERE node_id IN ({marks})",
+        tuple(node_ids),
+    ).fetchall()
+    return {str(row[0]): (str(row[1] or ""), str(row[2] or "")) for row in rows}
+
+
+def _edge_scope(
+    scopes: dict[str, tuple[str, str]],
+    from_id: str,
+    to_id: str,
+    fallback: str,
+) -> str | None:
+    left = {scope for scope in scopes.get(from_id, ("", "")) if scope}
+    right = {scope for scope in scopes.get(to_id, ("", "")) if scope}
+    if left and right:
+        common = left & right
+        if not common:
+            return None
+        return sorted(common)[0]
+    if left:
+        return sorted(left)[0]
+    if right:
+        return sorted(right)[0]
+    return fallback
+
+
 def add_edges(edges: Sequence[EdgeRecord], db_path: str | None = None) -> int:
     """Write every edge in one transaction; duplicates refresh the stored weight."""
     if not edges:
         return 0
+    from agent_gateway.core.scope import request_scope_id
+
     now = datetime.now().isoformat()
-    rows: list[tuple[str, str, str, float, str, str]] = []
+    fallback_scope = request_scope_id()
+    candidates: list[tuple[str, str, str, float, str]] = []
     rejected = 0
     for edge in edges:
         from_id, to_id, type = edge[0], edge[1], edge[2]
@@ -87,27 +124,49 @@ def add_edges(edges: Sequence[EdgeRecord], db_path: str | None = None) -> int:
         weight = edge[3] if len(edge) > 3 else 1.0
         metadata = edge[4] if len(edge) > 4 else None
         payload = json.dumps(metadata or {}, ensure_ascii=False, sort_keys=True)
-        rows.append((from_id, to_id, type, weight, now, payload))
-    if rejected:
-        logger.warning(f"[memory-graph] rejected {rejected}/{len(edges)} edges")
-    if not rows:
-        return 0
+        candidates.append((from_id, to_id, type, weight, payload))
+    rows: list[tuple[str, str, str, float, str, str, str]] = []
+    rejected_scope = 0
     try:
         with store.connect(db_path) as connection:
+            node_ids = {
+                node for from_id, to_id, *_ in candidates for node in (from_id, to_id)
+            }
+            scopes = _node_scopes(connection, node_ids)
+            for from_id, to_id, type, weight, payload in candidates:
+                scope_id = _edge_scope(scopes, from_id, to_id, fallback_scope)
+                if scope_id is None:
+                    rejected_scope += 1
+                    continue
+                rows.append((from_id, to_id, type, weight, now, payload, scope_id))
+            if rejected_scope:
+                logger.warning(
+                    f"[memory-graph] rejected {rejected_scope} cross-scope edges"
+                )
+            if not rows:
+                if rejected or rejected_scope:
+                    logger.warning(
+                        f"[memory-graph] rejected {rejected}/{len(edges)} edges"
+                    )
+                return 0
             connection.executemany(
                 """
                 INSERT INTO memory_edges
-                  (from_id, to_id, type, predicate, weight, created_at, metadata)
-                VALUES (?, ?, ?, '', ?, ?, ?)
+                  (from_id, to_id, type, predicate, weight, created_at, metadata, scope_id)
+                VALUES (?, ?, ?, '', ?, ?, ?, ?)
                 ON CONFLICT(from_id, to_id, type, predicate) DO UPDATE SET
                   weight=excluded.weight,
-                  metadata=excluded.metadata
+                  metadata=excluded.metadata,
+                  scope_id=CASE WHEN excluded.scope_id != ''
+                    THEN excluded.scope_id ELSE memory_edges.scope_id END
                 """,
                 rows,
             )
     except sqlite3.Error as e:
         logger.warning(f"[memory-graph] edge write failed ({len(rows)} rows): {e}")
         raise
+    if rejected:
+        logger.warning(f"[memory-graph] rejected {rejected}/{len(edges)} edges")
     return len(rows)
 
 
@@ -174,6 +233,36 @@ def has_edge(
         return connection.execute(sql, params).fetchone() is not None
 
 
+def _node_in_scope(
+    connection: sqlite3.Connection, node_id: str, scope_filter: Any
+) -> bool:
+    if scope_filter is None:
+        return True
+    from agent_gateway.core.scope import node_visible
+
+    row = connection.execute(
+        "SELECT owner_scope_id, visibility_scope_id, metadata "
+        "FROM memory_nodes WHERE node_id=?",
+        (node_id,),
+    ).fetchone()
+    if row is None:
+        return True
+    meta: dict[str, Any] = {}
+    try:
+        parsed = json.loads(row[2]) if row[2] else {}
+        meta = parsed if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError):
+        meta = {}
+    return node_visible(
+        {
+            "owner_scope_id": str(row[0] or ""),
+            "visibility_scope_id": str(row[1] or ""),
+            "metadata": meta,
+        },
+        scope_filter,
+    )
+
+
 def walk(
     node_id: str,
     edge_type: str,
@@ -181,6 +270,7 @@ def walk(
     direction: str = "both",
     max_nodes: int | None = None,
     db_path: str | None = None,
+    scope_filter: Any = None,
 ) -> dict[str, Any]:
     """Breadth-first walk along one edge type until the chain ends or the cap hits."""
     if edge_type not in EDGE_TYPES:
@@ -196,10 +286,12 @@ def walk(
             following = []
             for current in frontier:
                 for edge in _edges_touching(connection, current, edge_type, direction):
-                    edges[(edge["from_id"], edge["to_id"], edge["type"])] = edge
                     other = (
                         edge["to_id"] if edge["from_id"] == current else edge["from_id"]
                     )
+                    if not _node_in_scope(connection, other, scope_filter):
+                        continue
+                    edges[(edge["from_id"], edge["to_id"], edge["type"])] = edge
                     if other in seen:
                         continue
                     if len(order) >= ceiling:
@@ -210,6 +302,12 @@ def walk(
                     following.append(other)
             frontier = following
     nodes = store.get_nodes(order, db_path=db_path)
+    if scope_filter is not None:
+        from agent_gateway.core.scope import node_visible
+
+        nodes = {
+            key: node for key, node in nodes.items() if node_visible(node, scope_filter)
+        }
     return {
         "root": node_id,
         "edge": edge_type,
@@ -247,6 +345,7 @@ def walk_sources(
     *,
     max_nodes: int | None = None,
     db_path: str | None = None,
+    scope_filter: Any = None,
 ) -> dict[str, Any]:
     """Cold summary -> its source memories -> each source's version chain."""
     ceiling = max_nodes or MAX_NODES["derived_from"]
@@ -257,6 +356,13 @@ def walk_sources(
         limit=ceiling,
         db_path=db_path,
     )
+    if scope_filter is not None:
+        with store.connect(db_path) as connection:
+            direct = [
+                edge
+                for edge in direct
+                if _node_in_scope(connection, edge["to_id"], scope_filter)
+            ]
     order = [node_id] + [edge["to_id"] for edge in direct]
     edges: dict[tuple[str, str, str], dict[str, Any]] = {
         (edge["from_id"], edge["to_id"], edge["type"]): edge for edge in direct
@@ -264,7 +370,12 @@ def walk_sources(
     truncated = len(order) >= ceiling
     for source in order[1:]:
         chain = walk(
-            source, "supersedes", direction="both", max_nodes=50, db_path=db_path
+            source,
+            "supersedes",
+            direction="both",
+            max_nodes=50,
+            db_path=db_path,
+            scope_filter=scope_filter,
         )
         for node in chain["nodes"]:
             if node["node_id"] not in order:
@@ -275,6 +386,12 @@ def walk_sources(
         for edge in chain["edges"]:
             edges[(edge["from_id"], edge["to_id"], edge["type"])] = edge
     nodes = store.get_nodes(order, db_path=db_path)
+    if scope_filter is not None:
+        from agent_gateway.core.scope import node_visible
+
+        nodes = {
+            key: node for key, node in nodes.items() if node_visible(node, scope_filter)
+        }
     return {
         "root": node_id,
         "edge": "derived_from",

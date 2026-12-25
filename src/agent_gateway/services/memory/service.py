@@ -27,6 +27,12 @@ from agent_gateway.core.embedder import embed_doc, embed_query
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import visible_to
 from agent_gateway.core.observability import Event, event_fields
+from agent_gateway.core.scope import (
+    SCOPE_FIELD,
+    bind_scope_filter,
+    metadata_visible,
+    scope_filter_for_context,
+)
 from agent_gateway.core.settings import (
     COLD_SOURCE_MEMORY_IDS_FIELD,
     COLD_STALE_FIELD,
@@ -176,10 +182,57 @@ class MemoryService:
         refresh_runtime: anchor_summary_refresh.AnchorSummaryRefreshRuntime
         | None = None,
     ) -> None:
-        self.context = context
+        self._base_context = context
         self.runtime = runtime
         self.refresh_runtime = refresh_runtime
         self._client_lock = asyncio.Lock()
+
+    @property
+    def context(self) -> TenantContext:
+        from agent_gateway.core.tenant import current_tenant_context
+
+        bound = current_tenant_context()
+        if bound is not None and bound.root == self._base_context.root:
+            return bound
+        return self._base_context
+
+    @context.setter
+    def context(self, value: TenantContext) -> None:
+        self._base_context = value
+
+    def _scope_filter(self) -> Any:
+        from agent_gateway.core.scope import (
+            current_scope_filter,
+        )
+
+        bound = current_scope_filter()
+        if bound is not None:
+            return bound
+        return scope_filter_for_context(self.context)
+
+    def _scoped_node(self, node_id: str) -> dict[str, Any] | None:
+        filt = self._scope_filter()
+        node = memory_store.get_node(node_id, scope_filter=filt)
+        if node is None:
+            node = memory_store.find_node_by_point_id(node_id, scope_filter=filt)
+        return node
+
+    def _scope_denied(self, node_id: str, action: str) -> None:
+        from agent_gateway.core.conventions import format_utc_timestamp
+
+        logger.warning(
+            json.dumps(
+                {
+                    "ts": format_utc_timestamp(),
+                    "msg": str(Event.CROSS_SCOPE_DENIED),
+                    "event": str(Event.CROSS_SCOPE_DENIED),
+                    "reason": action,
+                    "tenant_id": self.context.tenant_id,
+                    "scope_id": self._scope_filter().active_scope_id,
+                },
+                ensure_ascii=False,
+            )
+        )
 
     @property
     def layout(self) -> StorageLayout:
@@ -232,12 +285,20 @@ class MemoryService:
             "queue": self._queue_stats(),
         }
 
+    def _admin_denied(self) -> ServiceResponse | None:
+        from agent_gateway.core.scope import current_principal
+
+        principal = current_principal()
+        if principal is None or principal.mode == "local" or "admin" in principal.roles:
+            return None
+        return ServiceResponse(403, error_envelope("unauthorized"))
+
     def _queue_stats(self) -> dict[str, Any]:
         try:
             from agent_gateway.services.memory.sync_store import readonly_queue_stats
 
             path = str(self.context.path("data/memory_sync.sqlite"))
-            return readonly_queue_stats(path)
+            return readonly_queue_stats(path, scope_filter=self._scope_filter())
         except Exception as exc:  # noqa: BLE001
             return {"error": str(exc)}
 
@@ -352,10 +413,12 @@ class MemoryService:
                         [memory_id],
                         STATUS_DELETED,
                         context=self.context,
+                        scope_filter=self._scope_filter(),
                     )
                     hot_ok = int(status_result.get("updated") or 0) > 0
                     result["hot"] = {"success": hot_ok, **status_result}
                     if not hot_ok:
+                        self._scope_denied(memory_id, "forget")
                         result["errors"].append(f"hot forget failed: {memory_id}")
                         result["success"] = False
                 except Exception as exc:  # noqa: BLE001
@@ -387,6 +450,23 @@ class MemoryService:
 
     async def _forget_cold(self, point_id: str) -> dict[str, Any]:
         ctx = self.context
+        qdrant = self.runtime.get_qdrant()
+        points = await asyncio.to_thread(
+            qdrant.retrieve,
+            collection_name=self.layout.cold_collection,
+            ids=[point_id],
+            with_payload=True,
+        )
+        if isinstance(points, (list, tuple)) and points:
+            payload = dict(points[0].payload or {})
+            filt = self._scope_filter()
+            scope_id = str(payload.get(SCOPE_FIELD) or payload.get("scope_id") or "")
+            if not (
+                (scope_id and filt.contains(scope_id))
+                or (not scope_id and str(payload.get("user_id") or "") == ctx.user_id)
+            ):
+                self._scope_denied(point_id, "forget_cold")
+                return {"success": False, "point_id": point_id, "error": "not_found"}
         intent = await asyncio.to_thread(
             write_sync.begin,
             ctx,
@@ -404,7 +484,11 @@ class MemoryService:
         except Exception as exc:
             write_sync.fail(intent, exc)
             raise
-        node = await asyncio.to_thread(memory_store.find_node_by_point_id, point_id)
+        node = await asyncio.to_thread(
+            memory_store.find_node_by_point_id,
+            point_id,
+            scope_filter=self._scope_filter(),
+        )
         node_updated = False
         if node is not None:
             node_updated = await asyncio.to_thread(
@@ -462,7 +546,16 @@ class MemoryService:
         results: list[dict[str, Any]] = []
         for mid in memory_ids:
             try:
-                ok = await asyncio.to_thread(set_processed_bit, mid, bit, value)
+                ok = await asyncio.to_thread(
+                    set_processed_bit,
+                    mid,
+                    bit,
+                    value,
+                    context=self.context,
+                    scope_filter=self._scope_filter(),
+                )
+                if not ok:
+                    self._scope_denied(str(mid), "set_memory_processed")
                 results.append({"memory_id": mid, "success": ok})
             except Exception as exc:  # noqa: BLE001
                 results.append({"memory_id": mid, "success": False, "error": str(exc)})
@@ -761,6 +854,7 @@ class MemoryService:
         ctx = self.context
         layout = self.layout
         floors = floors_for(layout.embedder_spec.tag, ctx)
+        scope_filter = self._scope_filter()
         arms: list[Any] = []
         memory_arms: list[Any] = []
         if hot_enabled:
@@ -770,6 +864,7 @@ class MemoryService:
                     include_archived=include_archived,
                     include_superseded=include_superseded,
                     context=ctx,
+                    scope_filter=scope_filter,
                 )
             )
         if cold_enabled:
@@ -777,6 +872,8 @@ class MemoryService:
                 ColdMemoryArm(
                     min_score=floors["cold"],
                     include_archived=include_archived,
+                    context=ctx,
+                    scope_filter=scope_filter,
                 )
             )
         layers = tuple(
@@ -791,6 +888,7 @@ class MemoryService:
                     include_superseded=include_superseded,
                     layers=layers,
                     context=ctx,
+                    scope_filter=scope_filter,
                 )
             )
         arms.extend(memory_arms)
@@ -798,7 +896,7 @@ class MemoryService:
         if memory_arms:
             stages.append(Stage(name="memory", arms=memory_arms))
         if config.memory_brain_semantic(ctx):
-            semantic_arm = SemanticArm(context=ctx)
+            semantic_arm = SemanticArm(context=ctx, scope_filter=scope_filter)
             arms.append(semantic_arm)
             stages.append(Stage(name="semantic", arms=[semantic_arm]))
         notes_arm = NotesArm(
@@ -821,11 +919,16 @@ class MemoryService:
             gate=LayerPresenceGate(),
             reranker=get_reranker() if _recall_rerank_enabled() else None,
             expander=lambda query, items, filters: expand_episodes(
-                query, items, filters, context=ctx
+                query,
+                items,
+                filters,
+                context=ctx,
+                scope_filter=scope_filter,
             ),
             stages=stages,
             layered=True,
             context=ctx,
+            scope_filter=scope_filter,
         )
 
     async def tool_catch_up(self, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -852,11 +955,13 @@ class MemoryService:
             logger.warning("Hot layer catch_up failed: %s", exc)
             data = []
         since_ts = (datetime.now() - timedelta(days=since_days)).timestamp()
+        scope_filter = self._scope_filter()
         data = [
             m
             for m in data
             if datetime.fromisoformat(m.get("created_at", "")).timestamp() >= since_ts
             and visible_to(m.get("metadata"), agent_id)
+            and metadata_visible(m.get("metadata"), scope_filter)
             and _memory_status(m.get("metadata")) != STATUS_DELETED
             and (
                 include_superseded
@@ -894,12 +999,10 @@ class MemoryService:
         node_id = str(arguments.get("node_id") or "").strip()
         if not node_id:
             return {"error": "node_id is required"}
-        node = memory_store.get_node(node_id) or memory_store.find_node_by_point_id(
-            node_id
-        )
+        node = await asyncio.to_thread(self._scoped_node, node_id)
         if node is None:
             logger.info("[memory-tool] memory_get miss: %s", node_id)
-            return {"node_id": node_id, "found": False}
+            return {"node_id": node_id, "found": False, "error": "not_found"}
         try:
             content = await asyncio.to_thread(self._read_node_content, node)
         except Exception as exc:  # noqa: BLE001
@@ -952,7 +1055,16 @@ class MemoryService:
         )
         if not points:
             return ""
-        return str((points[0].payload or {}).get("content") or "")
+        payload = dict(points[0].payload or {})
+        scope_id = str(payload.get(SCOPE_FIELD) or "")
+        filt = self._scope_filter()
+        if scope_id and not filt.contains(scope_id):
+            return ""
+        if not scope_id:
+            legacy_user = str(payload.get("user_id") or "")
+            if not legacy_user or legacy_user != self.context.user_id:
+                return ""
+        return str(payload.get("content") or "")
 
     def _note_content(self, node: dict[str, Any]) -> str:
         rel = str(node.get("source_file") or "")
@@ -969,6 +1081,23 @@ class MemoryService:
         except OSError:
             return ""
 
+    def _neuron_visible(self, neuron_id: str, scope_filter: Any) -> bool:
+        from agent_gateway.services.memory import store
+
+        if not neuron_id:
+            return False
+        if store.get_node(neuron_id, scope_filter=scope_filter) is not None:
+            return True
+        try:
+            members = network.members_of(neuron_id, limit=50)
+        except Exception:
+            return False
+        for member in members:
+            node_id = str(member.get("node_id") or "")
+            if node_id and store.get_node(node_id, scope_filter=scope_filter):
+                return True
+        return False
+
     async def tool_memory_expand(self, arguments: dict[str, Any]) -> dict[str, Any]:
         node_id = str(arguments.get("node_id") or "").strip()
         if not node_id:
@@ -976,11 +1105,9 @@ class MemoryService:
         hops = max(1, min(10, _int_arg(arguments, "hops", 2)))
         limit = max(1, min(50, _int_arg(arguments, "limit", 20)))
         budget = max(1, min(5000, _int_arg(arguments, "budget", 500)))
-        node = memory_store.get_node(node_id) or memory_store.find_node_by_point_id(
-            node_id
-        )
+        node = await asyncio.to_thread(self._scoped_node, node_id)
         if node is None:
-            return {"node_id": node_id, "found": False}
+            return {"node_id": node_id, "found": False, "error": "not_found"}
         canonical = str(node.get("node_id") or node_id)
         neuron_id = await asyncio.to_thread(network.neuron_of, canonical)
         if not neuron_id:
@@ -989,6 +1116,20 @@ class MemoryService:
         result = await asyncio.to_thread(
             index.expand, neuron_id, hops=hops, limit=limit, budget=budget
         )
+        filt = self._scope_filter()
+        if isinstance(result, dict) and isinstance(result.get("neurons"), list):
+            visible: list[dict[str, Any]] = []
+            for item in result["neurons"]:
+                if not isinstance(item, dict):
+                    continue
+                item_neuron = str(item.get("neuron_id") or "")
+                path = [str(part) for part in item.get("path") or []]
+                if not self._neuron_visible(item_neuron, filt):
+                    continue
+                if any(not self._neuron_visible(part, filt) for part in path):
+                    continue
+                visible.append(item)
+            result["neurons"] = visible
         return {
             "node_id": canonical,
             "neuron_id": neuron_id,
@@ -1010,12 +1151,10 @@ class MemoryService:
             }
         if direction not in ("up", "down", "both"):
             return {"error": "direction must be up, down or both"}
-        node = memory_store.get_node(node_id) or memory_store.find_node_by_point_id(
-            node_id
-        )
+        node = await asyncio.to_thread(self._scoped_node, node_id)
         if node is None:
             logger.info("[memory-tool] memory_graph miss: %s", node_id)
-            return {"node_id": node_id, "found": False}
+            return {"node_id": node_id, "found": False, "error": "not_found"}
         canonical = str(node.get("node_id") or node_id)
         if edge in ("synapse", "associative"):
             group = network.neuron_of(canonical) or str(
@@ -1025,9 +1164,12 @@ class MemoryService:
                 return {"found": True, "node_id": canonical, "group": "", "links": []}
             if edge == "synapse":
                 links = []
+                filt = self._scope_filter()
                 for link in await asyncio.to_thread(
                     network.synapses_of, group, limit=limit
                 ):
+                    if not self._neuron_visible(str(link["other"]), filt):
+                        continue
                     other = await asyncio.to_thread(network.get_neuron, link["other"])
                     links.append(
                         {
@@ -1051,6 +1193,12 @@ class MemoryService:
                 [{"memory_id": canonical, "neuron_id": group, "activation": 1.0}],
                 visited_cap=limit,
             )
+            filt = self._scope_filter()
+            result["activated"] = [
+                item
+                for item in result.get("activated", [])
+                if self._neuron_visible(str(item.get("neuron_id") or ""), filt)
+            ]
             no_neighbor = all(
                 item.get("neuron_id") == group for item in result["activated"]
             )
@@ -1064,9 +1212,13 @@ class MemoryService:
                 "no_neighbor": no_neighbor,
             }
         try:
+            filt = self._scope_filter()
             if edge == "derived_from":
                 result = await asyncio.to_thread(
-                    graph.walk_sources, canonical, max_nodes=limit
+                    graph.walk_sources,
+                    canonical,
+                    max_nodes=limit,
+                    scope_filter=filt,
                 )
             else:
                 result = await asyncio.to_thread(
@@ -1075,6 +1227,7 @@ class MemoryService:
                     edge,
                     direction=direction,
                     max_nodes=limit,
+                    scope_filter=filt,
                 )
         except ValueError as exc:
             return {"error": str(exc)}
@@ -1123,6 +1276,7 @@ class MemoryService:
                 anchor_summary_store.summary_view,
                 entity_id,
                 facts=profile.get("facts") or [],
+                scope_id=self._scope_filter().active_scope_id,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[anchor_summary] summary read failed: %s", exc)
@@ -1274,7 +1428,9 @@ class MemoryService:
         source_file = str(body.get("source_file", ""))
         importance = max(1, min(10, _int_arg(body, "importance", 5)))
         now_iso = datetime.now().isoformat()
-        point_id = memory_store.cold_point_id(source_file, content)
+        point_id = memory_store.cold_point_id(
+            self._scope_filter().active_scope_id, source_file, content
+        )
         source_ids = body.get(COLD_SOURCE_MEMORY_IDS_FIELD, [])
         dimensions = await asyncio.to_thread(
             memory_link.inherit_source_dimensions, source_ids
@@ -1307,6 +1463,9 @@ class MemoryService:
             "archived": False,
             "tags": body.get("tags", []),
             "user_id": ctx.user_id,
+            "owner_user_id": ctx.user_id,
+            "tenant_id": ctx.tenant_id,
+            "scope_id": self._scope_filter().active_scope_id,
             "confidence": body.get("confidence", 1.0),
             "importance": importance,
             "importance_source": (
@@ -1454,11 +1613,18 @@ class MemoryService:
     ) -> dict[str, Any]:
         limit = max(1, min(int(limit), 1000))
         offset = max(0, int(offset))
+        scope_filter = self._scope_filter()
         try:
             data, paging = self._scroll_hot_rows()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Recent memory scroll failed: %s", exc)
             data, paging = [], {"mode": "error", "truncated": False, "pages": 0}
+        data = [
+            item
+            for item in data
+            if not isinstance(item, dict)
+            or metadata_visible(item.get("metadata"), scope_filter)
+        ]
         if since_str:
             try:
                 since_dt = datetime.fromisoformat(since_str.replace("Z", "+00:00"))
@@ -1534,9 +1700,17 @@ class MemoryService:
         failed_ids: list[Any] = []
         for mid in memory_ids:
             try:
-                if await asyncio.to_thread(set_processed_bit, mid, bit, value):
+                if await asyncio.to_thread(
+                    set_processed_bit,
+                    mid,
+                    bit,
+                    value,
+                    context=self.context,
+                    scope_filter=self._scope_filter(),
+                ):
                     updated += 1
                 else:
+                    self._scope_denied(str(mid), "memories_processed")
                     failed_ids.append(mid)
             except Exception:
                 failed_ids.append(mid)
@@ -1576,6 +1750,7 @@ class MemoryService:
                 status,
                 body.get("superseded_by", ""),
                 context=self.context,
+                scope_filter=self._scope_filter(),
             )
             return ServiceResponse(200, dict(result))
         except Exception as exc:  # noqa: BLE001
@@ -1588,10 +1763,15 @@ class MemoryService:
             if self.runtime.get_hot_memory() is None:
                 await ensure_hot_memory(self.context)
             result = await asyncio.to_thread(
-                memory_archive.archive_status, self.runtime.get_hot_memory()
+                memory_archive.archive_status,
+                self.runtime.get_hot_memory(),
+                self._scope_filter(),
             )
             return ServiceResponse(200, dict(result))
         action = str(body.get("action") or "").strip()
+        denied = self._admin_denied()
+        if denied is not None:
+            return denied
         if action not in ("run", "rollback"):
             return ServiceResponse(400, {"error": "action must be run or rollback"})
         if not await ensure_hot_memory(self.context):
@@ -1599,7 +1779,9 @@ class MemoryService:
         hot = self.runtime.get_hot_memory()
         if action == "rollback":
             result = await asyncio.to_thread(memory_archive.rollback_relocated, hot)
-            status = await asyncio.to_thread(memory_archive.archive_status, hot)
+            status = await asyncio.to_thread(
+                memory_archive.archive_status, hot, self._scope_filter()
+            )
             code = 200 if result.get("failed", 0) == 0 else 500
             return ServiceResponse(code, {"action": action, **result, **status})
         archived_hot, cold_archived, cold_decayed = await asyncio.to_thread(
@@ -1608,7 +1790,9 @@ class MemoryService:
             self.runtime.get_qdrant(),
             context=self.context,
         )
-        status = await asyncio.to_thread(memory_archive.archive_status, hot)
+        status = await asyncio.to_thread(
+            memory_archive.archive_status, hot, self._scope_filter()
+        )
         return ServiceResponse(
             200,
             {
@@ -1621,6 +1805,9 @@ class MemoryService:
         )
 
     async def consolidation_run(self, body: dict[str, Any]) -> ServiceResponse:
+        denied = self._admin_denied()
+        if denied is not None:
+            return denied
         job = str(body.get("job") or "daily")
         now_text = str(body.get("now") or "").strip()
         now = datetime.fromisoformat(now_text) if now_text else datetime.now()
@@ -1640,6 +1827,9 @@ class MemoryService:
         return ServiceResponse(200, {**result, "job": job, "now": now.isoformat()})
 
     async def retrieval_rebuild(self, body: dict[str, Any]) -> ServiceResponse:
+        denied = self._admin_denied()
+        if denied is not None:
+            return denied
         target = str(body.get("target") or "all")
         layout = self.layout
         model_id = str(body.get("model") or layout.embedder_model)
@@ -1670,6 +1860,9 @@ class MemoryService:
         )
 
     async def retrieval_calibrate(self, body: dict[str, Any]) -> ServiceResponse:
+        denied = self._admin_denied()
+        if denied is not None:
+            return denied
         layout = self.layout
         tag = str(body.get("tag") or layout.embedder_spec.tag)
         await ensure_hot_memory(self.context)
@@ -1791,12 +1984,20 @@ class MemoryService:
 
     async def memory_anchor_summaries(self) -> ServiceResponse:
         runtime = self.refresh_runtime
+        allowed_scopes = set(self._scope_filter().readable_scope_ids)
+        from agent_gateway.core.scope import legacy_unscoped_visible
+
+        if legacy_unscoped_visible():
+            allowed_scopes.add("")
         status = (
-            runtime.status()
+            runtime.status(allowed_scopes)
             if runtime is not None
-            else anchor_summary_refresh.AnchorSummaryRefreshRuntime().status()
+            else anchor_summary_refresh.AnchorSummaryRefreshRuntime().status(
+                allowed_scopes
+            )
         )
-        db_stats = await asyncio.to_thread(anchor_summary_store.db_summary_stats)
+        with bind_scope_filter(self._scope_filter()):
+            db_stats = await asyncio.to_thread(anchor_summary_store.db_summary_stats)
         return ServiceResponse(
             200,
             success_envelope(
@@ -1817,6 +2018,10 @@ class MemoryService:
         await ensure_hot_memory(self.context)
         hot = self.runtime.get_hot_memory()
         hot_client = getattr(getattr(hot, "vector_store", None), "client", None)
+        full_tenant = body.get("scope_ids") == "all" or bool(
+            body.get("full_tenant", False)
+        )
+        scope_filter = None if full_tenant else self._scope_filter()
         try:
             manifest = await asyncio.to_thread(
                 memory_snapshot.export_snapshot,
@@ -1835,6 +2040,8 @@ class MemoryService:
                 hot_collections=(layout.hot_collection,)
                 if layout.qdrant_remote
                 else None,
+                scope_filter=scope_filter,
+                full_tenant=full_tenant,
             )
         except memory_snapshot.SnapshotError as exc:
             return ServiceResponse(
@@ -1948,7 +2155,7 @@ class MemoryService:
         from agent_gateway.services.retrieval.gate import thresholds
 
         tag = self.layout.embedder_spec.tag
-        if thresholds.is_calibrated(tag):
+        if thresholds.is_calibrated(tag, self.context):
             return {"tag": tag, "skipped": True}
         await ensure_hot_memory(self.context)
         result = await asyncio.to_thread(autocalibrate.run, tag, self.context)
@@ -1960,13 +2167,20 @@ class MemoryService:
             return {"scheduled": 0, "reason": "refresh_runtime_unavailable"}
         with memory_store.connect() as connection:
             rows = connection.execute(
-                "SELECT entity_id FROM anchors WHERE status='active'"
+                "SELECT entity_id, scope_id FROM anchors WHERE status='active'"
             ).fetchall()
-        ids = [str(row[0]) for row in rows]
-        scheduled = await asyncio.to_thread(
-            runtime.schedule_access, ids, trigger="scheduled"
-        )
-        return {"scheduled": int(scheduled), "anchors": len(ids)}
+        grouped: dict[str, list[str]] = {}
+        for row in rows:
+            grouped.setdefault(str(row[1] or ""), []).append(str(row[0]))
+        scheduled = 0
+        for scope_id, ids in grouped.items():
+            scheduled += await asyncio.to_thread(
+                runtime.schedule_access,
+                ids,
+                trigger="scheduled",
+                scope_id=scope_id,
+            )
+        return {"scheduled": int(scheduled), "anchors": len(rows)}
 
     async def maintenance_auto_rejudge(self) -> dict[str, Any]:
         return dict(await anchor_rejudge.run_auto_rejudge())

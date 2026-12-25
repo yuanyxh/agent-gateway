@@ -22,7 +22,7 @@ from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import (
     LOCAL_TENANT_ID,
     LocalTenantResolver,
-    StaticTenantResolver,
+    MembershipResolver,
     TenantContext,
     TenantError,
 )
@@ -173,7 +173,7 @@ def build_edge_application(
     if resolver is not None:
         resolved = resolver
     elif raw_selected:
-        resolved = StaticTenantResolver(raw_selected)
+        resolved = MembershipResolver(raw_selected)
     else:
         resolved = LocalTenantResolver()
     selected = _effective_contexts(resolved, contexts)
@@ -309,7 +309,7 @@ def main() -> int:
             else ("multi" if contexts else "local")
         )
         if contexts:
-            resolver: Any = StaticTenantResolver(contexts)
+            resolver: Any = MembershipResolver(contexts)
         else:
             resolver = LocalTenantResolver()
     except (TenantError, ValueError, json.JSONDecodeError) as exc:

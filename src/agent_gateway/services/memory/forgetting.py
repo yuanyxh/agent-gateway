@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 
 from agent_gateway.core.config import cfg_float
 from agent_gateway.core.tenant import TenantContext
@@ -109,6 +110,7 @@ def apply_decay_v3(
     now: datetime | None = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> dict[str, int | float]:
     now = as_utc(now) if now else datetime.now(timezone.utc)
     tuning = _tuning(context)
@@ -119,12 +121,24 @@ def apply_decay_v3(
     days = days_between(last, now)
     if days <= 0:
         return {"rows": 0, "days": 0.0}
+    from agent_gateway.core.scope import node_visible
+
     with store.connect(db_path) as connection:
         rows = connection.execute(
-            "SELECT node_id, strength, stability FROM memory_activation"
+            "SELECT a.node_id, a.strength, a.stability, n.owner_scope_id, "
+            "n.visibility_scope_id, n.metadata FROM memory_activation a "
+            "LEFT JOIN memory_nodes n ON n.node_id=a.node_id"
         ).fetchall()
         updates = []
-        for node_id, strength, stability in rows:
+        for node_id, strength, stability, owner, visibility, raw_meta in rows:
+            if scope_filter is not None:
+                node = {
+                    "owner_scope_id": str(owner or ""),
+                    "visibility_scope_id": str(visibility or ""),
+                    "metadata": {},
+                }
+                if not node_visible(node, scope_filter):
+                    continue
             factor = retrievability(
                 stability or tuning.default_stability, days, context
             )

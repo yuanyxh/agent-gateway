@@ -13,6 +13,8 @@ from typing import Any
 
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
+from agent_gateway.core.tenant import current_tenant_context
 from agent_gateway.core.types import parse_json_object
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import facts as fact_rules
@@ -182,13 +184,33 @@ def _follow_merged(connection: sqlite3.Connection, entity_id: str) -> str:
     return current
 
 
-def find_exact_entity(connection: sqlite3.Connection, name: str) -> str | None:
+def find_exact_entity(
+    connection: sqlite3.Connection, name: str, *, scope_id: str = ""
+) -> str | None:
     raw = str(name or "").strip()
     if not raw:
         return None
-    row = connection.execute(
-        "SELECT entity_id FROM entities WHERE name=? COLLATE NOCASE", (raw,)
-    ).fetchone()
+    effective_scope = scope_id
+    if not effective_scope:
+        from agent_gateway.core.scope import (
+            current_scope_filter,
+            legacy_unscoped_visible,
+        )
+
+        bound_filter = current_scope_filter()
+        if bound_filter is not None:
+            effective_scope = bound_filter.active_scope_id
+        elif not legacy_unscoped_visible():
+            return None
+    if effective_scope:
+        row = connection.execute(
+            "SELECT entity_id FROM entities WHERE name=? COLLATE NOCASE AND scope_id=?",
+            (raw, effective_scope),
+        ).fetchone()
+    else:
+        row = connection.execute(
+            "SELECT entity_id FROM entities WHERE name=? COLLATE NOCASE", (raw,)
+        ).fetchone()
     if row is None:
         keys = list(
             dict.fromkeys(
@@ -199,12 +221,20 @@ def find_exact_entity(connection: sqlite3.Connection, name: str) -> str | None:
             )
         )
         placeholders = ",".join("?" for _ in keys)
-        row = connection.execute(
-            "SELECT entity_id FROM entity_aliases "
-            f"WHERE scope='' AND alias_key IN ({placeholders}) "
-            "ORDER BY created_at LIMIT 1",
-            keys,
-        ).fetchone()
+        if effective_scope:
+            row = connection.execute(
+                "SELECT entity_id FROM entity_aliases "
+                f"WHERE scope='' AND alias_key IN ({placeholders}) "
+                "AND scope_id=? ORDER BY created_at LIMIT 1",
+                (*keys, effective_scope),
+            ).fetchone()
+        else:
+            row = connection.execute(
+                "SELECT entity_id FROM entity_aliases "
+                f"WHERE scope='' AND alias_key IN ({placeholders}) "
+                "ORDER BY created_at LIMIT 1",
+                keys,
+            ).fetchone()
     if row is None:
         return None
     entity_id = _follow_merged(connection, str(row[0]))
@@ -245,6 +275,7 @@ def semantic_candidates(
     name: str,
     *,
     limit: int | None = None,
+    scope_id: str = "",
 ) -> list[dict[str, Any]]:
     key = normalize_entity_name(name)
     if len(key) < 2:
@@ -256,12 +287,15 @@ def semantic_candidates(
     scan_limit = max(
         1, int(config.yaml_value("memory.entityMerge.candidateScanLimit", 500))
     )
+    scope_clause = " AND e.scope_id=?" if scope_id else ""
+    scope_params: tuple[Any, ...] = (scope_id,) if scope_id else ()
     rows = connection.execute(
         "SELECT DISTINCT e.entity_id, e.name, COALESCE(e.type, ''), e.metadata "
         "FROM entities e LEFT JOIN entity_aliases a ON a.entity_id=e.entity_id "
-        "WHERE a.alias_key LIKE ? ESCAPE '\\' OR a.alias_key LIKE ? ESCAPE '\\' "
-        "OR e.name LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\' LIMIT ?",
-        (full, prefix_like, full, prefix_like, scan_limit),
+        "WHERE (a.alias_key LIKE ? ESCAPE '\\' OR a.alias_key LIKE ? ESCAPE '\\' "
+        "OR e.name LIKE ? ESCAPE '\\' OR e.name LIKE ? ESCAPE '\\')"
+        f"{scope_clause} LIMIT ?",
+        (full, prefix_like, full, prefix_like, *scope_params, scan_limit),
     ).fetchall()
     scored: list[dict[str, Any]] = []
     for entity_id, cand_name, kind, raw_meta in rows:
@@ -347,7 +381,7 @@ def _insert_merge_record(
 ) -> int:
     cursor = connection.execute(
         "INSERT INTO entity_merges (source_id, target_id, decision, reason, "
-        "score, merged_at, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "score, merged_at, metadata, scope_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             source_id,
             target_id,
@@ -356,6 +390,7 @@ def _insert_merge_record(
             score,
             now,
             json.dumps(metadata or {}, ensure_ascii=False),
+            str((metadata or {}).get("scope_id") or ""),
         ),
     )
     return int(cursor.lastrowid or 0)
@@ -526,10 +561,10 @@ def merge_entities(
                 connection.rollback()
                 return {"mentions": 0, "edges": 0, "aliases": 0}
         source_row = connection.execute(
-            "SELECT metadata FROM entities WHERE entity_id=?", (source,)
+            "SELECT metadata, scope_id FROM entities WHERE entity_id=?", (source,)
         ).fetchone()
         target_row = connection.execute(
-            "SELECT metadata FROM entities WHERE entity_id=?", (target,)
+            "SELECT metadata, scope_id FROM entities WHERE entity_id=?", (target,)
         ).fetchone()
         if (
             source_row is None
@@ -541,6 +576,56 @@ def merge_entities(
         ):
             connection.rollback()
             return {"mentions": 0, "edges": 0, "aliases": 0}
+        source_scope = str(source_row[1] or "")
+        target_scope = str(target_row[1] or "")
+        if source_scope != target_scope:
+            cursor = connection.execute(
+                "INSERT INTO entity_merge_proposals "
+                "(source_id, target_id, source_scope_id, target_scope_id, "
+                "reason, score, metadata, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    source,
+                    target,
+                    source_scope,
+                    target_scope,
+                    str(reason or ""),
+                    score,
+                    json.dumps(
+                        {
+                            "decision": decision,
+                            "source_scope": source_scope,
+                            "target_scope": target_scope,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    now,
+                ),
+            )
+            connection.commit()
+            proposal_id = int(cursor.lastrowid or 0)
+            from agent_gateway.core.conventions import format_utc_timestamp
+
+            ctx = current_tenant_context()
+            logger.warning(
+                json.dumps(
+                    {
+                        "ts": format_utc_timestamp(),
+                        "msg": str(Event.ENTITY_MERGE_BLOCKED_CROSS_SCOPE),
+                        "event": str(Event.ENTITY_MERGE_BLOCKED_CROSS_SCOPE),
+                        "reason": "cross_scope",
+                        "tenant_id": str(getattr(ctx, "tenant_id", "") or ""),
+                        "scope_id": source_scope,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return {
+                "mentions": 0,
+                "edges": 0,
+                "aliases": 0,
+                "proposal_id": proposal_id,
+            }
         mentions = connection.execute(
             "SELECT COUNT(*) FROM entity_mentions WHERE entity_id=?", (source,)
         ).fetchone()[0]
@@ -554,24 +639,41 @@ def merge_entities(
         connection.execute("DELETE FROM entity_mentions WHERE entity_id=?", (source,))
         aliases = 0
         alias_rows = connection.execute(
-            "SELECT alias_key, scope, alias, created_at, role, source "
+            "SELECT alias_key, scope, scope_id, alias, created_at, role, source "
             "FROM entity_aliases WHERE entity_id=?",
             (source,),
         ).fetchall()
-        for alias_key, scope, alias, created_at, role, alias_source in alias_rows:
+        for (
+            alias_key,
+            scope,
+            alias_scope_id,
+            alias,
+            created_at,
+            role,
+            alias_source,
+        ) in alias_rows:
             owner = connection.execute(
                 "SELECT entity_id, role, source FROM entity_aliases "
-                "WHERE alias_key=? AND scope=?",
-                (alias_key, scope),
+                "WHERE alias_key=? AND scope=? AND scope_id=?",
+                (alias_key, scope, alias_scope_id),
             ).fetchone()
             if owner is not None and str(owner[0]) not in (target, source):
                 continue
             if owner is None:
                 cursor = connection.execute(
                     "INSERT INTO entity_aliases "
-                    "(alias_key, scope, entity_id, alias, created_at, role, source) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (alias_key, scope, target, alias, created_at, role, alias_source),
+                    "(alias_key, scope, scope_id, entity_id, alias, created_at, "
+                    "role, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        alias_key,
+                        scope,
+                        alias_scope_id,
+                        target,
+                        alias,
+                        created_at,
+                        role,
+                        alias_source,
+                    ),
                 )
                 aliases += cursor.rowcount
                 continue
@@ -580,7 +682,7 @@ def merge_entities(
                 merged_source = str(alias_source or owner[2] or "")
                 connection.execute(
                     "UPDATE entity_aliases SET entity_id=?, alias=?, role=?, source=? "
-                    "WHERE alias_key=? AND scope=?",
+                    "WHERE alias_key=? AND scope=? AND scope_id=?",
                     (
                         target,
                         alias,
@@ -588,6 +690,7 @@ def merge_entities(
                         merged_source,
                         alias_key,
                         scope,
+                        alias_scope_id,
                     ),
                 )
                 aliases += 1
@@ -599,22 +702,22 @@ def merge_entities(
         if key:
             owner = connection.execute(
                 "SELECT entity_id, alias, role, source FROM entity_aliases "
-                "WHERE alias_key=? AND scope=''",
-                (key,),
+                "WHERE alias_key=? AND scope='' AND scope_id=?",
+                (key, target_scope),
             ).fetchone()
             if owner is None:
                 cursor = connection.execute(
                     "INSERT OR IGNORE INTO entity_aliases "
-                    "(alias_key, scope, entity_id, alias, created_at) "
-                    "VALUES (?, '', ?, ?, ?)",
-                    (key, target, source_name, now),
+                    "(alias_key, scope, scope_id, entity_id, alias, created_at) "
+                    "VALUES (?, '', ?, ?, ?, ?)",
+                    (key, target_scope, target, source_name, now),
                 )
                 aliases += cursor.rowcount
             elif str(owner[0]) == source:
                 connection.execute(
                     "UPDATE entity_aliases SET entity_id=?, alias=? "
-                    "WHERE alias_key=? AND scope=''",
-                    (target, source_name, key),
+                    "WHERE alias_key=? AND scope='' AND scope_id=?",
+                    (target, source_name, key, target_scope),
                 )
                 aliases += 1
         edges = 0
@@ -815,6 +918,7 @@ def merge_entities(
                 "mentions": int(mentions or 0),
                 "edges": edges,
                 "aliases": aliases,
+                "scope_id": source_scope,
             },
         )
         if mark_merge_id is not None:
@@ -870,14 +974,16 @@ def _load_merge_candidates(
 ) -> list[dict[str, Any]]:
     with store.connect(db_path) as connection:
         exists = connection.execute(
-            "SELECT 1 FROM entities WHERE entity_id=?", (entity_id,)
+            "SELECT scope_id FROM entities WHERE entity_id=?", (entity_id,)
         ).fetchone()
         if exists is None or _entity_blocked(connection, entity_id):
             return []
         current = _follow_merged(connection, entity_id)
         if current != entity_id:
             return []
-        candidates = semantic_candidates(connection, name)
+        candidates = semantic_candidates(
+            connection, name, scope_id=str(exists[0] or "")
+        )
         judged = connection.execute(
             "SELECT merge_id, target_id, decision, reason FROM entity_merges "
             "WHERE source_id=? AND decision IN ('candidate','rejected')",

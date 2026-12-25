@@ -8,7 +8,7 @@ from typing import Any
 
 from agent_gateway.core import prompt_loader
 from agent_gateway.llm import client as llm_client
-from agent_gateway.services.memory import anchors, anchor_summary_store
+from agent_gateway.services.memory import anchors, anchor_summary_store, store
 
 from agent_gateway.services.memory.anchor_summary_store import (
     SUMMARY_PROMPT_BUDGET,
@@ -41,10 +41,25 @@ def generate_summary(
     force: bool = False,
     trigger: str = "access",
     db_path: str | None = None,
+    scope_id: str | None = None,
 ) -> dict[str, Any]:
     started = time.monotonic()
     lang = prompt_loader.current_lang()
-    profile = anchors.anchor_profile(anchor_id, max_related=0, db_path=db_path)
+    if scope_id is None:
+        try:
+            with store.connect(db_path) as connection:
+                row = connection.execute(
+                    "SELECT scope_id FROM anchors WHERE entity_id=? "
+                    "ORDER BY CASE WHEN scope_id!='' THEN 0 ELSE 1 END, scope_id LIMIT 1",
+                    (anchor_id,),
+                ).fetchone()
+            if row is not None and str(row[0] or ""):
+                scope_id = str(row[0])
+        except Exception:  # noqa: BLE001 - scope inference is best-effort
+            scope_id = None
+    profile = anchors.anchor_profile(
+        anchor_id, max_related=0, db_path=db_path, scope_id=scope_id
+    )
     if profile is None:
         _log_refresh(anchor_id, lang, trigger, "skipped", error_code="anchor_not_found")
         return {"ok": False, "error_code": "anchor_not_found"}
@@ -58,7 +73,9 @@ def generate_summary(
     current_hash = anchor_summary_store.facts_hash(current_snapshot)
     model = llm_client.model_identity()
     prompt_sha = anchor_summary_store._prompt_sha256()
-    existing = anchor_summary_store._load_row(anchor_id, lang, db_path)
+    existing = anchor_summary_store._load_row(
+        anchor_id, lang, db_path, scope_id=scope_id
+    )
     now = anchor_summary_store._utc_now()
     if not force and existing is not None:
         if anchor_summary_store._in_backoff(existing, now):
@@ -98,6 +115,7 @@ def generate_summary(
             prompt_sha,
             0,
             db_path,
+            scope_id=scope_id,
         )
         _log_refresh(
             anchor_id,
@@ -157,6 +175,7 @@ def generate_summary(
                     prompt_sha,
                     len(facts),
                     db_path,
+                    scope_id=scope_id,
                 )
                 _log_refresh(
                     anchor_id,
@@ -228,7 +247,7 @@ def generate_summary(
                 error_code = "invalid_response"
         if error_code:
             attempts = anchor_summary_store._record_failure(
-                anchor_id, lang, existing, error_code, db_path
+                anchor_id, lang, existing, error_code, db_path, scope_id=scope_id
             )
             _log_refresh(
                 anchor_id,
@@ -280,6 +299,7 @@ def generate_summary(
         prompt_sha,
         len(facts),
         db_path,
+        scope_id=scope_id,
     )
     latency_ms = (time.monotonic() - started) * 1000.0
     _log_refresh(

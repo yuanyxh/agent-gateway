@@ -17,6 +17,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
@@ -1169,13 +1170,14 @@ class RecallRemainingTest(unittest.TestCase):
             mock.patch.object(anchors, "ensure_default_anchors", return_value=""),
             mock.patch.object(anchor_recall, "recall_anchors", side_effect=fake_recall),
         ):
-            blocks = asyncio.run(
-                _resolve(
-                    server_recall_tools._handle_recall(
-                        {"keywords": ["测试"], "query": "测试", "max_chars": 1600}
+            with bind_tenant_context(TenantContext.default_local()):
+                blocks = asyncio.run(
+                    _resolve(
+                        server_recall_tools._handle_recall(
+                            {"keywords": ["测试"], "query": "测试", "max_chars": 1600}
+                        )
                     )
                 )
-            )
         payload = json.loads(blocks[0].text)
         dropped = payload["dropped"]
         self.assertGreater(dropped["results"], 0)

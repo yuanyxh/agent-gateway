@@ -322,10 +322,15 @@ class AnchorQueryBudgetTests(unittest.IsolatedAsyncioTestCase):
             lang: str = "",
             trigger: str = "access",
             db_path: str | None = None,
+            scope_id: str | None = None,
         ) -> int:
             scheduled.extend(str(item) for item in anchor_ids)
             return original_schedule_access(
-                anchor_ids, lang=lang, trigger=trigger, db_path=db_path
+                anchor_ids,
+                lang=lang,
+                trigger=trigger,
+                db_path=db_path,
+                scope_id=scope_id,
             )
 
         runtime.schedule_access = spy  # type: ignore[method-assign]

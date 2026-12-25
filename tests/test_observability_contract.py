@@ -134,6 +134,7 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "jwks_fetch_failed",
                 "jwks_stale",
                 "scope_resolved",
+                "agent_id_unverified",
                 "scope_invalid",
                 "cross_scope_denied",
                 "migration_started",

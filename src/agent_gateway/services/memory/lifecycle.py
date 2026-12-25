@@ -61,11 +61,15 @@ class LifecycleTuning:
         )
 
 
-def _nodes(db_path: str | None = None) -> dict[str, dict[str, Any]]:
+def _nodes(
+    db_path: str | None = None, scope_filter: Any = None
+) -> dict[str, dict[str, Any]]:
     nodes: dict[str, dict[str, Any]] = {}
     offset = 0
     while True:
-        page = store.list_nodes(limit=2000, offset=offset, db_path=db_path)
+        page = store.list_nodes(
+            limit=2000, offset=offset, db_path=db_path, scope_filter=scope_filter
+        )
         nodes.update({node["node_id"]: node for node in page})
         if len(page) < 2000:
             break
@@ -113,12 +117,13 @@ def classify_tiers(
     db_path: str | None = None,
     dry_run: bool = False,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> dict[str, int]:
     now = now or datetime.now()
     ctx = context if context is not None else TenantContext.default_local()
     tuning = LifecycleTuning.from_config(ctx)
     archive_days = config.memory_neuron_archive_days(ctx)
-    nodes = _nodes(db_path)
+    nodes = _nodes(db_path, scope_filter)
     membership = network.membership_map(db_path=db_path)
     degrees = _degrees(db_path)
     with store.connect(db_path) as connection:
@@ -228,6 +233,7 @@ def purge_expired(
     dry_run: bool = False,
     batch: int = 500,
     context: TenantContext | None = None,
+    scope_filter: Any = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
     ctx = context if context is not None else TenantContext.default_local()
@@ -241,6 +247,12 @@ def purge_expired(
     eligible: list[tuple[str, str, str]] = []
     naive_now = now.replace(tzinfo=None)
     for node_id, tier, purge_after in rows:
+        if scope_filter is not None:
+            node = store.get_node(
+                str(node_id), db_path=db_path, scope_filter=scope_filter
+            )
+            if node is None:
+                continue
         try:
             due = datetime.fromisoformat(str(purge_after)).replace(tzinfo=None)
         except (TypeError, ValueError):

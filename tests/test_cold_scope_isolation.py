@@ -1,0 +1,253 @@
+"""Stage 1 cold-layer scope isolation tests."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest import mock
+
+from agent_gateway.core.principal import Principal, ScopeFilter, ScopeRef
+from agent_gateway.core.scope import bind_identity
+from agent_gateway.core.tenant import TenantContext
+from agent_gateway.services.memory import archive, cold_scope_migration, store
+from agent_gateway.services.memory.service import MemoryService
+
+
+def _scope(user: str) -> tuple[ScopeRef, ScopeFilter, Principal]:
+    principal = Principal.local("acme", user)
+    ref = ScopeRef.personal("acme", user)
+    filt = ScopeFilter("acme", (ref.scope_id,), ref.scope_id)
+    return ref, filt, principal
+
+
+class ColdScopeIsolationTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.alice, self.fa, self.pa = _scope("alice")
+        self.bob, self.fb, self.pb = _scope("bob")
+
+    def test_cold_point_id_includes_scope(self) -> None:
+        first = store.cold_point_id(self.alice.scope_id, "notes/a.md", "same body")
+        second = store.cold_point_id(self.bob.scope_id, "notes/a.md", "same body")
+        again = store.cold_point_id(self.alice.scope_id, "notes/a.md", "same body")
+        self.assertEqual(first, again)
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(first, store.cold_point_id("notes/a.md", "same body"))
+
+    def test_cold_content_checks_payload_scope(self) -> None:
+        point = SimpleNamespace(
+            payload={"content": "alice cold", "scope_id": self.alice.scope_id}
+        )
+        qdrant = mock.Mock()
+        qdrant.retrieve.return_value = [point]
+        runtime = SimpleNamespace(
+            get_hot_memory=lambda: None,
+            get_qdrant=lambda: qdrant,
+            layout=SimpleNamespace(cold_collection="cold"),
+        )
+        ctx = TenantContext("acme", "bob", str(self.root))
+        service = MemoryService(ctx, cast(Any, runtime))
+        with bind_identity(self.pb, self.bob, self.fb):
+            content = service._cold_content({"metadata": {"point_id": "p1"}})
+        self.assertEqual(content, "")
+        ctx_alice = TenantContext("acme", "alice", str(self.root))
+        service_a = MemoryService(ctx_alice, cast(Any, runtime))
+        with bind_identity(self.pa, self.alice, self.fa):
+            content_a = service_a._cold_content({"metadata": {"point_id": "p1"}})
+        self.assertEqual(content_a, "alice cold")
+
+    def test_archive_scope_filter_skips_other_scope(self) -> None:
+        payload_a = {"data": "a", "metadata": {"scope_id": self.alice.scope_id}}
+        payload_b = {"data": "b", "metadata": {"scope_id": self.bob.scope_id}}
+        self.assertTrue(archive._scope_visible(payload_a, self.fa))
+        self.assertFalse(archive._scope_visible(payload_b, self.fa))
+
+    def test_cold_contradiction_band_filtered_by_scope(self) -> None:
+        from agent_gateway.services.memory import hot
+
+        row_a = SimpleNamespace(
+            id="pa",
+            score=0.5,
+            payload={"content": "a", "scope_id": self.alice.scope_id},
+        )
+        row_b = SimpleNamespace(
+            id="pb",
+            score=0.5,
+            payload={"content": "b", "scope_id": self.bob.scope_id},
+        )
+        qdrant = mock.Mock()
+        qdrant.query_points.return_value = SimpleNamespace(points=[row_a, row_b])
+        check = mock.AsyncMock(return_value=None)
+        with (
+            mock.patch.object(hot, "get_qdrant", return_value=qdrant),
+            mock.patch.object(
+                hot, "embed_query", return_value=SimpleNamespace(tolist=lambda: [0.1])
+            ),
+            mock.patch.object(hot, "_check_contradiction", new=check),
+            mock.patch.object(hot, "_extract_semantics", new=mock.AsyncMock()),
+            mock.patch.object(hot, "_persist_semantics", new=mock.AsyncMock()),
+        ):
+            with bind_identity(self.pa, self.alice, self.fa):
+                asyncio.run(hot.contradiction_check_cold("query", "self-point"))
+        check.assert_awaited_once()
+        call = check.await_args
+        assert call is not None
+        similar = call.args[1]
+        self.assertEqual([item["id"] for item in similar], ["pa"])
+
+    def test_cold_forget_denies_other_scope_without_side_effects(self) -> None:
+        qdrant = mock.Mock()
+        qdrant.retrieve.return_value = [
+            SimpleNamespace(
+                payload={"content": "bob cold", "scope_id": self.bob.scope_id}
+            )
+        ]
+        runtime = SimpleNamespace(
+            get_hot_memory=lambda: None,
+            get_qdrant=lambda: qdrant,
+            layout=SimpleNamespace(cold_collection="cold"),
+        )
+        service = MemoryService(
+            TenantContext("acme", "alice", str(self.root)), cast(Any, runtime)
+        )
+        with bind_identity(self.pa, self.alice, self.fa):
+            result = asyncio.run(service._forget_cold("p-bob"))
+        self.assertFalse(result["success"])
+        self.assertEqual(result["error"], "not_found")
+        qdrant.set_payload.assert_not_called()
+
+    def test_cold_migration_backfills_scope_and_rebuilds_point_id(self) -> None:
+        old_id = "legacy-point-1"
+        point = SimpleNamespace(
+            id=old_id,
+            payload={
+                "content": "same body",
+                "source_file": "notes/a.md",
+                "user_id": "alice",
+                "metadata": {"content": "same body", "source_file": "notes/a.md"},
+            },
+            vector=[0.1, 0.2],
+        )
+        plan = cold_scope_migration.plan_point(
+            point, tenant_id="acme", default_user_id="fallback"
+        )
+        self.assertTrue(plan.changed)
+        self.assertEqual(plan.payload["scope_id"], self.alice.scope_id)
+        self.assertEqual(plan.payload["owner_scope_id"], self.alice.scope_id)
+        self.assertEqual(plan.payload["tenant_id"], "acme")
+        self.assertEqual(
+            plan.new_id,
+            store.cold_point_id(self.alice.scope_id, "notes/a.md", "same body"),
+        )
+        self.assertNotEqual(plan.new_id, old_id)
+        already = SimpleNamespace(
+            id="scoped",
+            payload={"scope_id": self.bob.scope_id, "content": "x"},
+        )
+        self.assertFalse(
+            cold_scope_migration.plan_point(
+                already, tenant_id="acme", default_user_id="alice"
+            ).changed
+        )
+
+    def test_cold_migration_apply_upserts_new_point_and_deletes_old(self) -> None:
+        point = SimpleNamespace(
+            id="legacy-point-1",
+            payload={
+                "content": "body",
+                "source_file": "notes/b.md",
+                "user_id": "alice",
+            },
+            vector=[1.0, 0.0],
+        )
+
+        class _Client:
+            def __init__(self) -> None:
+                self.upserted: list[Any] = []
+                self.deleted: list[Any] = []
+                self.filters: list[Any] = []
+
+            def scroll(self, **kwargs: Any) -> tuple[list[Any], None]:
+                self.filters.append(kwargs.get("scroll_filter"))
+                return [point], None
+
+            def upsert(self, *, collection_name: str, points: list[Any]) -> None:
+                self.upserted.extend(points)
+
+            def delete(
+                self, *, collection_name: str, points_selector: list[Any]
+            ) -> None:
+                self.deleted.extend(points_selector)
+
+        client = _Client()
+        result = cold_scope_migration.migrate_collection(
+            client,
+            "cold",
+            tenant_id="acme",
+            default_user_id="fallback",
+            apply=True,
+        )
+        self.assertEqual(result["changed"], 1)
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(len(client.upserted), 1)
+        self.assertEqual(client.deleted, ["legacy-point-1"])
+        self.assertEqual(client.upserted[0].payload["scope_id"], self.alice.scope_id)
+
+    def test_cold_migration_uses_default_user_when_payload_lacks_user(self) -> None:
+        point = SimpleNamespace(
+            id="legacy-point-2",
+            payload={"content": "c", "source_file": "s.md"},
+            vector=[0.0, 1.0],
+        )
+        plan = cold_scope_migration.plan_point(
+            point, tenant_id="acme", default_user_id="bob"
+        )
+        self.assertEqual(plan.payload["scope_id"], self.bob.scope_id)
+        self.assertEqual(plan.payload["owner_user_id"], "bob")
+
+    def test_mcp_forget_cold_denies_other_scope(self) -> None:
+        from agent_gateway.core.tenant import bind_tenant_context
+        from agent_gateway.services.mcp import server_memory
+
+        qdrant = mock.Mock()
+        qdrant.retrieve.return_value = [
+            SimpleNamespace(
+                payload={"content": "bob cold", "scope_id": self.bob.scope_id}
+            )
+        ]
+        ctx = TenantContext("acme", "alice", str(self.root))
+        with (
+            bind_tenant_context(ctx),
+            bind_identity(self.pa, self.alice, self.fa),
+            mock.patch.object(server_memory, "get_qdrant", return_value=qdrant),
+            mock.patch.object(
+                server_memory,
+                "StorageLayout",
+                SimpleNamespace(
+                    from_config=lambda *_: SimpleNamespace(cold_collection="cold")
+                ),
+            ),
+        ):
+            output = asyncio.run(
+                cast(
+                    Any,
+                    server_memory._handle_forget(
+                        {"layer": "cold", "point_id": "p-bob"}
+                    ),
+                )
+            )
+        payload = json.loads(output[0].text)
+        self.assertFalse(payload["success"])
+        self.assertEqual(payload["cold"]["error"], "not_found")
+        qdrant.set_payload.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

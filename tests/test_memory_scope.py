@@ -79,8 +79,16 @@ class MemoryScopeTest(unittest.TestCase):
             recall_arm.expand_episodes(
                 Query(text="q"), [item], {"reader_agent_id": "agent-a"}
             )
-        hot.assert_called_once_with([item], None, 0.5, "agent-a", context=None)
-        edges.assert_called_once_with([item], None, 0.5, "agent-a", context=None)
+        hot.assert_called_once()
+        hot_args, hot_kwargs = hot.call_args
+        self.assertEqual(hot_args, ([item], None, 0.5, "agent-a"))
+        self.assertIsNone(hot_kwargs["context"])
+        self.assertIsNotNone(hot_kwargs["scope_filter"])
+        edges.assert_called_once()
+        edge_args, edge_kwargs = edges.call_args
+        self.assertEqual(edge_args, ([item], None, 0.5, "agent-a"))
+        self.assertIsNone(edge_kwargs["context"])
+        self.assertIsNotNone(edge_kwargs["scope_filter"])
 
 
 if __name__ == "__main__":

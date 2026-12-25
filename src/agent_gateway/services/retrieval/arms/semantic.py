@@ -7,6 +7,13 @@ import time
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.principal import ScopeFilter
+from agent_gateway.core.scope import (
+    current_scope_filter,
+    legacy_unscoped_visible,
+    node_visible,
+    scope_filter_for_context,
+)
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval.types import ArmResult, Query, RetrievedItem
@@ -38,9 +45,11 @@ class SemanticArm:
         *,
         db_path: str | None = None,
         context: TenantContext | None = None,
+        scope_filter: ScopeFilter | None = None,
     ):
         self.db_path = db_path
         self._context = context
+        self._scope_filter = scope_filter
 
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
@@ -51,21 +60,33 @@ class SemanticArm:
         text = str(query.text or "")
         if not text:
             return ArmResult(name=self.name, items=[])
+        context = self._context or TenantContext.default_local()
+        scope_filter = (
+            self._scope_filter
+            or current_scope_filter()
+            or scope_filter_for_context(context)
+        )
+        readable = tuple(sorted(scope_filter.readable_scope_ids))
         with store.connect(self.db_path) as connection:
+            scope_marks = ",".join("?" * len(readable))
+            legacy = legacy_unscoped_visible()
+            legacy_tail = " OR e.scope_id = ''" if legacy else ""
+            scope_clause = f"(e.scope_id IN ({scope_marks}){legacy_tail})"
+            alias_tail = " OR scope_id = ''" if legacy else ""
             name_rows = connection.execute(
                 "SELECT e.name, m.memory_id, m.confidence, e.name FROM entities e "
                 "JOIN entity_mentions m ON m.entity_id = e.entity_id "
-                "WHERE instr(?, e.name) > 0 LIMIT ?",
-                (text, max(limit * 5, 20)),
+                f"WHERE instr(?, e.name) > 0 AND {scope_clause} LIMIT ?",
+                (text, *readable, max(limit * 5, 20)),
             ).fetchall()
             alias_rows = connection.execute(
                 "SELECT e.name, m.memory_id, m.confidence, matched.alias "
-                "FROM (SELECT entity_id, alias FROM entity_aliases "
-                "WHERE instr(lower(?), lower(alias)) > 0 "
-                "OR instr(lower(?), alias_key) > 0 LIMIT ?) matched "
+                "FROM (SELECT entity_id, alias, scope_id FROM entity_aliases "
+                "WHERE (instr(lower(?), lower(alias)) > 0 "
+                f"OR instr(lower(?), alias_key) > 0) AND (scope_id IN ({scope_marks}){alias_tail}) LIMIT ?) matched "
                 "JOIN entities e ON e.entity_id = matched.entity_id "
                 "JOIN entity_mentions m ON m.entity_id = matched.entity_id",
-                (text, text, max(limit * 5, 20)),
+                (text, text, *readable, max(limit * 5, 20)),
             ).fetchall()
             rows = [*name_rows, *alias_rows]
             ids = sorted({str(row[1]) for row in rows})
@@ -73,11 +94,20 @@ class SemanticArm:
             if ids:
                 marks = ",".join("?" * len(ids))
                 for row in connection.execute(
-                    f"SELECT node_id, title, metadata FROM memory_nodes "
+                    f"SELECT node_id, title, metadata, owner_scope_id, "
+                    f"visibility_scope_id FROM memory_nodes "
                     f"WHERE node_id IN ({marks}) AND status='active'",
                     tuple(ids),
                 ):
-                    nodes[str(row[0])] = (row[1], row[2])
+                    node = {
+                        "node_id": str(row[0]),
+                        "title": row[1],
+                        "metadata": row[2],
+                        "owner_scope_id": str(row[3] or ""),
+                        "visibility_scope_id": str(row[4] or ""),
+                    }
+                    if node_visible(node, scope_filter):
+                        nodes[str(row[0])] = (row[1], row[2])
         items: list[RetrievedItem] = []
         seen: set[str] = set()
         stats = {"raw": len(rows), "fragment_rejected": 0}

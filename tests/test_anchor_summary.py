@@ -22,6 +22,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 from mcp.types import TextContent  # noqa: E402
 
 from agent_gateway.core import prompt_loader  # noqa: E402
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
@@ -739,7 +740,8 @@ class SummaryToolTests(SummaryFixture):
         handler: Callable[[dict[str, Any]], Awaitable[list[TextContent]]],
         arguments: dict[str, Any],
     ) -> Any:
-        blocks: list[TextContent] = asyncio.run(_resolve(handler(arguments)))
+        with bind_tenant_context(TenantContext.default_local()):
+            blocks: list[TextContent] = asyncio.run(_resolve(handler(arguments)))
         return json.loads(blocks[0].text)
 
     def _runtime_mock(self) -> mock.MagicMock:

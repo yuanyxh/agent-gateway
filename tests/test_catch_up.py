@@ -15,6 +15,7 @@ from unittest import mock
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.mcp import server_utils  # noqa: E402
@@ -56,9 +57,10 @@ class CatchUpPaginationTest(unittest.TestCase):
             ),
             mock.patch.object(server_recall_tools, "get_hot_memory", return_value=hot),
         ):
-            result = asyncio.run(
-                _resolve(server_recall_tools._handle_catch_up(arguments))
-            )
+            with bind_tenant_context(TenantContext.default_local()):
+                result = asyncio.run(
+                    _resolve(server_recall_tools._handle_catch_up(arguments))
+                )
         data: dict[str, Any] = json.loads(result[0].text)
         return data
 

@@ -263,8 +263,28 @@ class NotesSettings:
 
     @classmethod
     def from_config(cls, context: TenantContext) -> NotesSettings:
+        base = config.notes_dir(context)
+        from agent_gateway.core.scope import current_principal, current_scope_filter
+
+        principal = current_principal()
+        if base and principal is not None and principal.mode != "local":
+            bound = current_scope_filter()
+            scope_id = (
+                bound.active_scope_id
+                if bound is not None
+                else principal.active_scope_id
+            )
+            if not scope_id:
+                base = ""
+            else:
+                root = os.path.realpath(base)
+                scoped = os.path.realpath(os.path.join(root, "scopes", scope_id))
+                if scoped != root and not scoped.startswith(root + os.sep):
+                    base = ""
+                else:
+                    base = scoped
         return cls(
-            notes_dir=config.notes_dir(context),
+            notes_dir=base,
             exclude_dirs=frozenset(config.note_exclude_dirs(context)),
             extensions=config.note_extensions(DEFAULT_NOTE_EXTENSIONS, context=context),
         )
