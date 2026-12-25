@@ -38,12 +38,16 @@ class _ActiveService:
         async def _run(*args: Any, **kwargs: Any) -> Any:
             async with self._service.active():
                 if self._maintenance and self._context is not None:
+                    from agent_gateway.core.principal import ScopeRef
                     from agent_gateway.core.scope import (
-                        bind_scope_filter,
+                        bind_identity,
+                        current_principal,
                         tenant_wide_scope_filter,
                     )
 
-                    with bind_scope_filter(tenant_wide_scope_filter(self._context)):
+                    wide = tenant_wide_scope_filter(self._context)
+                    scope_ref = ScopeRef(self._context.tenant_id, wide.active_scope_id)
+                    with bind_identity(current_principal(), scope_ref, wide):
                         return await attr(*args, **kwargs)
                 return await attr(*args, **kwargs)
 

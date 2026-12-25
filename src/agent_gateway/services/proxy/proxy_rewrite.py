@@ -215,6 +215,12 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
         "transfer-encoding",
         "accept-encoding",
         "x-trace-id",
+        "x-gateway-profile",
+        "x-gateway-project-root",
+        "x-project-root",
+        "x-scope-id",
+        "x-tenant-id",
+        "x-user-id",
     }
     for k, v in state.request.headers.items():
         if k.lower() not in skip_headers:

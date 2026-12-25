@@ -90,7 +90,7 @@ def _registry_lock(context: TenantContext, *, exclusive: bool) -> Iterator[None]
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def _canonical_root(raw: object) -> str:
+def _absolute_root(raw: object) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError("project root must be a non-empty string")
     if "\x00" in raw:
@@ -98,7 +98,11 @@ def _canonical_root(raw: object) -> str:
     expanded = os.path.expanduser(raw.strip())
     if not os.path.isabs(expanded):
         raise ValueError("project root must be absolute")
-    return os.path.realpath(os.path.abspath(expanded))
+    return os.path.abspath(os.path.normpath(expanded))
+
+
+def _canonical_root(raw: object) -> str:
+    return os.path.realpath(_absolute_root(raw))
 
 
 def _unique_path(path: Path) -> Path:
@@ -124,7 +128,9 @@ def _quarantine_registry(path: Path, context: TenantContext) -> None:
     shutil.move(str(path), str(target))
 
 
-def _parse_entries(raw: Any, context: TenantContext) -> list[ProjectEntry]:
+def _parse_entries(
+    raw: Any, context: TenantContext, *, canonicalize: bool = False
+) -> list[ProjectEntry]:
     if isinstance(raw, dict):
         raw_items = raw.get("projects")
         if raw_items is None:
@@ -150,7 +156,10 @@ def _parse_entries(raw: Any, context: TenantContext) -> list[ProjectEntry]:
         if tenant_id != context.tenant_id:
             continue
         try:
-            root = _canonical_root(item.get("root") or item.get("path"))
+            raw_root = item.get("root") or item.get("path")
+            root = (
+                _canonical_root(raw_root) if canonicalize else _absolute_root(raw_root)
+            )
         except ValueError:
             continue
         scope_raw = str(
@@ -176,7 +185,7 @@ def _config_entries(context: TenantContext) -> list[ProjectEntry]:
     if raw is None:
         return []
     try:
-        return _parse_entries(raw, context)
+        return _parse_entries(raw, context, canonicalize=True)
     except ValueError:
         _log_denied("registry_invalid", context)
         return []
@@ -193,21 +202,23 @@ def _dedupe(entries: list[ProjectEntry]) -> tuple[ProjectEntry, ...]:
     return tuple(deduped)
 
 
-def _read_entries_unlocked(ctx: TenantContext) -> list[ProjectEntry]:
+def _read_file_entries_unlocked(ctx: TenantContext) -> list[ProjectEntry]:
     path = registry_path(ctx)
-    entries = _config_entries(ctx)
     if not path.is_file():
-        return entries
+        return []
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        entries.extend(_parse_entries(raw, ctx))
+        return _parse_entries(raw, ctx)
     except (OSError, ValueError, TypeError) as exc:
         _quarantine_registry(path, ctx)
         _log_denied("registry_corrupt", ctx)
         raise ProjectPathDenied(
             "project registry is invalid", reason="registry_corrupt"
         ) from exc
-    return entries
+
+
+def _read_entries_unlocked(ctx: TenantContext) -> list[ProjectEntry]:
+    return _read_file_entries_unlocked(ctx) + _config_entries(ctx)
 
 
 def _write_entries_unlocked(ctx: TenantContext, entries: list[ProjectEntry]) -> Path:
@@ -276,7 +287,7 @@ def register_project(
     with _registry_lock(ctx, exclusive=True):
         existing = [
             item
-            for item in _dedupe(_read_entries_unlocked(ctx))
+            for item in _dedupe(_read_file_entries_unlocked(ctx))
             if item.project_id != pid
         ]
         existing.append(entry)
@@ -291,6 +302,10 @@ def _matches_root(candidate: str, root: str) -> bool:
         return False
 
 
+def _root_still_contained(entry: ProjectEntry) -> bool:
+    return os.path.realpath(entry.root) == entry.root
+
+
 def resolve_project_path(
     context: TenantContext | None,
     raw_path: str,
@@ -303,6 +318,11 @@ def resolve_project_path(
     entries = list_projects(ctx)
     for entry in entries:
         if entry.project_id == raw:
+            if not _root_still_contained(entry):
+                _log_denied("path_escape", ctx)
+                raise ProjectPathDenied(
+                    "project root was replaced by a symlink", reason="path_escape"
+                )
             return entry
     if "\x00" in raw:
         _log_denied("path_invalid", ctx)
@@ -317,6 +337,8 @@ def resolve_project_path(
     real = os.path.realpath(normalized)
     lexical_match: ProjectEntry | None = None
     for entry in entries:
+        if not _root_still_contained(entry):
+            continue
         if _matches_root(real, entry.root):
             return entry
         if lexical_match is None and _matches_root(normalized, entry.root):

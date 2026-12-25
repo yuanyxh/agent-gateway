@@ -1773,6 +1773,12 @@ async def _contradiction_check_hot(
             )
             if result and result.get("relation") == "contradiction":
                 cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
+                allowed = {str(item.get("id")) for item in band}
+                if str(cid) not in allowed:
+                    logger.warning(
+                        f"Contradiction candidate rejected: {memory_id} -> {cid}"
+                    )
+                    return
                 _mark_hot_disputed(memory_id, cid, reason, context)
                 if cid:
                     _mark_hot_disputed(cid, memory_id, reason, context)
@@ -1901,6 +1907,12 @@ async def contradiction_check_cold(
             )
             if result and result.get("relation") == "contradiction":
                 cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
+                allowed = {str(r.id) for r in band}
+                if str(cid) not in allowed:
+                    logger.warning(
+                        f"Cold contradiction candidate rejected: {point_id} -> {cid}"
+                    )
+                    return
                 for pid in [point_id, cid]:
                     if pid:
                         try:

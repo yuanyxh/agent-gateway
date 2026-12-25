@@ -246,13 +246,17 @@ def purge_expired(
         ).fetchall()
     eligible: list[tuple[str, str, str]] = []
     naive_now = now.replace(tzinfo=None)
+    from agent_gateway.core.scope import current_scope_filter, scope_filter_for_context
+
+    effective_filter = scope_filter or current_scope_filter()
+    if effective_filter is None:
+        effective_filter = scope_filter_for_context(ctx)
     for node_id, tier, purge_after in rows:
-        if scope_filter is not None:
-            node = store.get_node(
-                str(node_id), db_path=db_path, scope_filter=scope_filter
-            )
-            if node is None:
-                continue
+        node = store.get_node(
+            str(node_id), db_path=db_path, scope_filter=effective_filter
+        )
+        if node is None:
+            continue
         try:
             due = datetime.fromisoformat(str(purge_after)).replace(tzinfo=None)
         except (TypeError, ValueError):
@@ -288,12 +292,8 @@ def purge_expired(
     failed = 0
     logged: list[dict[str, Any]] = []
     for node_id, tier, purge_after in eligible:
-        node = store.get_node(node_id, db_path=db_path)
+        node = store.get_node(node_id, db_path=db_path, scope_filter=effective_filter)
         if node is None:
-            with store.connect(db_path) as connection:
-                connection.execute(
-                    "DELETE FROM memory_activation WHERE node_id=?", (node_id,)
-                )
             continue
         protected, _ = _protected(node, ctx)
         if protected:

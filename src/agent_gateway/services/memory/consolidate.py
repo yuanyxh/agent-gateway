@@ -257,6 +257,16 @@ def _components(
     ]
 
 
+def _payload_scope(payload: dict[str, Any]) -> str:
+    meta = payload.get("metadata") or {}
+    if isinstance(meta, dict):
+        for key in ("scope_id", "owner_scope_id"):
+            value = str(meta.get(key) or "").strip()
+            if value:
+                return value
+    return ""
+
+
 def sample_relations(
     *,
     db_path: str | None = None,
@@ -291,6 +301,10 @@ def sample_relations(
         if len(pairs) >= budget:
             break
         left, right = rng.sample(node_ids, 2)
+        if _payload_scope(rows[left]["payload"]) != _payload_scope(
+            rows[right]["payload"]
+        ):
+            continue
         key = (left, right) if left < right else (right, left)
         if key in seen:
             continue
@@ -493,8 +507,10 @@ def _merge_groups(
     if per_episode:
         buckets: dict[str, list[dict[str, Any]]] = {}
         for node in summaries:
-            episode = str((node.get("metadata") or {}).get("episode_id") or "")
-            buckets.setdefault(episode, []).append(node)
+            meta = node.get("metadata") or {}
+            episode = str(meta.get("episode_id") or "")
+            scope = str(meta.get("scope_id") or meta.get("owner_scope_id") or "")
+            buckets.setdefault(f"{scope}\x00{episode}", []).append(node)
         for items in buckets.values():
             victims = foldable(_over_budget(items, per_episode))
             if len(victims) < 2:
@@ -502,9 +518,15 @@ def _merge_groups(
             groups.append(victims)
             taken.update(node["node_id"] for node in victims)
     rest = [node for node in summaries if node["node_id"] not in taken]
-    victims = foldable(_over_budget(rest, config.memory_max_summaries(ctx)))
-    if len(victims) >= 2:
-        groups.append(victims)
+    scoped: dict[str, list[dict[str, Any]]] = {}
+    for node in rest:
+        meta = node.get("metadata") or {}
+        scope = str(meta.get("scope_id") or meta.get("owner_scope_id") or "")
+        scoped.setdefault(scope, []).append(node)
+    for items in scoped.values():
+        victims = foldable(_over_budget(items, config.memory_max_summaries(ctx)))
+        if len(victims) >= 2:
+            groups.append(victims)
     return groups
 
 

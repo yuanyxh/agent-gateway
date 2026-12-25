@@ -1050,6 +1050,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
                     "url": "string",
                     "apiFormat": "string",
                     "apiKey": "string",
+                    "profile": "string",
                     "models": "array",
                 },
             }

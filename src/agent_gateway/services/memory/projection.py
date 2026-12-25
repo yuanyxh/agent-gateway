@@ -1265,7 +1265,9 @@ def _process_job(
                 if _primary_presence(scope, layer, source_id, payload_provider):
                     store_obj.fail(job_id, "primary still present", owner=owner)
                     return "failed"
-                _delete_graph_node(scope, db_path, confirmed, job_scope_id)
+                if not _delete_graph_node(scope, db_path, confirmed, job_scope_id):
+                    store_obj.fail(job_id, "graph delete rejected", owner=owner)
+                    return "failed"
                 if not store_obj.ack(job_id, owner=owner):
                     logger.warning(
                         f"[projection] ack rejected for job {job_id}: lease lost"
@@ -1276,7 +1278,9 @@ def _process_job(
             if present:
                 store_obj.fail(job_id, "primary still present", owner=owner)
                 return "failed"
-            _delete_graph_node(scope, db_path, tombstone, job_scope_id)
+            if not _delete_graph_node(scope, db_path, tombstone, job_scope_id):
+                store_obj.fail(job_id, "graph delete rejected", owner=owner)
+                return "failed"
             store_obj.mark_primary_deleted(int(tombstone["tombstone_id"]))
             store_obj.confirm_tombstone(int(tombstone["tombstone_id"]))
             if not store_obj.ack(job_id, owner=owner):
@@ -2016,7 +2020,12 @@ def reconcile_once(
             pending += 1
             continue
         try:
-            _delete_graph_node(scope, db_path, row)
+            if not _delete_graph_node(
+                scope, db_path, row, str(row.get("scope_id") or "")
+            ):
+                errors += 1
+                logger.warning("[projection] tombstone graph delete rejected")
+                continue
             store_obj.mark_primary_deleted(int(row["tombstone_id"]))
             store_obj.confirm_tombstone(int(row["tombstone_id"]))
             store_obj.ack_delete_jobs(

@@ -4325,6 +4325,7 @@
             "url": "string",
             "apiFormat": "string",
             "apiKey": "string",
+            "profile": "string",
             "models": "array"
           }
         }

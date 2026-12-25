@@ -446,7 +446,9 @@ def _payload_scope_visible(payload: Mapping[str, Any], allowed: set[str]) -> boo
             value = str(source.get(key) or "")
             if value:
                 scopes.add(value)
-    return bool(scopes & allowed)
+    if not scopes:
+        return False
+    return scopes <= allowed
 
 
 def _manifest_scope_filter(

@@ -23,6 +23,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _pythonpath() -> str:
+    existing = os.environ.get("PYTHONPATH", "")
+    return str(ROOT / "src") + (os.pathsep + existing if existing else "")
+
+
 def _b64(value: int) -> str:
     raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
@@ -178,7 +183,7 @@ def run_e2e() -> dict[str, Any]:
     env = dict(os.environ)
     env.update(
         {
-            "PYTHONPATH": str(ROOT / "src"),
+            "PYTHONPATH": _pythonpath(),
             "PYTHONUNBUFFERED": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
             "GATEWAY_HOME": str(home),
