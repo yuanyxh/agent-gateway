@@ -19,6 +19,7 @@ from typing import Any
 
 from agent_gateway.core.db import conn as sqlite_conn
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.observability import Event
 from agent_gateway.core import storage
 from agent_gateway.services.memory import backup as memory_backup
 from agent_gateway.core.paths import gateway_home
@@ -51,7 +52,10 @@ CREATE TABLE IF NOT EXISTS memory_nodes (
   source_file TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  metadata TEXT
+  metadata TEXT,
+  owner_scope_id TEXT NOT NULL DEFAULT '',
+  visibility_scope_id TEXT NOT NULL DEFAULT '',
+  promoted_from_scope_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_nodes_hash ON memory_nodes(content_hash);
 CREATE INDEX IF NOT EXISTS idx_nodes_status ON memory_nodes(status);
@@ -76,6 +80,8 @@ CREATE TABLE IF NOT EXISTS memory_edges (
   anchor_worthy INTEGER,
   anchor_reason TEXT NOT NULL DEFAULT '',
   functional INTEGER,
+  scope_id TEXT NOT NULL DEFAULT '',
+  cross_scope INTEGER NOT NULL DEFAULT 0,
   UNIQUE(from_id, to_id, type, predicate)
 );
 CREATE INDEX IF NOT EXISTS idx_edges_from ON memory_edges(from_id);
@@ -98,7 +104,9 @@ CREATE TABLE IF NOT EXISTS neurons (
   kind TEXT DEFAULT 'episodic',
   sparse_code BLOB,
   context_key TEXT,
-  specificity REAL DEFAULT 0
+  specificity REAL DEFAULT 0,
+  network_id TEXT NOT NULL DEFAULT '',
+  scope_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_neurons_tier ON neurons(tier);
 CREATE INDEX IF NOT EXISTS idx_neurons_status ON neurons(status);
@@ -134,6 +142,9 @@ CREATE TABLE IF NOT EXISTS synapses (
   stability REAL DEFAULT 90,
   kind TEXT DEFAULT 'assoc',
   inferred INTEGER DEFAULT 0,
+  network_id TEXT NOT NULL DEFAULT '',
+  scope_id TEXT NOT NULL DEFAULT '',
+  cross_scope INTEGER NOT NULL DEFAULT 0,
   UNIQUE(from_neuron, to_neuron)
 );
 CREATE INDEX IF NOT EXISTS idx_syn_from ON synapses(from_neuron);
@@ -151,7 +162,9 @@ CREATE TABLE IF NOT EXISTS memory_activation (
   metadata TEXT,
   stability REAL DEFAULT 30,
   difficulty REAL DEFAULT 5,
-  unstable_until TEXT
+  unstable_until TEXT,
+  scope_id TEXT NOT NULL DEFAULT '',
+  network_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_activation_tier ON memory_activation(tier);
 CREATE INDEX IF NOT EXISTS idx_activation_purge ON memory_activation(purge_after);
@@ -164,12 +177,14 @@ CREATE TABLE IF NOT EXISTS network_meta (
 
 CREATE TABLE IF NOT EXISTS entities (
   entity_id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
   type TEXT,
   aliases TEXT,
   metadata TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  scope_id TEXT NOT NULL DEFAULT '',
+  UNIQUE(scope_id, name)
 );
 
 CREATE TABLE IF NOT EXISTS entity_mentions (
@@ -183,7 +198,7 @@ CREATE TABLE IF NOT EXISTS entity_mentions (
 CREATE INDEX IF NOT EXISTS idx_mentions_memory ON entity_mentions(memory_id);
 
 CREATE TABLE IF NOT EXISTS anchors (
-  entity_id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT '',
   scope TEXT NOT NULL DEFAULT '',
   priority INTEGER NOT NULL DEFAULT 5,
@@ -197,7 +212,9 @@ CREATE TABLE IF NOT EXISTS anchors (
   embedding_model TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  metadata TEXT
+  metadata TEXT,
+  scope_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (entity_id, scope_id)
 );
 
 CREATE TABLE IF NOT EXISTS entity_aliases (
@@ -208,14 +225,17 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
   created_at TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (alias_key, scope)
+  scope_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (alias_key, scope_id, scope)
 );
 CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
 
 CREATE TABLE IF NOT EXISTS activation_buffer (
   neuron_id TEXT PRIMARY KEY,
   activation REAL NOT NULL DEFAULT 0.0,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  scope_id TEXT NOT NULL DEFAULT '',
+  network_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS replay_runs (
@@ -228,7 +248,9 @@ CREATE TABLE IF NOT EXISTS replay_runs (
   inferred INTEGER DEFAULT 0,
   promoted INTEGER DEFAULT 0,
   cost_tokens INTEGER DEFAULT 0,
-  metadata TEXT
+  metadata TEXT,
+  network_id TEXT NOT NULL DEFAULT '',
+  scope_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS entity_merges (
@@ -239,7 +261,8 @@ CREATE TABLE IF NOT EXISTS entity_merges (
   reason TEXT NOT NULL DEFAULT '',
   score REAL,
   merged_at TEXT NOT NULL,
-  metadata TEXT
+  metadata TEXT,
+  scope_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_entity_merges_source ON entity_merges(source_id);
 CREATE INDEX IF NOT EXISTS idx_entity_merges_target ON entity_merges(target_id);
@@ -250,7 +273,8 @@ CREATE TABLE IF NOT EXISTS fact_embeddings (
   dims INTEGER NOT NULL,
   text_hash TEXT NOT NULL,
   vector BLOB NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  scope_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS anchor_summaries (
@@ -267,8 +291,35 @@ CREATE TABLE IF NOT EXISTS anchor_summaries (
   attempts INTEGER NOT NULL DEFAULT 0,
   next_retry_at TEXT,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (anchor_id, lang)
+  scope_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (anchor_id, scope_id, lang)
 );
+
+CREATE TABLE IF NOT EXISTS scopes (
+  scope_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  scope_type TEXT NOT NULL DEFAULT 'custom',
+  parent_scope_id TEXT NOT NULL DEFAULT '',
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  config_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scopes_tenant ON scopes(tenant_id, parent_scope_id);
+
+CREATE TABLE IF NOT EXISTS networks (
+  network_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  parent_network_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'scope',
+  status TEXT NOT NULL DEFAULT 'active',
+  config_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_networks_scope ON networks(tenant_id, scope_id);
 """
 
 #: Created after `_ensure_columns`, so old tables get their new columns first.
@@ -288,6 +339,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_merges_candidate
 CREATE INDEX IF NOT EXISTS idx_nodes_episode
   ON memory_nodes(json_extract(metadata, '$.episode_id'))
   WHERE json_valid(metadata);
+CREATE INDEX IF NOT EXISTS idx_nodes_owner_scope
+  ON memory_nodes(owner_scope_id, layer, status);
+CREATE INDEX IF NOT EXISTS idx_nodes_visibility_scope
+  ON memory_nodes(visibility_scope_id);
+CREATE INDEX IF NOT EXISTS idx_edges_scope ON memory_edges(scope_id, cross_scope);
+CREATE INDEX IF NOT EXISTS idx_entities_scope ON entities(scope_id);
+CREATE INDEX IF NOT EXISTS idx_anchors_scope_id ON anchors(scope_id);
+CREATE INDEX IF NOT EXISTS idx_neurons_network ON neurons(network_id, scope_id);
+CREATE INDEX IF NOT EXISTS idx_synapses_network ON synapses(network_id, scope_id);
 """
 
 NODE_FIELDS = (
@@ -419,6 +479,46 @@ V8_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 
+#: Columns added in v12 to partition memory, anchors and network tables by scope.
+V12_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "memory_nodes": (
+        ("owner_scope_id", "TEXT NOT NULL DEFAULT ''"),
+        ("visibility_scope_id", "TEXT NOT NULL DEFAULT ''"),
+        ("promoted_from_scope_id", "TEXT NOT NULL DEFAULT ''"),
+    ),
+    "memory_edges": (
+        ("scope_id", "TEXT NOT NULL DEFAULT ''"),
+        ("cross_scope", "INTEGER NOT NULL DEFAULT 0"),
+    ),
+    "neurons": (
+        ("network_id", "TEXT NOT NULL DEFAULT ''"),
+        ("scope_id", "TEXT NOT NULL DEFAULT ''"),
+    ),
+    "synapses": (
+        ("network_id", "TEXT NOT NULL DEFAULT ''"),
+        ("scope_id", "TEXT NOT NULL DEFAULT ''"),
+        ("cross_scope", "INTEGER NOT NULL DEFAULT 0"),
+    ),
+    "memory_activation": (
+        ("scope_id", "TEXT NOT NULL DEFAULT ''"),
+        ("network_id", "TEXT NOT NULL DEFAULT ''"),
+    ),
+    "activation_buffer": (
+        ("scope_id", "TEXT NOT NULL DEFAULT ''"),
+        ("network_id", "TEXT NOT NULL DEFAULT ''"),
+    ),
+    "replay_runs": (
+        ("network_id", "TEXT NOT NULL DEFAULT ''"),
+        ("scope_id", "TEXT NOT NULL DEFAULT ''"),
+    ),
+    "entities": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
+    "anchors": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
+    "entity_aliases": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
+    "fact_embeddings": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
+    "anchor_summaries": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
+    "entity_merges": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
+}
+
 
 def ensure_columns(connection: sqlite3.Connection) -> list[str]:
     """Add missing v3 columns; returns the `table.column` names it created."""
@@ -438,6 +538,11 @@ def ensure_columns_v7(connection: sqlite3.Connection) -> list[str]:
 def ensure_columns_v8(connection: sqlite3.Connection) -> list[str]:
     """Add missing v8 self-anchor role and alias provenance columns."""
     return _ensure_schema_columns(connection, V8_COLUMNS)
+
+
+def ensure_columns_v12(connection: sqlite3.Connection) -> list[str]:
+    """Add missing v12 scope columns to legacy tables."""
+    return _ensure_schema_columns(connection, V12_COLUMNS)
 
 
 def _ensure_schema_columns(
@@ -595,9 +700,256 @@ def upgrade_edges_v4(connection: sqlite3.Connection) -> bool:
     return True
 
 
+_SCOPE_TABLE_REBUILDS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
+    "entities": (
+        """CREATE TABLE entities_v12 (
+          entity_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          type TEXT,
+          aliases TEXT,
+          metadata TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          scope_id TEXT NOT NULL DEFAULT '',
+          UNIQUE(scope_id, name)
+        )""",
+        (
+            "entity_id",
+            "name",
+            "type",
+            "aliases",
+            "metadata",
+            "created_at",
+            "updated_at",
+            "scope_id",
+        ),
+        ("name",),
+    ),
+    "anchors": (
+        """CREATE TABLE anchors_v12 (
+          entity_id TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT '',
+          scope TEXT NOT NULL DEFAULT '',
+          priority INTEGER NOT NULL DEFAULT 5,
+          status TEXT NOT NULL DEFAULT 'active',
+          protected INTEGER NOT NULL DEFAULT 0,
+          implicit INTEGER NOT NULL DEFAULT 0,
+          role TEXT NOT NULL DEFAULT '',
+          use_count INTEGER NOT NULL DEFAULT 0,
+          last_used_at TEXT,
+          embedding BLOB,
+          embedding_model TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          metadata TEXT,
+          scope_id TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (entity_id, scope_id)
+        )""",
+        (
+            "entity_id",
+            "kind",
+            "scope",
+            "priority",
+            "status",
+            "protected",
+            "implicit",
+            "role",
+            "use_count",
+            "last_used_at",
+            "embedding",
+            "embedding_model",
+            "created_at",
+            "updated_at",
+            "metadata",
+            "scope_id",
+        ),
+        ("entity_id",),
+    ),
+    "entity_aliases": (
+        """CREATE TABLE entity_aliases_v12 (
+          alias_key TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT '',
+          entity_id TEXT NOT NULL,
+          alias TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL DEFAULT '',
+          scope_id TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (alias_key, scope_id, scope)
+        )""",
+        (
+            "alias_key",
+            "scope",
+            "entity_id",
+            "alias",
+            "created_at",
+            "role",
+            "source",
+            "scope_id",
+        ),
+        ("alias_key", "scope"),
+    ),
+    "anchor_summaries": (
+        """CREATE TABLE anchor_summaries_v12 (
+          anchor_id TEXT NOT NULL,
+          lang TEXT NOT NULL,
+          content TEXT,
+          facts_snapshot TEXT NOT NULL DEFAULT '[]',
+          facts_hash TEXT NOT NULL DEFAULT '',
+          model TEXT NOT NULL DEFAULT '',
+          prompt_sha256 TEXT NOT NULL DEFAULT '',
+          fact_count INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'ok',
+          last_error TEXT NOT NULL DEFAULT '',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_retry_at TEXT,
+          updated_at TEXT NOT NULL,
+          scope_id TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (anchor_id, scope_id, lang)
+        )""",
+        (
+            "anchor_id",
+            "lang",
+            "content",
+            "facts_snapshot",
+            "facts_hash",
+            "model",
+            "prompt_sha256",
+            "fact_count",
+            "status",
+            "last_error",
+            "attempts",
+            "next_retry_at",
+            "updated_at",
+            "scope_id",
+        ),
+        ("anchor_id", "lang"),
+    ),
+}
+
+
+def _table_primary_key(connection: sqlite3.Connection, table: str) -> tuple[str, ...]:
+    rows = [
+        (int(row[5]), str(row[1]))
+        for row in connection.execute(f"PRAGMA table_info({table})")
+        if int(row[5])
+    ]
+    return tuple(name for _order, name in sorted(rows))
+
+
+def _has_legacy_unique(
+    connection: sqlite3.Connection, table: str, columns: tuple[str, ...]
+) -> bool:
+    for row in connection.execute(f"PRAGMA index_list({table})"):
+        if not int(row[2]):
+            continue
+        index_columns = tuple(
+            str(info[2]) for info in connection.execute(f"PRAGMA index_info({row[1]})")
+        )
+        if index_columns == columns:
+            return True
+    return False
+
+
+def upgrade_scope_tables_v12(connection: sqlite3.Connection) -> None:
+    """Rebuild legacy tables to scope-aware primary/unique constraints."""
+    tables = table_names(connection)
+    rebuilt = False
+    for table, (create_sql, columns, legacy_key) in _SCOPE_TABLE_REBUILDS.items():
+        if table not in tables:
+            continue
+        primary = _table_primary_key(connection, table)
+        legacy = (
+            _has_legacy_unique(connection, table, legacy_key)
+            if table == "entities"
+            else primary == legacy_key
+        )
+        if not legacy:
+            continue
+        existing = {
+            str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")
+        }
+        copied = [column for column in columns if column in existing]
+        column_sql = ", ".join(copied)
+        backup_name = f"{table}_v11"
+        new_name = f"{table}_v12"
+        connection.execute("SAVEPOINT upgrade_scope_v12")
+        try:
+            connection.execute(f"ALTER TABLE {table} RENAME TO {backup_name}")
+            connection.execute(create_sql)
+            connection.execute(
+                f"INSERT INTO {new_name} ({column_sql}) "
+                f"SELECT {column_sql} FROM {backup_name}"
+            )
+            connection.execute(f"DROP TABLE {backup_name}")
+            connection.execute(f"ALTER TABLE {new_name} RENAME TO {table}")
+            connection.execute("RELEASE SAVEPOINT upgrade_scope_v12")
+            rebuilt = True
+        except BaseException:
+            connection.execute("ROLLBACK TO SAVEPOINT upgrade_scope_v12")
+            connection.execute("RELEASE SAVEPOINT upgrade_scope_v12")
+            raise
+    if rebuilt:
+        connection.executescript(INDEXES)
+
+
+def _migration_event(event: Event, **fields: object) -> None:
+    from agent_gateway.core.conventions import format_utc_timestamp
+    from agent_gateway.core.observability import Event as _Event
+
+    payload: dict[str, object] = {
+        "ts": format_utc_timestamp(),
+        "msg": str(event),
+        "event": str(_Event(str(event))),
+    }
+    payload.update(fields)
+    logger.info(json.dumps(payload, ensure_ascii=False))
+
+
+def _backfill_scope_v12(
+    connection: sqlite3.Connection,
+    *,
+    default_scope_id: str | None = None,
+    default_scope_name: str | None = None,
+) -> None:
+    from agent_gateway.core.tenant import TenantContext, current_tenant_context
+    from agent_gateway.services.memory.scope_store import migrate_scope_v12
+
+    context = current_tenant_context() or TenantContext.default_local()
+    cursor: str | None = None
+    updated = 0
+    for _ in range(10_000):
+        result = migrate_scope_v12(
+            connection,
+            context.tenant_id,
+            context.user_id,
+            limit=500,
+            cursor=cursor,
+            default_scope_id=default_scope_id,
+            default_scope_name=default_scope_name,
+        )
+        connection.commit()
+        updated += int(result.get("updated") or 0)
+        if updated:
+            _migration_event(
+                Event.LEGACY_SCOPE_BACKFILL,
+                updated=updated,
+                tenant_id=context.tenant_id,
+                scope_id=str(result.get("default_scope_id") or ""),
+            )
+        next_cursor = result.get("next_cursor")
+        if not result.get("truncated") or not isinstance(next_cursor, str):
+            return
+        cursor = next_cursor
+
+
 @contextmanager
 def connect(
-    db_path: str | None = None, *, readonly: bool = False
+    db_path: str | None = None,
+    *,
+    readonly: bool = False,
+    default_scope_id: str | None = None,
+    default_scope_name: str | None = None,
 ) -> Iterator[sqlite3.Connection]:
     path = db_path or str(graph_db_path())
     if readonly:
@@ -610,13 +962,37 @@ def connect(
         connection.execute("PRAGMA busy_timeout=5000")
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         if version < SCHEMA_VERSION:
-            memory_backup.backup_before_upgrade(connection, path, version)
+            try:
+                memory_backup.backup_before_upgrade(connection, path, version)
+                if 0 < version < 12:
+                    memory_backup.backup_via_connection(
+                        connection, path, "pre-scope", once=True
+                    )
+            except BaseException as exc:
+                _migration_event(
+                    Event.MIGRATION_BACKUP_FAILED, error=type(exc).__name__
+                )
+                raise
+            _migration_event(
+                Event.MIGRATION_STARTED,
+                tenant_id="",
+                mode="full_upgrade",
+                from_version=version,
+            )
             connection.executescript(SCHEMA)
             ensure_columns(connection)
             upgrade_edges_v4(connection)
             ensure_columns_v6(connection)
             ensure_columns_v7(connection)
             ensure_columns_v8(connection)
+            ensure_columns_v12(connection)
+            if 0 < version < 12:
+                _backfill_scope_v12(
+                    connection,
+                    default_scope_id=default_scope_id,
+                    default_scope_name=default_scope_name,
+                )
+                upgrade_scope_tables_v12(connection)
             connection.executescript(INDEXES)
             if version < 5:
                 backfill_aliases_v5(connection)
@@ -625,6 +1001,12 @@ def connect(
                 _mark_functional_backfill(connection)
             connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             connection.commit()
+            _migration_event(
+                Event.MIGRATION_COMPLETED,
+                tenant_id="",
+                updated=0,
+                remaining=0,
+            )
         else:
             _repair_functional_v7(connection)
         yield connection

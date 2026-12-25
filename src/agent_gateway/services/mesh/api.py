@@ -80,10 +80,10 @@ def _authorized(
     origin = request.headers.get("origin", "")
     if not _origin_matches(origin, allowed_origins):
         return False
-    token_ok = bool(token) and hmac.compare_digest(
-        request.headers.get("authorization", ""), f"Bearer {token}"
-    )
-    if token_ok:
+    authorization = request.headers.get("authorization", "")
+    if authorization:
+        if not token or not hmac.compare_digest(authorization, f"Bearer {token}"):
+            return False
         return _valid_host_header(host)
     if not _host_matches(host, allowed_hosts):
         return False
@@ -284,10 +284,11 @@ def remote_token_middleware(
             await deny(ERROR_INVALID_ORIGIN)
             return
         expected = f"Bearer {token}".encode()
-        token_ok = bool(token) and hmac.compare_digest(
-            headers.get(b"authorization", b""), expected
-        )
-        if token_ok:
+        authorization = headers.get(b"authorization", b"")
+        if authorization:
+            if not token or not hmac.compare_digest(authorization, expected):
+                await deny(ERROR_UNAUTHORIZED)
+                return
             if not _valid_host_header(host):
                 await deny(ERROR_INVALID_HOST)
                 return
@@ -301,5 +302,39 @@ def remote_token_middleware(
             await app(scope, receive, send)
             return
         await deny(ERROR_UNAUTHORIZED)
+
+    return wrapped
+
+
+def host_origin_middleware(
+    app: ASGIApp,
+    allowed_hosts: set[str] | list[str] | None = None,
+    allowed_origins: set[str] | list[str] | None = None,
+) -> ASGIApp:
+    """Reject untrusted Host/Origin headers for the edge main app."""
+
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        raw_headers: list[tuple[bytes, bytes]] = scope.get("headers", [])
+        headers = {key.lower(): value for key, value in raw_headers}
+        host = headers.get(b"host", b"").decode("latin-1")
+        origin = headers.get(b"origin", b"").decode("latin-1")
+
+        async def deny(code: str) -> None:
+            response = JSONResponse(
+                error_envelope(code),
+                status_code=error_http_status(code, "mesh") or 400,
+            )
+            await response(scope, receive, send)
+
+        if allowed_origins is not None and not _origin_matches(origin, allowed_origins):
+            await deny(ERROR_INVALID_ORIGIN)
+            return
+        if allowed_hosts is not None and not _host_matches(host, allowed_hosts):
+            await deny(ERROR_INVALID_HOST)
+            return
+        await app(scope, receive, send)
 
     return wrapped

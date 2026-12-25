@@ -10,7 +10,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from agent_gateway.core import prompt_loader
+from agent_gateway.core import config as gateway_config, prompt_loader
+from agent_gateway.core.auth import auth_denied_counts, jwks_age_seconds
 from agent_gateway.core.conventions import (
     ERROR_INTERNAL,
     ERROR_INVALID_REQUEST,
@@ -22,6 +23,7 @@ from agent_gateway.core.conventions import (
     success_envelope,
 )
 from agent_gateway.core.numbers import optional_float, optional_int
+from agent_gateway.core.principal import ScopeError, validate_scope_id
 from agent_gateway.core.tenant import current_tenant_context
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.protocol.args import int_arg
@@ -309,6 +311,9 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
             "ready": False,
             "components": {},
         }
+        if context is not None:
+            payload["tenant_id"] = context.tenant_id
+            payload["auth_mode"] = gateway_config.auth_mode(context)
         if context is None:
             payload["status"] = "degraded"
             payload["components"] = {
@@ -430,22 +435,49 @@ async def _runtime_status_payload(
             "quarantine": int(quarantine or 0),
             "oldest_age_s": float(queue.get("oldest_age_s") or 0.0),
         },
+        "migrations": {
+            "scope_backfill_remaining": _scope_backfill_remaining(context),
+        },
     }
+
+
+def _scope_backfill_remaining(context: Any) -> int:
+    from pathlib import Path
+
+    from agent_gateway.core import storage
+    from agent_gateway.services.memory import scope_store, store
+
+    path = Path(getattr(context, "root", "")) / storage.MEMORY_GRAPH_DB
+    if not path.is_file():
+        return 0
+    try:
+        with store.readonly_connect(str(path)) as connection:
+            return sum(scope_store.scope_backfill_status(connection).values())
+    except Exception:  # noqa: BLE001 - metrics must answer
+        return 0
 
 
 def runtime_status_route(
     memory_client: Any, scheduler_client: Any | None = None
 ) -> Route:
-    async def runtime_status(_request: Request) -> JSONResponse:
+    async def runtime_status(request: Request) -> JSONResponse:
         context = current_tenant_context()
         if context is None:
             return JSONResponse(
                 error_envelope("tenant_invalid", detail="missing tenant context"),
                 status_code=400,
             )
+        scope_id = request.query_params.get("scope_id")
+        if scope_id is not None:
+            try:
+                scope_id = validate_scope_id(scope_id)
+            except ScopeError:
+                return JSONResponse(error_envelope("scope_invalid"), status_code=400)
         payload = await _runtime_status_payload(
             context, memory_client, scheduler_client
         )
+        if scope_id:
+            payload["scope_id"] = scope_id
         return JSONResponse(payload)
 
     return Route("/api/runtime/status", endpoint=runtime_status, methods=["GET"])
@@ -477,6 +509,8 @@ def runtime_metrics_route(
             "agent_gateway_up 1",
             "# TYPE agent_gateway_components_ready gauge",
             f"agent_gateway_components_ready {1 if payload.get('ready') else 0}",
+            f'agent_gateway_components_ready{{component="memory_worker"}} {1 if memory_ready else 0}',
+            f'agent_gateway_components_ready{{component="scheduler_worker"}} {1 if scheduler_ready else 0}',
             "# TYPE agent_gateway_component_ready gauge",
             f'agent_gateway_component_ready{{component="memory_worker"}} {1 if memory_ready else 0}',
             f'agent_gateway_component_ready{{component="scheduler_worker"}} {1 if scheduler_ready else 0}',
@@ -486,7 +520,25 @@ def runtime_metrics_route(
             f"agent_gateway_queue_quarantine {int(queue.get('quarantine') or 0)}",
             "# TYPE agent_gateway_queue_oldest_age_seconds gauge",
             f"agent_gateway_queue_oldest_age_seconds {float(queue.get('oldest_age_s') or 0.0)}",
+            "# TYPE agent_gateway_auth_denied_total counter",
         ]
+        for reason, count in sorted(auth_denied_counts().items()):
+            lines.append(
+                f'agent_gateway_auth_denied_total{{reason="{reason}"}} {int(count)}'
+            )
+        lines.append("# TYPE agent_gateway_jwks_age_seconds gauge")
+        for source, age in sorted(jwks_age_seconds().items()):
+            lines.append(
+                f'agent_gateway_jwks_age_seconds{{source="{source}"}} {float(age):.3f}'
+            )
+        migrations = payload.get("migrations", {})
+        remaining = int(migrations.get("scope_backfill_remaining") or 0)
+        lines.extend(
+            [
+                "# TYPE agent_gateway_scope_backfill_remaining gauge",
+                f"agent_gateway_scope_backfill_remaining {remaining}",
+            ]
+        )
         return PlainTextResponse("\n".join(lines) + "\n")
 
     return Route("/metrics", endpoint=runtime_metrics, methods=["GET"])

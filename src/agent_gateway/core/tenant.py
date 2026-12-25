@@ -212,7 +212,11 @@ class StaticTenantResolver:
             for right in contexts_list[index + 1 :]:
                 if _roots_overlap(left.root, right.root):
                     raise _tenant_invalid("tenant roots must not overlap")
-        self._contexts = resolved
+        self._contexts: dict[str, TenantContext] = resolved
+
+    @property
+    def contexts(self) -> tuple[TenantContext, ...]:
+        return tuple(self._contexts.values())
 
     def resolve(self, request: RequestContext) -> TenantContext:
         tenant_id = request.tenant_id

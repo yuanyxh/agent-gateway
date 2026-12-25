@@ -1155,6 +1155,102 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
 
     _add_retrieval_keys(keys)
     _add_search_keys(keys)
+
+    add(_key("llm.profiles", {}, type_="object", owner=OWNER_HOST))
+    add(_key("llm.defaultProfile", "", type_="string", owner=OWNER_HOST))
+    add(
+        _key(
+            "server.auth.mode",
+            "local",
+            type_="string",
+            owner=OWNER_GATEWAY,
+            enum=["local", "jwt"],
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.issuer",
+            "",
+            type_="string",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.audience",
+            "",
+            type_="string",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.jwksUrl",
+            "",
+            type_="string",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.jwksFile",
+            "",
+            type_="string",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.algorithms",
+            ["RS256", "ES256"],
+            type_="array",
+            owner=OWNER_GATEWAY,
+            constraints={"items": {"type": "string"}},
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.clockSkewSeconds",
+            30,
+            type_="integer",
+            owner=OWNER_GATEWAY,
+            constraints={"min": 0, "max": 300},
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.tenantClaim",
+            "tenant_id",
+            type_="string",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(_key("server.auth.jwt.userClaim", "sub", type_="string", owner=OWNER_GATEWAY))
+    add(
+        _key(
+            "server.auth.jwt.scopeClaim",
+            "scope_ids",
+            type_="string",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(
+        _key(
+            "server.auth.jwt.agentClaim",
+            "agent_id",
+            type_="string",
+            owner=OWNER_GATEWAY,
+        )
+    )
+    add(
+        _key(
+            "retrieval.mode",
+            "personal",
+            type_="string",
+            owner=OWNER_GATEWAY,
+            enum=["personal", "authorized", "global"],
+        )
+    )
     return keys
 
 

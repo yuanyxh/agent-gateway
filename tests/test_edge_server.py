@@ -126,7 +126,8 @@ class EdgeTenantRoutingTests(unittest.TestCase):
         self.tokens = {"t1": "token-t1", "t2": "token-t2"}
         for ctx, token in ((self.ctx1, "token-t1"), (self.ctx2, "token-t2")):
             (Path(ctx.root) / "agent-gateway.yaml").write_text(
-                f"server:\n  mesh:\n    token: {token}\n", encoding="utf-8"
+                f"server:\n  auth:\n    mode: local\n  mesh:\n    token: {token}\n",
+                encoding="utf-8",
             )
         self.resolver = StaticTenantResolver([self.ctx1, self.ctx2])
         self.client = _FakeMemoryClient()
@@ -162,7 +163,9 @@ class EdgeTenantRoutingTests(unittest.TestCase):
         return response.text
 
     def test_dual_tenant_tool_and_rest_routing(self) -> None:
-        with TestClient(self.app, base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            self.app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+        ) as client:
             first = self._call_tool(client, "t1", "recall")
             second = self._call_tool(client, "t2", "recall")
             self.assertIn('\\"tenant_id\\": \\"t1\\"', first)
@@ -182,7 +185,9 @@ class EdgeTenantRoutingTests(unittest.TestCase):
         self.assertEqual(self.client.rest_calls, [("rest.memories.recent", "t2")])
 
     def test_missing_or_unknown_tenant_rejected(self) -> None:
-        with TestClient(self.app, base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            self.app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+        ) as client:
             missing = client.get("/health")
             self.assertEqual(missing.status_code, 400)
             self.assertEqual(missing.json()["error_code"], "tenant_invalid")
@@ -192,7 +197,9 @@ class EdgeTenantRoutingTests(unittest.TestCase):
 
     def test_health_compatible_fields_and_components(self) -> None:
         headers = {"X-Tenant-Id": "t1", "Authorization": "Bearer token-t1"}
-        with TestClient(self.app, base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            self.app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+        ) as client:
             response = client.get("/health", headers=headers)
             self.assertEqual(response.status_code, 200)
             payload = response.json()

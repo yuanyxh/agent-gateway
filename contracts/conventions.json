@@ -76,6 +76,33 @@
           "http_status": 200
         }
       },
+      "auth": {
+        "invalid_token": {
+          "http_status": 401
+        },
+        "unauthorized": {
+          "http_status": 401
+        }
+      },
+      "scope": {
+        "cross_scope_denied": {
+          "http_status": 403
+        },
+        "promotion_denied": {
+          "http_status": 403
+        },
+        "scope_invalid": {
+          "http_status": 400
+        }
+      },
+      "project": {
+        "project_config_invalid": {
+          "http_status": 400
+        },
+        "project_path_denied": {
+          "http_status": 403
+        }
+      },
       "mesh": {
         "delivery_failed": {
           "http_status": 500

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from agent_gateway.core import config as gateway_config
+from agent_gateway.core.auth import AuthConfigError
+from agent_gateway.core.conventions import ERROR_INVALID_REQUEST
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.mesh import settings as mesh_settings
 from agent_gateway.services.mesh import state as mesh_state
@@ -26,28 +30,48 @@ class MeshRuntime:
 
     def __init__(self) -> None:
         self._entries: dict[tuple[str, str], _Entry] = {}
+        self._lock = threading.RLock()
 
     def _key(self, context: TenantContext) -> tuple[str, str]:
         return context.tenant_id, context.root
 
     def entry(self, context: TenantContext) -> _Entry | None:
         key = self._key(context)
-        if key in self._entries:
-            return self._entries[key]
-        resolved = mesh_settings.load(True, context)
-        if resolved is None:
-            return None
-        registry = FileRegistry(resolved.data_dir, resolved.gateway_id)
-        remote = HTTPTransport(resolved.peers) if resolved.peers else None
-        router = Router(
-            registry,
-            DirectoryTransport(resolved.data_dir / "inbox"),
-            remote=remote,
-            gateway_id=resolved.gateway_id,
-        )
-        entry = _Entry(router=router, settings=resolved)
-        self._entries[key] = entry
-        return entry
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is not None:
+                return cached
+            resolved = mesh_settings.load(True, context)
+            if resolved is None:
+                return None
+            for other_key, other in self._entries.items():
+                if (
+                    other_key != key
+                    and other.settings.gateway_id == resolved.gateway_id
+                ):
+                    raise AuthConfigError(
+                        f"duplicate mesh gatewayId: {resolved.gateway_id}",
+                        code=ERROR_INVALID_REQUEST,
+                    )
+            registry = FileRegistry(resolved.data_dir, resolved.gateway_id)
+            remote = (
+                HTTPTransport(
+                    resolved.peers,
+                    tenant_id=context.tenant_id,
+                    issuer=gateway_config.jwt_issuer(context),
+                )
+                if resolved.peers
+                else None
+            )
+            router = Router(
+                registry,
+                DirectoryTransport(resolved.data_dir / "inbox"),
+                remote=remote,
+                gateway_id=resolved.gateway_id,
+            )
+            entry = _Entry(router=router, settings=resolved)
+            self._entries[key] = entry
+            return entry
 
     def router(self, context: TenantContext) -> Router | None:
         entry = self.entry(context)
@@ -65,7 +89,14 @@ class MeshRuntime:
             yield router
 
     def close(self) -> None:
-        self._entries.clear()
+        with self._lock:
+            entries = list(self._entries.values())
+            self._entries.clear()
+        for entry in entries:
+            remote = getattr(entry.router, "remote", None)
+            close = getattr(remote, "close", None)
+            if close is not None:
+                close()
 
     def status(self, context: TenantContext) -> dict[str, Any]:
         entry = self.entry(context)

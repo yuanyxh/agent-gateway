@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 357,
+  "key_count": 371,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -6958,11 +6958,266 @@
         "max": 8
       },
       "description": "env-mapped configuration with YAML fallback"
+    },
+    "llm.profiles": {
+      "path": "llm.profiles",
+      "type": "object",
+      "default": {},
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "llm.defaultProfile": {
+      "path": "llm.defaultProfile",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.mode": {
+      "path": "server.auth.mode",
+      "type": "string",
+      "default": "local",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": [
+        "local",
+        "jwt"
+      ],
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.issuer": {
+      "path": "server.auth.jwt.issuer",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.audience": {
+      "path": "server.auth.jwt.audience",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.jwksUrl": {
+      "path": "server.auth.jwt.jwksUrl",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.jwksFile": {
+      "path": "server.auth.jwt.jwksFile",
+      "type": "string",
+      "default": "",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.algorithms": {
+      "path": "server.auth.jwt.algorithms",
+      "type": "array",
+      "default": [
+        "RS256",
+        "ES256"
+      ],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": ""
+    },
+    "server.auth.jwt.clockSkewSeconds": {
+      "path": "server.auth.jwt.clockSkewSeconds",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0,
+        "max": 300
+      },
+      "description": ""
+    },
+    "server.auth.jwt.tenantClaim": {
+      "path": "server.auth.jwt.tenantClaim",
+      "type": "string",
+      "default": "tenant_id",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.userClaim": {
+      "path": "server.auth.jwt.userClaim",
+      "type": "string",
+      "default": "sub",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.scopeClaim": {
+      "path": "server.auth.jwt.scopeClaim",
+      "type": "string",
+      "default": "scope_ids",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "server.auth.jwt.agentClaim": {
+      "path": "server.auth.jwt.agentClaim",
+      "type": "string",
+      "default": "agent_id",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.mode": {
+      "path": "retrieval.mode",
+      "type": "string",
+      "default": "personal",
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": [
+        "personal",
+        "authorized",
+        "global"
+      ],
+      "nullable": false,
+      "constraints": {},
+      "description": ""
     }
   },
   "owner_summary": {
     "gateway": {
-      "count": 198,
+      "count": 210,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7099,6 +7354,7 @@
         "retrieval.lexical.maxScore",
         "retrieval.lexical.minDistinctiveDf",
         "retrieval.lexical.scoreSpan",
+        "retrieval.mode",
         "retrieval.network.memberMax",
         "retrieval.network.memberMin",
         "retrieval.network.minSynapseWeight",
@@ -7136,6 +7392,17 @@
         "retrieval.search.wikiGap",
         "retrieval.search.wikiMinChars",
         "retrieval.search.wikiTitleOverlapChars",
+        "server.auth.jwt.agentClaim",
+        "server.auth.jwt.algorithms",
+        "server.auth.jwt.audience",
+        "server.auth.jwt.clockSkewSeconds",
+        "server.auth.jwt.issuer",
+        "server.auth.jwt.jwksFile",
+        "server.auth.jwt.jwksUrl",
+        "server.auth.jwt.scopeClaim",
+        "server.auth.jwt.tenantClaim",
+        "server.auth.jwt.userClaim",
+        "server.auth.mode",
         "summary.aggregateBatchSize",
         "summary.aggregateBatchThreshold",
         "summary.aggregateLlmTemperature",
@@ -7165,10 +7432,12 @@
       ]
     },
     "host": {
-      "count": 24,
+      "count": 26,
       "keys": [
         "graph.languages",
         "graph.stateDir",
+        "llm.defaultProfile",
+        "llm.profiles",
         "read.challengeMarkers",
         "read.headChars",
         "read.minChars",

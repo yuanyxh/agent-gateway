@@ -146,7 +146,8 @@ class MultilingualSelfTest(unittest.TestCase):
         now = "2026-12-01T00:00:00"
         with store.connect(self.db) as connection:
             connection.execute(
-                "INSERT INTO entities VALUES (?, '用户', 'person', '[]', '{}', ?, ?)",
+                "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
+                "created_at, updated_at) VALUES (?, '用户', 'person', '[]', '{}', ?, ?)",
                 (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             connection.execute(
@@ -253,7 +254,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
         now = "2026-12-01T00:00:00"
         with store.connect(self.db) as connection:
             connection.execute(
-                "INSERT INTO entities VALUES (?, '用户', 'person', '[]', '{}', ?, ?)",
+                "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
+                "created_at, updated_at) VALUES (?, '用户', 'person', '[]', '{}', ?, ?)",
                 (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             connection.execute(
@@ -277,7 +279,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
             for name in ("User", "alice"):
                 eid = entities.entity_id(name)
                 connection.execute(
-                    "INSERT INTO entities VALUES (?, ?, 'person', '[]', '{}', ?, ?)",
+                    "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
+                    "created_at, updated_at) VALUES (?, ?, 'person', '[]', '{}', ?, ?)",
                     (eid, name, now, now),
                 )
                 connection.execute(
@@ -288,7 +291,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
                 )
             obj = entities.entity_id("青禾")
             connection.execute(
-                "INSERT INTO entities VALUES (?, '青禾', 'place', '[]', '{}', ?, ?)",
+                "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
+                "created_at, updated_at) VALUES (?, '青禾', 'place', '[]', '{}', ?, ?)",
                 (obj, now, now),
             )
             connection.execute(
@@ -316,7 +320,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             for eid, name, entity_type, alias in extra:
                 connection.execute(
-                    "INSERT INTO entities VALUES (?, ?, ?, '[]', '{}', ?, ?)",
+                    "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
+                    "created_at, updated_at) VALUES (?, ?, ?, '[]', '{}', ?, ?)",
                     (eid, name, entity_type, now, now),
                 )
                 if alias:

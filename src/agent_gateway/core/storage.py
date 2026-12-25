@@ -22,7 +22,7 @@ RUN_DIR = "run"
 MEMORY_SNAPSHOT_DIR = "snapshots/memory"
 MEMORY_SYNC_DB = "data/memory_sync.sqlite"
 SCHEDULER_STATE_DB = "data/scheduler_state.sqlite"
-MEMORY_SCHEMA_VERSION = 11
+MEMORY_SCHEMA_VERSION = 12
 DATA_CONTRACT_SCHEMA_VERSION = 1
 
 
@@ -107,6 +107,32 @@ MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
         "indexes": ["idx_nodes_episode"],
         "description": "expression index for episode projection edge lookup",
         "backup": "pre-v11",
+    },
+    {
+        "version": 12,
+        "kind": "tables_columns_and_backfill",
+        "tables": ["scopes", "networks"],
+        "columns": {
+            "memory_nodes": [
+                "owner_scope_id",
+                "visibility_scope_id",
+                "promoted_from_scope_id",
+            ],
+            "memory_edges": ["scope_id", "cross_scope"],
+            "neurons": ["network_id", "scope_id"],
+            "synapses": ["network_id", "scope_id", "cross_scope"],
+            "memory_activation": ["scope_id"],
+            "activation_buffer": ["scope_id"],
+            "replay_runs": ["network_id", "scope_id"],
+            "entities": ["scope_id"],
+            "anchors": ["scope_id"],
+            "entity_aliases": ["scope_id"],
+            "fact_embeddings": ["scope_id"],
+            "anchor_summaries": ["scope_id"],
+            "entity_merges": ["scope_id"],
+        },
+        "backfill": "legacy rows assigned to the default personal scope",
+        "backup": "pre-v12",
     },
 )
 

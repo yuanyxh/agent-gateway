@@ -61,6 +61,12 @@ ERROR_PEER_UNREACHABLE = "peer_unreachable"
 ERROR_DELIVERY_FAILED = "delivery_failed"
 ERROR_REGISTRY_FULL = "registry_full"
 ERROR_UNAUTHORIZED = "unauthorized"
+ERROR_INVALID_TOKEN = "invalid_token"
+ERROR_SCOPE_INVALID = "scope_invalid"
+ERROR_CROSS_SCOPE_DENIED = "cross_scope_denied"
+ERROR_PROMOTION_DENIED = "promotion_denied"
+ERROR_PROJECT_PATH_DENIED = "project_path_denied"
+ERROR_PROJECT_CONFIG_INVALID = "project_config_invalid"
 ERROR_INVALID_ORIGIN = "invalid_origin"
 ERROR_INVALID_HOST = "invalid_host"
 ERROR_MESH_DISABLED = "mesh_disabled"
@@ -163,6 +169,19 @@ ERROR_NAMESPACES: dict[str, dict[str, dict[str, int | None]]] = {
         ERROR_INTERNAL: {"http_status": _ERROR_HTTP_200},
         ERROR_LLM_UNAVAILABLE: {"http_status": _ERROR_HTTP_200},
         ERROR_CONTRACT_VERSION_MISMATCH: {"http_status": 400},
+    },
+    "auth": {
+        ERROR_UNAUTHORIZED: {"http_status": 401},
+        ERROR_INVALID_TOKEN: {"http_status": 401},
+    },
+    "scope": {
+        ERROR_SCOPE_INVALID: {"http_status": 400},
+        ERROR_CROSS_SCOPE_DENIED: {"http_status": 403},
+        ERROR_PROMOTION_DENIED: {"http_status": 403},
+    },
+    "project": {
+        ERROR_PROJECT_PATH_DENIED: {"http_status": 403},
+        ERROR_PROJECT_CONFIG_INVALID: {"http_status": 400},
     },
     "mesh": {code: {"http_status": status} for code, status in _MESH_STATUS.items()},
     "ipc": {code: {"http_status": _IPC_STATUS[code]} for code in IPC_ERROR_CODES},

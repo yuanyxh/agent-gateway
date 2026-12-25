@@ -255,12 +255,15 @@ def _file_size(full: str) -> int:
 def _index_file(req: dict[str, Any]) -> dict[str, Any]:
     index = _index_for(req)
     rel_path, full = _normalize_path(index, req.get("path"))
-    if _skip_path(rel_path):
+    filter_ = project_scan.project_filter(index.root)
+    if _skip_path(rel_path) or not filter_.allows_path(rel_path):
         return {"ok": True, "path": rel_path, "skipped": True}
     size = _file_size(full)
     if size > MAX_FILE_BYTES:
         return _skipped_large(rel_path, size)
     lang = _language(req, rel_path)
+    if not filter_.allows(rel_path, lang):
+        return {"ok": True, "path": rel_path, "skipped": True}
     data = _read_source(index, rel_path, full, req)
     digest = store.sha1(data)
     db_path = str(project_paths.graph_db_path(index.root))
@@ -284,6 +287,7 @@ def _index_batch(req: dict[str, Any]) -> dict[str, Any]:
         raise ProtocolError(ERROR_BAD_REQUEST, "files must be a non-empty list")
     index = _index_for(req)
     index.ensure_loaded()
+    filter_ = project_scan.project_filter(index.root)
     results: list[dict[str, Any] | None] = [None] * len(files)
     parsed: list[tuple[int, FileAnalysis, str, str, bytes]] = []
     for position, item in enumerate(files):
@@ -294,7 +298,7 @@ def _index_batch(req: dict[str, Any]) -> dict[str, Any]:
                     ERROR_BAD_REQUEST, "each file entry must be an object"
                 )
             rel_path, full = _normalize_path(index, item.get("path"))
-            if _skip_path(rel_path):
+            if _skip_path(rel_path) or not filter_.allows_path(rel_path):
                 results[position] = {"ok": True, "path": rel_path, "skipped": True}
                 continue
             size = _file_size(full)
@@ -302,6 +306,9 @@ def _index_batch(req: dict[str, Any]) -> dict[str, Any]:
                 results[position] = _skipped_large(rel_path, size)
                 continue
             lang = _language(item, rel_path)
+            if not filter_.allows(rel_path, lang):
+                results[position] = {"ok": True, "path": rel_path, "skipped": True}
+                continue
             data = _read_source(index, rel_path, full, item)
             analysis, digest = _analyze(index, rel_path, lang, data)
             parsed.append((position, analysis, digest, lang, data))
@@ -337,10 +344,12 @@ def _prepare(req: dict[str, Any]) -> dict[str, Any]:
     raw = req.get("paths")
     if not isinstance(raw, list):
         raise ProtocolError(ERROR_BAD_REQUEST, "paths must be a list")
+    filter_ = project_scan.project_filter(index.root)
     paths: set[str] = set()
     for item in raw:
         rel_path, _ = _normalize_path(index, item)
-        if not _skip_path(rel_path):
+        lang = EXTENSIONS.get(os.path.splitext(rel_path)[1].lower())
+        if not _skip_path(rel_path) and filter_.allows(rel_path, lang):
             paths.add(rel_path)
     return {"ok": True, "op": "prepare", "count": index.prepare(paths)}
 

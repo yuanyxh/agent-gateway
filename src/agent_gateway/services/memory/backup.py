@@ -56,7 +56,12 @@ def backup_via_connection(
     )
     if target is None:
         return None
-    connection.execute("VACUUM INTO ?", (str(target),))
+    try:
+        connection.execute("VACUUM INTO ?", (str(target),))
+    except BaseException:
+        if target.exists():
+            target.unlink()
+        raise
     return str(target)
 
 
@@ -96,7 +101,7 @@ def backup_before_upgrade(
     if version == 3:
         backup_via_connection(connection, db_path, "pre-v4", once=True)
     if version > 0:
-        for target_version in range(5, 12):
+        for target_version in range(5, 13):
             if version < target_version:
                 backup_via_connection(
                     connection, db_path, f"pre-v{target_version}", once=True

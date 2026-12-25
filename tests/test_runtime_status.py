@@ -42,7 +42,9 @@ class RuntimeStatusEndpointTests(unittest.TestCase):
             ),
             scheduler_client=_FakeSchedulerClient(),
         )
-        with TestClient(app, base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+        ) as client:
             response = client.get("/api/runtime/status")
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -60,7 +62,9 @@ class RuntimeStatusEndpointTests(unittest.TestCase):
                 return None
 
         app = build_asgi(memory_client=Broken())
-        with TestClient(app, base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+        ) as client:
             response = client.get("/api/runtime/status")
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -74,7 +78,9 @@ class RuntimeStatusEndpointTests(unittest.TestCase):
                 {"queue": {"remaining": 2, "quarantine": 0, "oldest_age_s": 4.0}}
             )
         )
-        with TestClient(app, base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+        ) as client:
             response = client.get("/metrics")
         self.assertEqual(response.status_code, 200)
         self.assertIn("agent_gateway_up 1", response.text)

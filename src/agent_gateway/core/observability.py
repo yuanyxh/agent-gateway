@@ -153,6 +153,33 @@ class Event(StrEnum):
     GRAPH_INTERNAL_ERROR = "graph_internal_error"
     ERROR_LOG = "error_log"
     RETRIEVAL_TRACE = "retrieval_trace"
+    PROJECT_CONFIG_INVALID = "project_config_invalid"
+    PROJECT_CONFIG_SECRET_REJECTED = "project_config_secret_rejected"
+    PROJECT_CONFIG_LOADED = "project_config_loaded"
+    PROJECT_PATH_DENIED = "project_path_denied"
+    AUTH_DENIED = "auth_denied"
+    INVALID_TOKEN = "invalid_token"
+    JWKS_REFRESH = "jwks_refresh"
+    JWKS_FETCH_FAILED = "jwks_fetch_failed"
+    JWKS_STALE = "jwks_stale"
+    SCOPE_RESOLVED = "scope_resolved"
+    SCOPE_INVALID = "scope_invalid"
+    CROSS_SCOPE_DENIED = "cross_scope_denied"
+    MIGRATION_STARTED = "migration_started"
+    MIGRATION_PROGRESS = "migration_progress"
+    MIGRATION_COMPLETED = "migration_completed"
+    MIGRATION_BACKUP_FAILED = "migration_backup_failed"
+    LEGACY_SCOPE_BACKFILL = "legacy_scope_backfill"
+    ENTITY_MERGE_BLOCKED_CROSS_SCOPE = "entity_merge_blocked_cross_scope"
+    PROMOTION_STARTED = "promotion_started"
+    PROMOTION_COMPLETED = "promotion_completed"
+    PROMOTION_DENIED = "promotion_denied"
+    CONSOLIDATE_TRUNCATED = "consolidate_truncated"
+    NETWORK_BUILD_TRUNCATED = "network_build_truncated"
+    PROXY_AUTH_DENIED = "proxy_auth_denied"
+    USAGE_SCOPE_MISSING = "usage_scope_missing"
+    LLM_PROFILE_RESOLVED = "llm_profile_resolved"
+    SCOPE_REBUILD = "scope_rebuild"
 
 
 FORBIDDEN_FIELDS: tuple[str, ...] = (
@@ -1208,6 +1235,162 @@ def _build_specs() -> tuple[EventSpec, ...]:
     )
     specs.append(
         EventSpec(
+            name="project_config_invalid",
+            channel="graph",
+            format="json",
+            marker="",
+            required_fields=["ts", "msg", "event", "error"],
+            optional_fields=[],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="project_config_secret_rejected",
+            channel="graph",
+            format="json",
+            marker="",
+            required_fields=["ts", "msg", "event", "key"],
+            optional_fields=[],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="project_config_loaded",
+            channel="graph",
+            format="json",
+            marker="",
+            required_fields=["ts", "msg", "event", "version"],
+            optional_fields=["project_id", "project_name", "tenant"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="project_path_denied",
+            channel="graph",
+            format="json",
+            marker="",
+            required_fields=["ts", "msg", "event", "reason"],
+            optional_fields=["request_id", "tenant_id"],
+            controlled_fields=[],
+        )
+    )
+    for name, required, optional in (
+        ("auth_denied", ["ts", "msg", "event", "reason"], ["tenant_id"]),
+        ("invalid_token", ["ts", "msg", "event", "reason"], ["tenant_id"]),
+        (
+            "jwks_refresh",
+            ["ts", "msg", "event", "source", "key_count"],
+            ["forced"],
+        ),
+        (
+            "jwks_fetch_failed",
+            ["ts", "msg", "event", "source", "error"],
+            [],
+        ),
+        (
+            "jwks_stale",
+            ["ts", "msg", "event", "source", "age_seconds"],
+            [],
+        ),
+        (
+            "scope_resolved",
+            ["ts", "msg", "event", "tenant_id", "scope_id", "scope_count"],
+            [],
+        ),
+        ("scope_invalid", ["ts", "msg", "event", "reason"], ["tenant_id"]),
+        (
+            "cross_scope_denied",
+            ["ts", "msg", "event", "reason"],
+            ["tenant_id", "scope_id"],
+        ),
+        (
+            "migration_started",
+            ["ts", "msg", "event", "tenant_id", "mode"],
+            [],
+        ),
+        (
+            "migration_progress",
+            ["ts", "msg", "event", "updated", "remaining", "truncated"],
+            [],
+        ),
+        (
+            "migration_completed",
+            ["ts", "msg", "event", "updated", "remaining"],
+            [],
+        ),
+        ("migration_backup_failed", ["ts", "msg", "event", "error"], []),
+        (
+            "legacy_scope_backfill",
+            ["ts", "msg", "event", "updated"],
+            ["tenant_id", "scope_id"],
+        ),
+        (
+            "entity_merge_blocked_cross_scope",
+            ["ts", "msg", "event", "reason"],
+            ["tenant_id", "scope_id"],
+        ),
+        (
+            "promotion_started",
+            ["ts", "msg", "event", "scope_id"],
+            ["tenant_id", "target_scope_id"],
+        ),
+        (
+            "promotion_completed",
+            ["ts", "msg", "event", "scope_id"],
+            ["tenant_id", "target_scope_id", "count"],
+        ),
+        (
+            "promotion_denied",
+            ["ts", "msg", "event", "scope_id", "reason"],
+            ["tenant_id"],
+        ),
+        (
+            "consolidate_truncated",
+            ["ts", "msg", "event", "remaining"],
+            ["tenant_id", "scope_id"],
+        ),
+        (
+            "network_build_truncated",
+            ["ts", "msg", "event", "remaining"],
+            ["tenant_id", "scope_id"],
+        ),
+        (
+            "proxy_auth_denied",
+            ["ts", "msg", "event", "reason"],
+            ["tenant_id"],
+        ),
+        (
+            "usage_scope_missing",
+            ["ts", "msg", "event", "reason"],
+            ["tenant_id"],
+        ),
+        (
+            "llm_profile_resolved",
+            ["ts", "msg", "event", "profile"],
+            ["tenant_id"],
+        ),
+        (
+            "scope_rebuild",
+            ["ts", "msg", "event", "scope_id"],
+            ["tenant_id"],
+        ),
+    ):
+        specs.append(
+            EventSpec(
+                name=name,
+                channel="server",
+                format="json",
+                marker="",
+                required_fields=required,
+                optional_fields=optional,
+                controlled_fields=[],
+            )
+        )
+    specs.append(
+        EventSpec(
             name="error_log",
             channel="summarize_error",
             format="json",
@@ -1284,6 +1467,29 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "fact_embedding_backfill",
             "schedule_run",
             "snapshot",
+            "auth_denied",
+            "invalid_token",
+            "jwks_refresh",
+            "jwks_fetch_failed",
+            "jwks_stale",
+            "scope_resolved",
+            "scope_invalid",
+            "cross_scope_denied",
+            "migration_started",
+            "migration_progress",
+            "migration_completed",
+            "migration_backup_failed",
+            "legacy_scope_backfill",
+            "entity_merge_blocked_cross_scope",
+            "promotion_started",
+            "promotion_completed",
+            "promotion_denied",
+            "consolidate_truncated",
+            "network_build_truncated",
+            "proxy_auth_denied",
+            "usage_scope_missing",
+            "llm_profile_resolved",
+            "scope_rebuild",
         ],
         rotation="general.logMaxSize/general.logBackupCount",
         privacy_tier="standard",
@@ -1375,6 +1581,10 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "graph_marker_error",
             "graph_parser_unavailable",
             "graph_internal_error",
+            "project_config_invalid",
+            "project_config_secret_rejected",
+            "project_config_loaded",
+            "project_path_denied",
         ],
         rotation="general.logMaxSize/general.logBackupCount",
         privacy_tier="standard",

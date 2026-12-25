@@ -140,7 +140,7 @@ class SummaryRuntimeFixture(unittest.IsolatedAsyncioTestCase):
                 "facts_snapshot, facts_hash, model, prompt_sha256, fact_count, "
                 "status, last_error, attempts, next_retry_at, updated_at) "
                 "VALUES (?, ?, NULL, '[]', '', '', '', 0, ?, '', 1, ?, 't') "
-                "ON CONFLICT(anchor_id, lang) DO UPDATE SET "
+                "ON CONFLICT(anchor_id, scope_id, lang) DO UPDATE SET "
                 "status=excluded.status, next_retry_at=excluded.next_retry_at",
                 (anchor_id, lang, status, next_retry),
             )

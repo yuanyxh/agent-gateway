@@ -4,15 +4,18 @@
   "conventions": {
     "file": "conventions.json",
     "error_namespaces": [
+      "auth",
       "graph",
       "ipc",
       "memory",
       "mesh",
+      "project",
       "protocol",
       "proxy",
       "quality",
       "read",
       "rest",
+      "scope",
       "summarize"
     ],
     "error_registry": "reuse conventions.json errors.namespaces",

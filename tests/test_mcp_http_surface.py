@@ -57,18 +57,30 @@ def _app() -> ASGIApp:
 
 class McpHttpSurfaceTest(unittest.TestCase):
     def test_health_endpoint(self) -> None:
-        with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            _app(),
+            base_url="http://127.0.0.1:9001",
+            client=("127.0.0.1", 50000),
+        ) as client:
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "ok")
 
     def test_api_route_precedes_mcp_route(self) -> None:
-        with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            _app(),
+            base_url="http://127.0.0.1:9001",
+            client=("127.0.0.1", 50000),
+        ) as client:
             response = client.get("/api/ping")
         self.assertEqual(response.json(), {"ok": True})
 
     def test_root_serves_json_rpc_initialize(self) -> None:
-        with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            _app(),
+            base_url="http://127.0.0.1:9001",
+            client=("127.0.0.1", 50000),
+        ) as client:
             response = client.post("/", json=INITIALIZE, headers=ACCEPT)
         self.assertEqual(response.status_code, 200)
         body = _payload(response)
@@ -76,13 +88,21 @@ class McpHttpSurfaceTest(unittest.TestCase):
         self.assertIn("result", body)
 
     def test_mcp_endpoint_alias(self) -> None:
-        with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            _app(),
+            base_url="http://127.0.0.1:9001",
+            client=("127.0.0.1", 50000),
+        ) as client:
             response = client.post("/mcp", json=INITIALIZE, headers=ACCEPT)
         self.assertEqual(response.status_code, 200)
         self.assertIn("result", _payload(response))
 
     def test_oversized_body_is_rejected(self) -> None:
-        with TestClient(_app(), base_url="http://127.0.0.1:9001") as client:
+        with TestClient(
+            _app(),
+            base_url="http://127.0.0.1:9001",
+            client=("127.0.0.1", 50000),
+        ) as client:
             response = client.post(
                 "/",
                 content=b"x" * (5 * 1024 * 1024),

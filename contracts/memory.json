@@ -3,7 +3,7 @@
   "contract_version": 1,
   "conventions_file": "conventions.json",
   "schema_version": 1,
-  "memory_schema_version": 11,
+  "memory_schema_version": 12,
   "lifecycle": {
     "statuses": [
       "active",
@@ -622,7 +622,8 @@
       "retrieval.search.engineCooldown": 600.0,
       "retrieval.search.wikiTitleOverlapChars": 4,
       "retrieval.search.scoreGateMinTokens": 3,
-      "retrieval.search.scoreGateMinMatched": 2
+      "retrieval.search.scoreGateMinMatched": 2,
+      "retrieval.mode": "personal"
     },
     "diagnose_endpoint": "/api/retrieval/diagnose",
     "calibrate_endpoint": "/api/retrieval/calibrate",
@@ -910,7 +911,7 @@
         "note": "host Setup can validate/restore before starting the MCP service"
       }
     },
-    "schema_version_of_sqlite": 11
+    "schema_version_of_sqlite": 12
   },
   "schedules": {
     "endpoint": "/api/memory/schedules",
