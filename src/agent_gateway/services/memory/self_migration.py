@@ -305,7 +305,7 @@ def _finalize_target(
             "(entity_id, kind, scope, priority, status, protected, implicit, role, "
             "use_count, created_at, updated_at, metadata) "
             "VALUES (?, 'person', ?, 10, 'active', 1, 1, ?, 0, ?, ?, '{}') "
-            "ON CONFLICT(entity_id) DO UPDATE SET "
+            "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
             "kind=CASE WHEN anchors.kind='' THEN 'person' ELSE anchors.kind END, "
             "priority=MAX(anchors.priority, 10), status='active', protected=1, "
             "implicit=1, role=?, updated_at=excluded.updated_at",

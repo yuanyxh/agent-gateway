@@ -143,10 +143,42 @@ class HTTPTransport:
         peers: list[Peer],
         timeout: float = 3.0,
         client: httpx.Client | None = None,
+        *,
+        tenant_id: str = "",
+        issuer: str = "",
     ):
         self.peers = peers
         self.timeout = timeout
         self._client = client or httpx.Client(timeout=timeout)
+        self.tenant_id = tenant_id
+        self.issuer = issuer
+
+    def _tenant_headers(self) -> dict[str, str]:
+        tenant_id = self.tenant_id
+        issuer = self.issuer
+        if not tenant_id:
+            from agent_gateway.core import config as gateway_config
+            from agent_gateway.core.tenant import current_tenant_context
+
+            context = current_tenant_context()
+            if context is not None:
+                tenant_id = context.tenant_id
+                issuer = issuer or gateway_config.jwt_issuer(context)
+        headers: dict[str, str] = {}
+        if tenant_id:
+            headers["x-tenant-id"] = tenant_id
+        if issuer:
+            headers["x-issuer"] = issuer
+        return headers
+
+    def _headers(self, token: str) -> dict[str, str]:
+        headers = self._tenant_headers()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        return headers
+
+    def close(self) -> None:
+        self._client.close()
 
     def peer_for_endpoint(self, endpoint: str) -> Peer | None:
         return find_peer_by_origin(self.peers, endpoint)
@@ -184,7 +216,7 @@ class HTTPTransport:
 
     def deliver(self, card: ServiceCard, message: MeshMessage) -> None:
         base, token = self._base_for(card)
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers = self._headers(token)
         body = {"message": message.model_dump(mode="json")}
         try:
             response = self._client.post(
@@ -213,7 +245,7 @@ class HTTPTransport:
             base, token = self._base_for(card)
         except TransportError:
             return False
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers = self._headers(token)
         try:
             response = self._client.get(
                 f"{base.rstrip('/')}/mesh/health", headers=headers, timeout=timeout
@@ -223,7 +255,7 @@ class HTTPTransport:
             return False
 
     def list_peer(self, peer: Peer) -> list[ServiceCard]:
-        headers = {"Authorization": f"Bearer {peer.token}"} if peer.token else {}
+        headers = self._headers(peer.token)
         try:
             response = self._client.get(
                 f"{peer.base_url.rstrip('/')}/mesh/services",
@@ -252,7 +284,7 @@ class HTTPTransport:
         self, service_id: str, total_timeout: float = 2.0
     ) -> tuple[Peer, ServiceCard] | None:
         for peer in self.peers:
-            headers = {"Authorization": f"Bearer {peer.token}"} if peer.token else {}
+            headers = self._headers(peer.token)
             try:
                 response = self._client.get(
                     f"{peer.base_url.rstrip('/')}/mesh/services/{service_id}",

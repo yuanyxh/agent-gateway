@@ -9,6 +9,7 @@ from agent_gateway.core import config
 
 DEFAULT_STATE_DIR = ".agent-gateway"
 GRAPH_DB = "graph.sqlite"
+PROJECT_CONFIG = "config.json"
 
 
 def _name() -> str:

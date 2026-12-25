@@ -19,7 +19,10 @@ Gateway 由四个独立角色组成，由宿主 `GatewayProcessSupervisor` 按�
 
 - `TenantContext(tenant_id, user_id, root)` 是所有存储、配置、运行时槽位的边界；`root` 归一并拒绝 `..`、相对路径与越界。
 - `LocalTenantResolver` 只接受本地租户且拒绝不匹配的 `user_id`；`StaticTenantResolver` 用于多租户部署表，并拒绝根目录重叠。
-- 请求携带租户头时，`gateway-edge` 要求匹配该租户 `server.mesh.token` 的 Bearer 令牌；未配置多租户表时，无租户头的本地 loopback 请求按本地租户处理；配置 `GATEWAY_TENANTS` 或命名租户后无租户头请求返回 400 `tenant_invalid`。
+- `server.auth.mode` 按租户级 YAML 解析，命名租户必须显式配置 `local|jwt`（缺失 fail-closed）；`local` 仅允许 loopback 请求并用 `x-agent-id` 作标签，`jwt` 通过 `server.auth.jwt.*` 验签（issuer/audience/JWKS/算法/时钟偏差/claim 名），`x-tenant-id`/`x-user-id`/`x-agent-id` 不再作为身份依据。JWT 身份含 `Principal(tenant_id,user_id,agent_id,actor_id,run_id,roles,readable_scope_ids,active_scope_id,...)` 与受租户约束的 `ScopeRef`/`ScopeFilter`；JWKS 缓存 TTL 300s、stale 900s、拉取超时 3s、未知 kid 强刷限频 60s，失败 fail-closed 并记 `jwks_refresh`/`jwks_fetch_failed`/`jwks_stale` 与 `auth_denied`/`invalid_token`/`scope_resolved`/`scope_invalid`。
+- `server.mesh.token` 只用于 gateway 间 mesh：配置后所有 `/mesh/*` 请求必须携带匹配 Bearer 令牌（本地错误令牌不再回退 loopback）；未配置令牌时仅允许 loopback 来源。mesh 出站携带 `x-tenant-id`/`x-issuer` 与按租户绑定的 peer token，多租户部署校验 `gatewayId` 唯一、bind/port 一致；非回环绑定且启用 mesh 时必须配置 mesh token，JWT 模式本身不强制 mesh token。
+- 项目统一配置位于 `<stateDir>/config.json`（v1 顶层 / v2 `graph.*` 兼容，graph 对象优先），热重载缓存键含 path/mtime/ctime/size/inode；凭据类键拒绝并记 `project_config_secret_rejected`，解析失败回退默认配置并记 `project_config_invalid`；未知字段（含嵌套段）保留并在写回时保留。
+- 记忆库 schema v12 增加 `scopes`/`networks` 与各表 scope/network 列，重建 `entities`/`anchors`/`entity_aliases`/`anchor_summaries` 复合主键/唯一约束；旧库升级前 `VACUUM INTO` 生成 `pre-v12` 与 `pre-scope` 备份，旧行默认回填个人 scope，支持 `scripts/migrate_memory_scope.py --dry-run/--apply/--limit/--cursor` 与备份失败中止。
 - 配置按租户根目录的 `agent-gateway.yaml` 解析；命名租户不继承进程级 `QDRANT_PATH` 等 env 覆盖。
 - 运行槽位 `RuntimeSlots` 通过 contextvars 绑定，热/冷 Qdrant 客户端不会跨租户共享。
 - `gateway-edge`、`memory-worker`、`scheduler-worker` 均可通过 `GATEWAY_TENANTS` 加载多租户表；未配置时回退 `GATEWAY_TENANT_ID`/`GATEWAY_TENANT_ROOT`，再回退本地租户。
@@ -31,6 +34,7 @@ Gateway 由四个独立角色组成，由宿主 `GatewayProcessSupervisor` 按�
 - 主存储是 Qdrant 热层/归档层/冷层；SQLite `memory_graph.sqlite` 是投影。
 - 所有写操作先写 `data/memory_sync.sqlite` outbox 意图，再写主存储并触发投影；失败保留意图由后台 drain/scan 收敛。
 - 删除写 tombstone；只有主存储确认不存在且图节点已清理后才确认 tombstone 并清理删除任务。
+- 记忆图 schema v12 提供 `scopes(scope_id,...)` 与 `networks(network_id,...)`，旧数据按默认个人 scope 回填；连接迁移前生成 `memory_graph.pre-v12-*` 与 `memory_graph.pre-scope-*` 备份，备份失败不写新列；迁移事件与 `legacy_scope_backfill` 可在 server 日志与 `/metrics` 观察。
 - `memory_projection_outbox` 使用租约与 owner 校验，ack/fail 仅接受当前 owner；drain 每批复用一个图数据库连接，每个任务执行期间由后台心跳按租约间隔续租，避免长任务被其他 worker 抢占。
 - 投影记录保留图侧本地字段（如 `relevance`/`scored_at`），同时按上次来源键集合清除主存储已删除的字段；受控边按图层替换。
 - 扫描使用租约互斥（`memory_projection_state` 的 `projection.scan_lease`，带 owner 与 TTL），同一租户同一时刻只允许一个扫描持有者；冲突返回 `status=busy`，租约过期可被接管。扫描使用游标分页，`idx_nodes_episode` 表达式索引加速 episode 边查询；收尾在单事务内更新孤儿状态与扫描完成标记，两轮未见的孤儿先隔离不物理删除；保留期清理由 `prune_history` 完成。
@@ -40,8 +44,9 @@ Gateway 由四个独立角色组成，由宿主 `GatewayProcessSupervisor` 按�
 
 - 日志按 `GATEWAY_LOG_ROLE` 与 `GATEWAY_TENANT_ID` 写入独立文件，避免多进程轮转冲突；关键事件为 JSON 行，普通运行日志沿用标准文本格式。
 - `gateway-edge` 的 `/health` 返回 `status`、`ready`、`components`、`memory_network`、`quality`、`schedules`，`ready=false` 表示依赖未就绪；`memory-worker`/`scheduler-worker` 的 UDS `health` 返回 `status`、`ready`；`token-proxy` 的 `/health` 按 `conventions.json` 契约仅返回 `status=ok`。
-- `/api/runtime/status` 在 1 秒总预算内并发查询 memory/scheduler，返回组件状态与投影队列指标。
-- `/metrics` 输出低基数 Prometheus 文本指标：`agent_gateway_up`、`agent_gateway_components_ready`、`agent_gateway_component_ready{component=...}`、队列剩余/隔离/最老时长。
+- `/api/runtime/status` 在 1 秒总预算内并发查询 memory/scheduler，返回组件状态与投影队列指标，支持 `scope_id` 查询并返回 `migrations.scope_backfill_remaining`。
+- `/health` 增加 `tenant_id` 与 `auth_mode`；`/metrics` 输出低基数 Prometheus 文本指标：`agent_gateway_up`、`agent_gateway_components_ready`、`agent_gateway_component_ready{component=...}`、队列剩余/隔离/最老时长、`agent_gateway_auth_denied_total{reason}`、`agent_gateway_jwks_age_seconds`、`agent_gateway_scope_backfill_remaining`，禁止租户/用户等高基数标签。
+- 观察事件契约新增 `auth_denied`、`invalid_token`、`jwks_refresh/fetch_failed/stale`、`scope_resolved/scope_invalid`、`project_config_loaded/invalid/secret_rejected`、`project_path_denied`、`migration_started/progress/completed/backup_failed`、`legacy_scope_backfill` 等，脱敏字段禁止 token/正文。
 - `agent-gateway runtime status|health` 提供命令行检查，支持 `--json`、`--url`、`--port`、`--tenant-id`、`--token`。
 
 ## 快照与对账

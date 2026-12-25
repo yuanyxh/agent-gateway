@@ -108,7 +108,9 @@ class QualityRestTest(unittest.TestCase):
             side_effect=RuntimeError("bad"),
         ):
             app = edge_app.build_asgi(Starlette())
-            client = TestClient(app)
+            client = TestClient(
+                app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+            )
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "ok")

@@ -93,8 +93,10 @@ class McpRemoteTokenTests(unittest.TestCase):
                         json=INITIALIZE,
                         headers={**ACCEPT, "Authorization": "Bearer secret"},
                     )
-                    self.assertEqual(ok.status_code, 200, ok.text)
-                    self.assertIn("result", _payload(ok))
+                    self.assertEqual(ok.status_code, 401, ok.text)
+                    self.assertIn(
+                        ok.json()["error_code"], {"unauthorized", "invalid_token"}
+                    )
                     no_token = remote.post(path, json=INITIALIZE, headers=ACCEPT)
                     self.assertEqual(no_token.status_code, 421)
                     evil_origin = remote.post(

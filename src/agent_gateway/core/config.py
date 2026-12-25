@@ -1069,3 +1069,78 @@ def note_extensions(
         if ext not in out:
             out.append(ext)
     return tuple(out) or tuple(default)
+
+
+def auth_mode(context: TenantContext | None = None) -> str:
+    """Authentication mode: `local` (loopback only) or `jwt`."""
+    value = str(raw("server.auth.mode", "local", context=context) or "local").strip()
+    return value if value in ("local", "jwt") else "local"
+
+
+def _auth_jwt_text(
+    path: str, default: str, context: TenantContext | None = None
+) -> str:
+    node = raw(path, default, context=context)
+    return str(node or default).strip()
+
+
+def jwt_issuer(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.issuer", "", context)
+
+
+def jwt_audience(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.audience", "", context)
+
+
+def jwt_jwks_url(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.jwksUrl", "", context)
+
+
+def jwt_jwks_file(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.jwksFile", "", context)
+
+
+def jwt_algorithms(context: TenantContext | None = None) -> tuple[str, ...]:
+    node = raw("server.auth.jwt.algorithms", ["RS256", "ES256"], context=context)
+    if isinstance(node, list):
+        items = [str(item).strip() for item in node if str(item).strip()]
+        if items:
+            return tuple(items)
+    return ("RS256", "ES256")
+
+
+def jwt_clock_skew_seconds(context: TenantContext | None = None) -> int:
+    value = coerce_int(raw("server.auth.jwt.clockSkewSeconds", 30, context=context), 30)
+    return max(0, min(300, value))
+
+
+def jwt_tenant_claim(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.tenantClaim", "tenant_id", context)
+
+
+def jwt_user_claim(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.userClaim", "sub", context)
+
+
+def jwt_scope_claim(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.scopeClaim", "scope_ids", context)
+
+
+def jwt_agent_claim(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("server.auth.jwt.agentClaim", "agent_id", context)
+
+
+def retrieval_mode(context: TenantContext | None = None) -> str:
+    value = str(
+        raw("retrieval.mode", "personal", context=context) or "personal"
+    ).strip()
+    return value if value in ("personal", "authorized", "global") else "personal"
+
+
+def llm_profiles(context: TenantContext | None = None) -> dict[str, JsonValue]:
+    node = raw("llm.profiles", {}, context=context)
+    return dict(node) if isinstance(node, dict) else {}
+
+
+def llm_default_profile(context: TenantContext | None = None) -> str:
+    return _auth_jwt_text("llm.defaultProfile", "", context)

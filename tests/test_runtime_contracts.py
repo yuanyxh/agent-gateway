@@ -37,7 +37,9 @@ class _ConventionsErrors(TypedDict):
 
 
 class _ProjectConfig(TypedDict):
-    fields: list[str]
+    fields: dict[str, object]
+    current_version: int
+    versions: list[int]
 
 
 class _StateDirFiles(TypedDict):
@@ -185,13 +187,18 @@ class GraphProtocolContractTest(unittest.TestCase):
         self.assertEqual(set(self.payload["conventions_errors"]["codes"]), graph_codes)
 
     def test_project_config_matches_actual_reader(self) -> None:
-        config_schema_fields = self.payload["project_config"]["fields"]
+        contract = self.payload["project_config"]
+        self.assertEqual(contract["current_version"], 2)
+        self.assertEqual(contract["versions"], [1, 2])
         self.assertEqual(
-            set(config_schema_fields), {"includes", "excludes", "languages"}
+            set(contract["fields"]),
+            {"version", "project", "ownership", "memory", "llm", "graph"},
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual(project_scan._config(str(root)), {})
+            self.assertEqual(
+                project_scan.project_filter(str(root)).allowed_langs, frozenset()
+            )
             state = root / project_paths.DEFAULT_STATE_DIR
             state.mkdir()
             (state / "config.json").write_text(
@@ -205,10 +212,11 @@ class GraphProtocolContractTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            loaded = project_scan._config(str(root))
-            for field in config_schema_fields:
-                self.assertIn(field, loaded)
-                self.assertIsInstance(loaded[field], list)
+            filter_ = project_scan.project_filter(str(root))
+            self.assertTrue(filter_.allows("src/app.py", "python"))
+            self.assertFalse(filter_.allows("src/app.gen.py", "python"))
+            self.assertFalse(filter_.allows("tests/app.py", "python"))
+            self.assertFalse(filter_.allows("src/app.ts", "typescript"))
 
     def test_state_dir_rules_match_constants(self) -> None:
         state = self.payload["state_dir"]

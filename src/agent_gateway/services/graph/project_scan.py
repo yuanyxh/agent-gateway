@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from agent_gateway.core import config as gateway_config, project_paths
+from agent_gateway.core.project_config import load_project_config
 from agent_gateway.core.observability import Event
-from agent_gateway.core.types import JsonValue
 from agent_gateway.services.graph import resolver, store
 from agent_gateway.services.graph.analysis import (
     MAX_FILE_BYTES,
@@ -47,47 +47,69 @@ class DiscoveredFile:
     mtime: float
 
 
-def _config(root: str) -> dict[str, JsonValue]:
-    target = project_paths.project_state_dir(root) / "config.json"
-    try:
-        with open(target, "r", encoding="utf-8") as handle:
-            data: JsonValue = json.load(handle)
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _spec(patterns: object) -> _PathSpec | None:
-    if not isinstance(patterns, list) or not patterns or pathspec is None:
+def _spec(patterns: tuple[str, ...]) -> _PathSpec | None:
+    if not patterns or pathspec is None:
         return None
-    lines = [str(item) for item in patterns if isinstance(item, str)]
+    lines = [item for item in patterns if item]
+    if not lines:
+        return None
     spec: _PathSpec = pathspec.PathSpec.from_lines("gitwildmatch", lines)
     return spec
 
 
-def _discover(root: str) -> dict[str, DiscoveredFile]:
-    config = _config(root)
-    includes = _spec(config.get("includes"))
-    excludes = _spec(config.get("excludes"))
-    allowed = config.get("languages")
-    if not isinstance(allowed, list) or not allowed:
-        allowed = gateway_config.raw("graph.languages", [])
-    allowed_langs = (
-        {item.lower() for item in allowed if isinstance(item, str)}
-        if isinstance(allowed, list)
-        else set()
+@dataclass(frozen=True)
+class ProjectFilter:
+    includes: _PathSpec | None
+    excludes: _PathSpec | None
+    allowed_langs: frozenset[str]
+
+    def allows_path(self, rel_path: str) -> bool:
+        if self.includes is not None and not self.includes.match_file(rel_path):
+            return False
+        if self.excludes is not None and self.excludes.match_file(rel_path):
+            return False
+        return True
+
+    def allows_language(self, lang: str | None) -> bool:
+        if not self.allowed_langs:
+            return True
+        if not lang:
+            return False
+        return lang.lower() in self.allowed_langs
+
+    def allows(self, rel_path: str, lang: str | None = None) -> bool:
+        if not self.allows_path(rel_path):
+            return False
+        if not self.allowed_langs:
+            return True
+        if lang is None:
+            lang = EXTENSIONS.get(os.path.splitext(rel_path)[1].lower())
+        return self.allows_language(lang)
+
+
+def project_filter(root: str) -> ProjectFilter:
+    config = load_project_config(root)
+    allowed = config.graph_languages
+    if not allowed:
+        fallback = gateway_config.raw("graph.languages", [])
+        if isinstance(fallback, list):
+            allowed = tuple(item for item in fallback if isinstance(item, str))
+    return ProjectFilter(
+        includes=_spec(config.graph_includes),
+        excludes=_spec(config.graph_excludes),
+        allowed_langs=frozenset(item.lower() for item in allowed if item),
     )
+
+
+def _discover(root: str) -> dict[str, DiscoveredFile]:
+    filter_ = project_filter(root)
     found: dict[str, DiscoveredFile] = {}
     for full in walk_files(root):
         rel = os.path.relpath(full, root).replace(os.sep, "/")
-        if includes is not None and not includes.match_file(rel):
-            continue
-        if excludes is not None and excludes.match_file(rel):
-            continue
         lang = EXTENSIONS.get(os.path.splitext(rel)[1].lower())
         if lang is None or lang not in PARSERS:
             continue
-        if allowed_langs and lang.lower() not in allowed_langs:
+        if not filter_.allows(rel, lang):
             continue
         try:
             stat = os.stat(full)

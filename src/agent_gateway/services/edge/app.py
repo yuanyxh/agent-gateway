@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hmac
 from typing import Any
 
 from mcp.server.transport_security import TransportSecuritySettings
@@ -13,8 +12,10 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent_gateway.core import config as gateway_config
-from agent_gateway.core.conventions import error_envelope
+from agent_gateway.core.auth import AuthError, authenticate_request_with_context
+from agent_gateway.core.conventions import ERROR_INVALID_TOKEN, error_envelope
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.principal import Principal, ScopeError
 from agent_gateway.core.tenant import (
     LocalTenantResolver,
     RequestContext,
@@ -53,7 +54,7 @@ def _header(scope: Scope, name: str) -> str | None:
 def _request_context(scope: Scope) -> RequestContext:
     return RequestContext(
         tenant_id=_header(scope, TENANT_ID_HEADER) or None,
-        user_id=_header(scope, USER_ID_HEADER),
+        user_id=None,
         root=_header(scope, TENANT_ROOT_HEADER) or None,
         request_id=_header(scope, "x-request-id") or "",
         trace_id=_header(scope, "x-trace-id") or "",
@@ -73,7 +74,7 @@ class EdgeApplication:
         mesh_runtime: MeshRuntime | None = None,
         bind_host: str | None = None,
         port: int | None = None,
-        enforce_security: bool = False,
+        enforce_security: bool = True,
         allowed_hosts: list[str] | None = None,
         allowed_origins: list[str] | None = None,
     ) -> None:
@@ -131,7 +132,6 @@ class EdgeApplication:
         security = self.security_for(context)
         key = (
             context.tenant_id,
-            security["token"],
             tuple(security["allowed_hosts"]),
             tuple(security["allowed_origins"]),
         )
@@ -140,7 +140,6 @@ class EdgeApplication:
             if self.enforce_security:
                 app = edge_routes.security_wrapper(
                     self.main_app,
-                    security["token"],
                     security["allowed_hosts"],
                     security["allowed_origins"],
                 )
@@ -178,27 +177,29 @@ class EdgeApplication:
             self._mesh_apps[key] = app
         return app
 
-    async def _resolve(self, scope: Scope) -> TenantContext:
+    async def _resolve(
+        self, scope: Scope, *, authenticate: bool
+    ) -> tuple[TenantContext, Principal | None]:
         request = _request_context(scope)
-        context = await asyncio.to_thread(self.resolver.resolve, request)
-        explicit_identity = any(
-            value not in (None, "")
-            for value in (
-                _header(scope, TENANT_ID_HEADER),
-                _header(scope, TENANT_ROOT_HEADER),
-                _header(scope, USER_ID_HEADER),
-            )
-        )
-        if explicit_identity:
-            token = str(self.security_for(context).get("token") or "")
-            provided = _header(scope, "authorization") or ""
-            expected = f"Bearer {token}" if token else ""
-            if not token or not hmac.compare_digest(provided, expected):
-                raise TenantError(
-                    "tenant header requires a matching bearer token",
-                    code="unauthorized",
+        if not authenticate:
+            context = await asyncio.to_thread(self.resolver.resolve, request)
+            return context, None
+
+        def load(hint: str | None) -> TenantContext:
+            return self.resolver.resolve(
+                RequestContext(
+                    tenant_id=hint or request.tenant_id,
+                    user_id=None,
+                    root=request.root,
+                    request_id=request.request_id,
+                    trace_id=request.trace_id,
                 )
-        return context
+            )
+
+        context, principal = await asyncio.to_thread(
+            authenticate_request_with_context, scope, load
+        )
+        return context, principal
 
     async def _send_error(
         self, scope: Scope, receive: Receive, send: Send, code: str, detail: str
@@ -212,8 +213,26 @@ class EdgeApplication:
         if kind == "lifespan":
             await self.main_app(scope, receive, send)
             return
+        path = str(scope.get("path") or "")
+        mesh_path = edge_routes.is_mesh_path(path)
+        principal: Principal | None = None
         try:
-            context = await self._resolve(scope)
+            context, principal = await self._resolve(scope, authenticate=not mesh_path)
+        except AuthError as exc:
+            if kind in ("http", "websocket"):
+                status = 400 if exc.code == "invalid_request" else 401
+                response = JSONResponse(error_envelope(exc.code), status_code=status)
+                await response(scope, receive, send)
+                return
+            raise
+        except ScopeError:
+            if kind in ("http", "websocket"):
+                response = JSONResponse(
+                    error_envelope(ERROR_INVALID_TOKEN), status_code=401
+                )
+                await response(scope, receive, send)
+                return
+            raise
         except TenantError as exc:
             if kind in ("http", "websocket"):
                 status = 401 if exc.code == "unauthorized" else 400
@@ -237,8 +256,9 @@ class EdgeApplication:
             state = scope.setdefault("state", {})
             if isinstance(state, dict):
                 state["tenant"] = context
-            path = str(scope.get("path") or "")
-            if edge_routes.is_mesh_path(path):
+                if principal is not None:
+                    state["principal"] = principal
+            if mesh_path:
                 mesh_app = self._mesh_app(context)
                 if mesh_app is None:
                     if kind == "http":
@@ -304,7 +324,7 @@ def build_asgi(
     mesh_runtime: MeshRuntime | None = None,
     bind_host: str | None = None,
     port: int | None = None,
-    enforce_security: bool = False,
+    enforce_security: bool = True,
     allow_remote: bool = False,
     allowed_hosts: list[str] | None = None,
     allowed_origins: list[str] | None = None,

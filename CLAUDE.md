@@ -78,6 +78,15 @@
 - MCP 通知（含 `notifications/progress`）依赖 SSE 响应流：`build_asgi` 的 `json_response` 必须为 `False`；
   JSON 单响应没有 sink，进度会被静默丢弃
 
+## 多租户基座（阶段 0）
+
+- 身份：`core/principal.py` 定义 `Principal`/`ScopeRef`/`ScopeFilter`（scope 格式 `tenant:<tid>`/`tenant_public:<tid>`/`personal:<slug>`，非安全字符 slug+hash，上限 192，跨租户组合抛 `ScopeError(scope_invalid)`）。
+- 认证：`core/auth.py` 的 `authenticate_request` 按租户 `server.auth.mode`（命名租户必须显式 `local|jwt`，缺失 fail-closed）；`local` 仅回环；`jwt` 验签 `server.auth.jwt.*` 并解析 claims，失败 401 `invalid_token`/`unauthorized`；JWKS 缓存 TTL 300s/stale 900s/timeout 3s/强刷 60s，事件 `auth_denied`/`invalid_token`/`jwks_refresh|fetch_failed|stale`/`scope_resolved`/`scope_invalid`。`server.mesh.token` 仅用于 gateway 间 mesh；请求带错误 token 不得回退 loopback。
+- 启动安全：`services/edge/server.py` 校验命名租户模式、local 回环、mesh gatewayId 唯一、bind/port 一致；uvicorn `proxy_headers=False`。
+- 项目配置：`core/project_config.py` 解析 `.agent-gateway/config.json`（v1/v2，graph 对象优先，敏感键正则含 token/secret/password/authorization/api_key/access_key/private_key/credential，未知字段（含嵌套段）保留，热重载 stat 指纹含 ctime/inode，写出后失效缓存）。
+- schema v12：`scopes`/`networks` 与复合唯一/主键（`entities(scope_id,name)`、`anchors(entity_id,scope_id)`、`entity_aliases(alias_key,scope_id,scope)`、`anchor_summaries(anchor_id,scope_id,lang)`）；升级前 `pre-v12` 与 `pre-scope` 备份；`scripts/migrate_memory_scope.py` 支持 dry-run/apply/limit/cursor；事件 `migration_*`/`legacy_scope_backfill`。
+- 观测：`/health` 含 `auth_mode`，`/metrics` 含 `agent_gateway_auth_denied_total{reason}`、`agent_gateway_jwks_age_seconds`、`agent_gateway_scope_backfill_remaining`（禁止租户/用户高基数标签）。
+
 ## Mesh（服务间通信）
 
 - 实现在 `services/mesh/`，参考 A2A 的 Card/Message 概念，不实现 JWS/OAuth/JSON-RPC

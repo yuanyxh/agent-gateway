@@ -441,7 +441,7 @@ def _write_success(
             "facts_hash, model, prompt_sha256, fact_count, status, last_error, "
             "attempts, next_retry_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ok', '', 0, NULL, ?) "
-            "ON CONFLICT(anchor_id, lang) DO UPDATE SET content=excluded.content, "
+            "ON CONFLICT(anchor_id, scope_id, lang) DO UPDATE SET content=excluded.content, "
             "facts_snapshot=excluded.facts_snapshot, facts_hash=excluded.facts_hash, "
             "model=excluded.model, prompt_sha256=excluded.prompt_sha256, "
             "fact_count=excluded.fact_count, status='ok', last_error='', attempts=0, "

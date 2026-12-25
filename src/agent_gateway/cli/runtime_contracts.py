@@ -27,7 +27,11 @@ from agent_gateway.core.daemon import (
     SERVICE_PROXY,
     SERVICE_SCHEDULER_WORKER,
 )
-from agent_gateway.core.project_paths import DEFAULT_STATE_DIR, GRAPH_DB
+from agent_gateway.core.project_paths import (
+    DEFAULT_STATE_DIR,
+    GRAPH_DB,
+    PROJECT_CONFIG,
+)
 from agent_gateway.core.storage import RUNTIME_DIR
 from agent_gateway.services.graph.constants import (
     ENGINE_VERSION,
@@ -37,7 +41,7 @@ from agent_gateway.services.graph.constants import (
 from agent_gateway.services.graph.indexer_marker import LOCK_NAME, MARKER_NAME
 
 GRAPH_ERROR_CODES = sorted(ERROR_NAMESPACES["graph"])
-PROJECT_CONFIG_FILE = "config.json"
+PROJECT_CONFIG_FILE = PROJECT_CONFIG
 GRAPH_LOG_FILE = "graph.log"
 
 
@@ -226,28 +230,68 @@ def graph_protocol_contract() -> dict[str, Any]:
             "file": PROJECT_CONFIG_FILE,
             "location": "<project_state_dir>/config.json",
             "encoding": "utf-8",
-            "missing_or_invalid": "treated as empty object",
+            "versions": [1, 2],
+            "current_version": 2,
+            "missing_or_invalid": "missing file returns default silently; invalid content returns default and logs project_config_invalid",
+            "hot_reload": "cache key (path, mtime_ns, ctime_ns, size, inode); written files invalidate cache",
+            "secret_keys": "token|secret|password|authorization|apiKey|api_key|accessKey|access_key|privateKey|private_key|credential (case-insensitive) rejected; logged as project_config_secret_rejected",
+            "v1_compat": "top-level includes/excludes/languages map to graph.*; graph object presence wins over top-level",
             "fields": {
-                "includes": {
-                    "type": "array<string>",
-                    "default": [],
-                    "syntax": "gitwildmatch",
-                    "semantics": "whitelist; empty = include all",
+                "version": {"type": "integer", "default": 2},
+                "project": {
+                    "type": "object",
+                    "fields": {"id": "string", "name": "string"},
                 },
-                "excludes": {
-                    "type": "array<string>",
-                    "default": [],
-                    "syntax": "gitwildmatch",
-                    "semantics": "blacklist; empty = exclude none",
+                "ownership": {
+                    "type": "object",
+                    "fields": {
+                        "tenant": "string",
+                        "organization": "string",
+                        "department": "string",
+                        "owner": "string",
+                    },
                 },
-                "languages": {
-                    "type": "array<string>",
-                    "default": [],
-                    "fallback_config_key": "graph.languages",
-                    "semantics": "case-insensitive language whitelist; empty = all",
+                "memory": {
+                    "type": "object",
+                    "fields": {
+                        "scope": {"type": "string", "default": "personal"},
+                        "retrievalMode": {
+                            "type": "string",
+                            "enum": ["personal", "authorized", "global"],
+                            "default": "personal",
+                        },
+                    },
+                },
+                "llm": {
+                    "type": "object",
+                    "fields": {"providerProfile": "string"},
+                },
+                "graph": {
+                    "type": "object",
+                    "fields": {
+                        "includes": {
+                            "type": "array<string>",
+                            "default": [],
+                            "syntax": "gitwildmatch",
+                            "semantics": "whitelist; empty = include all",
+                        },
+                        "excludes": {
+                            "type": "array<string>",
+                            "default": [],
+                            "syntax": "gitwildmatch",
+                            "semantics": "blacklist; empty = exclude none",
+                        },
+                        "languages": {
+                            "type": "array<string>",
+                            "default": [],
+                            "fallback_config_key": "graph.languages",
+                            "semantics": "case-insensitive language whitelist; empty = all",
+                        },
+                    },
                 },
             },
-            "unknown_fields": "ignored",
+            "legacy_top_level_fields": ["includes", "excludes", "languages"],
+            "unknown_fields": "top-level unknown into ProjectConfig.unknown, nested section unknown into section_unknown; preserved on write",
         },
         "state_dir": {
             "default": DEFAULT_STATE_DIR,

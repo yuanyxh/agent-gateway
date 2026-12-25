@@ -106,6 +106,13 @@ class MeshApiTests(unittest.TestCase):
         self.assertEqual(
             self.remote.post("/mesh/register", json=CARD, headers=AUTH).status_code, 401
         )
+
+    def test_local_wrong_token_is_rejected(self) -> None:
+        wrong = {"Authorization": "Bearer wrong"}
+        self.assertEqual(
+            self.client.get("/mesh/health", headers=wrong).status_code, 401
+        )
+        self.assertEqual(self.client.get("/mesh/health").status_code, 200)
         self.assertEqual(
             self.remote.post(
                 "/mesh/deregister", json={"service_id": "ws-b"}, headers=AUTH

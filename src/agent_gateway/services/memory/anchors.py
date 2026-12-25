@@ -229,7 +229,7 @@ def ensure_default_anchors(
                 "(entity_id, kind, scope, priority, status, protected, implicit, "
                 "role, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, 'person', ?, 10, 'active', 1, 1, ?, 0, ?, ?, '{}') "
-                "ON CONFLICT(entity_id) DO UPDATE SET "
+                "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
                 "kind=CASE WHEN anchors.kind='' THEN 'person' ELSE anchors.kind END, "
                 "scope=excluded.scope, priority=MAX(anchors.priority, 10), "
                 "status='active', protected=1, implicit=1, role=?, "
@@ -240,7 +240,7 @@ def ensure_default_anchors(
                 "INSERT INTO entity_aliases "
                 "(alias_key, scope, entity_id, alias, created_at, role, source) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(alias_key, scope) DO UPDATE SET "
+                "ON CONFLICT(alias_key, scope_id, scope) DO UPDATE SET "
                 "entity_id=excluded.entity_id, alias=excluded.alias, "
                 "role=excluded.role, source=excluded.source",
                 (
@@ -258,7 +258,7 @@ def ensure_default_anchors(
                     "INSERT INTO entity_aliases "
                     "(alias_key, scope, entity_id, alias, created_at, role, source) "
                     "VALUES (?, '', ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(alias_key, scope) DO UPDATE SET "
+                    "ON CONFLICT(alias_key, scope_id, scope) DO UPDATE SET "
                     "entity_id=excluded.entity_id, alias=excluded.alias, "
                     "role=excluded.role, source=excluded.source",
                     (
@@ -396,7 +396,7 @@ def promote_entity(
             "(entity_id, kind, scope, priority, status, protected, implicit, "
             "use_count, created_at, updated_at, metadata) "
             "VALUES (?, ?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}') "
-            "ON CONFLICT(entity_id) DO UPDATE SET "
+            "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
             "kind=COALESCE(NULLIF(excluded.kind, ''), anchors.kind), "
             "scope=CASE WHEN excluded.scope!='' THEN excluded.scope "
             "ELSE anchors.scope END, "
@@ -491,7 +491,7 @@ def auto_promote(
                 "(entity_id, kind, scope, priority, status, protected, implicit, "
                 "use_count, created_at, updated_at, metadata) "
                 "VALUES (?, '', '', 5, 'active', 0, 0, 0, ?, ?, '{}') "
-                "ON CONFLICT(entity_id) DO UPDATE SET "
+                "ON CONFLICT(entity_id, scope_id) DO UPDATE SET "
                 "status='active', updated_at=excluded.updated_at",
                 (eid, now, now),
             )

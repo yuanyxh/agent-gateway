@@ -24,6 +24,8 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.28.0",
+    "PyJWT>=2.8,<3",
+    "cryptography>=42",
     "pathspec>=1.1",
     "PyYAML>=6.0.3",
     "tree-sitter>=0.27,<0.28",

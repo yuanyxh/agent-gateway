@@ -11,7 +11,30 @@
         "anchors_relevance",
         "fact_embedding_backfill",
         "schedule_run",
-        "snapshot"
+        "snapshot",
+        "auth_denied",
+        "invalid_token",
+        "jwks_refresh",
+        "jwks_fetch_failed",
+        "jwks_stale",
+        "scope_resolved",
+        "scope_invalid",
+        "cross_scope_denied",
+        "migration_started",
+        "migration_progress",
+        "migration_completed",
+        "migration_backup_failed",
+        "legacy_scope_backfill",
+        "entity_merge_blocked_cross_scope",
+        "promotion_started",
+        "promotion_completed",
+        "promotion_denied",
+        "consolidate_truncated",
+        "network_build_truncated",
+        "proxy_auth_denied",
+        "usage_scope_missing",
+        "llm_profile_resolved",
+        "scope_rebuild"
       ],
       "rotation": "general.logMaxSize/general.logBackupCount",
       "privacy_tier": "standard"
@@ -102,7 +125,11 @@
         "index_failed",
         "graph_marker_error",
         "graph_parser_unavailable",
-        "graph_internal_error"
+        "graph_internal_error",
+        "project_config_invalid",
+        "project_config_secret_rejected",
+        "project_config_loaded",
+        "project_path_denied"
       ],
       "rotation": "general.logMaxSize/general.logBackupCount",
       "privacy_tier": "standard"
@@ -244,6 +271,355 @@
           "point_count",
           "payload_count",
           "shard_count"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "auth_denied": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "invalid_token": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "jwks_refresh": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "source",
+          "key_count"
+        ],
+        "optional_fields": [
+          "forced"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "jwks_fetch_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "source",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "jwks_stale": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "source",
+          "age_seconds"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "scope_resolved": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "tenant_id",
+          "scope_id",
+          "scope_count"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "scope_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "cross_scope_denied": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "migration_started": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "tenant_id",
+          "mode"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "migration_progress": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "updated",
+          "remaining",
+          "truncated"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "migration_completed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "updated",
+          "remaining"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "migration_backup_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "legacy_scope_backfill": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "updated"
+        ],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "entity_merge_blocked_cross_scope": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "promotion_started": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "scope_id"
+        ],
+        "optional_fields": [
+          "tenant_id",
+          "target_scope_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "promotion_completed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "scope_id"
+        ],
+        "optional_fields": [
+          "tenant_id",
+          "target_scope_id",
+          "count"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "promotion_denied": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "scope_id",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "consolidate_truncated": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "remaining"
+        ],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "network_build_truncated": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "remaining"
+        ],
+        "optional_fields": [
+          "tenant_id",
+          "scope_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "proxy_auth_denied": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "usage_scope_missing": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "tenant_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "llm_profile_resolved": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "profile"
+        ],
+        "optional_fields": [
+          "tenant_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "scope_rebuild": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "scope_id"
+        ],
+        "optional_fields": [
+          "tenant_id"
         ],
         "controlled_fields": [],
         "internal_trace": false
@@ -1069,6 +1445,65 @@
           "error"
         ],
         "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "project_config_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "error"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "project_config_secret_rejected": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "key"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "project_config_loaded": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "version"
+        ],
+        "optional_fields": [
+          "project_id",
+          "project_name",
+          "tenant"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "project_path_denied": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "reason"
+        ],
+        "optional_fields": [
+          "request_id",
+          "tenant_id"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       }

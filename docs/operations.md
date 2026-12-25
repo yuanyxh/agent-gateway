@@ -32,8 +32,10 @@ curl -s http://127.0.0.1:9001/metrics
 
 - `status=ok` 且 `ready=true` 表示 memory-worker、scheduler-worker 均可用；`partial` 表示部分组件不可用，CLI 返回 0 但响应中 `ready=false`。
 - 健康契约按角色区分：`/health` 的 `gateway-edge` 与 worker 返回 `status` + `ready`；`token-proxy` 按 `conventions.json` 仅返回 `status=ok`，宿主健康解析不得强制要求 `ready` 字段。
-- `/metrics` 不含租户/用户高基数标签；组件指标固定为 `memory_worker` 与 `scheduler_worker`。
-- 多租户部署访问状态或指标需携带目标租户身份头与对应 Bearer token。
+- `/metrics` 不含租户/用户高基数标签；组件指标固定为 `memory_worker` 与 `scheduler_worker`，并暴露 `agent_gateway_auth_denied_total{reason}`、`agent_gateway_jwks_age_seconds`、`agent_gateway_scope_backfill_remaining`。
+- `/health` 含 `tenant_id` 与 `auth_mode`；`/api/runtime/status` 接受 `scope_id` 查询并返回 `migrations.scope_backfill_remaining`。
+- 多租户部署访问状态或指标需携带目标租户身份头；`jwt` 模式还必须携带有效 `Authorization: Bearer <token>`，`local` 模式仅允许回环来源。
+- 记忆库升级生成 `memory_graph.pre-v12-*` 与 `memory_graph.pre-scope-*` 备份；迁移可用 `scripts/migrate_memory_scope.py --db <path> --dry-run|--apply [--limit N] [--cursor C]` 分页续跑，备份失败即中止且不写新列。
 - 共享 Qdrant 模式下每个租户使用带 `t_<slug>_<sha256(tenant_id NUL root)[:8]>` 后缀的冷/热 collection；`/api/runtime/status` 与 memory runtime 状态返回 `qdrant_mode=remote|local`。
 - UDS socket 路径超过 100 字节时落在 `/tmp/agent-gateway-<uid>/<role>-<hash>.sock`，排障时同时检查租户 `run/` 与该目录。
 
@@ -71,4 +73,6 @@ python3 scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cu
 | 投影队列持续增长 | `agent_gateway_queue_remaining`、最老任务时长、主存储可用性 |
 | 孤儿被隔离 | 先确认主存储是否真缺失，再检查 tombstone 与图节点 |
 | 角色反复重启 | 就绪超时、端口占用、存储锁、旧进程入口不匹配 |
-| 租户身份被拒 | Bearer token 是否匹配目标租户配置，用户/根目录是否一致 |
+| 租户身份被拒 | `auth_denied`/`invalid_token` 原因、`auth_mode`、Bearer token 签名/iss/aud/tenant claim、JWKS 拉取事件与缓存年龄 |
+| JWT 全部 401 | `jwks_fetch_failed`/`jwks_stale`、JWKS 文件/URL、时钟偏差、scope 是否属于当前租户；确认日志无 token 原文 |
+| 迁移未完成 | `migration_started/progress/completed/backup_failed`、`legacy_scope_backfill`、`agent_gateway_scope_backfill_remaining`、`--cursor` 续跑 |

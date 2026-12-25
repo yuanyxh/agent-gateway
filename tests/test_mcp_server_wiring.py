@@ -33,7 +33,9 @@ INITIALIZE = {
 
 def _client() -> TestClient:
     return TestClient(
-        edge_app.build_asgi(Starlette()), base_url="http://127.0.0.1:9001"
+        edge_app.build_asgi(Starlette()),
+        base_url="http://127.0.0.1:9001",
+        client=("127.0.0.1", 50000),
     )
 
 

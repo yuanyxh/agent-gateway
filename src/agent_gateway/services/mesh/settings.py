@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import socket
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_gateway.core import config, paths, storage
-from agent_gateway.core.tenant import TenantContext, current_tenant_context
+from agent_gateway.core.tenant import (
+    LOCAL_TENANT_ID,
+    TenantContext,
+    current_tenant_context,
+)
 from agent_gateway.services.mesh.transport import Peer
 
 
@@ -61,7 +66,12 @@ def load(
         return None
     gateway_id = str(_raw("server.mesh.gatewayId", "") or "")
     if not gateway_id:
-        gateway_id = f"gw-{socket.gethostname().split('.')[0] or 'local'}"
+        host = socket.gethostname().split(".")[0] or "local"
+        if resolved is not None and resolved.tenant_id != LOCAL_TENANT_ID:
+            digest = hashlib.sha1(resolved.tenant_id.encode("utf-8")).hexdigest()[:8]
+            gateway_id = f"gw-{digest}-{host}"
+        else:
+            gateway_id = f"gw-{host}"
     raw_dir = str(_raw("server.mesh.dataDir", "") or "").strip()
     if raw_dir:
         data_dir = Path(raw_dir).expanduser()

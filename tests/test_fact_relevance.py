@@ -53,10 +53,10 @@ class FactEmbeddingSchemaTest(unittest.TestCase):
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             tables = store.table_names(connection)
         self.assertEqual(version, store.SCHEMA_VERSION)
-        self.assertEqual(store.SCHEMA_VERSION, 11)
+        self.assertEqual(store.SCHEMA_VERSION, 12)
         self.assertIn("fact_embeddings", tables)
         self.assertIn("anchor_summaries", tables)
-        for prefix in ("pre-v9", "pre-v10", "pre-v11"):
+        for prefix in ("pre-v9", "pre-v10", "pre-v11", "pre-v12"):
             self.assertEqual(
                 len(list(Path(self._tmp.name).glob(f"memory_graph.{prefix}-*.sqlite"))),
                 1,

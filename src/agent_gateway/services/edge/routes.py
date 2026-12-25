@@ -562,12 +562,11 @@ def is_mesh_path(path: str) -> bool:
 
 def security_wrapper(
     app: Any,
-    token: str,
     allowed_hosts: list[str] | None,
     allowed_origins: list[str] | None,
 ) -> Any:
-    from agent_gateway.services.mesh.api import remote_token_middleware
+    from agent_gateway.services.mesh.api import host_origin_middleware
 
-    return remote_token_middleware(
-        app, token, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins
+    return host_origin_middleware(
+        app, allowed_hosts=allowed_hosts, allowed_origins=allowed_origins
     )
