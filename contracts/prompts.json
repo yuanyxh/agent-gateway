@@ -9,7 +9,8 @@
     "memory_summary",
     "memory_brain",
     "memory_anchor",
-    "quality"
+    "quality",
+    "other"
   ],
   "group_metadata": [
     {
@@ -40,6 +41,11 @@
     {
       "id": "quality",
       "order": 50,
+      "runtime": "gateway"
+    },
+    {
+      "id": "other",
+      "order": 60,
       "runtime": "gateway"
     }
   ],
@@ -539,6 +545,53 @@
         "zh-Hans": "3a7d52c4c3a13c0e4c297f4f15b064ba7acaac141c02b854a649e4bd4c0a98c8",
         "en": "04f1bca51c60c8f8c8f58d608dcac0917d5b23e094ae96380ee73061db02091d"
       }
+    },
+    {
+      "key": "summarize_default_instruction",
+      "group": "other",
+      "placeholders": [],
+      "json_keys": [],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ],
+      "file_sha256": {
+        "zh-Hans": "c514d1739e912c259d7e7651dffb9b25750b9fd68268301aa36d737fea6d30bd",
+        "en": "3635fa00393e985739a25160363632b722694d7437ddeee5a0b67a1aacec4e46"
+      }
+    },
+    {
+      "key": "summarize_text",
+      "group": "other",
+      "placeholders": [
+        "instruction",
+        "content"
+      ],
+      "json_keys": [],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ],
+      "file_sha256": {
+        "zh-Hans": "0c3b543ced4a7c117a249d5732efc9194f0762c4605c2561b3104dc160012e89",
+        "en": "4d117cdb39c86a28a283f1c41095afa3c0756cfb1b358ece198a8a6c6540b582"
+      }
+    },
+    {
+      "key": "usage_resolver",
+      "group": "other",
+      "placeholders": [
+        "response_sample"
+      ],
+      "json_keys": [],
+      "languages": [
+        "zh-Hans",
+        "en"
+      ],
+      "file_sha256": {
+        "zh-Hans": "1d80a7e407d528e433ffcf5b87066c175870df35235d8d2c4f80fae6cd7b3dd6",
+        "en": "20e4efb52553785ea2745caca02fe8c30cc4019aef7dc0903a8e90e7562e6eed"
+      }
     }
   ],
   "files": [
@@ -791,6 +844,36 @@
       "key": "quality_score",
       "language": "zh-Hans",
       "sha256": "3a7d52c4c3a13c0e4c297f4f15b064ba7acaac141c02b854a649e4bd4c0a98c8"
+    },
+    {
+      "key": "summarize_default_instruction",
+      "language": "en",
+      "sha256": "3635fa00393e985739a25160363632b722694d7437ddeee5a0b67a1aacec4e46"
+    },
+    {
+      "key": "summarize_default_instruction",
+      "language": "zh-Hans",
+      "sha256": "c514d1739e912c259d7e7651dffb9b25750b9fd68268301aa36d737fea6d30bd"
+    },
+    {
+      "key": "summarize_text",
+      "language": "en",
+      "sha256": "4d117cdb39c86a28a283f1c41095afa3c0756cfb1b358ece198a8a6c6540b582"
+    },
+    {
+      "key": "summarize_text",
+      "language": "zh-Hans",
+      "sha256": "0c3b543ced4a7c117a249d5732efc9194f0762c4605c2561b3104dc160012e89"
+    },
+    {
+      "key": "usage_resolver",
+      "language": "en",
+      "sha256": "20e4efb52553785ea2745caca02fe8c30cc4019aef7dc0903a8e90e7562e6eed"
+    },
+    {
+      "key": "usage_resolver",
+      "language": "zh-Hans",
+      "sha256": "1d80a7e407d528e433ffcf5b87066c175870df35235d8d2c4f80fae6cd7b3dd6"
     }
   ],
   "loader": {
@@ -829,7 +912,8 @@
         "memory_summary",
         "memory_brain",
         "memory_anchor",
-        "quality"
+        "quality",
+        "other"
       ],
       "name_must_equal_feature": true,
       "placeholders_must_match_body": true,

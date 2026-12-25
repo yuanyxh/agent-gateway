@@ -198,6 +198,18 @@ class PromptCatalogContractTest(unittest.TestCase):
 
         self.assertEqual(payload["prompts"], prompt_catalog.collect_prompts())
 
+    def test_other_group_prompts_render(self) -> None:
+        rendered = prompt_loader.prompt(
+            "usage_resolver", response_sample='{"usage": {}}'
+        )
+        self.assertIn('{"usage": {}}', rendered)
+        summary = prompt_loader.prompt(
+            "summarize_text", instruction="summary-style", content="body-text"
+        )
+        self.assertIn("summary-style", summary)
+        self.assertIn("body-text", summary)
+        self.assertTrue(prompt_loader.prompt("summarize_default_instruction"))
+
 
 if __name__ == "__main__":
     unittest.main()

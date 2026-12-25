@@ -20,6 +20,7 @@ PROMPT_GROUP_SPECS: tuple[dict[str, Any], ...] = (
     {"id": "memory_brain", "order": 40, "runtime": "gateway"},
     {"id": "memory_anchor", "order": 45, "runtime": "gateway"},
     {"id": "quality", "order": 50, "runtime": "gateway"},
+    {"id": "other", "order": 60, "runtime": "gateway"},
 )
 PROMPT_GROUPS = tuple(str(spec["id"]) for spec in PROMPT_GROUP_SPECS)
 PROMPTS_ROOT = Path(__file__).resolve().parent.parent / "prompts"

@@ -4,14 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_gateway.core import prompt_loader
 from agent_gateway.llm import client as llm_client
 
 MAX_INPUT_CHARS = 50_000
-DEFAULT_INSTRUCTION = "Summarize the text in its own language."
-OUTPUT_RULES = (
-    "Return only the summary itself: no preamble, no headings, no commentary, "
-    "no follow-up questions."
-)
 DEFAULT_MAX_TOKENS = 600
 
 
@@ -23,10 +19,13 @@ def summarize_text(
     if not body:
         return {"ok": False, "error": "text is required"}
     truncated = len(body) > MAX_INPUT_CHARS
-    style = (instruction or "").strip() or DEFAULT_INSTRUCTION
+    style = (instruction or "").strip() or prompt_loader.prompt(
+        "summarize_default_instruction"
+    )
     summary = llm_client.chat(
-        f"Summarize the following text:\n\n{body[:MAX_INPUT_CHARS]}",
-        system=f"{style}\n{OUTPUT_RULES}",
+        prompt_loader.prompt(
+            "summarize_text", instruction=style, content=body[:MAX_INPUT_CHARS]
+        ),
         max_tokens=max(64, min(int(max_tokens), 4000)),
         label="summarize",
     )
