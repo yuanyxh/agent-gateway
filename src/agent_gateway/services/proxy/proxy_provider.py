@@ -30,6 +30,7 @@ KEY_URL = "url"
 KEY_API_FORMAT = "api_format"
 KEY_API_KEY = "api_key"
 KEY_MODELS = "models"
+KEY_PROFILE = "profile"
 
 #: Legacy spellings (the Swift side used to be camelCase). Kept for reading only
 #: to support hand-written env debugging; new code always reads via the snake_case
@@ -76,3 +77,8 @@ def api_key_of(provider: dict[str, Any]) -> str:
 def missing_keys(provider: dict[str, Any]) -> list[str]:
     """Return the required keys missing from this provider (empty list = complete config)."""
     return [k for k in REQUIRED_KEYS if not provider.get(k)]
+
+
+def profile_of(provider: dict[str, Any]) -> str:
+    value = provider.get(KEY_PROFILE)
+    return str(value or "").strip()

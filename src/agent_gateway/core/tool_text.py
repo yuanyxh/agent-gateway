@@ -116,6 +116,7 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
         "Absolute path to the target project being queried or analyzed; "
         "not the current session's working directory"
     ),
+    "param.project_id": "Registered project id; alternative to a registered path",
     "param.parent_name": "Registered tool name, e.g. check/write/think",
     "param.resource_path": (
         "Path relative to the tool directory, e.g. references/durable-context.md"

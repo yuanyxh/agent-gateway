@@ -625,6 +625,10 @@ def build_tools() -> list[Tool]:
                         "type": "string",
                         "description": param_text("param.project_dir"),
                     },
+                    "project_id": {
+                        "type": "string",
+                        "description": param_text("param.project_id"),
+                    },
                     "query": {
                         "type": "string",
                         "description": param_text("param.graph_query"),
@@ -643,7 +647,7 @@ def build_tools() -> list[Tool]:
                         "description": param_text("param.max_results"),
                     },
                 },
-                "required": ["path"],
+                "required": [],
             },
         ),
         Tool(
@@ -655,6 +659,10 @@ def build_tools() -> list[Tool]:
                     "path": {
                         "type": "string",
                         "description": param_text("param.project_dir"),
+                    },
+                    "project_id": {
+                        "type": "string",
+                        "description": param_text("param.project_id"),
                     },
                     "target": {
                         "type": "string",
@@ -682,7 +690,7 @@ def build_tools() -> list[Tool]:
                         "description": param_text("param.graph_include_stale"),
                     },
                 },
-                "required": ["path", "target"],
+                "required": ["target"],
             },
         ),
         Tool(

@@ -5,7 +5,12 @@ import json
 from typing import Any
 
 from aiohttp import web
+from agent_gateway.core import project_config as project_config_loader
+from agent_gateway.core import project_registry
+from agent_gateway.core.conventions import format_utc_timestamp
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
+from agent_gateway.core.principal import ScopeError
 from agent_gateway.services.proxy.proxy_protocol import (
     _detect_api_format,
     _inject_system_prompt,
@@ -30,6 +35,39 @@ from agent_gateway.services.proxy.proxy_config import (
 )
 from agent_gateway.services.proxy.proxy_models import _handle_models
 from agent_gateway.services.proxy.proxy_rewrite import _apply_rewrites, _forward
+
+_server_logger = setup_logging("server")
+
+
+def _request_profile(request: web.Request, context: Any) -> str:
+    header_profile = str(request.headers.get("X-Gateway-Profile") or "").strip()
+    if header_profile:
+        return header_profile
+    raw_root = str(
+        request.headers.get("X-Gateway-Project-Root")
+        or request.headers.get("X-Project-Root")
+        or ""
+    ).strip()
+    if not raw_root:
+        return ""
+    try:
+        entry = project_registry.resolve_project_path(context, raw_root)
+    except ScopeError:
+        return ""
+    project = project_config_loader.load_project_config(entry.root)
+    return project.llm_provider_profile
+
+
+def _log_profile(request: web.Request, context: Any, profile: str, model: str) -> None:
+    payload = {
+        "ts": format_utc_timestamp(),
+        "msg": str(Event.LLM_PROFILE_RESOLVED),
+        "event": str(Event.LLM_PROFILE_RESOLVED),
+        "profile": profile,
+        "tenant_id": str(getattr(context, "tenant_id", "") or ""),
+        "model": model,
+    }
+    _server_logger.info(json.dumps(payload, ensure_ascii=False))
 
 
 @dataclass
@@ -125,16 +163,33 @@ async def _prepare_request(
     if policy is not None:
         apply_request_policy(policy, request_body, api_format)
     routing_model = request_body.get("model", "")
-    provider, upstream_model = _resolve_provider(routing_model, cfg)
+    requested_profile = _request_profile(request, cfg.context)
+    provider, upstream_model = _resolve_provider(
+        routing_model, cfg, profile=requested_profile
+    )
     request_body["model"] = upstream_model
+    profile_matched = bool(
+        requested_profile
+        and str(provider.get("profile") or "").strip() == requested_profile
+    )
+    if requested_profile:
+        _log_profile(
+            request,
+            cfg.context,
+            requested_profile if profile_matched else "",
+            upstream_model,
+        )
     if not cfg.providers:
         route_tier = provider.get("name") or "legacy"
         route_reason = "legacy_upstream"
     else:
         route_tier = provider.get("name") or "unknown"
         matched = any(routing_model in p.get("models", []) for p in cfg.providers)
-        route_reason = "model_match" if matched else "default_provider"
-        if not matched:
+        if profile_matched:
+            route_reason = "profile_match"
+        else:
+            route_reason = "model_match" if matched else "default_provider"
+        if not profile_matched and not matched:
             logger.warning(
                 json.dumps(
                     {
@@ -146,6 +201,8 @@ async def _prepare_request(
                 )
             )
     route_detail = f"requested={requested_model or '<empty>'}"
+    if requested_profile:
+        route_detail += f" profile={requested_profile or '<empty>'}"
     if policy is not None and policy.model and policy.model != requested_model:
         route_detail += f" override={policy.model}"
 

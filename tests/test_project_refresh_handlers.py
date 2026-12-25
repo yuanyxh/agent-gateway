@@ -57,31 +57,42 @@ class ProjectRefreshHandlerTest(unittest.TestCase):
             TenantContext.default_local(), SimpleNamespace()
         )
 
+    def _register(self, project: Path, project_id: str) -> str:
+        from agent_gateway.core.project_registry import register_project
+        from agent_gateway.core.tenant import TenantContext
+
+        entry = register_project(
+            TenantContext.default_local(), project_id, str(project)
+        )
+        return entry.root
+
     def test_lookup_schedules_refresh(self) -> None:
         from agent_gateway.services.graph import refresh
 
         project = Path(self._tmp.name) / "lookup-project"
         project.mkdir()
+        root = self._register(project, "lookup-project")
         with mock.patch.object(refresh, "schedule_project_graph_refresh") as schedule:
             asyncio.run(
                 self._service().tool_project_lookup(
                     {"path": str(project), "query": "missing"}
                 )
             )
-        schedule.assert_called_once_with(str(project))
+        schedule.assert_called_once_with(root)
 
     def test_impact_schedules_refresh(self) -> None:
         from agent_gateway.services.graph import refresh
 
         project = Path(self._tmp.name) / "impact-project"
         project.mkdir()
+        root = self._register(project, "impact-project")
         with mock.patch.object(refresh, "schedule_project_graph_refresh") as schedule:
             asyncio.run(
                 self._service().tool_project_impact(
                     {"path": str(project), "target": "missing"}
                 )
             )
-        schedule.assert_called_once_with(str(project))
+        schedule.assert_called_once_with(root)
 
 
 if __name__ == "__main__":

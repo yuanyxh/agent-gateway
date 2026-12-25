@@ -554,7 +554,12 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
 
     @tool(name="project_lookup", description=TOOL_DESCRIPTIONS["project_lookup"])
     async def project_lookup(
-        path: Annotated[str, Field(description=param_text("param.project_dir"))],
+        path: Annotated[
+            str | None, Field(description=param_text("param.project_dir"))
+        ] = None,
+        project_id: Annotated[
+            str | None, Field(description=param_text("param.project_id"))
+        ] = None,
         query: Annotated[
             str | None, Field(description=param_text("param.graph_query"))
         ] = None,
@@ -578,6 +583,7 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
             _compact(
                 {
                     "path": path,
+                    "project_id": project_id,
                     "query": query,
                     "kind": kind,
                     "file_path": file_path,
@@ -588,8 +594,13 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
 
     @tool(name="project_impact", description=TOOL_DESCRIPTIONS["project_impact"])
     async def project_impact(
-        path: Annotated[str, Field(description=param_text("param.project_dir"))],
         target: Annotated[str, Field(description=param_text("param.graph_target"))],
+        path: Annotated[
+            str | None, Field(description=param_text("param.project_dir"))
+        ] = None,
+        project_id: Annotated[
+            str | None, Field(description=param_text("param.project_id"))
+        ] = None,
         direction: Annotated[
             Literal["callers", "callees", "both"],
             Field(default="callers", description=param_text("param.graph_direction")),
@@ -618,6 +629,7 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
             "project_impact",
             {
                 "path": path,
+                "project_id": project_id,
                 "target": target,
                 "direction": direction,
                 "depth": depth,

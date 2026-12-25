@@ -1376,7 +1376,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
         (
             "llm_profile_resolved",
             ["ts", "msg", "event", "profile"],
-            ["tenant_id"],
+            ["tenant_id", "model"],
         ),
         (
             "scope_rebuild",

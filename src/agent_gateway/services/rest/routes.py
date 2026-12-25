@@ -79,6 +79,7 @@ async def api_llm_chat(request: Request) -> JSONResponse:
     timeout = body.get("timeout")
     extra_body = body.get("extra_body")
     retry = llm_client.BACKGROUND_RETRY if body.get("background") is True else None
+    profile = str(body.get("profile") or body.get("provider") or "").strip() or None
     result = await asyncio.to_thread(
         llm_client.chat_result,
         str(body.get("prompt", "")),
@@ -88,6 +89,7 @@ async def api_llm_chat(request: Request) -> JSONResponse:
         timeout=float(timeout) if isinstance(timeout, number) else None,
         disable_thinking=body.get("disable_thinking") is True,
         extra_body=extra_body if isinstance(extra_body, dict) else None,
+        profile=profile,
         label=str(body.get("label", "host_chat")),
         retry=retry,
     )

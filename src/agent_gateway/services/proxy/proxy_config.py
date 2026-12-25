@@ -187,11 +187,16 @@ def _load_providers(providers_json: str | None = None) -> list[dict[str, Any]]:
 
 
 def _resolve_provider(
-    model: str, cfg: ProxyConfig | None = None
+    model: str, cfg: ProxyConfig | None = None, profile: str = ""
 ) -> tuple[dict[str, Any], str]:
-    """Route a provider by body.model, returning (provider, upstream model name)."""
+    """Route by profile, then body.model, then providers[0]."""
     cfg = cfg if cfg is not None else get_proxy_config()
     providers = list(cfg.providers)
+    requested_profile = str(profile or "").strip()
+    if requested_profile:
+        for p in providers:
+            if str(p.get("profile") or "").strip() == requested_profile:
+                return p, model or (p.get("models") or [model])[0]
     for p in providers:
         if model in p.get("models", []):
             return p, model

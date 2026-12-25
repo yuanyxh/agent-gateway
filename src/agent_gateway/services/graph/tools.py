@@ -253,16 +253,52 @@ def _query_files(
     ).fetchall()
 
 
+def _resolve_registered_project(
+    project_path: str,
+    project_id: str,
+    context: Any | None,
+) -> tuple[str, Any | None, str, str]:
+    from agent_gateway.core.project_registry import (
+        ProjectPathDenied,
+        resolve_project_path,
+    )
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = context if context is not None else current_tenant_context()
+    selector = str(project_id or project_path or "").strip()
+    if ctx is None and not project_id:
+        return str(project_path or "").strip(), None, "", ""
+    try:
+        entry = resolve_project_path(ctx, selector)
+    except ProjectPathDenied as exc:
+        return "", exc, "project_path_denied", str(exc)
+    return entry.root, None, "", ""
+
+
 def tool_project_lookup(
     project_path: str,
     query: str,
     kind: str = "",
     file_path: str = "",
     limit: int = LOOKUP_DEFAULT_LIMIT,
+    *,
+    context: Any | None = None,
+    project_id: str = "",
 ) -> dict[str, Any]:
     trace_id = _trace("gl")
-    project_path = (project_path or "").strip()
+    project_path, denied, code, detail = _resolve_registered_project(
+        project_path, project_id, context
+    )
     query = (query or "").strip()
+    if denied is not None:
+        return {
+            "status": TOOL_STATUS_ERROR,
+            "query": query,
+            "error": code,
+            "error_code": code,
+            "detail": detail,
+            "trace_id": trace_id,
+        }
     if not os.path.isdir(project_path):
         return {
             "status": TOOL_STATUS_ERROR,
@@ -629,14 +665,29 @@ def tool_project_impact(
     depth: int = IMPACT_DEFAULT_DEPTH,
     limit: int = IMPACT_DEFAULT_LIMIT,
     include_stale: bool = False,
+    *,
+    context: Any | None = None,
+    project_id: str = "",
 ) -> dict[str, Any]:
     trace_id = _trace("gi")
-    project_path = (project_path or "").strip()
+    project_path, denied, code, detail = _resolve_registered_project(
+        project_path, project_id, context
+    )
     target = (target or "").strip()
     direction = direction if direction in DIRECTIONS else "callers"
     depth = _clamp(depth, 1, MAX_DEPTH)
     limit = _clamp(limit, 1, MAX_LIMIT)
     empty_target = {"name": target, "file": ""}
+    if denied is not None:
+        return {
+            "status": TOOL_STATUS_ERROR,
+            "target": empty_target,
+            "direction": direction,
+            "error": code,
+            "error_code": code,
+            "detail": detail,
+            "trace_id": trace_id,
+        }
     if not target:
         return {
             "status": TOOL_STATUS_ERROR,

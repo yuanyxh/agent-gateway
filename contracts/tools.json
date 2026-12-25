@@ -1474,8 +1474,28 @@
       "input_schema": {
         "properties": {
           "path": {
-            "description": "Absolute path to the target project being queried or analyzed; not the current session's working directory",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absolute path to the target project being queried or analyzed; not the current session's working directory"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Registered project id; alternative to a registered path"
           },
           "query": {
             "anyOf": [
@@ -1519,22 +1539,20 @@
             "type": "integer"
           }
         },
-        "required": [
-          "path"
-        ],
         "type": "object"
       },
-      "required": [
-        "path"
-      ],
+      "required": [],
       "properties": [
         "file_path",
         "kind",
         "limit",
         "path",
+        "project_id",
         "query"
       ],
       "defaults": {
+        "path": null,
+        "project_id": null,
         "query": null,
         "kind": null,
         "file_path": null,
@@ -1560,13 +1578,33 @@
       "description": "Find callers or callees of a symbol with multi-hop traversal. Prefer over grep to answer what a change affects.",
       "input_schema": {
         "properties": {
-          "path": {
-            "description": "Absolute path to the target project being queried or analyzed; not the current session's working directory",
-            "type": "string"
-          },
           "target": {
             "description": "Required. Symbol name, Class.method, file path, or file:<path> to analyze",
             "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absolute path to the target project being queried or analyzed; not the current session's working directory"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Registered project id; alternative to a registered path"
           },
           "direction": {
             "default": "callers",
@@ -1595,13 +1633,11 @@
           }
         },
         "required": [
-          "path",
           "target"
         ],
         "type": "object"
       },
       "required": [
-        "path",
         "target"
       ],
       "properties": [
@@ -1610,9 +1646,12 @@
         "includeStale",
         "limit",
         "path",
+        "project_id",
         "target"
       ],
       "defaults": {
+        "path": null,
+        "project_id": null,
         "direction": "callers",
         "depth": 2,
         "limit": 30,
