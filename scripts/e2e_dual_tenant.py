@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -16,7 +17,51 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _b64(value: int) -> str:
+    raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _jwk() -> dict[str, Any]:
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = private.public_key().public_numbers()
+    return {
+        "private": private,
+        "jwk": {
+            "kty": "RSA",
+            "kid": "stage4",
+            "use": "sig",
+            "alg": "RS256",
+            "n": _b64(numbers.n),
+            "e": _b64(numbers.e),
+        },
+    }
+
+
+def _token(private: Any, tenant_id: str, user_id: str, scope_ids: list[str]) -> str:
+    now = int(time.time())
+    return jwt.encode(
+        {
+            "iss": "https://issuer.test",
+            "aud": "gateway",
+            "sub": user_id,
+            "tenant_id": tenant_id,
+            "user_id": user_id,
+            "scope_ids": scope_ids,
+            "agent_id": "agent-1",
+            "exp": now + 600,
+            "iat": now,
+        },
+        private,
+        algorithm="RS256",
+        headers={"kid": "stage4"},
+    )
 
 
 def _free_port() -> int:
@@ -88,23 +133,48 @@ def run_e2e() -> dict[str, Any]:
     home.mkdir(parents=True)
     cache.mkdir(parents=True)
     tenants = [
-        ("acme", "user-a", "token-a"),
-        ("beta", "user-b", "token-b"),
+        ("acme", ("alice", "bob")),
+        ("beta", ("carol", "dave")),
     ]
     contexts = []
-    for tenant_id, user_id, token in tenants:
+    tokens: dict[str, dict[str, str]] = {}
+    for tenant_id, users in tenants:
         root = tmp / tenant_id
         root.mkdir(parents=True)
+        key = _jwk()
+        (root / "jwks.json").write_text(
+            json.dumps({"keys": [key["jwk"]]}), encoding="utf-8"
+        )
+        tokens[tenant_id] = {
+            user: _token(
+                key["private"],
+                tenant_id,
+                user,
+                [
+                    f"personal:{tenant_id}:{user}",
+                    f"tenant_public:{tenant_id}",
+                ],
+            )
+            for user in users
+        }
         (root / "agent-gateway.yaml").write_text(
             "server:\n"
+            "  auth:\n"
+            "    mode: jwt\n"
+            "    jwt:\n"
+            "      issuer: https://issuer.test\n"
+            "      audience: gateway\n"
+            "      jwksFile: jwks.json\n"
+            "      clockSkewSeconds: 30\n"
             "  mcp:\n"
             "    enabled: true\n"
-            f"    port: {port}\n"
-            "  mesh:\n"
-            f"    token: {token}\n",
+            "    bind: 127.0.0.1\n"
+            f"    port: {port}\n",
             encoding="utf-8",
         )
-        contexts.append({"tenant_id": tenant_id, "user_id": user_id, "root": str(root)})
+        contexts.append(
+            {"tenant_id": tenant_id, "user_id": users[0], "root": str(root)}
+        )
     env = dict(os.environ)
     env.update(
         {
@@ -149,21 +219,25 @@ def run_e2e() -> dict[str, Any]:
                 )
             )
         checks["processes"] = [proc.pid for proc in procs]
-        for tenant_id, _, token in tenants:
-            health = _wait_health(port, tenant_id, token)
+        for tenant_id, users in tenants:
+            primary = tokens[tenant_id][users[0]]
+            health = _wait_health(port, tenant_id, primary)
             headers = {
                 "x-tenant-id": tenant_id,
-                "Authorization": f"Bearer {token}",
+                "Authorization": f"Bearer {primary}",
             }
             code, status = _request(
                 f"http://127.0.0.1:{port}/api/runtime/status", headers=headers
             )
+            second_health = _wait_health(port, tenant_id, tokens[tenant_id][users[1]])
             checks["tenants"][tenant_id] = {
                 "health_ready": isinstance(health, dict)
                 and health.get("ready") is True,
                 "health_tenant": health.get("tenant_id")
                 if isinstance(health, dict)
                 else None,
+                "second_user_health": isinstance(second_health, dict)
+                and second_health.get("ready") is True,
                 "status_http": code,
                 "status_tenant": status.get("tenant_id")
                 if isinstance(status, dict)
@@ -176,10 +250,10 @@ def run_e2e() -> dict[str, Any]:
             f"http://127.0.0.1:{port}/health",
             headers={
                 "x-tenant-id": "acme",
-                "Authorization": "Bearer token-b",
+                "Authorization": f"Bearer {tokens['beta']['carol']}",
             },
         )
-        checks["cross_tenant_rejected"] = bad_code == 401
+        checks["cross_tenant_rejected"] = bad_code in (401, 403)
         checks["checks"] = {
             "tenant_health": all(
                 item["health_ready"] for item in checks["tenants"].values()

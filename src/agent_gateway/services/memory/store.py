@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -1009,6 +1010,20 @@ def _backfill_scope_v12(
         cursor = next_cursor
 
 
+def _ensure_wal(connection: sqlite3.Connection) -> None:
+    for attempt in range(8):
+        try:
+            row = connection.execute("PRAGMA journal_mode").fetchone()
+            if row is not None and str(row[0]).lower() == "wal":
+                return
+            connection.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or attempt == 7:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
 @contextmanager
 def connect(
     db_path: str | None = None,
@@ -1024,8 +1039,8 @@ def connect(
         return
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with sqlite_conn(path, timeout=10.0) as connection:
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA busy_timeout=10000")
+        _ensure_wal(connection)
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         if version < SCHEMA_VERSION:
             try:
