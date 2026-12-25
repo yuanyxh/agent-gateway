@@ -292,6 +292,14 @@
           "background": {
             "type": "boolean",
             "default": false
+          },
+          "profile": {
+            "type": "string",
+            "default": ""
+          },
+          "provider": {
+            "type": "string",
+            "default": ""
           }
         }
       },
@@ -948,6 +956,14 @@
           "time_budget_seconds": {
             "type": "number",
             "min": 0
+          },
+          "scope_ids": {
+            "type": "string",
+            "description": "Use \"all\" with admin role for a full-tenant export"
+          },
+          "full_tenant": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -956,6 +972,8 @@
         "success_envelope": true,
         "fields": {
           "ok": "boolean",
+          "tenant_id": "string",
+          "scope_ids": "string|array<string>",
           "schema": "string",
           "schema_version": "integer",
           "status": "string",

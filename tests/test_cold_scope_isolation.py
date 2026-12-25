@@ -200,6 +200,110 @@ class ColdScopeIsolationTest(unittest.TestCase):
         self.assertEqual(client.deleted, ["legacy-point-1"])
         self.assertEqual(client.upserted[0].payload["scope_id"], self.alice.scope_id)
 
+    def test_cold_migration_limit_returns_resumable_cursor(self) -> None:
+        points = [
+            SimpleNamespace(
+                id=f"legacy-{i}",
+                payload={
+                    "content": f"body-{i}",
+                    "source_file": f"notes/{i}.md",
+                    "user_id": "alice",
+                },
+                vector=[0.1, 0.2],
+            )
+            for i in range(3)
+        ]
+
+        class _Client:
+            def __init__(self) -> None:
+                self.offsets: list[Any] = []
+
+            def scroll(self, **kwargs: Any) -> tuple[list[Any], Any]:
+                offset = kwargs.get("offset")
+                self.offsets.append(offset)
+                start = int(offset) if offset is not None else 0
+                end = min(start + int(kwargs.get("limit") or len(points)), len(points))
+                next_offset = str(end) if end < len(points) else None
+                return points[start:end], next_offset
+
+        client = _Client()
+        first = cold_scope_migration.migrate_collection(
+            client, "cold", tenant_id="acme", default_user_id="alice", limit=2
+        )
+        self.assertEqual(first["scanned"], 2)
+        self.assertFalse(first["done"])
+        self.assertEqual(first["next_cursor"], "2")
+        second = cold_scope_migration.migrate_collection(
+            client,
+            "cold",
+            tenant_id="acme",
+            default_user_id="alice",
+            limit=2,
+            cursor=first["next_cursor"],
+        )
+        self.assertEqual(second["scanned"], 1)
+        self.assertTrue(second["done"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(client.offsets, [None, 2])
+
+    def test_rewrite_graph_preserves_cross_scope_and_other_scope_edges(self) -> None:
+        db = str(self.root / "graph.sqlite")
+        old_node = "legacy-node"
+        with store.connect(db) as connection:
+            connection.execute(
+                "INSERT INTO memory_nodes (node_id, layer, type, status, "
+                "content_hash, title, source_file, created_at, updated_at, "
+                "metadata, owner_scope_id, visibility_scope_id) "
+                "VALUES (?, 'cold','','active',?,?,'notes/a.md',"
+                "'2026-01-01','2026-01-01',?, '', '')",
+                (
+                    old_node,
+                    "hash-a",
+                    old_node,
+                    json.dumps({"legacy_id": "legacy-point", "fact": "content"}),
+                ),
+            )
+            rows = (
+                (old_node, "target", "normal", "", 0),
+                (old_node, "target2", "cross", self.bob.scope_id, 1),
+                (old_node, "target3", "other", self.bob.scope_id, 0),
+            )
+            for from_id, to_id, predicate, scope_id, cross in rows:
+                connection.execute(
+                    "INSERT INTO memory_edges (from_id, to_id, type, predicate, "
+                    "created_at, scope_id, cross_scope) "
+                    "VALUES (?, ?, 'fact', ?, '2026-01-01', ?, ?)",
+                    (from_id, to_id, predicate, scope_id, cross),
+                )
+        updated = cold_scope_migration._rewrite_graph(
+            {"legacy-point": "new-point"},
+            {"legacy-point": self.alice.scope_id},
+            "acme",
+            "alice",
+            db,
+        )
+        self.assertEqual(updated, 1)
+        with store.connect(db) as connection:
+            row = connection.execute(
+                "SELECT node_id, owner_scope_id, visibility_scope_id, source_file "
+                "FROM memory_nodes WHERE node_id=?",
+                (old_node,),
+            ).fetchone()
+            self.assertIsNotNone(row)
+            assert row is not None
+            self.assertEqual(row[1], self.alice.scope_id)
+            self.assertEqual(row[2], self.alice.scope_id)
+            self.assertEqual(row[3], "notes/a.md")
+            edges = {
+                r[0]: (r[1], r[2])
+                for r in connection.execute(
+                    "SELECT predicate, scope_id, cross_scope FROM memory_edges"
+                ).fetchall()
+            }
+        self.assertEqual(edges["normal"], (self.alice.scope_id, 0))
+        self.assertEqual(edges["cross"], (self.bob.scope_id, 1))
+        self.assertEqual(edges["other"], (self.bob.scope_id, 0))
+
     def test_cold_migration_uses_default_user_when_payload_lacks_user(self) -> None:
         point = SimpleNamespace(
             id="legacy-point-2",

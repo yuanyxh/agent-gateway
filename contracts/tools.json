@@ -809,6 +809,30 @@
             "description": "Required when visibility=agent-specific.",
             "type": "string"
           },
+          "project_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional registered project path; applies its memory.retrievalMode as the recall scope mode"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Registered project id; alternative to a registered path"
+          },
           "project": {
             "anyOf": [
               {
@@ -953,6 +977,8 @@
         "limit",
         "max_chars",
         "project",
+        "project_id",
+        "project_path",
         "query",
         "role",
         "session_id",
@@ -969,6 +995,8 @@
         "include_superseded": false,
         "layers": null,
         "agent_id": "unknown",
+        "project_path": null,
+        "project_id": null,
         "project": null,
         "ticket": null,
         "language": null,

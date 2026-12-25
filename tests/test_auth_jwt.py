@@ -262,6 +262,23 @@ server:
         principal = self._authenticate(self._scope(token=token))
         self.assertEqual(principal.tenant_id, "acme")
 
+    def test_custom_tenant_claim_name_resolves_without_fixed_keys(self) -> None:
+        self._write_config(
+            """
+server:
+  auth:
+    mode: jwt
+    jwt:
+      issuer: https://issuer.test
+      audience: gateway
+      jwksFile: jwks.json
+      tenantClaim: workspace
+"""
+        )
+        token = self._token(claims={"workspace": "acme"})
+        principal = self._authenticate(self._scope(token=token))
+        self.assertEqual(principal.tenant_id, "acme")
+
 
 class LocalAuthenticationTests(AuthFixture):
     def test_local_loopback_and_non_loopback(self) -> None:

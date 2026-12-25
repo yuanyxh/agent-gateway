@@ -396,6 +396,14 @@ def build_tools() -> list[Tool]:
                         "default": "unknown",
                         "description": "Required when visibility=agent-specific.",
                     },
+                    "project_path": {
+                        "type": "string",
+                        "description": param_text("param.recall_project_path"),
+                    },
+                    "project_id": {
+                        "type": "string",
+                        "description": param_text("param.project_id"),
+                    },
                     **RECALL_FILTER_PROPERTIES,
                     **RECALL_BOOST_PROPERTIES,
                 },

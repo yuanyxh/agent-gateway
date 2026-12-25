@@ -11,10 +11,12 @@ import fcntl
 import logging
 import os
 import threading
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.tenant import bind_tenant_context
 from agent_gateway.services.graph import indexer_marker
 from agent_gateway.services.graph.constants import ENGINE_VERSION, SCHEMA_VERSION
 
@@ -86,6 +88,17 @@ def schedule_project_graph_refresh(
 
 
 def _run_refresh(
+    root: str,
+    *,
+    context: Any | None = None,
+    project_id: str = "",
+) -> None:
+    bound = bind_tenant_context(context) if context is not None else nullcontext()
+    with bound:
+        _run_refresh_impl(root, context=context, project_id=project_id)
+
+
+def _run_refresh_impl(
     root: str,
     *,
     context: Any | None = None,

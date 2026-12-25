@@ -117,6 +117,10 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
         "not the current session's working directory"
     ),
     "param.project_id": "Registered project id; alternative to a registered path",
+    "param.recall_project_path": (
+        "Optional registered project path; applies its memory.retrievalMode "
+        "as the recall scope mode"
+    ),
     "param.parent_name": "Registered tool name, e.g. check/write/think",
     "param.resource_path": (
         "Path relative to the tool directory, e.g. references/durable-context.md"

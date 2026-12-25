@@ -262,19 +262,53 @@ def _unverified_claims(token: str) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+_NON_TENANT_CLAIMS = frozenset(
+    {
+        "iss",
+        "sub",
+        "aud",
+        "exp",
+        "iat",
+        "nbf",
+        "jti",
+        "scope",
+        "scope_ids",
+        "active_scope_id",
+        "agent_id",
+        "actor_id",
+        "run_id",
+        "roles",
+    }
+)
+
+
 def _tenant_hints(token: str) -> list[str]:
     payload = _unverified_claims(token)
     hints: list[str] = []
-    for key in ("tenant_id", "tenant", "org", "organization"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip() and value.strip() not in hints:
-            hints.append(value.strip())
-    for key, value in payload.items():
-        if "tenant" in key.lower() and isinstance(value, str):
+
+    def add(value: object) -> None:
+        if len(hints) >= 32:
+            return
+        if isinstance(value, str):
             text = value.strip()
             if text and text not in hints:
                 hints.append(text)
+
+    for key in ("tenant_id", "tenant", "org", "organization"):
+        add(payload.get(key))
+    for key, value in payload.items():
+        if "tenant" in key.lower():
+            add(value)
+    for key, value in payload.items():
+        if key in _NON_TENANT_CLAIMS:
+            continue
+        add(value)
     return hints
+
+
+def missing_token_error(tenant_id: str = "") -> AuthError:
+    _denied("missing_token", tenant_id)
+    return AuthError("missing bearer token", code=ERROR_UNAUTHORIZED)
 
 
 class JwksCache:

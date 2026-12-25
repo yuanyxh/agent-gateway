@@ -109,6 +109,7 @@ def migrate_collection(
     default_user_id: str,
     apply: bool = False,
     limit: int = 0,
+    cursor: Any = None,
     db_path: str | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
@@ -116,7 +117,8 @@ def migrate_collection(
     mapping: dict[str, str] = {}
     scope_map: dict[str, str] = {}
     pending_plans: list[tuple[ColdPointPlan, Any]] = []
-    offset = None
+    offset = _parse_cursor(cursor)
+    next_cursor: str | None = None
     while True:
         page = PAGE_SIZE if not limit else min(PAGE_SIZE, max(1, limit - scanned))
         points, offset = client.scroll(
@@ -148,6 +150,7 @@ def migrate_collection(
         if progress is not None:
             progress(scanned, changed)
         if limit and scanned >= limit:
+            next_cursor = _format_cursor(offset)
             break
         if offset is None:
             break
@@ -185,7 +188,24 @@ def migrate_collection(
         "moved": moved,
         "skipped": skipped,
         "mapping": mapping,
+        "next_cursor": next_cursor,
+        "done": next_cursor is None,
     }
+
+
+def _parse_cursor(cursor: Any) -> Any:
+    if cursor is None or cursor == "":
+        return None
+    if isinstance(cursor, int):
+        return cursor
+    text = str(cursor).strip()
+    return int(text) if text.lstrip("-").isdigit() else text
+
+
+def _format_cursor(offset: Any) -> str | None:
+    if offset is None:
+        return None
+    return str(offset)
 
 
 def _point_struct(point_id: str, vector: Any, payload: dict[str, Any]) -> Any:
@@ -205,8 +225,8 @@ def _rewrite_graph(
     with store.connect(db_path) as connection:
         for old_point, new_point in mapping.items():
             row = connection.execute(
-                "SELECT node_id, metadata, source_file, content_hash "
-                "FROM memory_nodes WHERE json_valid(metadata) AND "
+                "SELECT node_id, metadata, source_file, content_hash, "
+                "owner_scope_id FROM memory_nodes WHERE json_valid(metadata) AND "
                 "(json_extract(metadata, '$.point_id')=? "
                 "OR json_extract(metadata, '$.legacy_id')=?) LIMIT 1",
                 (old_point, old_point),
@@ -219,6 +239,7 @@ def _rewrite_graph(
             except (TypeError, ValueError):
                 raw_meta = {}
             meta = raw_meta if isinstance(raw_meta, dict) else {}
+            old_scope = str(row[4] or "") or _combined_scope(meta)
             scope = scope_map.get(old_point) or _combined_scope(meta)
             if not scope:
                 user = _point_owner_user(meta, default_user_id)
@@ -268,8 +289,9 @@ def _rewrite_graph(
                         (new_node, old_node),
                     )
             connection.execute(
-                "UPDATE memory_edges SET scope_id=? WHERE from_id=? OR to_id=?",
-                (scope, new_node, new_node),
+                "UPDATE memory_edges SET scope_id=? WHERE (from_id=? OR to_id=?) "
+                "AND COALESCE(cross_scope, 0)=0 AND (scope_id='' OR scope_id=?)",
+                (scope, new_node, new_node, old_scope),
             )
             updated += 1
         connection.commit()

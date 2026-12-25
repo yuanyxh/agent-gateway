@@ -187,6 +187,26 @@ class RequestContextAndJwtTests(unittest.TestCase):
         self.assertEqual(principal.agent_id, "agent-claim")
         self.assertEqual(principal.mode, "jwt")
 
+    def test_jwt_gateway_missing_token_without_tenant_header_is_unauthorized(
+        self,
+    ) -> None:
+        from starlette.testclient import TestClient
+
+        app = build_asgi(memory_client=None, resolver=self.resolver)
+        with TestClient(app, base_url="http://127.0.0.1:9001") as http:
+            response = http.get("/api/runtime/status")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error_code"], "unauthorized")
+
+    def test_mesh_path_does_not_require_user_id(self) -> None:
+        from starlette.testclient import TestClient
+
+        app = build_asgi(memory_client=None, resolver=self.resolver)
+        with TestClient(app, base_url="http://127.0.0.1:9001") as http:
+            response = http.get("/mesh/services", headers={"X-Tenant-Id": "acme"})
+        self.assertNotEqual(response.status_code, 400)
+        self.assertNotEqual(response.json().get("error_code"), "tenant_invalid")
+
     def test_local_identity_keeps_label_but_marks_unverified(self) -> None:
         (self.root / "agent-gateway.yaml").write_text(
             "server:\n  auth:\n    mode: local\n", encoding="utf-8"
