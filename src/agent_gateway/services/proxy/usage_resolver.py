@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from agent_gateway.llm import client as llm_client
+from agent_gateway.core import prompt_loader
 from agent_gateway.core.db import conn as dbconn
 from agent_gateway.core.tenant import TenantContext
 
@@ -98,15 +99,9 @@ class UsageFieldResolver:
         if not llm_client.is_configured():
             return None
 
-        prompt = (
-            "Analyze this API response JSON and identify the exact field paths for token usage. "
-            "Return ONLY a JSON object with these keys: "
-            "input_path, output_path, cache_read_path, cache_write_path. "
-            "Each value is a dot-separated path like 'usage.input_tokens'. "
-            "If a field doesn't exist, use empty string.\n\n"
-            "Note: streaming SSE responses may nest usage under 'delta', "
-            "e.g. delta.usage.input_tokens. Use the ACTUAL structure in the sample.\n\n"
-            f"Response sample:\n{json.dumps(sample_response, indent=2)[:2000]}"
+        prompt = prompt_loader.prompt(
+            "usage_resolver",
+            response_sample=json.dumps(sample_response, indent=2)[:2000],
         )
 
         raw = await llm_client.achat(
