@@ -450,6 +450,10 @@
           "apiKey"
         ]
       },
+      "profile": {
+        "type": "string",
+        "required": false
+      },
       "models": {
         "type": "array<string>",
         "required": true
@@ -468,6 +472,7 @@
         "url",
         "apiFormat",
         "apiKey",
+        "profile",
         "models"
       ]
     },
@@ -480,6 +485,7 @@
         "url",
         "api_format",
         "api_key",
+        "profile",
         "models"
       ]
     },

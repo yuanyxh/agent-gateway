@@ -647,6 +647,19 @@ class MemoryService:
             meta: dict[str, Any] = {}
             skipped = False
             try:
+                with bind_scope_filter(resolved_scope_filter):
+                    return _run_anchors_inner(payload, truncated, meta, skipped)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[anchors] recall anchors failed: %s", exc)
+                return [], False, {}, skipped
+
+        def _run_anchors_inner(
+            payload: list[dict[str, Any]],
+            truncated: bool,
+            meta: dict[str, Any],
+            skipped: bool,
+        ) -> tuple[list[dict[str, Any]], bool, dict[str, Any], bool]:
+            try:
                 ctx = self.context
                 user_id = ctx.user_id
                 memory_anchors.ensure_default_anchors(user_id, context=ctx)

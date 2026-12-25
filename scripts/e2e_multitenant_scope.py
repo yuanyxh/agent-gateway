@@ -20,6 +20,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _pythonpath() -> str:
+    existing = os.environ.get("PYTHONPATH", "")
+    return str(ROOT / "src") + (os.pathsep + existing if existing else "")
+
+
 TMP = Path(tempfile.mkdtemp(prefix="gateway-multitenant-scope-", dir="/tmp"))
 HOME = TMP / "home"
 CACHE = TMP / "cache"
@@ -176,7 +183,7 @@ def _migration_check(root: Path) -> dict[str, Any]:
             str(db),
             "--dry-run",
         ],
-        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        env={**os.environ, "PYTHONPATH": _pythonpath()},
         capture_output=True,
         text=True,
         timeout=60,
@@ -318,7 +325,7 @@ def run() -> dict[str, Any]:
         nested = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "e2e_dual_tenant.py")],
             cwd=str(ROOT),
-            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+            env={**os.environ, "PYTHONPATH": _pythonpath()},
             capture_output=True,
             text=True,
             timeout=180,

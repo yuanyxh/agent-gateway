@@ -65,6 +65,18 @@
       "archive": true
     },
     {
+      "name": "projects.json",
+      "owner": "graph",
+      "kind": "json",
+      "archive": true
+    },
+    {
+      "name": "projects.lock",
+      "owner": "graph",
+      "kind": "lock",
+      "archive": false
+    },
+    {
       "name": "mesh",
       "owner": "mesh",
       "kind": "dir",

@@ -183,6 +183,13 @@ DATA_FILES: tuple[dict[str, object], ...] = (
         "kind": "yaml",
         "archive": True,
     },
+    {
+        "name": "projects.json",
+        "owner": "graph",
+        "kind": "json",
+        "archive": True,
+    },
+    {"name": "projects.lock", "owner": "graph", "kind": "lock", "archive": False},
     {"name": MESH_DIR, "owner": "mesh", "kind": "dir", "archive": False},
     {
         "name": SUMMARIZE_LOCK_FILE,

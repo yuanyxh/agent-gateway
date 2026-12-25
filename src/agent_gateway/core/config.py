@@ -609,15 +609,17 @@ def _providers_payload(
     for item in node:
         if not isinstance(item, dict):
             continue
-        payload.append(
-            {
-                "name": item.get("name", ""),
-                "url": item.get("url", ""),
-                "api_format": item.get("apiFormat", item.get("api_format", "")),
-                "api_key": item.get("apiKey", item.get("api_key", "")),
-                "models": _json_list_value(item.get("models")),
-            }
-        )
+        entry: dict[str, JsonValue] = {
+            "name": item.get("name", ""),
+            "url": item.get("url", ""),
+            "api_format": item.get("apiFormat", item.get("api_format", "")),
+            "api_key": item.get("apiKey", item.get("api_key", "")),
+            "models": _json_list_value(item.get("models")),
+        }
+        profile = item.get("profile")
+        if isinstance(profile, str) and profile.strip():
+            entry["profile"] = profile.strip()
+        payload.append(entry)
     return payload
 
 

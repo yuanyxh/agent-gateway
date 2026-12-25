@@ -25,6 +25,7 @@ from agent_gateway.core.scope import (
 )
 from agent_gateway.llm import client as llm_client  # noqa: F401 - 测试注入点
 from agent_gateway.core.tenant import (
+    MembershipResolver,
     TenantContext,
     TenantError,
     bind_tenant_context,
@@ -89,9 +90,14 @@ def _tenant_loader(base: TenantContext) -> Callable[[str | None], TenantContext]
 
 def _auth_mode(base: TenantContext) -> str:
     raw = gateway_config.raw("server.auth.mode", None, context=base)
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip().lower()
-    return "local" if base.tenant_id == "local" else "jwt"
+    if raw is None or raw == "":
+        return "local" if base.tenant_id == "local" else "jwt"
+    mode = str(raw).strip().lower()
+    if mode not in ("local", "jwt"):
+        raise AuthConfigError(
+            "server.auth.mode must be local or jwt", code="unauthorized"
+        )
+    return mode
 
 
 @web.middleware
@@ -104,7 +110,12 @@ async def gateway_log_middleware(
     base = (
         context if isinstance(context, TenantContext) else TenantContext.default_local()
     )
-    if _auth_mode(base) == "jwt":
+    try:
+        mode = _auth_mode(base)
+    except AuthConfigError as exc:
+        code = getattr(exc, "code", "unauthorized")
+        return web.json_response({"error": str(exc), "code": code}, status=401)
+    if mode == "jwt":
         if (
             request.method == "GET"
             and request.path == "/health"
@@ -118,6 +129,7 @@ async def gateway_log_middleware(
             subject, principal = authenticate_request_with_context(
                 request, _tenant_loader(base)
             )
+            MembershipResolver([subject]).validate_principal(subject, principal)
             requested = request.headers.get("x-scope-id") or None
             with bind_tenant_context(subject):
                 scope_ref = resolve_scope(principal, requested)
