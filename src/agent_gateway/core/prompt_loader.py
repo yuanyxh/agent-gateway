@@ -84,7 +84,7 @@ FALLBACK_LANG = BASELINE_LANG
 #: Characters allowed in a feature name (used for filename concatenation, guards against directory traversal)
 _FEATURE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
-_cache: dict[tuple[str, str, str], PromptTemplate] = {}
+_cache: dict[tuple[str, str, str, str, str], PromptTemplate] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -161,9 +161,21 @@ def clear_cache(
     return len(keys)
 
 
+def _prompt_scope() -> str:
+    from agent_gateway.core.scope import current_scope_ref, current_scope_filter
+
+    scope_ref = current_scope_ref()
+    if scope_ref is not None:
+        return scope_ref.scope_id
+    scope_filter = current_scope_filter()
+    if scope_filter is not None:
+        return scope_filter.active_scope_id
+    return ""
+
+
 def template(feature: str, *, context: TenantContext | None = None) -> PromptTemplate:
-    """Get a template by priority (cached per tenant in-process)."""
-    key = (*_scope(context), feature)
+    """Get a template by priority (cached per tenant and scope in-process)."""
+    key = (*_scope(context), feature, current_lang(), _prompt_scope())
     cached = _cache.get(key)
     if cached is not None:
         return cached
@@ -198,6 +210,10 @@ def template(feature: str, *, context: TenantContext | None = None) -> PromptTem
                 f"{feature}: language {current_lang()!r} has no such template, falling back to {FALLBACK_LANG!r} ({path})"
             )
         _cache[key] = tpl
+        bucket = (key[0], key[1], key[4])
+        same_scope = [item for item in _cache if (item[0], item[1], item[4]) == bucket]
+        while len(same_scope) > 128:
+            _cache.pop(same_scope.pop(0), None)
         return tpl
 
     raise PromptLoadError(

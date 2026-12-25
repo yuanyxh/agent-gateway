@@ -44,7 +44,10 @@ CREATE TABLE IF NOT EXISTS quality_events (
     chars INTEGER,
     truncated INTEGER,
     cached INTEGER,
-    elapsed_ms INTEGER
+    elapsed_ms INTEGER,
+    tenant_id TEXT,
+    user_id TEXT,
+    scope_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_quality_events_created
     ON quality_events(created_at);
@@ -74,6 +77,13 @@ class QualityStore:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=1000")
             conn.executescript(_SCHEMA)
+            event_columns = {
+                str(row[1])
+                for row in conn.execute("PRAGMA table_info(quality_events)").fetchall()
+            }
+            for column in ("tenant_id", "user_id", "scope_id"):
+                if column not in event_columns:
+                    conn.execute(f"ALTER TABLE quality_events ADD COLUMN {column} TEXT")
             conn.execute("PRAGMA user_version=1")
             conn.commit()
             self._conn = conn
@@ -218,13 +228,30 @@ class QualityStore:
     def record_event(
         self, result: dict[str, Any], *, profile: str = "", retention_days: int = 30
     ) -> None:
+        from agent_gateway.core.scope import current_scope_ref
+        from agent_gateway.core.tenant import current_tenant_context
+
+        ctx = current_tenant_context()
+        scope_ref = current_scope_ref()
+        tenant_id = (
+            str(ctx.tenant_id)
+            if ctx is not None
+            else (str(scope_ref.tenant_id) if scope_ref is not None else "")
+        )
+        scope_id = str(scope_ref.scope_id) if scope_ref is not None else ""
+        user_id = (
+            str(scope_ref.user_id)
+            if scope_ref is not None and scope_ref.user_id
+            else (str(ctx.user_id) if ctx is not None else "")
+        )
+
         def op(conn: sqlite3.Connection) -> None:
             conn.execute(
                 "INSERT INTO quality_events"
                 " (created_at, trace_id, profile, engine, status, ok, degraded,"
                 " score, dimensions_json, signals_json, error_code, chars,"
-                " truncated, cached, elapsed_ms)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " truncated, cached, elapsed_ms, tenant_id, user_id, scope_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     _now_iso(),
                     str(result.get("trace_id", "")),
@@ -241,6 +268,9 @@ class QualityStore:
                     1 if result.get("truncated") else 0,
                     1 if result.get("cached") else 0,
                     int(result.get("elapsed_ms", 0) or 0),
+                    tenant_id,
+                    user_id,
+                    scope_id,
                 ),
             )
             conn.commit()
@@ -280,17 +310,44 @@ class QualityStore:
 
         return self._execute(op) or {"cache_deleted": 0, "events_deleted": 0}
 
-    def stats(self, *, days: int = 7) -> dict[str, Any]:
+    def stats(self, *, days: int = 7, scope_filter: Any = None) -> dict[str, Any]:
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=max(1, min(90, days)))
         ).isoformat()
+        scope_sql = ""
+        scope_params: list[Any] = []
+        if scope_filter is not None:
+            allowed = list(scope_filter.readable_scope_ids)
+            if not allowed:
+                scope_sql = " AND 1=0"
+            else:
+                marks = ",".join("?" for _ in allowed)
+                from agent_gateway.core.scope import current_scope_ref
+                from agent_gateway.core.tenant import current_tenant_context
+
+                ctx = current_tenant_context()
+                scope_ref = current_scope_ref()
+                user_id = (
+                    str(scope_ref.user_id)
+                    if scope_ref is not None and scope_ref.user_id
+                    else (str(ctx.user_id) if ctx is not None else "")
+                )
+                scope_sql = (
+                    f" AND tenant_id=? AND (scope_id IN ({marks}) "
+                    "OR (COALESCE(scope_id, '') = '' AND user_id=?))"
+                )
+                scope_params = [
+                    str(getattr(ctx, "tenant_id", "") or scope_filter.tenant_id),
+                    *allowed,
+                    user_id,
+                ]
 
         def op(conn: sqlite3.Connection) -> dict[str, Any]:
             rows = conn.execute(
                 "SELECT profile, status, ok, degraded, score, dimensions_json,"
                 " error_code, elapsed_ms, cached FROM quality_events"
-                " WHERE created_at >= ?",
-                (cutoff,),
+                f" WHERE created_at >= ?{scope_sql}",
+                (cutoff, *scope_params),
             ).fetchall()
             total = len(rows)
             ok_count = sum(1 for r in rows if r[2])

@@ -360,7 +360,46 @@ def notes_dir(context: TenantContext | None = None) -> str:
         raw_value = os.path.join(base, "notes") if base else ""
     if not raw_value:
         return ""
-    return os.path.expanduser(raw_value)
+    base = os.path.expanduser(raw_value)
+    scope_id = _notes_scope_id()
+    if not scope_id:
+        return base
+    scoped = os.path.join(base, "scopes", scope_id)
+    _migrate_legacy_notes(base, scoped, scope_id)
+    return scoped
+
+
+def _notes_scope_id() -> str:
+    from agent_gateway.core.scope import current_scope_filter, current_scope_ref
+
+    bound = current_scope_ref()
+    if bound is not None:
+        return bound.scope_id
+    filt = current_scope_filter()
+    if filt is not None:
+        return filt.active_scope_id
+    return ""
+
+
+def _migrate_legacy_notes(base: str, scoped: str, scope_id: str) -> None:
+    from agent_gateway.core.scope import current_principal
+
+    principal = current_principal()
+    if principal is None or scope_id != principal.personal_scope:
+        return
+    if not os.path.isdir(base):
+        return
+    try:
+        os.makedirs(scoped, exist_ok=True)
+        for entry in os.listdir(base):
+            if entry == "scopes":
+                continue
+            source = os.path.join(base, entry)
+            target = os.path.join(scoped, entry)
+            if not os.path.exists(target):
+                os.rename(source, target)
+    except OSError:
+        return
 
 
 def data_dir(

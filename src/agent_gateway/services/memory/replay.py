@@ -14,7 +14,7 @@ from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.llm import client as llm_client
-from agent_gateway.services.memory import graph_index, store
+from agent_gateway.services.memory import graph_index, network, store
 
 logger = setup_logging("server")
 
@@ -73,10 +73,14 @@ def sample_seeds(
     db_path: str | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> list[dict[str, Any]]:
     now = now or datetime.now()
     settings = _settings(context)
     resolved_limit = settings.default_calls if limit is None else limit
+    scope = network.resolve_network_scope(network_scope, context=context)
+    neuron_clause, neuron_params = network._network_filter(scope, alias="n")
+    neuron_sql = f" AND {neuron_clause}" if neuron_clause else ""
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT n.neuron_id, n.importance, COALESCE(MAX(a.strength), 0.0), "
@@ -84,11 +88,12 @@ def sample_seeds(
             "FROM neurons n "
             "LEFT JOIN neuron_members m ON m.neuron_id = n.neuron_id "
             "LEFT JOIN memory_activation a ON a.node_id = m.memory_id "
-            "WHERE n.status='active' AND EXISTS ("
+            f"WHERE n.status='active'{neuron_sql} AND EXISTS ("
             "SELECT 1 FROM synapses s WHERE s.status='active' "
             "AND (s.from_neuron = n.neuron_id OR s.to_neuron = n.neuron_id)) "
             "GROUP BY n.neuron_id "
-            f"ORDER BY n.importance DESC LIMIT {max(1, int(settings.seed_scan_limit))}"
+            f"ORDER BY n.importance DESC LIMIT {max(1, int(settings.seed_scan_limit))}",
+            neuron_params,
         ).fetchall()
     scored = []
     for neuron_id, importance, strength, last_at in rows:
@@ -155,12 +160,21 @@ def _title(connection: sqlite3.Connection, neuron_id: str) -> str:
     return str((row[0] if row else "") or (row[1] if row else "") or neuron_id)
 
 
-def calls_today(db_path: str | None = None, *, today: datetime | None = None) -> int:
+def calls_today(
+    db_path: str | None = None,
+    *,
+    today: datetime | None = None,
+    network_scope: network.NetworkScope | None = None,
+) -> int:
     day = (today or datetime.now()).date().isoformat()
+    scope = network.resolve_network_scope(network_scope)
+    clause, clause_params = network._network_filter(scope)
+    network_sql = f" AND {clause}" if clause else ""
     with store.connect(db_path) as connection:
         rows = connection.execute(
-            "SELECT metadata FROM replay_runs WHERE substr(started_at, 1, 10)=?",
-            (day,),
+            "SELECT metadata FROM replay_runs WHERE substr(started_at, 1, 10)=?"
+            f"{network_sql}",
+            (day, *clause_params),
         ).fetchall()
     total = 0
     for (raw,) in rows:
@@ -178,17 +192,19 @@ async def run_replay(
     budget_seconds: float | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> dict[str, Any]:
     if not config.memory_brain_replay(context):
         return {"sampled": 0, "reinforced": 0, "stopped": "disabled"}
     if not llm_client.is_configured():
         return {"sampled": 0, "reinforced": 0, "stopped": "no_llm"}
     settings = _settings(context)
+    scope = network.resolve_network_scope(network_scope, context=context)
     call_budget = settings.default_calls if budget_calls is None else budget_calls
     second_budget = (
         settings.default_seconds if budget_seconds is None else budget_seconds
     )
-    spent = calls_today(db_path)
+    spent = calls_today(db_path, network_scope=scope)
     remaining = max(0, int(call_budget) - spent)
     if remaining <= 0:
         return {
@@ -200,8 +216,13 @@ async def run_replay(
         }
     started = time.monotonic()
     run_id = f"rp_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}"
-    seeds = sample_seeds(limit=max(10, remaining * 2), db_path=db_path, context=context)
-    index = graph_index.current(db_path)
+    seeds = sample_seeds(
+        limit=max(10, remaining * 2),
+        db_path=db_path,
+        context=context,
+        network_scope=scope,
+    )
+    index = graph_index.current(db_path, network_scope=scope)
     calls = 0
     reinforced = 0
     inferred = 0
@@ -209,9 +230,15 @@ async def run_replay(
     stopped = "done"
     with store.connect(db_path) as connection:
         connection.execute(
-            "INSERT INTO replay_runs (run_id, kind, started_at, sampled) "
-            "VALUES (?, 'daily', ?, ?)",
-            (run_id, datetime.now().isoformat(), len(seeds)),
+            "INSERT INTO replay_runs (run_id, kind, started_at, sampled, "
+            "network_id, scope_id) VALUES (?, 'daily', ?, ?, ?, ?)",
+            (
+                run_id,
+                datetime.now().isoformat(),
+                len(seeds),
+                scope.network_id,
+                scope.scope_id,
+            ),
         )
     expired = 0
     try:
@@ -264,10 +291,13 @@ async def run_replay(
                     reason=proposal["reason"],
                     db_path=db_path,
                     context=context,
+                    network_scope=scope,
                 )
                 if action == "inserted":
                     inferred += 1
-        expired = expire_inferences(db_path=db_path, context=context)
+        expired = expire_inferences(
+            db_path=db_path, context=context, network_scope=scope
+        )
     finally:
         with store.connect(db_path) as connection:
             connection.execute(
@@ -307,9 +337,11 @@ def write_inference(
     db_path: str | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> str:
     now = now or datetime.now()
     settings = _settings(context)
+    scope = network.resolve_network_scope(network_scope, context=context)
     pair = sorted((left, right))
     if pair[0] == pair[1]:
         return "skipped"
@@ -320,10 +352,12 @@ def write_inference(
         ).fetchone()
         if row is not None:
             return "exists"
+        network._ensure_network_connection(connection, scope)
         connection.execute(
             "INSERT INTO synapses (from_neuron, to_neuron, weight, base_weight, "
-            "relation, kind, inferred, status, created_at, updated_at, metadata) "
-            "VALUES (?, ?, ?, ?, 'inferred', 'inferred', 1, 'active', ?, ?, ?)",
+            "relation, kind, inferred, status, created_at, updated_at, metadata, "
+            "network_id, scope_id, cross_scope) "
+            "VALUES (?, ?, ?, ?, 'inferred', 'inferred', 1, 'active', ?, ?, ?, ?, ?, 0)",
             (
                 pair[0],
                 pair[1],
@@ -332,6 +366,8 @@ def write_inference(
                 now.isoformat(),
                 now.isoformat(),
                 f'{{"run_id": "{run_id}", "reason": "{reason}"}}',
+                scope.network_id,
+                scope.scope_id,
             ),
         )
     return "inserted"
@@ -343,17 +379,22 @@ def expire_inferences(
     db_path: str | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> int:
     settings = _settings(context)
     resolved_days = settings.infer_days if days is None else days
     cutoff = (
         (now or datetime.now()) - timedelta(days=max(1, int(resolved_days)))
     ).isoformat()
+    scope = network.resolve_network_scope(network_scope, context=context)
+    clause, clause_params = network._network_filter(scope)
+    network_sql = f" AND {clause}" if clause else ""
     with store.connect(db_path) as connection:
         return connection.execute(
             "UPDATE synapses SET status='archived', updated_at=? "
-            "WHERE inferred=1 AND status='active' AND created_at < ?",
-            (datetime.now().isoformat(), cutoff),
+            "WHERE inferred=1 AND status='active' AND created_at < ?"
+            f"{network_sql}",
+            (datetime.now().isoformat(), cutoff, *clause_params),
         ).rowcount
 
 

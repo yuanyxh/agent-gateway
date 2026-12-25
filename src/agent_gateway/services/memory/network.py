@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -16,6 +18,200 @@ from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.memory import store
 
 logger = setup_logging("server")
+
+NETWORK_SYNAPSE_LEGACY = ""
+
+
+@dataclass(frozen=True)
+class NetworkScope:
+    tenant_id: str
+    network_id: str
+    scope_id: str
+    parent_network_id: str = ""
+    kind: str = "scope"
+
+    @classmethod
+    def for_scope(
+        cls,
+        tenant_id: str,
+        scope_id: str,
+        *,
+        network_id: str = "",
+        parent_network_id: str = "",
+        kind: str = "scope",
+    ) -> "NetworkScope":
+        return cls(
+            tenant_id=str(tenant_id or "local"),
+            network_id=network_id or network_id_for_scope(scope_id),
+            scope_id=scope_id,
+            parent_network_id=parent_network_id,
+            kind=kind,
+        )
+
+
+def network_id_for_scope(scope_id: str) -> str:
+    text = str(scope_id or "").strip()
+    return f"net:{text}" if text else "net:default"
+
+
+def _current_tenant_id() -> str:
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = current_tenant_context()
+    return str(ctx.tenant_id) if ctx is not None else "local"
+
+
+def _current_scope_id(context: Any = None) -> str:
+    from agent_gateway.core.scope import request_scope_id
+
+    scope = request_scope_id(context)
+    if scope:
+        return scope
+    if context is not None:
+        return str(getattr(context, "user_id", "") or "") or "default"
+    return "default"
+
+
+def resolve_network_scope(
+    network_scope: Any = None,
+    *,
+    context: Any = None,
+) -> NetworkScope:
+    if isinstance(network_scope, NetworkScope):
+        return network_scope
+    if (
+        network_scope is not None
+        and hasattr(network_scope, "scope_id")
+        and hasattr(network_scope, "tenant_id")
+    ):
+        scope_id = str(getattr(network_scope, "scope_id"))
+        return NetworkScope.for_scope(
+            str(getattr(network_scope, "tenant_id")), scope_id
+        )
+    if isinstance(network_scope, dict):
+        scope_id = str(network_scope.get("scope_id") or "")
+        tenant_id = str(network_scope.get("tenant_id") or _current_tenant_id())
+        return NetworkScope.for_scope(
+            tenant_id,
+            scope_id or _current_scope_id(context),
+            network_id=str(network_scope.get("network_id") or ""),
+            parent_network_id=str(network_scope.get("parent_network_id") or ""),
+            kind=str(network_scope.get("kind") or "scope"),
+        )
+    if isinstance(network_scope, str) and network_scope:
+        return NetworkScope.for_scope(_current_tenant_id(), network_scope)
+    scope_id = _current_scope_id(context)
+    return NetworkScope.for_scope(_current_tenant_id(), scope_id)
+
+
+def _ensure_network_connection(
+    connection: sqlite3.Connection,
+    network_scope: NetworkScope,
+) -> None:
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    now = datetime.now().isoformat()
+    connection.execute(
+        """
+        INSERT INTO networks
+          (network_id, tenant_id, scope_id, parent_network_id, kind, status,
+           config_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'active', '{}', ?, ?)
+        ON CONFLICT(network_id) DO UPDATE SET
+          tenant_id=excluded.tenant_id,
+          scope_id=excluded.scope_id,
+          parent_network_id=CASE WHEN excluded.parent_network_id != ''
+            THEN excluded.parent_network_id ELSE networks.parent_network_id END,
+          updated_at=excluded.updated_at
+        """,
+        (
+            network_scope.network_id,
+            network_scope.tenant_id,
+            network_scope.scope_id,
+            network_scope.parent_network_id,
+            network_scope.kind,
+            now,
+            now,
+        ),
+    )
+    allow_blank = legacy_unscoped_visible()
+    for table in ("neurons", "synapses", "memory_activation", "activation_buffer"):
+        scope_cond = "(scope_id=? OR scope_id='')" if allow_blank else "scope_id=?"
+        connection.execute(
+            f"UPDATE {table} SET network_id=? WHERE network_id='' AND {scope_cond}",
+            (network_scope.network_id, network_scope.scope_id),
+        )
+    scope_cond = "(scope_id=? OR scope_id='')" if allow_blank else "scope_id=?"
+    connection.execute(
+        f"UPDATE replay_runs SET network_id=? WHERE network_id='' AND {scope_cond}",
+        (network_scope.network_id, network_scope.scope_id),
+    )
+
+
+def ensure_network(
+    network_scope: Any,
+    *,
+    db_path: str | None = None,
+    connection: sqlite3.Connection | None = None,
+    parent_network_id: str = "",
+    kind: str = "",
+) -> NetworkScope:
+    scope = resolve_network_scope(network_scope)
+    if parent_network_id or kind:
+        scope = NetworkScope(
+            tenant_id=scope.tenant_id,
+            network_id=scope.network_id,
+            scope_id=scope.scope_id,
+            parent_network_id=parent_network_id or scope.parent_network_id,
+            kind=kind or scope.kind,
+        )
+    if connection is not None:
+        _ensure_network_connection(connection, scope)
+        return scope
+    with store.connect(db_path) as opened:
+        _ensure_network_connection(opened, scope)
+    return scope
+
+
+def _cross_scope_filter(
+    *,
+    alias: str = "",
+    scope_filter: Any = None,
+) -> tuple[str, list[Any]]:
+    from agent_gateway.core.scope import current_scope_filter
+
+    prefix = f"{alias}." if alias else ""
+    filt = scope_filter if scope_filter is not None else current_scope_filter()
+    if filt is None:
+        return f"{prefix}cross_scope=1", []
+    scopes = list(filt.readable_scope_ids)
+    if not scopes:
+        return "1=0", []
+    marks = ",".join("?" for _ in scopes)
+    return f"({prefix}cross_scope=1 AND {prefix}scope_id IN ({marks}))", scopes
+
+
+def _network_filter(
+    network_scope: NetworkScope | None,
+    *,
+    alias: str = "",
+) -> tuple[str, list[Any]]:
+    if network_scope is None:
+        return "", []
+    from agent_gateway.core.scope import legacy_unscoped_visible
+
+    prefix = f"{alias}." if alias else ""
+    network_col = f"{prefix}network_id"
+    scope_col = f"{prefix}scope_id"
+    parts = [f"{network_col}=?"]
+    params: list[Any] = [network_scope.network_id]
+    if legacy_unscoped_visible():
+        parts.append(f"({network_col}='' AND ({scope_col}=? OR {scope_col}=''))")
+    else:
+        parts.append(f"({network_col}='' AND {scope_col}=?)")
+    params.append(network_scope.scope_id)
+    return f"({' OR '.join(parts)})", params
+
 
 NEURON_FIELDS = (
     "neuron_id",
@@ -113,9 +309,10 @@ def _decode_synapse(row: Any) -> dict[str, Any]:
 
 _NEURON_INSERT_COLUMNS = (
     "(neuron_id, episode_id, title, summary, centroid, member_count, "
-    "tier, status, heat, importance, created_at, updated_at, metadata, scope_id)"
+    "tier, status, heat, importance, created_at, updated_at, metadata, scope_id, "
+    "network_id)"
 )
-_NEURON_INSERT_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_NEURON_INSERT_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 
 def _request_scope() -> str:
@@ -143,6 +340,13 @@ def _neuron_scope(connection: Any, neuron_id: str) -> str:
     return _request_scope()
 
 
+def _neuron_network(connection: Any, neuron_id: str) -> str:
+    row = connection.execute(
+        "SELECT network_id FROM neurons WHERE neuron_id=?", (neuron_id,)
+    ).fetchone()
+    return str(row[0] or "") if row else ""
+
+
 def _neuron_params(neuron: dict[str, Any]) -> tuple[Any, ...] | None:
     neuron_id = str(neuron.get("neuron_id") or "").strip()
     if not neuron_id:
@@ -151,6 +355,10 @@ def _neuron_params(neuron: dict[str, Any]) -> tuple[Any, ...] | None:
     centroid = neuron.get("centroid")
     if isinstance(centroid, (list, tuple)):
         centroid = encode_centroid(centroid)
+    scope_id = str(neuron.get("scope_id") or "") or _request_scope()
+    network_id = str(neuron.get("network_id") or "").strip() or network_id_for_scope(
+        scope_id
+    )
     return (
         neuron_id,
         str(neuron.get("episode_id") or "").strip() or None,
@@ -165,7 +373,8 @@ def _neuron_params(neuron: dict[str, Any]) -> tuple[Any, ...] | None:
         str(neuron.get("created_at") or now),
         now,
         _payload(neuron.get("metadata")),
-        str(neuron.get("scope_id") or "") or _request_scope(),
+        scope_id,
+        network_id,
     )
 
 
@@ -174,6 +383,16 @@ def upsert_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
     if params is None:
         return False
     with store.connect(db_path) as connection:
+        scope_id = str(neuron.get("scope_id") or "") or _request_scope()
+        network_id = str(
+            neuron.get("network_id") or ""
+        ).strip() or network_id_for_scope(scope_id)
+        _ensure_network_connection(
+            connection,
+            NetworkScope.for_scope(
+                _current_tenant_id(), scope_id, network_id=network_id
+            ),
+        )
         connection.execute(
             f"""
             INSERT INTO neurons
@@ -192,7 +411,9 @@ def upsert_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
               updated_at=excluded.updated_at,
               metadata=excluded.metadata,
               scope_id=CASE WHEN excluded.scope_id != ''
-                THEN excluded.scope_id ELSE neurons.scope_id END
+                THEN excluded.scope_id ELSE neurons.scope_id END,
+              network_id=CASE WHEN excluded.network_id != ''
+                THEN excluded.network_id ELSE neurons.network_id END
             """,
             params,
         )
@@ -234,6 +455,16 @@ def ensure_neuron(neuron: dict[str, Any], db_path: str | None = None) -> bool:
     if params is None:
         return False
     with store.connect(db_path) as connection:
+        scope_id = str(neuron.get("scope_id") or "") or _request_scope()
+        network_id = str(
+            neuron.get("network_id") or ""
+        ).strip() or network_id_for_scope(scope_id)
+        _ensure_network_connection(
+            connection,
+            NetworkScope.for_scope(
+                _current_tenant_id(), scope_id, network_id=network_id
+            ),
+        )
         cursor = connection.execute(
             f"""
             INSERT OR IGNORE INTO neurons
@@ -275,9 +506,15 @@ def list_neurons(
     limit: int = 500,
     offset: int = 0,
     db_path: str | None = None,
+    network_scope: NetworkScope | None = None,
 ) -> list[dict[str, Any]]:
     sql = f"SELECT {', '.join(NEURON_FIELDS)} FROM neurons WHERE 1=1"
     params: list[object] = []
+    scope = network_scope or resolve_network_scope()
+    clause, scope_params = _network_filter(scope)
+    if clause:
+        sql += f" AND {clause}"
+        params.extend(scope_params)
     if tier:
         sql += " AND tier=?"
         params.append(tier)
@@ -476,14 +713,53 @@ def upsert_synapse(link: dict[str, Any], db_path: str | None = None) -> bool:
     weight = _float(link.get("weight"), 0.0)
     now = datetime.now().isoformat()
     with store.connect(db_path) as connection:
-        scope_id = str(link.get("scope_id") or "") or _neuron_scope(connection, left)
+        left_scope = _neuron_scope(connection, left)
+        right_scope = _neuron_scope(connection, right)
+        left_network = _neuron_network(connection, left)
+        right_network = _neuron_network(connection, right)
+        cross_scope = bool(link.get("cross_scope", False))
+        if left_scope and right_scope and left_scope != right_scope:
+            if not cross_scope:
+                logger.warning(
+                    "[memory-network] rejected cross-scope synapse %s -> %s",
+                    left,
+                    right,
+                )
+                return False
+            cross_scope = True
+        if (
+            left_network
+            and right_network
+            and left_network != right_network
+            and not cross_scope
+        ):
+            return False
+        scope_id = (
+            str(link.get("scope_id") or "")
+            or left_scope
+            or right_scope
+            or _request_scope()
+        )
+        network_id = (
+            str(link.get("network_id") or "").strip()
+            or left_network
+            or right_network
+            or network_id_for_scope(scope_id)
+        )
+        _ensure_network_connection(
+            connection,
+            NetworkScope.for_scope(
+                _current_tenant_id(), scope_id, network_id=network_id
+            ),
+        )
         connection.execute(
             """
             INSERT INTO synapses
               (from_neuron, to_neuron, weight, base_weight, relation, directed,
                status, last_activated_at, activation_count, decay_rate,
-               reinforce_rate, created_at, updated_at, metadata, scope_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               reinforce_rate, created_at, updated_at, metadata, scope_id,
+               network_id, cross_scope)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(from_neuron, to_neuron) DO UPDATE SET
               weight=MAX(synapses.weight, excluded.weight),
               base_weight=MAX(synapses.base_weight, excluded.base_weight),
@@ -495,7 +771,10 @@ def upsert_synapse(link: dict[str, Any], db_path: str | None = None) -> bool:
                 excluded.metadata
               ),
               scope_id=CASE WHEN excluded.scope_id != ''
-                THEN excluded.scope_id ELSE synapses.scope_id END
+                THEN excluded.scope_id ELSE synapses.scope_id END,
+              network_id=CASE WHEN excluded.network_id != ''
+                THEN excluded.network_id ELSE synapses.network_id END,
+              cross_scope=MAX(synapses.cross_scope, excluded.cross_scope)
             """,
             (
                 left,
@@ -513,6 +792,8 @@ def upsert_synapse(link: dict[str, Any], db_path: str | None = None) -> bool:
                 now,
                 _payload(link.get("metadata")),
                 scope_id,
+                network_id,
+                int(cross_scope),
             ),
         )
     return True
@@ -525,14 +806,27 @@ def synapses_of(
     limit: int = 20,
     status: str = "active",
     db_path: str | None = None,
+    network_scope: NetworkScope | None = None,
+    allow_cross_scope: bool = True,
 ) -> list[dict[str, Any]]:
     if not neuron_id:
         return []
+    scope = network_scope or resolve_network_scope()
+    clause, scope_params = _network_filter(scope)
     sql = (
         f"SELECT {', '.join(SYNAPSE_FIELDS)} FROM synapses "
         "WHERE (from_neuron=? OR to_neuron=?) AND weight>=?"
     )
     params: list[object] = [neuron_id, neuron_id, min_weight]
+    if clause:
+        if allow_cross_scope:
+            cross_sql, cross_params = _cross_scope_filter()
+            sql += f" AND ({clause} OR ({cross_sql}))"
+            params.extend(scope_params)
+            params.extend(cross_params)
+        else:
+            sql += f" AND {clause}"
+            params.extend(scope_params)
     if status:
         sql += " AND status=?"
         params.append(status)
@@ -558,12 +852,22 @@ def synapses_of_many(
     min_weight: float = 0.0,
     limit: int = 8,
     db_path: str | None = None,
+    network_scope: NetworkScope | None = None,
+    allow_cross_scope: bool = True,
 ) -> dict[str, list[dict[str, Any]]]:
     """One query for many neurons; avoids a connection per frontier neuron."""
     ids = sorted({str(value) for value in neuron_ids if value})
     out: dict[str, list[dict[str, Any]]] = {value: [] for value in ids}
     if not ids:
         return out
+    scope = network_scope or resolve_network_scope()
+    clause, scope_params = _network_filter(scope)
+    if clause and allow_cross_scope:
+        cross_sql, cross_params = _cross_scope_filter()
+        network_sql = f" AND ({clause} OR ({cross_sql}))"
+        scope_params = [*scope_params, *cross_params]
+    else:
+        network_sql = f" AND {clause}" if clause else ""
     marks = ",".join("?" * len(ids))
     fields = ", ".join(SYNAPSE_FIELDS)
     with store.connect(db_path) as connection:
@@ -576,6 +880,7 @@ def synapses_of_many(
                      ) AS _rank, 1 AS _direction
               FROM synapses
               WHERE status='active' AND weight>=? AND from_neuron IN ({marks})
+              {network_sql}
               UNION ALL
               SELECT {fields}, to_neuron AS _neuron, from_neuron AS _other,
                      ROW_NUMBER() OVER (
@@ -583,10 +888,19 @@ def synapses_of_many(
                      ) AS _rank, 0 AS _direction
               FROM synapses
               WHERE status='active' AND weight>=? AND to_neuron IN ({marks})
+              {network_sql}
             ) WHERE _rank<=?
             ORDER BY _neuron, _direction DESC, _rank
             """,
-            (min_weight, *ids, min_weight, *ids, limit),
+            (
+                min_weight,
+                *ids,
+                *scope_params,
+                min_weight,
+                *ids,
+                *scope_params,
+                limit,
+            ),
         ).fetchall()
     for row in rows:
         link = _decode_synapse(row[: len(SYNAPSE_FIELDS)])
@@ -629,12 +943,23 @@ def upsert_activation(
             current[key] = patch[key]
     with store.connect(db_path) as connection:
         scope_id = _node_scope(connection, node_id) or _request_scope()
+        row = connection.execute(
+            "SELECT n.network_id FROM neuron_members m "
+            "JOIN neurons n ON n.neuron_id=m.neuron_id "
+            "WHERE m.memory_id=? LIMIT 1",
+            (node_id,),
+        ).fetchone()
+        network_id = (
+            str(patch.get("network_id") or "")
+            or (str(row[0] or "") if row else "")
+            or network_id_for_scope(scope_id)
+        )
         connection.execute(
             """
             INSERT INTO memory_activation
               (node_id, strength, tier, last_activated_at, activation_count,
-               tier_changed_at, purge_after, metadata, scope_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               tier_changed_at, purge_after, metadata, scope_id, network_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(node_id) DO UPDATE SET
               strength=excluded.strength,
               tier=excluded.tier,
@@ -644,7 +969,9 @@ def upsert_activation(
               purge_after=excluded.purge_after,
               metadata=excluded.metadata,
               scope_id=CASE WHEN excluded.scope_id != ''
-                THEN excluded.scope_id ELSE memory_activation.scope_id END
+                THEN excluded.scope_id ELSE memory_activation.scope_id END,
+              network_id=CASE WHEN excluded.network_id != ''
+                THEN excluded.network_id ELSE memory_activation.network_id END
             """,
             (
                 node_id,
@@ -656,6 +983,7 @@ def upsert_activation(
                 current.get("purge_after"),
                 _payload(current.get("metadata")),
                 scope_id,
+                network_id,
             ),
         )
     return True

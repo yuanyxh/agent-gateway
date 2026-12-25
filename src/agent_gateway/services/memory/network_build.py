@@ -6,6 +6,7 @@ import asyncio
 import json
 import math
 import re
+import sqlite3
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -128,77 +129,241 @@ def _last_active(node: dict[str, Any]) -> str:
     )
 
 
-def migrate_network(
-    db_path: str | None = None,
+def _scope_node_visible(node: dict[str, Any], scope_id: str) -> bool:
+    if not scope_id or scope_id == "default":
+        return True
+    owner = str(node.get("owner_scope_id") or "")
+    visibility = str(node.get("visibility_scope_id") or "")
+    if scope_id in (owner, visibility):
+        return True
+    return not owner and not visibility
+
+
+def _migrate_groups_for_scope(
+    nodes: list[dict[str, Any]], scope_id: str
+) -> dict[str, list[dict[str, Any]]]:
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for node in nodes:
+        if not _scope_node_visible(node, scope_id):
+            continue
+        episode = str((node.get("metadata") or {}).get("episode_id") or "").strip()
+        if episode and scope_id and scope_id not in ("default", "local"):
+            episode = f"{scope_id}:{episode}"
+        neuron_id = episode or f"solo:{node['node_id']}"
+        groups[neuron_id].append(node)
+    return groups
+
+
+def _migrate_apply_connection(
+    connection: Any,
+    network_scope: network.NetworkScope,
+    groups: dict[str, list[dict[str, Any]]],
     *,
-    apply: bool = False,
+    now: datetime,
+    context: TenantContext | None,
+) -> None:
+    network._ensure_network_connection(connection, network_scope)
+    current_members = {
+        str(row[0]): str(row[1])
+        for row in connection.execute(
+            "SELECT memory_id, neuron_id FROM neuron_members"
+        ).fetchall()
+    }
+    current_activation = {
+        str(row[0])
+        for row in connection.execute(
+            "SELECT node_id FROM memory_activation"
+        ).fetchall()
+    }
+    for neuron_id, members in groups.items():
+        episode_id = "" if neuron_id.startswith("solo:") else neuron_id
+        scope_id = (
+            str(
+                members[0].get("owner_scope_id")
+                or members[0].get("visibility_scope_id")
+                or ""
+            )
+            or network_scope.scope_id
+        )
+        created = min(
+            (str(item.get("created_at") or now.isoformat()) for item in members),
+            default=now.isoformat(),
+        )
+        connection.execute(
+            """
+            INSERT INTO neurons
+              (neuron_id, episode_id, title, member_count, created_at, updated_at,
+               metadata, scope_id, network_id)
+            VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?)
+            ON CONFLICT(neuron_id) DO UPDATE SET
+              member_count=excluded.member_count,
+              updated_at=excluded.updated_at,
+              scope_id=CASE WHEN neurons.scope_id='' THEN excluded.scope_id
+                ELSE neurons.scope_id END,
+              network_id=CASE WHEN neurons.network_id='' THEN excluded.network_id
+                ELSE neurons.network_id END
+            """,
+            (
+                neuron_id,
+                episode_id or None,
+                members[0].get("title") or "",
+                len(members),
+                created,
+                now.isoformat(),
+                scope_id,
+                network_scope.network_id,
+            ),
+        )
+        for node in members:
+            node_id = str(node["node_id"])
+            if current_members.get(node_id) != neuron_id:
+                connection.execute(
+                    "DELETE FROM neuron_members WHERE memory_id=?", (node_id,)
+                )
+                connection.execute(
+                    """
+                    INSERT INTO neuron_members
+                      (neuron_id, memory_id, layer, weight, role, joined_at)
+                    VALUES (?, ?, ?, 1.0, 'member', ?)
+                    ON CONFLICT(neuron_id, memory_id) DO UPDATE SET
+                      layer=excluded.layer
+                    """,
+                    (
+                        neuron_id,
+                        node_id,
+                        str(node.get("layer") or "hot"),
+                        str(node.get("created_at") or now.isoformat()),
+                    ),
+                )
+            if node_id not in current_activation:
+                connection.execute(
+                    """
+                    INSERT INTO memory_activation
+                      (node_id, strength, tier, last_activated_at, activation_count,
+                       metadata, scope_id, network_id)
+                    VALUES (?, ?, 'active', ?, 0, '{}', ?, ?)
+                    ON CONFLICT(node_id) DO NOTHING
+                    """,
+                    (
+                        node_id,
+                        _initial_strength(node, now, context),
+                        _last_active(node),
+                        scope_id,
+                        network_scope.network_id,
+                    ),
+                )
+    connection.execute(
+        "UPDATE neurons SET member_count=("
+        "SELECT COUNT(*) FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id)"
+    )
+    connection.execute(
+        "UPDATE neurons SET importance=COALESCE(("
+        "SELECT MIN(1.0, AVG(CAST(COALESCE("
+        "json_extract(n.metadata, '$.importance'), 5) AS REAL)) / 10.0) "
+        "FROM neuron_members m JOIN memory_nodes n ON n.node_id=m.memory_id "
+        "WHERE m.neuron_id=neurons.neuron_id), 0.0)"
+    )
+    for key in ("migrated_at", f"migrated_at:{network_scope.network_id}"):
+        connection.execute(
+            "INSERT INTO network_meta (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+            "updated_at=excluded.updated_at",
+            (key, now.isoformat(), now.isoformat()),
+        )
+
+
+def migrate_network(
+    connection: Any = None,
+    network_scope: Any = None,
+    cursor: str | None = None,
+    limit: int = 200,
+    *,
+    db_path: str | None = None,
+    apply: bool | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
     ctx = _ctx(context)
+    scope = network.resolve_network_scope(network_scope, context=ctx)
+    opened = connection if isinstance(connection, sqlite3.Connection) else None
+    resolved_apply = (opened is not None) if apply is None else apply
     layer = "" if config.memory_brain_pair_mode(ctx) == "v3" else "hot"
-    nodes = _active_nodes(db_path, layer=layer, context=ctx)
-    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for node in nodes:
-        episode = str((node.get("metadata") or {}).get("episode_id") or "").strip()
-        neuron_id = episode or f"solo:{node['node_id']}"
-        groups[neuron_id].append(node)
-    if apply:
-        current_members = network.membership_map(db_path)
-        current_activation = network.activation_ids(db_path)
-        for neuron_id, members in groups.items():
-            episode_id = "" if neuron_id.startswith("solo:") else neuron_id
-            network.ensure_neuron(
-                {
-                    "neuron_id": neuron_id,
-                    "episode_id": episode_id,
-                    "title": members[0].get("title") or "",
-                    "member_count": len(members),
-                    "created_at": min(
-                        (
-                            str(item.get("created_at") or now.isoformat())
-                            for item in members
-                        ),
-                        default=now.isoformat(),
-                    ),
-                    "scope_id": str(
-                        members[0].get("owner_scope_id")
-                        or members[0].get("visibility_scope_id")
-                        or ""
-                    ),
-                },
-                db_path=db_path,
-            )
-            for node in members:
-                if current_members.get(node["node_id"]) != neuron_id:
-                    network.remove_member(node["node_id"], db_path=db_path)
-                    network.upsert_member(
-                        neuron_id,
-                        node["node_id"],
-                        layer=str(node.get("layer") or "hot"),
-                        joined_at=str(node.get("created_at") or now.isoformat()),
-                        db_path=db_path,
-                    )
-                if node["node_id"] not in current_activation:
-                    network.upsert_activation(
-                        node["node_id"],
-                        {
-                            "strength": _initial_strength(node, now, ctx),
-                            "tier": "active",
-                            "last_activated_at": _last_active(node),
-                        },
-                        db_path=db_path,
-                    )
-        network.refresh_neuron_counts(db_path=db_path)
-        network.refresh_importance(db_path=db_path)
-        network.set_meta("migrated_at", now.isoformat(), db_path=db_path)
+    path = db_path or (connection if isinstance(connection, str) else None)
+    if opened is None and isinstance(connection, str):
+        path = connection
+
+    def _read(conn: sqlite3.Connection) -> tuple[list[dict[str, Any]], int, bool, str]:
+        from agent_gateway.core.scope import legacy_unscoped_visible
+
+        sql = f"SELECT {', '.join(store.NODE_FIELDS)} FROM memory_nodes WHERE status='active'"
+        params: list[Any] = []
+        if layer:
+            sql += " AND layer=?"
+            params.append(layer)
+        scope_sql = ""
+        scope_params: list[Any] = []
+        if scope.scope_id and scope.scope_id != "default":
+            if legacy_unscoped_visible():
+                scope_sql = (
+                    " AND (owner_scope_id=? OR visibility_scope_id=? OR "
+                    "(owner_scope_id='' AND visibility_scope_id=''))"
+                )
+            else:
+                scope_sql = " AND (owner_scope_id=? OR visibility_scope_id=?)"
+            scope_params = [scope.scope_id, scope.scope_id]
+            sql += scope_sql
+            params.extend(scope_params)
+        if cursor:
+            sql += " AND node_id > ?"
+            params.append(str(cursor))
+        sql += " ORDER BY node_id LIMIT ?"
+        params.append(max(1, int(limit)) + 1)
+        rows = conn.execute(sql, params).fetchall()
+        nodes = [node for node in (store._decode(row) for row in rows) if node]
+        truncated = len(nodes) > max(1, int(limit))
+        page = nodes[: max(1, int(limit))]
+        remaining = 0
+        if truncated:
+            count_sql = "SELECT COUNT(*) FROM memory_nodes WHERE status='active'"
+            count_params: list[Any] = []
+            if layer:
+                count_sql += " AND layer=?"
+                count_params.append(layer)
+            if scope_sql:
+                count_sql += scope_sql
+                count_params.extend(scope_params)
+            last_id = str(page[-1]["node_id"])
+            count_sql += " AND node_id > ?"
+            count_params.append(last_id)
+            remaining = int(conn.execute(count_sql, count_params).fetchone()[0])
+        next_cursor = str(page[-1]["node_id"]) if truncated and page else None
+        return page, remaining, truncated, str(next_cursor or "")
+
+    if opened is not None:
+        nodes, remaining, truncated, next_cursor = _read(opened)
+        groups = _migrate_groups_for_scope(nodes, scope.scope_id)
+        if resolved_apply:
+            _migrate_apply_connection(opened, scope, groups, now=now, context=ctx)
+            opened.commit()
+    else:
+        with store.connect(path) as conn:
+            nodes, remaining, truncated, next_cursor = _read(conn)
+            groups = _migrate_groups_for_scope(nodes, scope.scope_id)
+            if resolved_apply:
+                _migrate_apply_connection(conn, scope, groups, now=now, context=ctx)
+                conn.commit()
     return {
         "nodes": len(nodes),
         "neurons": len(groups),
         "members": len(nodes),
         "solo": sum(1 for key in groups if key.startswith("solo:")),
-        "applied": apply,
+        "applied": resolved_apply,
+        "truncated": truncated,
+        "remaining": remaining,
+        "next_cursor": next_cursor,
+        "network_id": scope.network_id,
+        "scope_id": scope.scope_id,
     }
 
 
@@ -374,17 +539,25 @@ def _try_hot() -> Any:
         return None
 
 
-def _group_nodes(db_path: str | None = None) -> dict[str, list[dict[str, Any]]]:
+def _group_nodes(
+    db_path: str | None = None,
+    network_scope: network.NetworkScope | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     from agent_gateway.core.scope import current_scope_filter, node_visible
 
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     scope_filter = current_scope_filter()
+    scope = network_scope or network.resolve_network_scope()
+    clause, clause_params = network._network_filter(scope, alias="nr")
+    network_sql = f" AND {clause}" if clause else ""
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT m.neuron_id, n.node_id, n.title, n.metadata, n.created_at, "
             "n.layer, n.owner_scope_id, n.visibility_scope_id "
             "FROM neuron_members m JOIN memory_nodes n ON n.node_id=m.memory_id "
-            "WHERE n.status='active' ORDER BY m.neuron_id"
+            f"JOIN neurons nr ON nr.neuron_id=m.neuron_id "
+            f"WHERE n.status='active'{network_sql} ORDER BY m.neuron_id",
+            clause_params,
         ).fetchall()
     for row in rows:
         if scope_filter is not None and not node_visible(
@@ -413,8 +586,18 @@ def group_centroids(
     hot: Any,
     *,
     cold_loader: Callable[[list[str]], dict[str, list[float]]] | None = None,
+    network_scope: network.NetworkScope | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
 ) -> tuple[dict[str, np.ndarray], int]:
     """Accumulate one centroid per group from hot vectors, then cold ones."""
+    if cursor is not None or limit is not None:
+        keys = sorted(groups)
+        if cursor:
+            keys = [key for key in keys if key > cursor]
+        if limit is not None:
+            keys = keys[: max(0, int(limit))]
+        groups = {key: groups[key] for key in keys}
     node_to_neuron = {
         item["node_id"]: neuron_id
         for neuron_id, members in groups.items()
@@ -961,6 +1144,7 @@ def orphan_neurons(
     *,
     member_max: int = 0,
     order: str = "balanced",
+    network_scope: network.NetworkScope | None = None,
 ) -> list[str]:
     """Active neurons without an active synapse.
 
@@ -969,6 +1153,9 @@ def orphan_neurons(
     """
     if limit <= 0:
         return []
+    scope = network_scope or network.resolve_network_scope()
+    clause, clause_params = network._network_filter(scope, alias="n")
+    network_sql = f" AND {clause}" if clause else ""
     base = (
         "SELECT n.neuron_id FROM neurons n WHERE n.status='active' "
         "AND EXISTS (SELECT 1 FROM neuron_members m2 JOIN memory_nodes mn "
@@ -976,8 +1163,9 @@ def orphan_neurons(
         "AND mn.status='active') "
         "AND NOT EXISTS (SELECT 1 FROM synapses s WHERE s.status='active' "
         "AND (s.from_neuron=n.neuron_id OR s.to_neuron=n.neuron_id)) "
+        f"{network_sql}"
     )
-    params: list[object] = []
+    params: list[object] = list(clause_params)
     if member_max > 0:
         base += (
             "AND (SELECT COUNT(*) FROM neuron_members m JOIN memory_nodes mn "
@@ -1022,11 +1210,15 @@ async def build_synapse_candidates(
     sparse_floor: float = 0.0,
     persist_centroids: bool = True,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     settings = _settings(context)
     layout = StorageLayout.from_config(_ctx(context))
     spec = layout.embedder_spec
     resolved_llm_limit = settings.llm_pairs if llm_limit is None else llm_limit
+    scope = network.resolve_network_scope(network_scope, context=context)
     stored_tag, tag_ok = await asyncio.to_thread(
         network.verify_embedder_tag,
         spec.identity,
@@ -1038,7 +1230,18 @@ async def build_synapse_candidates(
             f"centroid embedder mismatch: stored={stored_tag} current={spec.identity}; "
             "run scripts/memory_centroids.py before rebuilding synapses"
         )
-    groups = await asyncio.to_thread(_group_nodes, db_path)
+    if network_scope is not None:
+        all_groups = await asyncio.to_thread(_group_nodes, db_path, network_scope=scope)
+    else:
+        all_groups = await asyncio.to_thread(_group_nodes, db_path)
+    keys = sorted(all_groups)
+    if cursor:
+        keys = [key for key in keys if key > cursor]
+    truncated = limit is not None and len(keys) > max(0, int(limit))
+    page_keys = keys[: max(0, int(limit))] if limit is not None else keys
+    remaining = len(keys) - len(page_keys)
+    next_cursor = page_keys[-1] if truncated and page_keys else None
+    groups = {key: all_groups[key] for key in page_keys}
     injected_hot = hot is not None
     hot = hot if hot is not None else _try_hot()
     centroids, missing = await asyncio.to_thread(group_centroids, groups, hot)
@@ -1083,6 +1286,9 @@ async def build_synapse_candidates(
             "budget_exhausted": False,
             "vector_missing": missing,
             "vector_unavailable": True,
+            "truncated": truncated,
+            "remaining": remaining,
+            "next_cursor": next_cursor,
         }
     anchors: set[str] | None = None
     if seed_only:
@@ -1163,6 +1369,9 @@ async def build_synapse_candidates(
         "llm_skipped": bool(pairs) and not use_llm,
         "vector_missing": missing,
         "vector_unavailable": hot is None,
+        "truncated": truncated,
+        "remaining": remaining,
+        "next_cursor": next_cursor,
     }
 
 
@@ -1173,11 +1382,13 @@ def write_synapses(
     min_weight: float | None = None,
     run_tag: str = "",
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> int:
     if min_weight is None:
         min_weight = tuning.float_value(
             "network.minSynapseWeight", 0.62, context=context
         )
+    scope = network.resolve_network_scope(network_scope, context=context)
     written = 0
     for decision in decisions:
         final = float(decision.get("final_weight") or 0.0)
@@ -1197,6 +1408,8 @@ def write_synapses(
                 "base_weight": final,
                 "relation": decision.get("relation") or "",
                 "metadata": metadata,
+                "network_id": scope.network_id,
+                "scope_id": scope.scope_id,
             },
             db_path=db_path,
         ):
@@ -1264,11 +1477,17 @@ def bridge_components(
     *,
     max_main: int | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> list[dict[str, Any]]:
     resolved_max = _settings(context).bridge_max_main if max_main is None else max_main
+    scope = network.resolve_network_scope(network_scope, context=context)
+    clause, clause_params = network._network_filter(scope)
+    network_sql = f" AND {clause}" if clause else ""
     with store.connect(db_path) as connection:
         edges = connection.execute(
-            "SELECT from_neuron, to_neuron FROM synapses WHERE status='active'"
+            f"SELECT from_neuron, to_neuron FROM synapses "
+            f"WHERE status='active' AND cross_scope=0{network_sql}",
+            clause_params,
         ).fetchall()
     components = _components(edges)
     if len(components) < 2:
@@ -1323,22 +1542,32 @@ def bridge_components(
     return bridges
 
 
-def write_bridges(bridges: list[dict[str, Any]], *, db_path: str | None = None) -> int:
+def write_bridges(
+    bridges: list[dict[str, Any]],
+    *,
+    db_path: str | None = None,
+    network_scope: network.NetworkScope | None = None,
+) -> int:
     now = datetime.now().isoformat()
     written = 0
+    scope = network.resolve_network_scope(network_scope)
     with store.connect(db_path) as connection:
         for item in bridges:
             left, right = sorted((item["left_group"], item["right_group"]))
             weight = float(item.get("final_weight") or 0.0)
             scope_id = network._neuron_scope(connection, left)
+            network_id = network._neuron_network(connection, left) or scope.network_id
             cursor = connection.execute(
                 "INSERT INTO synapses (from_neuron, to_neuron, weight, "
-                "base_weight, relation, kind, status, created_at, updated_at, scope_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?) "
+                "base_weight, relation, kind, status, created_at, updated_at, "
+                "scope_id, network_id, cross_scope) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, 0) "
                 "ON CONFLICT(from_neuron, to_neuron) DO UPDATE SET "
                 "status='active', weight=MAX(synapses.weight, excluded.weight), "
                 "base_weight=MAX(synapses.base_weight, excluded.base_weight), "
-                "updated_at=excluded.updated_at "
+                "updated_at=excluded.updated_at, "
+                "network_id=CASE WHEN synapses.network_id='' "
+                "THEN excluded.network_id ELSE synapses.network_id END "
                 "WHERE synapses.status!='active'",
                 (
                     left,
@@ -1350,6 +1579,7 @@ def write_bridges(bridges: list[dict[str, Any]], *, db_path: str | None = None) 
                     now,
                     now,
                     scope_id,
+                    network_id,
                 ),
             )
             written += cursor.rowcount
@@ -1362,23 +1592,27 @@ def enforce_degree_cap(
     cap: int | None = None,
     dry_run: bool = False,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> int:
     from agent_gateway.core.scope import current_scope_filter, legacy_unscoped_visible
 
     resolved_cap = _settings(context).max_synapse_degree if cap is None else cap
     scope_filter = current_scope_filter()
-    scope_sql = ""
-    scope_params: list[Any] = []
+    network_clause, network_params = network._network_filter(
+        network_scope or network.resolve_network_scope(context=context)
+    )
+    scope_sql = f" AND {network_clause}" if network_clause else ""
+    scope_params: list[Any] = list(network_params)
     if scope_filter is not None:
         allowed = list(scope_filter.readable_scope_ids)
         if not allowed:
             return 0
         marks = ",".join("?" for _ in allowed)
         if legacy_unscoped_visible():
-            scope_sql = f" AND (scope_id IN ({marks}) OR scope_id='')"
+            scope_sql += f" AND (scope_id IN ({marks}) OR scope_id='')"
         else:
-            scope_sql = f" AND scope_id IN ({marks})"
-        scope_params = [*allowed]
+            scope_sql += f" AND scope_id IN ({marks})"
+        scope_params.extend(allowed)
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT synapse_id, from_neuron, to_neuron FROM synapses "

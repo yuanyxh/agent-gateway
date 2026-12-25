@@ -8,11 +8,27 @@ from collections.abc import Awaitable, Callable
 from aiohttp import web
 from agent_gateway.core.observability import Event
 from agent_gateway.core import trace_context
+from agent_gateway.core import config as gateway_config
+from agent_gateway.core.auth import (
+    AuthConfigError,
+    AuthError,
+    authenticate_request_with_context,
+)
 from agent_gateway.core.conventions import TRACE_ID_HEADER, is_valid_trace_id
+from agent_gateway.core.principal import ScopeError
+from agent_gateway.core.scope import (
+    bind_identity,
+    current_principal,
+    current_scope_ref,
+    resolve_scope,
+    scope_filter_for,
+)
 from agent_gateway.llm import client as llm_client  # noqa: F401 - 测试注入点
 from agent_gateway.core.tenant import (
     TenantContext,
+    TenantError,
     bind_tenant_context,
+    tenant_contexts_from_env,
     tenant_from_env,
 )
 from agent_gateway.services.proxy.usage_constants import (
@@ -20,6 +36,7 @@ from agent_gateway.services.proxy.usage_constants import (
     tool_output_db_path,
 )
 from agent_gateway.services.proxy.usage_db import (
+    ensure_usage_db,
     init_db,
     init_tool_output_db,
     record_gateway_log,
@@ -52,6 +69,31 @@ from agent_gateway.services.proxy.proxy_state import handle_proxy
 SLOW_REQUEST_MS = 60_000
 
 
+def _tenant_loader(base: TenantContext) -> Callable[[str | None], TenantContext]:
+    contexts: dict[str, TenantContext] = {base.tenant_id: base}
+    try:
+        for ctx in tenant_contexts_from_env():
+            contexts[ctx.tenant_id] = ctx
+    except Exception:  # noqa: BLE001 - fall back to the app context
+        pass
+
+    def load(hint: str | None) -> TenantContext:
+        key = str(hint or base.tenant_id)
+        resolved = contexts.get(key)
+        if resolved is None:
+            raise TenantError("unknown tenant")
+        return resolved
+
+    return load
+
+
+def _auth_mode(base: TenantContext) -> str:
+    raw = gateway_config.raw("server.auth.mode", None, context=base)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip().lower()
+    return "local" if base.tenant_id == "local" else "jwt"
+
+
 @web.middleware
 async def gateway_log_middleware(
     request: web.Request,
@@ -59,10 +101,48 @@ async def gateway_log_middleware(
 ) -> web.StreamResponse:
     app = getattr(request, "app", None)
     context = app.get("tenant") if app is not None and hasattr(app, "get") else None
-    if isinstance(context, TenantContext):
-        with bind_tenant_context(context):
+    base = (
+        context if isinstance(context, TenantContext) else TenantContext.default_local()
+    )
+    if _auth_mode(base) == "jwt":
+        if (
+            request.method == "GET"
+            and request.path == "/health"
+            and not request.headers.get("Authorization")
+        ):
+            ensure_usage_db(base)
+            request["tenant"] = base
+            with bind_tenant_context(base), bind_identity(None, None, None):
+                return await _gateway_logged(request, handler)
+        try:
+            subject, principal = authenticate_request_with_context(
+                request, _tenant_loader(base)
+            )
+            requested = request.headers.get("x-scope-id") or None
+            with bind_tenant_context(subject):
+                scope_ref = resolve_scope(principal, requested)
+                scope_filter = scope_filter_for(principal, "authorized")
+        except (AuthConfigError, AuthError) as exc:
+            code = getattr(exc, "code", "unauthorized")
+            return web.json_response({"error": str(exc), "code": code}, status=401)
+        except (ScopeError, TenantError) as exc:
+            return web.json_response(
+                {"error": "scope_invalid", "detail": str(exc)}, status=400
+            )
+        ensure_usage_db(subject)
+        request["tenant"] = subject
+        request["principal"] = principal
+        request["scope_ref"] = scope_ref
+        request["scope_filter"] = scope_filter
+        with (
+            bind_tenant_context(subject),
+            bind_identity(principal, scope_ref, scope_filter),
+        ):
             return await _gateway_logged(request, handler)
-    return await _gateway_logged(request, handler)
+    ensure_usage_db(base)
+    request["tenant"] = base
+    with bind_tenant_context(base), bind_identity(None, None, None):
+        return await _gateway_logged(request, handler)
 
 
 async def _gateway_logged(
@@ -106,6 +186,11 @@ async def _gateway_logged(
         if not error_type and isinstance(handled, dict):
             error_type = handled.get("error_type")
             error_message = handled.get("error_message")
+        request_context = request.get("tenant")
+        if not isinstance(request_context, TenantContext):
+            request_context = None
+        principal = request.get("principal") or current_principal()
+        scope_ref = request.get("scope_ref") or current_scope_ref()
         record_gateway_log(
             method,
             path,
@@ -115,6 +200,9 @@ async def _gateway_logged(
             error_message,
             latency_ms,
             upstream=upstream,
+            context=request_context,
+            scope_id=scope_ref.scope_id if scope_ref is not None else "",
+            agent_id=principal.agent_id if principal is not None else "",
         )
         if latency_ms >= SLOW_REQUEST_MS:
             logger.warning(

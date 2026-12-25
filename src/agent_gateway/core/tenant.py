@@ -357,7 +357,9 @@ def tenant_from_env() -> TenantContext:
     root = (os.environ.get("GATEWAY_TENANT_ROOT") or "").strip()
     if not root:
         raise TenantError("GATEWAY_TENANT_ROOT is required for named tenants")
-    user_id = os.environ.get("GATEWAY_USER_ID") or tenant_id
+    user_id = (os.environ.get("GATEWAY_USER_ID") or "").strip()
+    if not user_id:
+        raise TenantError("GATEWAY_USER_ID is required for named tenants")
     return TenantContext(tenant_id=tenant_id, user_id=user_id, root=root)
 
 

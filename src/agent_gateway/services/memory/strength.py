@@ -101,11 +101,19 @@ def _resolved_scope_filter(scope_filter: Any) -> Any:
     return current_scope_filter()
 
 
+def _network_sql(network_scope: network.NetworkScope | None) -> tuple[str, list[Any]]:
+    if network_scope is None:
+        return "", []
+    clause, params = network._network_filter(network_scope)
+    return (f" AND {clause}", list(params)) if clause else ("", [])
+
+
 def _decay_synapses(
     days: float,
     db_path: str | None,
     tuning: StrengthTuning,
     scope_filter: Any = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> int:
     from agent_gateway.core.scope import legacy_unscoped_visible
 
@@ -115,11 +123,12 @@ def _decay_synapses(
         _resolved_scope_filter(scope_filter),
         legacy_visible=legacy_unscoped_visible(),
     )
+    network_sql, network_params = _network_sql(network_scope)
     with store.connect(db_path) as connection:
         return connection.execute(
             f"UPDATE synapses SET weight=MAX(0.0, weight*?) "
-            f"WHERE status='active'{scope_sql}",
-            (factor, *scope_params),
+            f"WHERE status='active'{scope_sql}{network_sql}",
+            (factor, *scope_params, *network_params),
         ).rowcount
 
 
@@ -129,13 +138,24 @@ def apply_decay(
     db_path: str | None = None,
     context: TenantContext | None = None,
     scope_filter: Any = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> dict[str, Any]:
     now = _now(now)
     tuning = _tuning(context)
     selected = _resolved_scope_filter(scope_filter)
-    last = network.get_meta("last_decay_at", db_path=db_path)
+    resolved_network = (
+        network.resolve_network_scope(network_scope)
+        if network_scope is not None
+        else None
+    )
+    meta_key = (
+        f"last_decay_at:{resolved_network.network_id}"
+        if resolved_network is not None
+        else "last_decay_at"
+    )
+    last = network.get_meta(meta_key, db_path=db_path)
     if not last:
-        network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
+        network.set_meta(meta_key, now.isoformat(), db_path=db_path)
         return {"memory_rows": 0, "synapse_rows": 0, "days": 0.0}
     days = forgetting.days_between(last, now)
     if days <= 0:
@@ -146,10 +166,13 @@ def apply_decay(
             db_path=db_path,
             context=context,
             scope_filter=selected,
+            network_scope=resolved_network,
         )
         return {
             "memory_rows": result["rows"],
-            "synapse_rows": _decay_synapses(days, db_path, tuning, selected),
+            "synapse_rows": _decay_synapses(
+                days, db_path, tuning, selected, resolved_network
+            ),
             "days": result["days"],
         }
     from agent_gateway.core.scope import legacy_unscoped_visible
@@ -158,14 +181,15 @@ def apply_decay(
     scope_sql, scope_params = _scope_sql(
         "scope_id", selected, legacy_visible=legacy_unscoped_visible()
     )
+    network_sql, network_params = _network_sql(resolved_network)
     with store.connect(db_path) as connection:
         memory_rows = connection.execute(
-            "UPDATE memory_activation SET strength=MAX(0.0, strength*?) "
-            f"WHERE 1=1{scope_sql}",
-            (memory_factor, *scope_params),
+            f"UPDATE memory_activation SET strength=MAX(0.0, strength*?) "
+            f"WHERE 1=1{scope_sql}{network_sql}",
+            (memory_factor, *scope_params, *network_params),
         ).rowcount
-    synapse_rows = _decay_synapses(days, db_path, tuning, selected)
-    network.set_meta("last_decay_at", now.isoformat(), db_path=db_path)
+    synapse_rows = _decay_synapses(days, db_path, tuning, selected, resolved_network)
+    network.set_meta(meta_key, now.isoformat(), db_path=db_path)
     return {"memory_rows": memory_rows, "synapse_rows": synapse_rows, "days": days}
 
 
@@ -371,6 +395,7 @@ def apply_ltd(
     now: datetime | None = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> dict[str, Any]:
     """Weaken the synapses around one memory and halve its stability."""
     now = _now(now)
@@ -379,11 +404,12 @@ def apply_ltd(
     neuron_id = network.neuron_of(memory_id, db_path=db_path)
     if not neuron_id:
         return {"synapses": 0, "stability": 0.0}
+    network_sql, network_params = _network_sql(network_scope)
     with store.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT synapse_id FROM synapses WHERE status='active' "
-            "AND (from_neuron=? OR to_neuron=?)",
-            (neuron_id, neuron_id),
+            "AND (from_neuron=? OR to_neuron=?)" + network_sql,
+            (neuron_id, neuron_id, *network_params),
         ).fetchall()
         for (synapse_id,) in rows:
             connection.execute(
@@ -414,6 +440,7 @@ def unbind_weak(
     dry_run: bool = False,
     context: TenantContext | None = None,
     scope_filter: Any = None,
+    network_scope: network.NetworkScope | None = None,
 ) -> int:
     from agent_gateway.core.scope import legacy_unscoped_visible
 
@@ -425,19 +452,31 @@ def unbind_weak(
         _resolved_scope_filter(scope_filter),
         legacy_visible=legacy_unscoped_visible(),
     )
+    network_sql, network_params = _network_sql(network_scope)
     where = (
         "status='active' AND weight<? AND COALESCE(last_activated_at, created_at)<=?"
-        f"{scope_sql}"
+        f"{scope_sql}{network_sql}"
     )
     with store.connect(db_path) as connection:
         if dry_run:
             return int(
                 connection.execute(
                     f"SELECT COUNT(*) FROM synapses WHERE {where}",
-                    (tuning.unbind_weight, cutoff, *scope_params),
+                    (
+                        tuning.unbind_weight,
+                        cutoff,
+                        *scope_params,
+                        *network_params,
+                    ),
                 ).fetchone()[0]
             )
         return connection.execute(
             f"UPDATE synapses SET status='archived', updated_at=? WHERE {where}",
-            (now.isoformat(), tuning.unbind_weight, cutoff, *scope_params),
+            (
+                now.isoformat(),
+                tuning.unbind_weight,
+                cutoff,
+                *scope_params,
+                *network_params,
+            ),
         ).rowcount

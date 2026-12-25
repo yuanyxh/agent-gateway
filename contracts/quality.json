@@ -542,7 +542,9 @@
           "cached",
           "truncated",
           "error_code",
-          "elapsed_ms"
+          "elapsed_ms",
+          "tenant_id",
+          "scope_id"
         ]
       },
       "quality_batch": {
@@ -554,7 +556,9 @@
           "total",
           "ok",
           "failed",
-          "elapsed_ms"
+          "elapsed_ms",
+          "tenant_id",
+          "scope_id"
         ]
       },
       "quality_warning": {
@@ -562,7 +566,9 @@
           "msg",
           "component",
           "operation",
-          "error"
+          "error",
+          "tenant_id",
+          "scope_id"
         ]
       }
     },

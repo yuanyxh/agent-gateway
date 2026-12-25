@@ -193,7 +193,14 @@ class LexicalMemoryArm:
         except Exception as e:  # noqa: BLE001 - lexical arm must not kill recall
             return [], str(e)
         docs = [self._serialize_row(row) for row in rows]
-        _DOC_CACHE.clear()
+        bucket = (db_path, ctx.tenant_id, ctx.root, readable)
+        same_scope = [
+            item
+            for item in _DOC_CACHE
+            if (item[0], item[1], item[2], item[3]) == bucket
+        ]
+        while len(same_scope) >= 128:
+            _DOC_CACHE.pop(same_scope.pop(0), None)
         _DOC_CACHE[key] = (signature, docs)
         return docs, None
 

@@ -14,35 +14,64 @@ from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import graph_index, network, store
 from agent_gateway.services.retrieval import tuning
 
-_degree_cache: dict[tuple[str, float], dict[str, int]] = {}
+_degree_cache: dict[tuple[Any, ...], dict[str, int]] = {}
 
 
-def _degrees(db_path: str | None) -> dict[str, int]:
+def _degrees(db_path: str | None, network_scope: Any = None) -> dict[str, int]:
+    from agent_gateway.core.scope import (
+        current_scope_filter,
+        legacy_unscoped_visible,
+    )
+    from agent_gateway.core.tenant import current_tenant_context
+
     path = db_path or str(store.graph_db_path())
     try:
         mtime = os.path.getmtime(path)
     except OSError:
         mtime = 0.0
-    key = (path, mtime)
+    filt = current_scope_filter()
+    ctx = current_tenant_context()
+    scopes = tuple(filt.readable_scope_ids) if filt is not None else ()
+    scope_key = ",".join(scopes)
+    tenant_key = str(ctx.tenant_id) if ctx is not None else ""
+    resolved = network.resolve_network_scope(network_scope)
+    key = (path, mtime, tenant_key, scope_key, resolved.network_id)
     cached = _degree_cache.get(key)
     if cached is not None:
         return cached
+    sql = "SELECT from_neuron, to_neuron FROM synapses WHERE status='active'"
+    clause, clause_params = network._network_filter(resolved)
+    if clause:
+        cross_sql, cross_params = network._cross_scope_filter()
+        sql += f" AND ({clause} OR ({cross_sql}))"
+        params: list[Any] = [*clause_params, *cross_params]
+    else:
+        params = []
+    if scopes:
+        marks = ",".join("?" for _ in scopes)
+        if legacy_unscoped_visible():
+            sql += f" AND (scope_id IN ({marks}) OR scope_id='')"
+        else:
+            sql += f" AND scope_id IN ({marks})"
+        params.extend(scopes)
     with store.connect(db_path) as connection:
-        rows = connection.execute(
-            "SELECT from_neuron, to_neuron FROM synapses WHERE status='active'"
-        ).fetchall()
+        rows = connection.execute(sql, params).fetchall()
     counts: dict[str, int] = {}
     for left, right in rows:
         counts[left] = counts.get(left, 0) + 1
         counts[right] = counts.get(right, 0) + 1
-    _degree_cache.clear()
     _degree_cache[key] = counts
+    if len(_degree_cache) > 256:
+        _degree_cache.clear()
+        _degree_cache[key] = counts
     return counts
 
 
-def _index(db_path: str | None) -> graph_index.GraphIndex | None:
+def _index(
+    db_path: str | None, network_scope: Any = None
+) -> graph_index.GraphIndex | None:
     try:
-        return graph_index.current(db_path)
+        return graph_index.current(db_path, network_scope=network_scope)
     except Exception:  # noqa: BLE001 - the SQL path stays as the fallback
         return None
 
@@ -51,6 +80,7 @@ def activate(
     seeds: dict[str, float],
     *,
     db_path: str | None = None,
+    network_scope: Any = None,
     steps: int | None = None,
     k: int | None = None,
     alpha: float | None = None,
@@ -64,6 +94,7 @@ def activate(
     max_active: int | None = None,
     context: TenantContext | None = None,
 ) -> dict[str, Any]:
+    resolved_network = network.resolve_network_scope(network_scope, context=context)
     steps = (
         tuning.int_value("attractor.steps", 10, context=context)
         if steps is None
@@ -127,8 +158,8 @@ def activate(
     peak = max(activation.values())
     activation = {key: value / peak for key, value in activation.items()}
     source = dict(activation)
-    index = _index(db_path)
-    degrees = _degrees(db_path) if index is None else {}
+    index = _index(db_path, resolved_network)
+    degrees = _degrees(db_path, resolved_network) if index is None else {}
     rounds = 0
     converged = False
     budget_hit = False
@@ -140,6 +171,7 @@ def activate(
                 [neuron_id for neuron_id, _ in frontier],
                 limit=edges_per_neuron,
                 db_path=db_path,
+                network_scope=resolved_network,
             )
         else:
             links = {

@@ -292,6 +292,28 @@ def scope_filter_for(
     raise ScopeError(f"unknown scope mode: {mode!r}")
 
 
+def resolve_retrieval_mode(
+    requested: str,
+    principal: Principal,
+    project_config: Any | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> ScopeFilter:
+    """Resolve a retrieval mode without exceeding the principal's grants."""
+    project_mode = str(getattr(project_config, "retrieval_mode", "") or "").strip()
+    project_tenant = str(getattr(project_config, "tenant", "") or "").strip()
+    if project_tenant and project_tenant != principal.tenant_id:
+        raise ScopeError("project tenant does not match principal")
+    mode = str(requested or "").strip() or project_mode or "personal"
+    if mode not in ("personal", "authorized", "global"):
+        raise ScopeError(f"unknown retrieval mode: {mode!r}")
+    if project_mode:
+        if project_mode not in ("personal", "authorized", "global"):
+            raise ScopeError(f"unknown project retrieval mode: {project_mode!r}")
+        if project_mode != mode:
+            scope_filter_for(principal, project_mode, connection)
+    return scope_filter_for(principal, mode, connection)
+
+
 def scope_filter_for_context(
     context: Any,
     connection: sqlite3.Connection | None = None,

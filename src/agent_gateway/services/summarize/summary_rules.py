@@ -7,11 +7,15 @@ unchanged.
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agent_gateway.core import prompt_loader
+from agent_gateway.core import config, prompt_loader
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core.l10n import all_templates, t
 from agent_gateway.core.log_utils import setup_logging
@@ -49,22 +53,216 @@ def rules_llm_timeout() -> float:
     return sum_llm.summary_llm_timeout()
 
 
-# Multi-level rules: global + per-project-type; anything the LLM can't classify falls into global.
-# Level ids are stable; their display labels come from the catalog.
-_LEVEL_KEYS = {
-    "global": "mcp.rules.level.global",
-    "web_frontend": "mcp.rules.level.web_frontend",
-    "mobile": "mcp.rules.level.mobile",
-    "macos_tool": "mcp.rules.level.macos_tool",
-    "backend": "mcp.rules.level.backend",
-}
-RULES_LEVELS = tuple(_LEVEL_KEYS)
+@dataclass(frozen=True)
+class RuleLevel:
+    id: str
+    label: str
+    scope_type: str = ""
+    order: int = 100
+    source_scope: str = ""
+    version: str = ""
+
+
+_DEFAULT_LEVEL_SPECS = (
+    ("global", "system"),
+    ("tenant", "tenant"),
+    ("department", "department"),
+    ("project", "project"),
+    ("user", "personal"),
+)
+
+
+def _label_for(level_id: str, explicit: str = "") -> str:
+    if explicit:
+        return explicit
+    try:
+        return t(f"mcp.rules.level.{level_id}")
+    except Exception:  # noqa: BLE001 - custom levels have no catalog entry
+        return level_id
+
+
+def _configured_levels(context: Any = None) -> tuple[RuleLevel, ...]:
+    raw = config.yaml_value("memory.scopes", [], context=context)
+    if not isinstance(raw, list) or not raw:
+        return ()
+    levels: list[RuleLevel] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, str):
+            level_id = item.strip()
+            if not level_id:
+                continue
+            levels.append(
+                RuleLevel(
+                    id=level_id,
+                    label=_label_for(level_id),
+                    scope_type=level_id,
+                    order=index * 10,
+                    source_scope="config",
+                )
+            )
+            continue
+        if not isinstance(item, dict):
+            continue
+        level_id = str(item.get("id") or item.get("name") or "").strip()
+        if not level_id:
+            continue
+        label = str(item.get("label") or "").strip()
+        label_key = str(item.get("label_key") or item.get("labelKey") or "").strip()
+        if not label and label_key:
+            try:
+                label = t(label_key)
+            except Exception:  # noqa: BLE001
+                label = level_id
+        levels.append(
+            RuleLevel(
+                id=level_id,
+                label=_label_for(level_id, label),
+                scope_type=str(item.get("scope_type") or item.get("type") or level_id),
+                order=int(item.get("order", index * 10)),
+                source_scope=str(
+                    item.get("source_scope")
+                    or item.get("scope_id")
+                    or item.get("scope")
+                    or ""
+                ),
+                version=str(item.get("version") or ""),
+            )
+        )
+    return tuple(levels)
+
+
+def _scope_table_levels(context: Any = None) -> tuple[RuleLevel, ...]:
+    from agent_gateway.core import storage
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = context if context is not None else current_tenant_context()
+    if ctx is None:
+        return ()
+    path = Path(ctx.root) / storage.MEMORY_GRAPH_DB
+    if not path.is_file():
+        return ()
+    try:
+        import sqlite3
+
+        connection = sqlite3.connect(str(path))
+        try:
+            rows = connection.execute(
+                "SELECT scope_id, scope_type, parent_scope_id, name, config_json, updated_at "
+                "FROM scopes WHERE tenant_id=?",
+                (ctx.tenant_id,),
+            ).fetchall()
+        finally:
+            connection.close()
+    except Exception:  # noqa: BLE001 - rules fall back to configured defaults
+        return ()
+    type_to_level = {
+        "tenant_public": "global",
+        "system": "global",
+        "tenant": "tenant",
+        "department": "department",
+        "project": "project",
+        "personal": "user",
+    }
+    ordered = sorted(
+        rows,
+        key=lambda row: (
+            0
+            if type_to_level.get(str(row[1] or ""), str(row[1] or "")) == "global"
+            else 1,
+            str(row[0]),
+        ),
+    )
+    levels: list[RuleLevel] = []
+    seen: set[str] = set()
+    for scope_id, scope_type, _parent, name, raw_config, updated_at in ordered:
+        kind = str(scope_type or "custom")
+        level_id = type_to_level.get(kind, kind)
+        if level_id in seen:
+            continue
+        seen.add(level_id)
+        version = ""
+        try:
+            parsed = json.loads(raw_config or "{}")
+            if isinstance(parsed, dict):
+                version = str(parsed.get("version") or "")
+        except (TypeError, ValueError):
+            version = ""
+        levels.append(
+            RuleLevel(
+                id=level_id,
+                label=_label_for(level_id, str(name or "").strip()),
+                scope_type=kind,
+                order=len(levels) * 10,
+                source_scope=str(scope_id),
+                version=version or str(updated_at or ""),
+            )
+        )
+    return tuple(levels)
+
+
+def rule_levels(context: Any = None) -> tuple[RuleLevel, ...]:
+    configured = _configured_levels(context)
+    if configured:
+        return tuple(sorted(configured, key=lambda item: item.order))
+    derived = _scope_table_levels(context)
+    if derived:
+        return derived
+    return tuple(
+        RuleLevel(
+            id=level_id,
+            label=_label_for(level_id),
+            scope_type=scope_type,
+            order=index * 10,
+            source_scope="default",
+        )
+        for index, (level_id, scope_type) in enumerate(_DEFAULT_LEVEL_SPECS)
+    )
+
+
+def list_rules_levels(context: Any = None) -> tuple[RuleLevel, ...]:
+    return rule_levels(context)
+
+
+def configured_rules_levels(context: Any = None) -> tuple[RuleLevel, ...]:
+    return rule_levels(context)
+
+
+def resolve_rules_levels(
+    scope_filter: Any = None,
+    context: Any = None,
+) -> tuple[RuleLevel, ...]:
+    from agent_gateway.core.scope import current_scope_filter
+
+    filt = scope_filter if scope_filter is not None else current_scope_filter()
+    levels = rule_levels(context)
+    if filt is None:
+        return levels
+    resolved: list[RuleLevel] = []
+    seen: set[str] = set()
+    for level in levels:
+        if level.source_scope and level.source_scope not in (
+            "config",
+            "default",
+        ):
+            if not (filt.contains(level.source_scope) or level.id == "global"):
+                continue
+        if level.id in seen:
+            continue
+        seen.add(level.id)
+        resolved.append(level)
+    return tuple(resolved)
+
+
+RULES_LEVELS = tuple(item.id for item in rule_levels())
 
 logger = setup_logging("summarize")
 
 
 def _level_label(level: str) -> str:
-    return t(_LEVEL_KEYS[level])
+    for item in rule_levels():
+        if item.id == level:
+            return item.label
+    return _label_for(level)
 
 
 def _field_prefixes(key: str) -> tuple[str, ...]:
@@ -105,6 +303,8 @@ def _parse_rules_entries(text: str) -> list[dict[str, Any]]:
                 "domain": "",
                 "norm": "",
                 "source": "",
+                "source_scope": "",
+                "version": "",
                 "date": "",
                 "keywords": [],
             }
@@ -116,6 +316,10 @@ def _parse_rules_entries(text: str) -> list[dict[str, Any]]:
                 ]
             else:
                 cur[field] = value
+        elif cur and line.startswith("- Scope:"):
+            cur["source_scope"] = line[len("- Scope:") :].strip()
+        elif cur and line.startswith("- Version:"):
+            cur["version"] = line[len("- Version:") :].strip()
     if cur:
         entries.append(cur)
     return entries
@@ -151,6 +355,10 @@ def _render_rules_file(level: str, entries: list[dict[str, Any]]) -> str:
         lines.append(f"### {e['title']}")
         lines.append(t("mcp.rules.field_domain", value=e.get("domain", "")))
         lines.append(t("mcp.rules.field_norm", value=e.get("norm", "")))
+        if e.get("source_scope"):
+            lines.append(f"- Scope: {e['source_scope']}")
+        if e.get("version"):
+            lines.append(f"- Version: {e['version']}")
         if e.get("keywords"):
             lines.append(
                 t(
@@ -260,7 +468,84 @@ def _trim_rules_entries(
     return kept
 
 
-def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
+@contextmanager
+def _scope_guard(
+    scope: Any = None,
+    scope_filter: Any = None,
+) -> Iterator[None]:
+    from agent_gateway.core.scope import bind_scope, bind_scope_filter
+
+    if scope_filter is not None:
+        with bind_scope_filter(scope_filter):
+            yield
+        return
+    if scope is not None and hasattr(scope, "scope_id"):
+        from agent_gateway.core.principal import ScopeFilter
+
+        filt = ScopeFilter(
+            tenant_id=scope.tenant_id,
+            readable_scope_ids=(scope.scope_id,),
+            active_scope_id=scope.scope_id,
+            mode="authorized",
+        )
+        with bind_scope(scope), bind_scope_filter(filt):
+            yield
+        return
+    yield
+
+
+def _scope_id(context: Any = None) -> str:
+    from agent_gateway.core.scope import request_scope_id
+
+    return request_scope_id(context)
+
+
+def resolve_rules(
+    scope_filter: Any = None,
+    context: Any = None,
+) -> list[dict[str, Any]]:
+    from agent_gateway.core.scope import bind_scope_filter, current_scope_filter
+
+    filt = scope_filter if scope_filter is not None else current_scope_filter()
+    with bind_scope_filter(filt):
+        out: list[dict[str, Any]] = []
+        for level in resolve_rules_levels(filt, context):
+            entries, path = _load_rules_entries(level.id)
+            for entry in entries:
+                out.append(
+                    {
+                        **entry,
+                        "level": level.id,
+                        "source_scope": entry.get("source_scope") or level.source_scope,
+                        "version": entry.get("version") or level.version,
+                        "path": str(path),
+                    }
+                )
+        return out
+
+
+def resolve_rule_entries(
+    scope_filter: Any = None,
+    context: Any = None,
+) -> list[dict[str, Any]]:
+    return resolve_rules(scope_filter, context)
+
+
+def load_rule_entries(
+    scope_filter: Any = None,
+    context: Any = None,
+) -> list[dict[str, Any]]:
+    return resolve_rules(scope_filter, context)
+
+
+def _run_phase3(
+    groups: list[dict[str, Any]],
+    today_str: str,
+    *,
+    scope: Any = None,
+    scope_filter: Any = None,
+    context: Any = None,
+) -> dict[str, Any]:
     """Phase 3: extract "rule/convention" specs from this cycle's aggregated memories, writing them to MCP/Rules/*.md.
 
     Only extract reusable, stable, actionable knowledge; incidental bugs, one-off
@@ -269,7 +554,19 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
     """
     if not groups:
         return {"skipped": "no_groups"}
+    with _scope_guard(scope, scope_filter):
+        return _run_phase3_impl(groups, today_str, context=context)
 
+
+def _run_phase3_impl(
+    groups: list[dict[str, Any]],
+    today_str: str,
+    *,
+    context: Any = None,
+) -> dict[str, Any]:
+    levels = rule_levels(context)
+    level_by_id = {item.id: item for item in levels}
+    level_ids = tuple(item.id for item in levels)
     separator = t("mcp.rules.topic_separator")
     facts_text = "\n".join(
         f"- {g.get('topic', '')}{separator}{g.get('facts', '')}" for g in groups
@@ -277,7 +574,7 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
 
     # Existing title lists, so the LLM can avoid duplicates during extraction
     existing_titles: dict[str, list[str]] = {}
-    for level in RULES_LEVELS:
+    for level in level_ids:
         entries, _ = _load_rules_entries(level)
         existing_titles[level] = [e["title"] for e in entries]
     empty = t("mcp.rules.empty_list")
@@ -286,7 +583,9 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
         for level, titles in existing_titles.items()
     )
     level_labels = "\n".join(
-        f"- {level}: {_level_label(level)}" for level in RULES_LEVELS
+        f"- {item.id}: {item.label} (scope={item.source_scope or '-'} "
+        f"version={item.version or '-'})"
+        for item in levels
     )
 
     prompt = prompt_loader.prompt(
@@ -332,14 +631,23 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
         "remaining": 0,
         "events": [],
     }
+    fallback_level = level_ids[0] if level_ids else "global"
     for norm in norms:
         title = str(norm.get("title", "")).strip()
-        level = str(norm.get("level", "global")).strip()
+        level = str(norm.get("level", fallback_level)).strip()
         summary = str(norm.get("summary", "")).strip()
         if not title or not summary:
             continue
-        if level not in RULES_LEVELS:
-            level = "global"
+        if level not in level_by_id:
+            level = fallback_level
+        spec = level_by_id.get(level)
+        source_scope = str(
+            norm.get("source_scope")
+            or norm.get("scope_id")
+            or (spec.source_scope if spec else "")
+            or _scope_id(context)
+        )
+        version = str(norm.get("version") or (spec.version if spec else "") or "")
         entries, path = _load_rules_entries(level)
         if any(e["title"] == title for e in entries):
             logger.info(f"Phase 3 skipping duplicate rule: {title}")
@@ -357,6 +665,8 @@ def _run_phase3(groups: list[dict[str, Any]], today_str: str) -> dict[str, Any]:
                 "norm": summary,
                 "keywords": keywords,
                 "source": str(norm.get("source", "")).strip(),
+                "source_scope": source_scope,
+                "version": version,
                 "date": today_str,
             }
         )

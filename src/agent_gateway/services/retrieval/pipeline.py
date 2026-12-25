@@ -573,6 +573,9 @@ class Pipeline:
             floor_fallback_count,
             rerank_fallback_count,
         )
+        if resolved_scope is not None:
+            trace_payload["scope_id"] = getattr(resolved_scope, "active_scope_id", "")
+            trace_payload["scope_mode"] = getattr(resolved_scope, "mode", "")
         if self.layered:
             trace_payload["status"] = status
             trace_payload["candidate_count"] = len(candidates)
@@ -606,6 +609,9 @@ class Pipeline:
             "errors": errors,
             "trace_id": trace_payload["trace_id"],
         }
+        if resolved_scope is not None:
+            payload["scope_id"] = getattr(resolved_scope, "active_scope_id", "")
+            payload["scope_mode"] = getattr(resolved_scope, "mode", "")
         if self.layered:
             payload["candidates"] = [
                 {

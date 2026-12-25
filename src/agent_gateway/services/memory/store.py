@@ -334,6 +334,22 @@ CREATE TABLE IF NOT EXISTS networks (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_networks_scope ON networks(tenant_id, scope_id);
+
+CREATE TABLE IF NOT EXISTS promotion_audit (
+  promotion_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_scope_id TEXT NOT NULL DEFAULT '',
+  target_scope_id TEXT NOT NULL DEFAULT '',
+  source_node_id TEXT NOT NULL DEFAULT '',
+  target_node_id TEXT NOT NULL DEFAULT '',
+  actor_user_id TEXT NOT NULL DEFAULT '',
+  actor_agent_id TEXT NOT NULL DEFAULT '',
+  edge_type TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  metadata TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_promotion_audit_scope
+  ON promotion_audit(source_scope_id, target_scope_id);
 """
 
 #: Created after `_ensure_columns`, so old tables get their new columns first.
@@ -362,6 +378,8 @@ CREATE INDEX IF NOT EXISTS idx_entities_scope ON entities(scope_id);
 CREATE INDEX IF NOT EXISTS idx_anchors_scope_id ON anchors(scope_id);
 CREATE INDEX IF NOT EXISTS idx_neurons_network ON neurons(network_id, scope_id);
 CREATE INDEX IF NOT EXISTS idx_synapses_network ON synapses(network_id, scope_id);
+CREATE INDEX IF NOT EXISTS idx_promotion_audit_scope
+  ON promotion_audit(source_scope_id, target_scope_id);
 """
 
 NODE_FIELDS = (
@@ -1067,6 +1085,20 @@ def connect(
                 "created_at TEXT NOT NULL);"
                 "CREATE INDEX IF NOT EXISTS idx_entity_merge_proposals_scope "
                 "ON entity_merge_proposals(source_scope_id, target_scope_id);"
+                "CREATE TABLE IF NOT EXISTS promotion_audit ("
+                "promotion_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "source_scope_id TEXT NOT NULL DEFAULT '',"
+                "target_scope_id TEXT NOT NULL DEFAULT '',"
+                "source_node_id TEXT NOT NULL DEFAULT '',"
+                "target_node_id TEXT NOT NULL DEFAULT '',"
+                "actor_user_id TEXT NOT NULL DEFAULT '',"
+                "actor_agent_id TEXT NOT NULL DEFAULT '',"
+                "edge_type TEXT NOT NULL DEFAULT '',"
+                "reason TEXT NOT NULL DEFAULT '',"
+                "metadata TEXT,"
+                "created_at TEXT NOT NULL);"
+                "CREATE INDEX IF NOT EXISTS idx_promotion_audit_scope "
+                "ON promotion_audit(source_scope_id, target_scope_id);"
             )
             connection.commit()
         yield connection
