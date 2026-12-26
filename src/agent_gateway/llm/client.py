@@ -29,7 +29,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import time
 from collections.abc import Mapping
@@ -38,7 +37,6 @@ from typing import Any
 
 import httpx
 
-from agent_gateway.core import config as gateway_config
 from agent_gateway.core import llm_contract
 from agent_gateway.core.config import (
     ai_api_key,
@@ -56,7 +54,6 @@ from agent_gateway.core.types import JsonValue, require_object
 # observability surface for LLM failures, distinguishing call sites by `label`.
 # `json_format=True` because this module outputs only JSON structures.
 logger = setup_logging("llm_client", json_format=True)
-_server_logger = setup_logging("server")
 
 #: Protocol identifiers. Consistent with `proxy_provider`'s values (that is the authority for the provider config surface).
 API_OPENAI = "openai"
@@ -230,97 +227,18 @@ def _legacy_target(context: Any = None) -> LLMTarget:
     )
 
 
-def _profile_field(entry: Mapping[str, Any], *names: str) -> str:
-    for name in names:
-        value = entry.get(name)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
+def resolve_llm_target(context: Any = None) -> LLMTarget:
+    """Resolve the LLM target from `llm.baseURL`/`llm.model`/`llm.apiKey`."""
+    return _legacy_target(context)
 
 
-def _profile_endpoint(base_url: str, api_format: str) -> str:
-    base = base_url.strip().rstrip("/")
-    if not base:
-        return ""
-    if base.endswith(("/chat/completions", "/messages")):
-        return base
-    if api_format == API_ANTHROPIC:
-        return base + ("/messages" if base.endswith("/v1") else "/v1/messages")
-    return base + "/chat/completions"
-
-
-def _log_profile_resolved(profile: str, context: Any, model: str) -> None:
-    tenant_id = str(getattr(context, "tenant_id", "") or "")
-    payload = {
-        "ts": format_utc_timestamp(),
-        "msg": str(Event.LLM_PROFILE_RESOLVED),
-        "event": str(Event.LLM_PROFILE_RESOLVED),
-        "profile": profile,
-        "tenant_id": tenant_id,
-        "model": model,
-    }
-    _server_logger.info(json.dumps(payload, ensure_ascii=False))
-
-
-def resolve_llm_target(
-    context: Any = None,
-    profile: str | None = None,
-    project: Any | None = None,
-) -> LLMTarget:
-    """Resolve the LLM target from an explicit profile, project default or legacy `llm.*`."""
-    if context is None:
-        from agent_gateway.core.tenant import current_tenant_context
-
-        context = current_tenant_context()
-    legacy = _legacy_target(context)
-    project_profile = str(getattr(project, "llm_provider_profile", "") or "").strip()
-    selected = (
-        str(profile or "").strip()
-        or project_profile
-        or gateway_config.llm_default_profile(context)
-    )
-    if not selected:
-        return legacy
-    profiles = gateway_config.llm_profiles(context)
-    raw_entry = profiles.get(selected)
-    entry: Mapping[str, Any] = raw_entry if isinstance(raw_entry, Mapping) else {}
-    base_url = _profile_field(entry, "baseURL", "baseUrl", "url") or legacy.endpoint
-    if base_url == legacy.endpoint and base_url:
-        if base_url.endswith("/chat/completions"):
-            base_url = base_url[: -len("/chat/completions")]
-    api_format = (
-        _profile_field(entry, "apiFormat", "api_format") or API_OPENAI
-    ).lower()
-    if api_format not in (API_OPENAI, API_ANTHROPIC):
-        api_format = API_OPENAI
-    model = _profile_field(entry, "model") or legacy.model
-    key_env = _profile_field(entry, "apiKeyEnv", "api_key_env")
-    api_key = os.environ.get(key_env, "") if key_env else ""
-    if not api_key:
-        api_key = _profile_field(entry, "apiKey", "api_key")
-    if not api_key and base_url.rstrip("/") == _legacy_target(
-        context
-    ).endpoint.removesuffix("/chat/completions").rstrip("/"):
-        api_key = legacy.api_key
-    endpoint = _profile_endpoint(base_url, api_format)
-    _log_profile_resolved(selected, context, model)
-    return LLMTarget(
-        endpoint=endpoint,
-        model=model,
-        api_key=api_key,
-        api_format=api_format,
-    )
-
-
-def _resolve_call_target(profile: str | None, project: Any | None) -> LLMTarget:
-    if profile or project is not None:
-        return resolve_llm_target(None, profile, project)
+def _resolve_call_target() -> LLMTarget:
     return default_target()
 
 
 def default_target(context: Any = None) -> LLMTarget:
-    """Resolve the default LLM target via `resolve_llm_target(context, None)`."""
-    return resolve_llm_target(context, None)
+    """Resolve the default LLM target via `resolve_llm_target(context)`."""
+    return resolve_llm_target(context)
 
 
 def is_configured(target: LLMTarget | None = None) -> bool:
@@ -655,14 +573,12 @@ def _run_sync_chat(
     disable_thinking: bool,
     extra_body: Mapping[str, JsonValue] | None,
     target: LLMTarget | None,
-    profile: str | None = None,
-    project: Any | None = None,
     label: str,
     retry: RetryPolicy | None,
     strict: bool,
 ) -> tuple[str | None, _Failure | None]:
     policy = retry or SINGLE_ATTEMPT
-    tgt = target or _resolve_call_target(profile, project)
+    tgt = target or _resolve_call_target()
     if not tgt.ready:
         _emit_log(
             Event.LLM_NOT_CONFIGURED,
@@ -718,8 +634,6 @@ def chat(
     disable_thinking: bool = False,
     extra_body: Mapping[str, JsonValue] | None = None,
     target: LLMTarget | None = None,
-    profile: str | None = None,
-    project: Any | None = None,
     label: str = "llm_chat",
     retry: RetryPolicy | None = None,
     raise_on_error: bool = False,
@@ -740,8 +654,6 @@ def chat(
         disable_thinking=disable_thinking,
         extra_body=extra_body,
         target=target,
-        profile=profile,
-        project=project,
         label=label,
         retry=retry,
         strict=raise_on_error,
@@ -763,8 +675,6 @@ def chat_result(
     disable_thinking: bool = False,
     extra_body: Mapping[str, JsonValue] | None = None,
     target: LLMTarget | None = None,
-    profile: str | None = None,
-    project: Any | None = None,
     label: str = "llm_chat",
     retry: RetryPolicy | None = None,
 ) -> LLMCallResult:
@@ -778,8 +688,6 @@ def chat_result(
         disable_thinking=disable_thinking,
         extra_body=extra_body,
         target=target,
-        profile=profile,
-        project=project,
         label=label,
         retry=retry,
         strict=False,
@@ -818,8 +726,6 @@ async def achat(
     disable_thinking: bool = False,
     extra_body: Mapping[str, JsonValue] | None = None,
     target: LLMTarget | None = None,
-    profile: str | None = None,
-    project: Any | None = None,
     label: str = "llm_achat",
     retry: RetryPolicy | None = None,
 ) -> str | None:
@@ -829,7 +735,7 @@ async def achat(
     event loop of first use, and this module is imported by multiple processes.
     """
     policy = retry or SINGLE_ATTEMPT
-    tgt = target or _resolve_call_target(profile, project)
+    tgt = target or _resolve_call_target()
     if not tgt.ready:
         _emit_log(
             Event.LLM_NOT_CONFIGURED,

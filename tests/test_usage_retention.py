@@ -44,6 +44,42 @@ class UsageRetentionTest(unittest.TestCase):
         conn.close()
         self.assertEqual(stamps, [recent])
 
+    def test_api_usage_migration_adds_requested_model(self) -> None:
+        conn = sqlite3.connect(self.usage)
+        conn.execute(
+            """
+            CREATE TABLE api_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                model TEXT,
+                stop_reason TEXT,
+                request_level TEXT,
+                route_tier TEXT,
+                route_reason TEXT,
+                profile_hash TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO api_usage(timestamp, model, profile_hash) VALUES (?, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(), "m", "legacy"),
+        )
+        conn.commit()
+        conn.close()
+
+        usage_db.init_db()
+
+        conn = sqlite3.connect(self.usage)
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(api_usage)")]
+        conn.execute(
+            "UPDATE api_usage SET requested_model = ? WHERE model = ?",
+            ("alias/m", "m"),
+        )
+        row = conn.execute("SELECT model, requested_model FROM api_usage").fetchone()
+        conn.close()
+        self.assertIn("requested_model", columns)
+        self.assertEqual(row, ("m", "alias/m"))
+
     def test_tool_output_drops_rows_older_than_5_days(self) -> None:
         usage_db.init_tool_output_db()
         expired = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()

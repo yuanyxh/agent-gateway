@@ -150,7 +150,6 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "network_build_truncated",
                 "proxy_auth_denied",
                 "usage_scope_missing",
-                "llm_profile_resolved",
                 "scope_rebuild",
             },
         )
@@ -1767,6 +1766,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                     "model": "test-model",
                     "messages": [{"role": "user", "content": "hi"}],
                 },
+                requested_model="test-model",
                 body_bytes=b"{}",
                 record_request_body={
                     "model": "test-model",

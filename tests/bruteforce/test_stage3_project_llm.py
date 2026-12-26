@@ -21,8 +21,7 @@ from agent_gateway.core.project_registry import (
     resolve_project_path,
 )
 from agent_gateway.core.tenant import TenantContext
-from agent_gateway.llm import client
-from agent_gateway.services.proxy import proxy_config, proxy_state
+from agent_gateway.services.proxy import proxy_config
 
 
 class Stage3BruteforceTest(unittest.TestCase):
@@ -163,14 +162,13 @@ class Stage3BruteforceTest(unittest.TestCase):
                     "ownership": {"tenant": "acme"},
                     "project": {"id": "p1", "name": "Proj"},
                     "memory": {"scope": "bad scope!!", "retrievalMode": "nope"},
-                    "llm": {"providerProfile": "corp", "apiKey": "sk-leak"},
+                    "extras": {"apiKey": "sk-leak"},
                     "graph": {"includes": ["src/**"], "languages": ["python"]},
                 }
             ),
             encoding="utf-8",
         )
         rejected = project_config.load_project_config(str(self.project))
-        self.assertEqual(rejected.llm_provider_profile, "")
         self.assertNotIn("sk-leak", json.dumps(rejected.__dict__, default=str))
         (config_dir / "config.json").write_text(
             json.dumps(
@@ -182,86 +180,29 @@ class Stage3BruteforceTest(unittest.TestCase):
                         "scope": "personal:acme:alice",
                         "retrievalMode": "nope",
                     },
-                    "llm": {"providerProfile": "corp"},
                     "graph": {"includes": ["src/**"], "languages": ["python"]},
                 }
             ),
             encoding="utf-8",
         )
         loaded = project_config.load_project_config(str(self.project))
-        self.assertEqual(loaded.llm_provider_profile, "corp")
         self.assertEqual(loaded.retrieval_mode, "personal")
 
-    def test_llm_profile_fuzz_no_secret_or_endpoint_leak(self) -> None:
-        (self.tenant_root / "agent-gateway.yaml").write_text(
-            """
-llm:
-  baseURL: https://legacy.example/v1
-  model: legacy
-  apiKey: legacy-secret
-  profiles:
-    corp:
-      baseURL: https://corp.example/v1
-      model: corp-model
-      apiFormat: anthropic
-      apiKeyEnv: STAGE3_SECRET_ENV
-    broken:
-      baseURL: ""
-      model: ""
-      apiFormat: strange
-      apiKey: ""
-""",
-            encoding="utf-8",
-        )
-        config_loader.reset_cache()
-        with (
-            mock.patch.dict(os.environ, {"STAGE3_SECRET_ENV": "env-secret"}),
-            self.assertLogs("server", level="INFO") as logs,
-        ):
-            target = client.resolve_llm_target(self.ctx, "corp")
-        self.assertEqual(target.endpoint, "https://corp.example/v1/messages")
-        self.assertEqual(target.api_key, "env-secret")
-        joined = "\n".join(logs.output)
-        self.assertNotIn("env-secret", joined)
-        self.assertNotIn("corp.example", joined)
-        fallback = client.resolve_llm_target(self.ctx, "missing")
-        self.assertEqual(fallback.model, "legacy")
-        self.assertNotIn("env-secret", json.dumps(fallback.__dict__))
-
-    def test_proxy_profile_routing_ignores_unregistered_root(self) -> None:
+    def test_proxy_alias_routing(self) -> None:
         providers = [
             {"name": "default", "url": "https://default.example", "models": ["m1"]},
             {
                 "name": "corp",
                 "url": "https://corp.example",
                 "models": ["m2"],
-                "profile": "corp",
+                "aliases": {"corp/m1": "m2"},
             },
         ]
         cfg = cast(Any, SimpleNamespace(providers=providers, upstream_url=""))
-        selected, model = proxy_config._resolve_provider("", cfg, "corp")
-        self.assertEqual((selected["name"], model), ("corp", "m2"))
-        request = SimpleNamespace(headers={"X-Gateway-Project-Root": str(self.project)})
-        with self.assertRaises(ProjectPathDenied):
-            proxy_state._request_profile(request, self.ctx)  # type: ignore[arg-type]
-        register_project(self.ctx, "proj", str(self.project))
-        with self.assertRaises(Exception) as missing_ownership:
-            proxy_state._request_profile(request, self.ctx)  # type: ignore[arg-type]
+        selected, model, reason = proxy_config._match_provider("corp/m1", cfg)
         self.assertEqual(
-            getattr(missing_ownership.exception, "code", ""), "project_path_denied"
+            (selected["name"], model, reason), ("corp", "m2", "alias_match")
         )
-        self._write_ownership("acme")
-        (self.project / ".agent-gateway" / "config.json").write_text(
-            json.dumps(
-                {
-                    "version": 2,
-                    "ownership": {"tenant": "acme"},
-                    "llm": {"providerProfile": "corp"},
-                }
-            ),
-            encoding="utf-8",
-        )
-        self.assertEqual(proxy_state._request_profile(request, self.ctx), "corp")  # type: ignore[arg-type]
 
 
 def rng_stamp(payload: object) -> int:

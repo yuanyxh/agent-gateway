@@ -634,9 +634,18 @@ def _providers_payload(
             "api_key": item.get("apiKey", item.get("api_key", "")),
             "models": _json_list_value(item.get("models")),
         }
-        profile = item.get("profile")
-        if isinstance(profile, str) and profile.strip():
-            entry["profile"] = profile.strip()
+        aliases = item.get("aliases")
+        if isinstance(aliases, dict):
+            cleaned: dict[str, JsonValue] = {}
+            for alias, target in aliases.items():
+                if not isinstance(alias, str) or not isinstance(target, str):
+                    continue
+                alias_name = alias.strip()
+                target_model = target.strip()
+                if alias_name and target_model:
+                    cleaned[alias_name] = target_model
+            if cleaned:
+                entry["aliases"] = cleaned
         payload.append(entry)
     return payload
 
@@ -1214,12 +1223,3 @@ def retrieval_mode(context: TenantContext | None = None) -> str:
         raw("retrieval.mode", "personal", context=context) or "personal"
     ).strip()
     return value if value in ("personal", "authorized", "global") else "personal"
-
-
-def llm_profiles(context: TenantContext | None = None) -> dict[str, JsonValue]:
-    node = raw("llm.profiles", {}, context=context)
-    return dict(node) if isinstance(node, dict) else {}
-
-
-def llm_default_profile(context: TenantContext | None = None) -> str:
-    return _auth_jwt_text("llm.defaultProfile", "", context)

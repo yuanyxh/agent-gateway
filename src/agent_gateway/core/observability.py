@@ -178,7 +178,6 @@ class Event(StrEnum):
     NETWORK_BUILD_TRUNCATED = "network_build_truncated"
     PROXY_AUTH_DENIED = "proxy_auth_denied"
     USAGE_SCOPE_MISSING = "usage_scope_missing"
-    LLM_PROFILE_RESOLVED = "llm_profile_resolved"
     SCOPE_REBUILD = "scope_rebuild"
     AGENT_ID_UNVERIFIED = "agent_id_unverified"
 
@@ -847,7 +846,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["latency_ms", "method", "model", "msg", "path", "status"],
-            optional_fields=[],
+            optional_fields=["requested_model"],
             controlled_fields=[],
         )
     )
@@ -1374,11 +1373,6 @@ def _build_specs() -> tuple[EventSpec, ...]:
             ["tenant_id"],
         ),
         (
-            "llm_profile_resolved",
-            ["ts", "msg", "event", "profile"],
-            ["tenant_id", "model"],
-        ),
-        (
             "scope_rebuild",
             ["ts", "msg", "event", "scope_id"],
             ["tenant_id"],
@@ -1495,7 +1489,6 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "network_build_truncated",
             "proxy_auth_denied",
             "usage_scope_missing",
-            "llm_profile_resolved",
             "scope_rebuild",
         ],
         rotation="general.logMaxSize/general.logBackupCount",

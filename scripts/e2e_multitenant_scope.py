@@ -16,8 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,7 +61,6 @@ from agent_gateway.core.scope import scope_filter_for  # noqa: E402
 from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.llm import client  # noqa: E402
 from agent_gateway.services.memory import store  # noqa: E402
-from agent_gateway.services.proxy import proxy_state  # noqa: E402
 
 SECRET = "STAGE4_SECRET_KEY"
 BODY = "STAGE4_PRIVATE_BODY"
@@ -210,10 +208,8 @@ def run() -> dict[str, Any]:
         }
         for tenant, ctx in ctxs.items():
             (Path(ctx.root) / "agent-gateway.yaml").write_text(
-                f"llm:\n  baseURL: http://127.0.0.1:{port}/legacy/v1\n"
-                "  model: legacy\n  apiKey: legacy\n  profiles:\n    corp:\n"
-                f"      baseURL: http://127.0.0.1:{port}/v1\n"
-                f"      model: {tenant}-model\n      apiKey: {SECRET}\n",
+                f"llm:\n  baseURL: http://127.0.0.1:{port}/v1\n"
+                f"  model: {tenant}-model\n  apiKey: {SECRET}\n",
                 encoding="utf-8",
             )
         config_loader.reset_cache()
@@ -268,8 +264,7 @@ def run() -> dict[str, Any]:
         project = TMP / "project"
         (project / ".agent-gateway").mkdir(parents=True)
         (project / ".agent-gateway" / "config.json").write_text(
-            '{"version":2,"memory":{"retrievalMode":"authorized"},'
-            '"llm":{"providerProfile":"corp"}}',
+            '{"version":2,"memory":{"retrievalMode":"authorized"}}',
             encoding="utf-8",
         )
         outside = TMP / "outside"
@@ -291,19 +286,12 @@ def run() -> dict[str, Any]:
             cross_denied = False
         except ProjectPathDenied:
             cross_denied = True
-        request = SimpleNamespace(headers={"X-Gateway-Project-Root": str(project)})
         checks["project"] = {
             "denied_escape": denied == 3,
             "cross_tenant": cross_denied,
-            "profile": proxy_state._request_profile(cast(Any, request), ctxs["acme"])
-            == "corp",
-            "secret_rejected": project_config.load_project_config(
-                str(project)
-            ).llm_provider_profile
-            == "corp",
         }
         with bind_tenant_context(ctxs["acme"]):
-            text = client.chat(BODY, profile="corp")
+            text = client.chat(BODY)
         checks["llm"] = {
             "text": text == "ok",
             "model": bool(received and received[0]["model"] == "acme-model"),
@@ -319,7 +307,6 @@ def run() -> dict[str, Any]:
         checks["legacy_config"] = {
             "includes": list(v1_cfg.graph_includes) == ["src/**"],
             "languages": list(v1_cfg.graph_languages) == ["python"],
-            "default_profile": v1_cfg.llm_provider_profile == "",
         }
         checks["migration"] = _migration_check(TMP)
         nested = subprocess.run(

@@ -34,7 +34,6 @@
         "network_build_truncated",
         "proxy_auth_denied",
         "usage_scope_missing",
-        "llm_profile_resolved",
         "scope_rebuild"
       ],
       "rotation": "general.logMaxSize/general.logBackupCount",
@@ -610,22 +609,6 @@
         "controlled_fields": [],
         "internal_trace": false
       },
-      "llm_profile_resolved": {
-        "format": "json",
-        "marker": "",
-        "required_fields": [
-          "ts",
-          "msg",
-          "event",
-          "profile"
-        ],
-        "optional_fields": [
-          "tenant_id",
-          "model"
-        ],
-        "controlled_fields": [],
-        "internal_trace": false
-      },
       "scope_rebuild": {
         "format": "json",
         "marker": "",
@@ -1056,7 +1039,9 @@
           "path",
           "status"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "requested_model"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },

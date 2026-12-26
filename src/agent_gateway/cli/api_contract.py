@@ -212,8 +212,6 @@ def _routes() -> list[dict[str, Any]]:
                     "extra_body": _field("object"),
                     "label": _field("string", default="host_chat"),
                     "background": _field("boolean", default=False),
-                    "profile": _field("string", default=""),
-                    "provider": _field("string", default=""),
                 }
             },
             response={

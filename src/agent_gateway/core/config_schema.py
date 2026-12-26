@@ -1050,7 +1050,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
                     "url": "string",
                     "apiFormat": "string",
                     "apiKey": "string",
-                    "profile": "string",
+                    "aliases": "object",
                     "models": "array",
                 },
             }
@@ -1166,8 +1166,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     _add_retrieval_keys(keys)
     _add_search_keys(keys)
 
-    add(_key("llm.profiles", {}, type_="object", owner=OWNER_HOST))
-    add(_key("llm.defaultProfile", "", type_="string", owner=OWNER_HOST))
     add(
         _key(
             "projects",

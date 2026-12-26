@@ -30,13 +30,12 @@ _SECRET_KEY = re.compile(
     r"private[_-]?key|credential",
     re.I,
 )
-_TOP_LEVEL_V2 = frozenset({"version", "project", "ownership", "memory", "llm", "graph"})
+_TOP_LEVEL_V2 = frozenset({"version", "project", "ownership", "memory", "graph"})
 _TOP_LEVEL_V1 = frozenset({"version", "includes", "excludes", "languages"})
 _SECTION_KEYS: dict[str, frozenset[str]] = {
     "project": frozenset({"id", "name"}),
     "ownership": frozenset({"tenant", "organization", "department", "owner"}),
     "memory": frozenset({"scope", "retrievalMode"}),
-    "llm": frozenset({"providerProfile"}),
     "graph": frozenset({"includes", "excludes", "languages"}),
 }
 
@@ -52,7 +51,6 @@ class ProjectConfig:
     owner: str = ""
     memory_scope: str = "personal"
     retrieval_mode: str = "personal"
-    llm_provider_profile: str = ""
     graph_includes: tuple[str, ...] = ()
     graph_excludes: tuple[str, ...] = ()
     graph_languages: tuple[str, ...] = ()
@@ -115,7 +113,7 @@ def _section_unknown(
     data: dict[str, JsonValue], sections: dict[str, dict[str, JsonValue]]
 ) -> dict[str, dict[str, JsonValue]]:
     nested: dict[str, dict[str, JsonValue]] = {}
-    for section in ("project", "ownership", "memory", "llm", "graph"):
+    for section in ("project", "ownership", "memory", "graph"):
         node = sections.get(section)
         if not isinstance(node, dict):
             continue
@@ -138,12 +136,10 @@ def _parse(raw: JsonValue) -> ProjectConfig:
         project = _object(data.get("project"))
         ownership = _object(data.get("ownership"))
         memory = _object(data.get("memory"))
-        llm = _object(data.get("llm"))
         sections = {
             "project": project,
             "ownership": ownership,
             "memory": memory,
-            "llm": llm,
             "graph": _object(data.get("graph")),
         }
         reserved = _TOP_LEVEL_V2
@@ -151,7 +147,6 @@ def _parse(raw: JsonValue) -> ProjectConfig:
         project = {}
         ownership = {}
         memory = {}
-        llm = {}
         sections = {"graph": _object(data.get("graph"))}
         reserved = _TOP_LEVEL_V1
     graph_node = sections.get("graph")
@@ -183,7 +178,6 @@ def _parse(raw: JsonValue) -> ProjectConfig:
         owner=_text(ownership.get("owner")),
         memory_scope=scope,
         retrieval_mode=retrieval,
-        llm_provider_profile=_text(llm.get("providerProfile")),
         graph_includes=includes,
         graph_excludes=excludes,
         graph_languages=languages,
@@ -326,7 +320,6 @@ def project_config_payload(config: ProjectConfig) -> dict[str, JsonValue]:
             "scope": config.memory_scope,
             "retrievalMode": config.retrieval_mode,
         },
-        "llm": {"providerProfile": config.llm_provider_profile},
         "graph": graph_node,
         "includes": includes,
         "excludes": excludes,

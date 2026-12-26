@@ -33,10 +33,7 @@ class Stage4SoakTest(unittest.TestCase):
             root.mkdir()
             (root / "agent-gateway.yaml").write_text(
                 f"llm:\n  baseURL: https://{tenant}.example/v1\n"
-                f"  model: {tenant}-legacy\n  apiKey: key\n  defaultProfile: fast\n"
-                "  profiles:\n    fast:\n"
-                f"      baseURL: https://{tenant}.example/v1\n"
-                f"      model: {tenant}-fast\n",
+                f"  model: {tenant}-legacy\n  apiKey: key\n",
                 encoding="utf-8",
             )
             self.ctxs[tenant] = TenantContext(tenant, user, str(root))
@@ -81,7 +78,7 @@ class Stage4SoakTest(unittest.TestCase):
                     with self.assertRaises(ProjectPathDenied):
                         resolve_project_path(self.ctxs[tenant], candidate)
             elif action == "llm":
-                target = client.resolve_llm_target(self.ctxs[tenant], None)
+                target = client.resolve_llm_target(self.ctxs[tenant])
                 self.assertTrue(target.model.startswith(tenant))
             else:
                 self.assertEqual(len(list_projects(self.ctxs[tenant])), 6)

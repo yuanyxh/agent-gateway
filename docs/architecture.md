@@ -64,7 +64,7 @@ Gateway 由四个独立角色组成，由宿主 `GatewayProcessSupervisor` 按�
 ## 项目注册与 LLM 路由
 
 - `core/project_registry.py` 是项目白名单的唯一入口：租户 `projects.json` 与配置 `projects` 列表合并，路径经 `realpath` 与 `commonpath` 校验；CLI `agent-gateway projects register|list` 与宿主 local 工作区自动登记共用同一实现；`project_lookup`/`project_impact`、记忆图工具与 `services/graph/refresh.py` 统一经 `resolve_project_path`，定时器键含 tenant/project。
-- `llm/client.py` 的 `resolve_llm_target(context, profile, project)` 统一解析显式 profile、项目 `llm_provider_profile`、`llm.defaultProfile` 与 `llm.*`；token-proxy 的 provider `profile`、`X-Gateway-Profile` 与项目配置决定上游 provider，凭据仅经配置/env 解析且日志脱敏。
+- `llm/client.py` 的 `resolve_llm_target(context)` 解析 `llm.*` 默认目标（`baseURL`/`model`/`apiKey`）；token-proxy 的路由顺序为 `body.model` 精确匹配 provider `models`、provider `aliases` 别名命中（上游模型改写为真实模型）与默认 provider 兜底，凭据仅经配置/env 解析且日志脱敏。
 
 ## 已知边界
 
