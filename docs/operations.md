@@ -50,13 +50,13 @@ curl -s http://127.0.0.1:9001/metrics
 
 ```bash
 # 只读检查
-python3 scripts/reconcile_memory_projection.py --dry-run
+PYTHONPATH=src .venv/bin/python scripts/reconcile_memory_projection.py --dry-run
 
 # 执行对账（需要主存储时自动启动租户 MemoryRuntime）
-python3 scripts/reconcile_memory_projection.py --apply --limit 100
+PYTHONPATH=src .venv/bin/python scripts/reconcile_memory_projection.py --apply --limit 100
 
 # 续跑完整扫描
-python3 scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cursor>"
+PYTHONPATH=src .venv/bin/python scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cursor>"
 ```
 
 - 非零退出码表示本次存在错误或失败任务（`status=error|busy`、`failed>0`、`errors>0`）。
@@ -75,7 +75,7 @@ python3 scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cu
 ## 多租户部署、迁移与回滚
 
 1. 升级前停止角色进程，备份 `agent-gateway.yaml`、`<tenant_root>/projects.json`、`memory_graph.sqlite`、`data/` 与 Qdrant 存储（或执行记忆快照导出）。
-2. 启动新版本完成 schema v13（含 v12 scope 回填）；升级前 `VACUUM INTO` 生成 `pre-v13`（及更早版本）备份。v13 为 `entities`/`anchors`/`entity_aliases` 增加 `owner_user_id`：个人 scope 旧 self 实体 ID 保持不变，共享 scope 旧 self 按 evidence 记忆用户归属重建到对应用户实体，无法归属的降级 `role=legacy_self` 且保留事实但不再以 self 返回。迁移幂等可续跑，如中断按日志 `migration_*`/`legacy_scope_backfill` 与 `scripts/migrate_memory_scope.py --cursor` 续跑。
+2. 启动新版本完成 schema v13（含 v12 scope 回填）；升级前 `VACUUM INTO` 生成 `pre-v13`（及更早版本）备份。v13 为 `entities`/`anchors`/`entity_aliases` 增加 `owner_user_id`：个人 scope 旧 self 实体/锚点/别名归并到 scope canonical self ID（已 v13 库连接时幂等自修复），共享 scope 旧 self 按 evidence 记忆用户归属重建到对应用户实体，无法归属的降级 `role=legacy_self` 且保留事实但不再以 self 返回。迁移幂等可续跑，如中断按日志 `migration_*`/`legacy_scope_backfill` 与 `scripts/migrate_memory_scope.py --cursor` 续跑。
 3. 命名租户必须显式设置 `server.auth.mode: jwt`（`local` 仅允许 `local` 单租户）；JWT 配置 `server.auth.jwt.{issuer,audience,jwksUrl,jwksFile,algorithms,clockSkewSeconds,tenantClaim,userClaim,agentClaim,scopeClaim,jwksTtlSeconds,jwksMaxStaleSeconds,jwksMinRefreshSeconds,jwksFetchTimeoutSeconds}`（JWKS 默认 300/900/60/3 秒，`jwksUrl` 仅允许 https 或回环 http，cache key 含 tenant+issuer），无状态鉴权由企业网关签发，网关仅验签与作用域校验。`scope_ids` 只声明可读范围，写入需 `writable_scope_ids` claim（缺省仅个人 scope 可写；显式空数组为只读；必须属于可读范围，否则拒绝）；写权限不足返回 `403 scope_forbidden`。`server.auth.members` 在 JWT 模式必须配置（支持列表/逗号字符串/租户映射对象与 `["*"]` 通配），缺失或非法 fail-closed。
 4. 成员生命周期：`agent-gateway tenants validate` 校验租户表/root/auth/成员配置；`agent-gateway members list|add|remove --tenant <id> --user <id>` 原子更新租户配置 `server.auth.members`（`.bak` 备份、失败回滚、审计事件、不输出凭据），成员移除后下一请求即拒绝。
 5. 多租户进程由 `agent-gateway supervisor run` 驱动：按严格租户表为每个租户拉起 memory-worker/scheduler-worker，独立崩溃检测、指数退避重启、状态写 `<tenant_root>/runtime/<role>.json`，关闭时先终止全部再限时等待；`memory-worker`/`scheduler-worker` 直接启动时遇到多租户表退出码 2。edge/proxy/supervisor 对非法/重复/重叠/符号链接租户表启动即退出 2。

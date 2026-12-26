@@ -278,9 +278,7 @@ def proxy_contract() -> dict[str, Any]:
             "errors": {
                 "proxy_not_configured": {
                     "http_status": 503,
-                    "legacy_body": {
-                        "error": "MODEL_PROXY_URL / MODEL_PROXY_PROVIDERS not configured"
-                    },
+                    "legacy_body": {"error": "MODEL_PROXY_PROVIDERS not configured"},
                 },
                 "upstream_error": {
                     "http_status": 502,
@@ -302,7 +300,6 @@ def proxy_contract() -> dict[str, Any]:
                 "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
                 "alias": "body.model matches a provider alias -> that provider; upstream model becomes the alias target",
                 "fallback": "providers[0] with its models[0]",
-                "legacy_single_upstream": "when providers empty use server.proxy.url and pass key",
             },
             "provider_fields": {
                 proxy_provider.KEY_NAME: {"type": "string", "required": True},
@@ -311,12 +308,10 @@ def proxy_contract() -> dict[str, Any]:
                     "type": "string",
                     "enum": ["anthropic", "openai"],
                     "default": "anthropic",
-                    "aliases": ["apiFormat"],
                 },
                 proxy_provider.KEY_API_KEY: {
                     "type": "string",
                     "required": False,
-                    "aliases": ["apiKey"],
                 },
                 proxy_provider.KEY_ALIASES: {
                     "type": "object",
@@ -351,7 +346,6 @@ def proxy_contract() -> dict[str, Any]:
                     ),
                 )
                 for path in (
-                    "server.proxy.url",
                     "server.proxy.providers",
                     "server.proxy.classifierModel",
                     "server.proxy.clientAccel",

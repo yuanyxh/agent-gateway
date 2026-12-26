@@ -738,9 +738,9 @@ def preview_text(view: dict[str, Any]) -> tuple[str, bool]:
     return text[: PREVIEW_MAX_CHARS - 1].rstrip() + "…", True
 
 
-def db_summary_stats(
+def _summary_state(
     db_path: str | None = None, scope_filter: Any = None
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[tuple[str, str]]]:
     if scope_filter is None:
         from agent_gateway.core.scope import current_scope_filter
 
@@ -791,20 +791,42 @@ def db_summary_stats(
     }
     ok = error = stale = missing = 0
     oldest: str | None = None
+    due: list[tuple[str, str]] = []
+    empty_hash = facts_hash(facts_snapshot([]))
     for anchor_id in active_ids:
         raw_facts = loaded.get(anchor_id, ([], [], 0, 0))[0]
         facts = [fact for fact in raw_facts if int(fact.get("evidence_count") or 0) > 0]
+        anchor_scope = scope_by_anchor.get(anchor_id, "")
+        row = by_key.get((anchor_id, lang, anchor_scope))
         if not facts:
+            if row is None:
+                continue
+            if (
+                row["content"]
+                and row["status"] == "ok"
+                and row["facts_hash"] == empty_hash
+                and row["model"] == model
+                and row["prompt_sha256"] == prompt_sha
+            ):
+                continue
+            stale += 1
+            if row["status"] == "error":
+                error += 1
+            due.append((anchor_id, anchor_scope))
+            updated = row["updated_at"]
+            if updated and (oldest is None or updated < oldest):
+                oldest = updated
             continue
         snapshot_hash = facts_hash(facts_snapshot(facts))
-        row = by_key.get((anchor_id, lang, scope_by_anchor.get(anchor_id, "")))
         if row is None:
             missing += 1
             stale += 1
+            due.append((anchor_id, anchor_scope))
             continue
         if row["status"] == "error":
             error += 1
             stale += 1
+            due.append((anchor_id, anchor_scope))
         elif (
             row["content"]
             and row["facts_hash"] == snapshot_hash
@@ -815,10 +837,11 @@ def db_summary_stats(
             continue
         else:
             stale += 1
+            due.append((anchor_id, anchor_scope))
         updated = row["updated_at"]
         if updated and (oldest is None or updated < oldest):
             oldest = updated
-    return {
+    stats = {
         "rows": len(rows),
         "ok": ok,
         "error": error,
@@ -826,3 +849,17 @@ def db_summary_stats(
         "missing": missing,
         "oldest_stale_updated_at": oldest,
     }
+    return stats, due
+
+
+def db_summary_stats(
+    db_path: str | None = None, scope_filter: Any = None
+) -> dict[str, Any]:
+    return _summary_state(db_path, scope_filter)[0]
+
+
+def due_for_schedule(
+    db_path: str | None = None, scope_filter: Any = None
+) -> list[tuple[str, str]]:
+    """Active anchors with facts whose summary is missing or stale."""
+    return _summary_state(db_path, scope_filter)[1]

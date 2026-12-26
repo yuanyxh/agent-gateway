@@ -161,7 +161,7 @@ def _filter_by_tags(memories: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Skip memories containing excluded tags (workflow/format entries, not technical knowledge).
 
     The excluded-tag list is read from the SUMMARY_EXCLUDE_TAGS environment variable
-    (comma-separated), or from the mcp.excludeTags config in config.yaml.
+    (comma-separated), or from the notes.excludeTags config.
     """
     exclude = summary_exclude_tags()
     if not exclude:

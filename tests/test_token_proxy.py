@@ -93,14 +93,13 @@ class ProxyTestBase(unittest.IsolatedAsyncioTestCase):
             {
                 "name": "fake",
                 "url": f"http://127.0.0.1:{self.upstream_server.port}",
-                "apiFormat": self.provider_format,
-                "apiKey": "",
+                "api_format": self.provider_format,
+                "api_key": "",
                 "models": ["test-model"],
             }
         ]
         self._proxy_config = replace(
             ProxyConfig.from_config(),
-            upstream_url="",
             providers_json=json.dumps(providers),
             providers=tuple(providers),
             tool_output_dedup_enabled=False,
@@ -249,15 +248,15 @@ class AliasRoutingTests(ProxyTestBase):
             {
                 "name": "personal",
                 "url": upstream_url,
-                "apiFormat": "openai",
-                "apiKey": "personal-key",
+                "api_format": "openai",
+                "api_key": "personal-key",
                 "models": ["shared-model"],
             },
             {
                 "name": "corp",
                 "url": upstream_url,
-                "apiFormat": "openai",
-                "apiKey": "corp-key",
+                "api_format": "openai",
+                "api_key": "corp-key",
                 "models": ["shared-model", "corp-model"],
                 "aliases": {"corp/shared": "shared-model"},
             },
@@ -346,8 +345,8 @@ class UpstreamErrorLogTests(ProxyTestBase):
             {
                 "name": "dead",
                 "url": "http://127.0.0.1:1",
-                "apiFormat": "anthropic",
-                "apiKey": "",
+                "api_format": "anthropic",
+                "api_key": "",
                 "models": ["test-model"],
             }
         ]
@@ -648,15 +647,15 @@ class ClassifierInjectionTests(ProxyTestBase):
             {
                 "name": "mimo",
                 "url": upstream_url,
-                "apiFormat": "anthropic",
-                "apiKey": "",
+                "api_format": "anthropic",
+                "api_key": "",
                 "models": ["test-model"],
             },
             {
                 "name": "deepseek",
                 "url": upstream_url,
-                "apiFormat": "anthropic",
-                "apiKey": "",
+                "api_format": "anthropic",
+                "api_key": "",
                 "models": ["test-flash"],
             },
         ]

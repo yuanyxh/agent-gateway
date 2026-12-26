@@ -150,19 +150,17 @@ class ConfigFallbackTest(unittest.TestCase):
         self._write("llm:\n  model: m1\n")
         self.assertEqual(config.get("NOT_INJECTED_ENV", "x"), "x")
 
-    def test_output_filter_dual_key_list_fallback_and_numeric_coercion(self) -> None:
+    def test_output_filter_camel_case_and_numeric_coercion(self) -> None:
         self._write(
             "server:\n"
             "  proxy:\n"
             "    outputFilter:\n"
             "      maxBytes: true\n"
-            "      bypassTools: []\n"
-            "      bypass_tools: [read]\n"
+            "      bypassTools: [read]\n"
             "      rules:\n"
             "        - command: npm\n"
             "          maxBytes: true\n"
-            "          dropLines: []\n"
-            "          drop_lines: [a, b]\n"
+            "          dropLines: [a, b]\n"
         )
         payload = json.loads(config.proxy_output_filter_text())
         self.assertEqual(payload["max_bytes"], 1)

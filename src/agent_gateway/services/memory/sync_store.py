@@ -21,7 +21,6 @@ BACKOFF_MAX_SECONDS = 3600.0
 MAX_ATTEMPTS = 20
 SCAN_LEASE_KEY = "projection.scan_lease"
 SCAN_LEASE_SECONDS = 300.0
-DEFAULT_TENANT_SUBDIR = "tenants"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memory_projection_outbox (
@@ -735,9 +734,6 @@ class SyncStore:
                 params,
             )
             return int(cursor.rowcount)
-
-    def tombstone_scope(self, tombstone_id: int) -> dict[str, Any] | None:
-        return self.get_tombstone(tombstone_id)
 
     def list_tombstones(
         self,

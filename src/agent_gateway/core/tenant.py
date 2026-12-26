@@ -48,11 +48,6 @@ def bind_tenant_context(context: TenantContext) -> Iterator[TenantContext]:
         _CURRENT_CONTEXT.reset(token)
 
 
-def resolve_context(context: TenantContext | None) -> TenantContext | None:
-    """Prefer an explicit context; otherwise fall back to the bound context, if any."""
-    return context if context is not None else _CURRENT_CONTEXT.get()
-
-
 class TenantError(ValueError):
     """Rejected or missing tenant identity; carries the stable error code."""
 

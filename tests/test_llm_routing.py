@@ -67,7 +67,7 @@ class ModelAliasRoutingTest(unittest.TestCase):
                 "aliases": {"empty/alias": "anything"},
             },
         ]
-        self.cfg = cast(Any, SimpleNamespace(providers=self.providers, upstream_url=""))
+        self.cfg = cast(Any, SimpleNamespace(providers=self.providers))
 
     def test_model_match_wins_before_alias(self) -> None:
         selected, model, reason = proxy_config._match_provider("shared-model", self.cfg)
@@ -89,7 +89,6 @@ class ModelAliasRoutingTest(unittest.TestCase):
                         "aliases": {"m1": "m2"},
                     },
                 ],
-                upstream_url="",
             ),
         )
         selected, model, reason = proxy_config._match_provider("m1", cfg)
@@ -121,7 +120,6 @@ class ModelAliasRoutingTest(unittest.TestCase):
                         "aliases": {" a ": " m ", "bad": 1, "": "m"},
                     }
                 ],
-                upstream_url="",
             ),
         )
         selected, model, reason = proxy_config._match_provider("a", cfg)

@@ -1106,8 +1106,7 @@
           "msg",
           "port",
           "providers",
-          "tool_output_db",
-          "upstream"
+          "tool_output_db"
         ],
         "optional_fields": [
           "tenant_id"

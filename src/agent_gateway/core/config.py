@@ -47,7 +47,7 @@ _DEFAULT_SUMMARY_API_URL = ""
 _DEFAULT_NOTES_DIR = ""
 _DEFAULT_DATA_DIR = ""
 
-#: env name -> (config.yaml dotted path, serialization); fallback when env is empty.
+#: env name -> (gateway YAML dotted path, serialization); fallback when env is empty.
 _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "AI_API_KEY": ("llm.apiKey", "text"),
     "AI_LLM_TIMEOUT": ("llm.timeout", "text"),
@@ -135,7 +135,6 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "EMBEDDER_IDLE_UNLOAD_SECONDS": ("memory.embedder.idleUnloadSeconds", "text"),
     "MCP_SYNONYMS": ("server.mcp.synonyms", "json"),
     "MCP_TOOL_DEFAULTS": ("server.mcp.toolDefaults", "json"),
-    "MODEL_PROXY_URL": ("server.proxy.url", "text"),
     "MODEL_PROXY_PROVIDERS": ("server.proxy.providers", "json"),
     "MODEL_PROXY_CLIENT_ACCEL": ("server.proxy.clientAccel", "json"),
     "MODEL_PROXY_CLIENT_TEXT": ("server.proxy.clientText", "json"),
@@ -382,9 +381,7 @@ def notes_dir(context: TenantContext | None = None) -> str:
     scope_id = _notes_scope_id()
     if not scope_id:
         return base
-    scoped = os.path.join(base, "scopes", scope_id)
-    _migrate_legacy_notes(base, scoped, scope_id)
-    return scoped
+    return os.path.join(base, "scopes", scope_id)
 
 
 def _notes_scope_id() -> str:
@@ -399,32 +396,11 @@ def _notes_scope_id() -> str:
     return ""
 
 
-def _migrate_legacy_notes(base: str, scoped: str, scope_id: str) -> None:
-    from agent_gateway.core.scope import current_principal
-
-    principal = current_principal()
-    if principal is None or scope_id != principal.personal_scope:
-        return
-    if not os.path.isdir(base):
-        return
-    try:
-        os.makedirs(scoped, exist_ok=True)
-        for entry in os.listdir(base):
-            if entry == "scopes":
-                continue
-            source = os.path.join(base, entry)
-            target = os.path.join(scoped, entry)
-            if not os.path.exists(target):
-                os.rename(source, target)
-    except OSError:
-        return
-
-
 def data_dir(
     context: TenantContext | None = None,
     default: str = _DEFAULT_DATA_DIR,
 ) -> str:
-    """State root: tenant root, or `GATEWAY_HOME` for legacy callers."""
+    """State root: tenant root, or `GATEWAY_HOME` when no tenant is bound."""
     context = _effective_context(context)
     if context is not None:
         return context.root
@@ -609,14 +585,6 @@ def _env_int_or_none(
     return value
 
 
-def _fallback_list(node: dict[str, JsonValue], *keys: str) -> list[JsonValue]:
-    for key in keys:
-        value = node.get(key)
-        if value:
-            return _json_list_value(value)
-    return []
-
-
 def _providers_payload(
     context: TenantContext | None = None,
 ) -> list[dict[str, JsonValue]]:
@@ -630,8 +598,8 @@ def _providers_payload(
         entry: dict[str, JsonValue] = {
             "name": item.get("name", ""),
             "url": item.get("url", ""),
-            "api_format": item.get("apiFormat", item.get("api_format", "")),
-            "api_key": item.get("apiKey", item.get("api_key", "")),
+            "api_format": item.get("apiFormat", ""),
+            "api_key": item.get("apiKey", ""),
             "models": _json_list_value(item.get("models")),
         }
         aliases = item.get("aliases")
@@ -660,13 +628,6 @@ def proxy_providers_text(context: TenantContext | None = None) -> str:
 
 def proxies_payload(context: TenantContext | None = None) -> list[dict[str, JsonValue]]:
     return _providers_payload(context)
-
-
-def proxy_url(context: TenantContext | None = None) -> str:
-    raw = _env_nonempty("MODEL_PROXY_URL", context)
-    if raw is not None:
-        return raw.strip()
-    return _yaml_text("server.proxy.url", context)
 
 
 def proxy_classifier_model(context: TenantContext | None = None) -> str:
@@ -706,7 +667,7 @@ def _client_accel_payload(
         )
     return {
         "enabled": bool(node.get("enabled", True)),
-        "replace_defaults": _object_bool(node, "replaceDefaults", "replace_defaults"),
+        "replace_defaults": _object_bool(node, "replaceDefaults"),
         "clients": clients,
     }
 
@@ -729,7 +690,7 @@ def _client_text_payload(
         "continuation_prefixes": _json_list_value(node.get("continuationPrefixes")),
         "summary_prefixes": _json_list_value(node.get("summaryPrefixes")),
         "injected_tags": _json_list_value(node.get("injectedTags")),
-        "replace_defaults": _object_bool(node, "replaceDefaults", "replace_defaults"),
+        "replace_defaults": _object_bool(node, "replaceDefaults"),
     }
 
 
@@ -753,24 +714,18 @@ def _output_filter_payload(
             {
                 "command": item.get("command", ""),
                 "subcommand": item.get("subcommand", ""),
-                "max_bytes": _coerce_int(
-                    item.get("maxBytes", item.get("max_bytes", 0))
-                ),
-                "drop_lines": _fallback_list(item, "dropLines", "drop_lines"),
-                "keep_lines": _fallback_list(item, "keepLines", "keep_lines"),
+                "max_bytes": _coerce_int(item.get("maxBytes", 0)),
+                "drop_lines": _json_list_value(item.get("dropLines")),
+                "keep_lines": _json_list_value(item.get("keepLines")),
             }
         )
     return {
         "enabled": bool(node.get("enabled", True)),
-        "max_bytes": _coerce_int(node.get("maxBytes", node.get("max_bytes", 0))),
-        "format_compress": bool(
-            node.get("formatCompress", node.get("format_compress", True))
-        ),
-        "fold_repeated_lines": bool(
-            node.get("foldRepeatedLines", node.get("fold_repeated_lines", False))
-        ),
-        "bypass_tools": _fallback_list(node, "bypassTools", "bypass_tools"),
-        "shell_tools": _fallback_list(node, "shellTools", "shell_tools"),
+        "max_bytes": _coerce_int(node.get("maxBytes", 0)),
+        "format_compress": bool(node.get("formatCompress", True)),
+        "fold_repeated_lines": bool(node.get("foldRepeatedLines", False)),
+        "bypass_tools": _json_list_value(node.get("bypassTools")),
+        "shell_tools": _json_list_value(node.get("shellTools")),
         "rules": rules,
     }
 

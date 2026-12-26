@@ -254,10 +254,6 @@ class MemoryService:
             "retry_after_seconds": cooldown,
         }
 
-    async def ensure_hot(self) -> bool:
-        async with self.active():
-            return bool(await ensure_hot_memory(self.context))
-
     async def health(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "status": HEALTH_STATUS_OK,
@@ -2647,9 +2643,10 @@ class MemoryService:
             rows = connection.execute(
                 "SELECT entity_id, scope_id FROM anchors WHERE status='active'"
             ).fetchall()
+        due = await asyncio.to_thread(anchor_summary_store.due_for_schedule)
         grouped: dict[str, list[str]] = {}
-        for row in rows:
-            grouped.setdefault(str(row[1] or ""), []).append(str(row[0]))
+        for anchor_id, scope_id in due:
+            grouped.setdefault(str(scope_id or ""), []).append(str(anchor_id))
         scheduled = 0
         for scope_id, ids in grouped.items():
             scheduled += await asyncio.to_thread(
@@ -2658,7 +2655,7 @@ class MemoryService:
                 trigger="scheduled",
                 scope_id=scope_id,
             )
-        return {"scheduled": int(scheduled), "anchors": len(rows)}
+        return {"scheduled": int(scheduled), "anchors": len(rows), "due": len(due)}
 
     async def maintenance_auto_rejudge(self) -> dict[str, Any]:
         return dict(await anchor_rejudge.run_auto_rejudge())

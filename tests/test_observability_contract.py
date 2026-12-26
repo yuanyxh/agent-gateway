@@ -919,8 +919,8 @@ class ProxyEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             {
                 "name": "synthetic",
                 "url": "https://api.example.invalid",
-                "apiFormat": "anthropic",
-                "apiKey": "",
+                "api_format": "anthropic",
+                "api_key": "",
                 "models": ["m"],
             }
         ]
@@ -930,7 +930,6 @@ class ProxyEventCaptureTest(unittest.IsolatedAsyncioTestCase):
 
         cfg = replace(
             ProxyConfig.from_config(),
-            upstream_url="",
             providers_json=json.dumps(providers),
             providers=tuple(providers),
         )
@@ -1489,7 +1488,6 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
 
         cfg = replace(
             ProxyConfig.from_config(),
-            upstream_url="",
             providers_json=json.dumps([provider]),
             providers=(provider,),
         )
@@ -1545,7 +1543,6 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
 
         empty_cfg = replace(
             ProxyConfig.from_config(),
-            upstream_url="",
             providers_json="",
             providers=(),
         )
@@ -1559,7 +1556,6 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
 
         running_cfg = replace(
             empty_cfg,
-            upstream_url="http://upstream",
             providers_json=json.dumps([{"name": "p"}]),
             providers=({"name": "p"},),
         )

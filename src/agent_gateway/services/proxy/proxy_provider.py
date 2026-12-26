@@ -32,12 +32,6 @@ KEY_API_KEY = "api_key"
 KEY_MODELS = "models"
 KEY_ALIASES = "aliases"
 
-#: Legacy spellings (the Swift side used to be camelCase). Kept for reading only
-#: to support hand-written env debugging; new code always reads via the snake_case
-#: keys above.
-_LEGACY_FORMAT_KEY = "apiFormat"
-_LEGACY_API_KEY = "apiKey"
-
 #: For a provider to take part in routing, these keys must at least be non-empty.
 REQUIRED_KEYS = (KEY_NAME, KEY_URL, KEY_MODELS)
 
@@ -52,7 +46,7 @@ def api_format_of(provider: dict[str, Any]) -> str:
     direction — the request goes out and works, just in the wrong format, the
     hardest class of failure to troubleshoot.
     """
-    value = provider.get(KEY_API_FORMAT) or provider.get(_LEGACY_FORMAT_KEY)
+    value = provider.get(KEY_API_FORMAT)
     if isinstance(value, str) and value in (API_ANTHROPIC, API_OPENAI):
         return value
     if value:
@@ -71,7 +65,7 @@ def api_format_of(provider: dict[str, Any]) -> str:
 
 def api_key_of(provider: dict[str, Any]) -> str:
     """The provider's auth key (empty string = pass through the client's own key when forwarding)."""
-    return provider.get(KEY_API_KEY) or provider.get(_LEGACY_API_KEY) or ""
+    return provider.get(KEY_API_KEY) or ""
 
 
 def missing_keys(provider: dict[str, Any]) -> list[str]:

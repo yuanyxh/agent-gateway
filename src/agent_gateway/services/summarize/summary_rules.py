@@ -219,14 +219,6 @@ def rule_levels(context: Any = None) -> tuple[RuleLevel, ...]:
     )
 
 
-def list_rules_levels(context: Any = None) -> tuple[RuleLevel, ...]:
-    return rule_levels(context)
-
-
-def configured_rules_levels(context: Any = None) -> tuple[RuleLevel, ...]:
-    return rule_levels(context)
-
-
 def resolve_rules_levels(
     scope_filter: Any = None,
     context: Any = None,
@@ -252,8 +244,6 @@ def resolve_rules_levels(
         resolved.append(level)
     return tuple(resolved)
 
-
-RULES_LEVELS = tuple(item.id for item in rule_levels())
 
 logger = setup_logging("summarize")
 
@@ -522,20 +512,6 @@ def resolve_rules(
                     }
                 )
         return out
-
-
-def resolve_rule_entries(
-    scope_filter: Any = None,
-    context: Any = None,
-) -> list[dict[str, Any]]:
-    return resolve_rules(scope_filter, context)
-
-
-def load_rule_entries(
-    scope_filter: Any = None,
-    context: Any = None,
-) -> list[dict[str, Any]]:
-    return resolve_rules(scope_filter, context)
 
 
 def _run_phase3(

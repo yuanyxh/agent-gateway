@@ -125,10 +125,6 @@ def _extract_keywords_result(group: dict[str, Any]) -> tuple[list[str], str]:
     return out[: sum_constants.summary_keyword_count()], "ok"
 
 
-def _extract_keywords(group: dict[str, Any]) -> list[str]:
-    return _extract_keywords_result(group)[0]
-
-
 def _make_snippet(text: str, keyword: str, radius: int = 60) -> str:
     """Take a window around the first keyword hit; radius controls the context size."""
     idx = text.lower().find(keyword.lower())

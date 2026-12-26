@@ -11,7 +11,7 @@
 
 ## core_concerns
 
-1. **配置来源唯一**：`config.yaml` 是事实来源，env 只做覆盖；进程不依赖某个宿主注入才能启动。
+1. **配置来源唯一**：`agent-gateway.yaml` 是事实来源，env 只做覆盖；进程不依赖某个宿主注入才能启动。
 2. **端口与生命周期可观测**：服务启动后写 `runtime/<service>.json`（port + pid），读取方校验 PID 存活。
 3. **密钥不外泄**：上游密钥只从配置读取，不进入日志、错误响应或提交记录。
 4. **协议转换正确**：Anthropic ↔ OpenAI 的端点、事件与 finish/stop 原因必须双向映射完整。

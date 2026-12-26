@@ -96,7 +96,7 @@ class Stage4SecurityFixesTest(unittest.TestCase):
         from types import SimpleNamespace
         from typing import Any, cast
 
-        cfg = cast(Any, SimpleNamespace(providers=providers, upstream_url=""))
+        cfg = cast(Any, SimpleNamespace(providers=providers))
         selected, model, reason = proxy_config._match_provider("corp/m-corp", cfg)
         self.assertEqual(
             (selected["name"], model, reason), ("corp", "m-corp", "alias_match")

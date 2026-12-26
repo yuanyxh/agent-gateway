@@ -30,7 +30,6 @@ from agent_gateway.services.ipc.protocol import (
     RpcRequest,
     RpcResponse,
     decode_frame,
-    encode_frame,
     new_request_id,
 )
 from agent_gateway.services.ipc.transport import parse_ndjson_line, write_frame
@@ -359,9 +358,6 @@ class IpcClient:
         finally:
             self._queues.pop(request_id, None)
 
-    async def _send_cancel_for(self, request_id: str) -> None:
-        await self._send_cancel(request_id)
-
     async def close(self) -> None:
         for request_id in list(self._pending):
             await self._send_cancel(request_id)
@@ -527,7 +523,3 @@ class IpcClient:
                     return
         except Exception:
             return
-
-    @staticmethod
-    def frame_bytes(frame: Mapping[str, Any]) -> bytes:
-        return encode_frame(frame)

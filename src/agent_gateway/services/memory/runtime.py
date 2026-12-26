@@ -321,7 +321,3 @@ def _close_quietly(client: Any) -> None:
             close()
         except Exception:
             pass
-
-
-def storage_locked_error() -> type[RuntimeError]:
-    return StorageLockedError

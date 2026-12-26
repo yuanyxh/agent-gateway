@@ -1,7 +1,7 @@
 """Tool argument defaults table: tool name → args name → default value.
 
-Built-in defaults (`TOOL_ARG_DEFAULTS`) + user additions (config.yaml's
-`mcp.toolDefaults`, injected via env `MCP_TOOL_DEFAULTS`), merged with the same
+Built-in defaults (`TOOL_ARG_DEFAULTS`) + user additions (gateway YAML's
+`server.mcp.toolDefaults`, injected via env `MCP_TOOL_DEFAULTS`), merged with the same
 semantics as synonyms -- **same-name override**.
 
 It is a separate table because the schema's `default` declaration and the

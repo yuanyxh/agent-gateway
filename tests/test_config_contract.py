@@ -104,7 +104,7 @@ class ConfigContractTest(unittest.TestCase):
         for path in ("server.proxy.clientAccel", "server.proxy.clientText"):
             fields = config_schema.CONFIG_KEYS[path]["constraints"]["fields"]
             self.assertEqual(fields.get("replaceDefaults"), "boolean")
-            self.assertEqual(fields.get("replace_defaults"), "boolean")
+            self.assertNotIn("replace_defaults", fields)
 
     def test_scanner_finds_all_read_keys_and_reports_new_ones(self) -> None:
         discovered = config_schema.discover_config_keys()

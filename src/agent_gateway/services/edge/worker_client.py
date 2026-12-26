@@ -426,10 +426,6 @@ class MemoryWorkerClient:
         result: Any = await self.call("service.health", {}, context, timeout_s=2.0)
         return result if isinstance(result, dict) else {"raw": result}
 
-    async def service_status(self, context: TenantContext) -> dict[str, Any]:
-        result: Any = await self.call("service.status", {}, context, timeout_s=2.0)
-        return result if isinstance(result, dict) else {"raw": result}
-
     def pool_stats(self) -> dict[str, int]:
         return self._pool.stats()
 

@@ -143,13 +143,14 @@ MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
             "entity_aliases": ["owner_user_id"],
         },
         "description": (
-            "attribute self entities, anchors and aliases per user; rebuild "
-            "attributable shared self rows and degrade unattributable ones to "
-            "role=legacy_self"
+            "attribute self entities, anchors and aliases per user; merge personal "
+            "legacy self ids onto the scope canonical self with idempotent "
+            "connect-time repair; rebuild attributable shared self rows and "
+            "degrade unattributable ones to role=legacy_self"
         ),
         "backfill": (
-            "personal self keeps legacy entity id; shared self rebuilt per "
-            "evidence user when attributable, otherwise legacy_self"
+            "personal legacy self rows converge to self_entity_id(scope); shared "
+            "self rebuilt per evidence user when attributable, otherwise legacy_self"
         ),
         "backup": "pre-v13",
     },

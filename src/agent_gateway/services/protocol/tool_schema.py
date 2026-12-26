@@ -27,7 +27,7 @@ from agent_gateway.core.tool_defaults import arg_default
 from agent_gateway.core.tool_text import param_text
 
 #: Default result limit for recall. Authoritative source is
-#: `tool_defaults.arg_default` (config surface: config.yaml `mcp.toolDefaults`); the
+#: `tool_defaults.arg_default` (config surface: gateway YAML `server.mcp.toolDefaults`); the
 #: tool schema's default and the runtime fallback both use this constant, avoiding two
 #: copies of the literal drifting into "schema declares 6, actually takes 8".
 DEFAULT_RECALL_LIMIT = arg_default("recall", "limit")

@@ -50,7 +50,6 @@ from agent_gateway.services.ipc.transport import (
 
 logger = setup_logging("server")
 
-ProgressSender = Callable[[int, int, str], Awaitable[None]]
 ProgressCallback = Callable[[int, int, str], Awaitable[None] | None]
 MethodHandler = Callable[
     [TenantContext, dict[str, Any], ProgressCallback], Awaitable[Any] | Any

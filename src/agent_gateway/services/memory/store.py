@@ -381,6 +381,8 @@ CREATE INDEX IF NOT EXISTS idx_edges_scope ON memory_edges(scope_id, cross_scope
 CREATE INDEX IF NOT EXISTS idx_entities_scope ON entities(scope_id);
 CREATE INDEX IF NOT EXISTS idx_anchors_scope_id ON anchors(scope_id);
 CREATE INDEX IF NOT EXISTS idx_entities_owner ON entities(scope_id, owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_entities_self_name
+  ON entities(scope_id, lower(trim(name)));
 CREATE INDEX IF NOT EXISTS idx_anchors_owner ON anchors(scope_id, owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_aliases_owner ON entity_aliases(scope_id, owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_neurons_network ON neurons(network_id, scope_id);
@@ -1171,6 +1173,18 @@ def _ensure_wal(connection: sqlite3.Connection) -> None:
             time.sleep(0.05 * (attempt + 1))
 
 
+def _ensure_self_repair_indexes(connection: sqlite3.Connection) -> None:
+    row = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' "
+        "AND name='idx_entities_self_name'"
+    ).fetchone()
+    if row is None:
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_entities_self_name "
+            "ON entities(scope_id, lower(trim(name)))"
+        )
+
+
 @contextmanager
 def connect(
     db_path: str | None = None,
@@ -1185,6 +1199,8 @@ def connect(
             yield connection
         return
     Path(path).parent.mkdir(parents=True, exist_ok=True)
+    from agent_gateway.services.memory import self_migration_v13
+
     with sqlite_conn(path, timeout=10.0) as connection:
         connection.execute("PRAGMA busy_timeout=10000")
         _ensure_wal(connection)
@@ -1224,8 +1240,6 @@ def connect(
             ensure_columns_v13(connection)
             upgrade_owner_constraints_v13(connection)
             if 0 < version < 13:
-                from agent_gateway.services.memory import self_migration_v13
-
                 stats = self_migration_v13.migrate_owner_user_v13(connection)
                 _migration_event(
                     Event.LEGACY_SCOPE_BACKFILL,
@@ -1236,6 +1250,8 @@ def connect(
                     rebuilt=stats["rebuilt"],
                     legacy=stats["legacy"],
                 )
+            _ensure_self_repair_indexes(connection)
+            self_migration_v13.repair_self_identity_v13(connection)
             connection.executescript(INDEXES)
             if version < 5:
                 backfill_aliases_v5(connection)
@@ -1257,6 +1273,8 @@ def connect(
                 connection.executescript(INDEXES)
                 connection.commit()
             _repair_functional_v7(connection)
+            _ensure_self_repair_indexes(connection)
+            self_migration_v13.repair_self_identity_v13(connection)
             connection.executescript(
                 "CREATE TABLE IF NOT EXISTS entity_merge_proposals ("
                 "proposal_id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1531,40 +1549,6 @@ def find_node_by_point_id(
         if not node_visible(node, effective):
             return None
     return node
-
-
-def find_nodes_by_metadata(
-    key: str,
-    value: str,
-    *,
-    layer: str = "",
-    exclude: str = "",
-    limit: int = 200,
-    db_path: str | None = None,
-    scope_filter: Any = None,
-) -> list[dict[str, Any]]:
-    sql = (
-        f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes "
-        "WHERE json_extract(metadata, ?)=?"
-    )
-    params: list[object] = [f"$.{key}", value]
-    if layer:
-        sql += " AND layer=?"
-        params.append(layer)
-    if exclude:
-        sql += " AND node_id!=?"
-        params.append(exclude)
-    sql += " LIMIT ?"
-    params.append(limit)
-    with connect(db_path) as connection:
-        rows = connection.execute(sql, params).fetchall()
-    nodes = [node for node in (_decode(row) for row in rows) if node]
-    effective = _effective_scope_filter(scope_filter)
-    if effective is not None:
-        from agent_gateway.core.scope import node_visible
-
-        nodes = [node for node in nodes if node_visible(node, effective)]
-    return nodes
 
 
 def list_nodes(

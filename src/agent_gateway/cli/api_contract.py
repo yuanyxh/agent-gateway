@@ -16,7 +16,6 @@ from agent_gateway.core.conventions import (
 READ_ERRORS = sorted(ERROR_NAMESPACES["read"])
 QUALITY_ERRORS = sorted(ERROR_NAMESPACES["quality"])
 MESH_ERRORS = sorted(ERROR_NAMESPACES["mesh"])
-REST_ERRORS = sorted(ERROR_NAMESPACES["rest"])
 
 
 def _field(

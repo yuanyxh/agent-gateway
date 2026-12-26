@@ -54,7 +54,6 @@ CONFIG_KEYS = (
     "NOTES_DIR",
     "NOTE_EXTENSIONS",
     "NOTE_EXCLUDE_DIRS",
-    "MODEL_PROXY_URL",
     "MODEL_PROXY_PROVIDERS",
     "MODEL_PROXY_CLASSIFIER_MODEL",
     "MODEL_PROXY_CONTEXT_WARN",
@@ -80,7 +79,6 @@ notes:
   extensions: [".md", ".{tag}"]
 server:
   proxy:
-    url: "http://proxy-{tag}.invalid/v1"
     classifierModel: "clf-{tag}"
     contextWarnTokens: {100 if tag == "a" else 200}
     toolOutputDedup: {str(tag != "a").lower()}

@@ -14,7 +14,7 @@ import unittest
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import ModuleType
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
@@ -25,6 +25,7 @@ from agent_gateway.core import prompt_loader  # noqa: E402
 from agent_gateway.core.tenant import TenantContext, bind_tenant_context  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_anchor_tools  # noqa: E402
+from agent_gateway.services.memory.service import MemoryService  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     anchor_embeddings,
     anchor_summary_generate,
@@ -184,6 +185,29 @@ class SummaryFixture(unittest.IsolatedAsyncioTestCase):
             )
             connection.commit()
 
+    def _patch_llm(self, reply: Callable[[str], str] | None) -> Any:
+        stack = []
+
+        def chat(prompt: str, **_kwargs: object) -> str | None:
+            if reply is None:
+                return None
+            return reply(prompt)
+
+        patches = [
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "model_identity", return_value="test-model"),
+            mock.patch.object(llm_client, "chat", side_effect=chat),
+        ]
+        for patch in patches:
+            patch.start()
+            stack.append(patch)
+
+        def stop() -> None:
+            for patch in reversed(stack):
+                patch.stop()
+
+        self.addCleanup(stop)
+
 
 class SchemaMigrationTests(SummaryFixture):
     def test_fresh_schema_is_current_with_anchor_summaries(self) -> None:
@@ -240,29 +264,6 @@ class SchemaMigrationTests(SummaryFixture):
 
 
 class SummaryGenerationTests(SummaryFixture):
-    def _patch_llm(self, reply: Callable[[str], str] | None) -> Any:
-        stack = []
-
-        def chat(prompt: str, **_kwargs: object) -> str | None:
-            if reply is None:
-                return None
-            return reply(prompt)
-
-        patches = [
-            mock.patch.object(llm_client, "is_configured", return_value=True),
-            mock.patch.object(llm_client, "model_identity", return_value="test-model"),
-            mock.patch.object(llm_client, "chat", side_effect=chat),
-        ]
-        for patch in patches:
-            patch.start()
-            stack.append(patch)
-
-        def stop() -> None:
-            for patch in reversed(stack):
-                patch.stop()
-
-        self.addCleanup(stop)
-
     def test_full_summary_cache_hit_and_view(self) -> None:
         first = self._fact("Alpha", "lives_in", "CityA")
         second = self._fact("Alpha", "works_at", "OrgA")
@@ -596,6 +597,91 @@ class SummaryTriggerTests(SummaryFixture):
         for key in ("rows", "ok", "error", "stale", "missing"):
             self.assertIn(key, stats)
         self.assertIn("oldest_stale_updated_at", stats)
+
+
+class MaintenanceRefreshTests(SummaryFixture):
+    async def test_scheduled_refresh_clears_summary_after_facts_removed(self) -> None:
+        edge_id = self._fact("Alpha", "lives_in", "CityA")
+        self._patch_llm(lambda prompt: _summary_reply(prompt))
+        generated = anchor_summary_generate.generate_summary(
+            self.alpha, db_path=self.db
+        )
+        self.assertTrue(generated["ok"])
+        self._close_fact(edge_id)
+        runtime = mock.MagicMock(
+            spec=anchor_summary_refresh.AnchorSummaryRefreshRuntime
+        )
+        scheduled_ids: list[str] = []
+
+        def schedule_access(
+            ids: list[str], *, trigger: str = "access", scope_id: str = ""
+        ) -> int:
+            self.assertEqual(trigger, "scheduled")
+            scheduled_ids.extend(ids)
+            return len(ids)
+
+        runtime.schedule_access.side_effect = schedule_access
+        service = MemoryService(
+            TenantContext.default_local(),
+            cast(Any, mock.MagicMock()),
+            runtime,
+        )
+        with mock.patch.object(store, "graph_db_path", return_value=Path(self.db)):
+            first = await service.maintenance_anchor_refresh()
+            self.assertEqual(first, {"scheduled": 1, "anchors": 2, "due": 1})
+            self.assertEqual(scheduled_ids, [self.alpha])
+            cleared = anchor_summary_generate.generate_summary(
+                self.alpha, db_path=self.db
+            )
+            self.assertTrue(cleared["ok"])
+            view = anchor_summary_store.summary_view(self.alpha, db_path=self.db)
+            assert view is not None
+            self.assertEqual(view["sections"], [])
+            self.assertFalse(view["stale"])
+            scheduled_ids.clear()
+            second = await service.maintenance_anchor_refresh()
+            self.assertEqual(second, {"scheduled": 0, "anchors": 2, "due": 0})
+            self.assertEqual(scheduled_ids, [])
+
+    async def test_scheduled_refresh_only_schedules_due_anchors(self) -> None:
+        self._fact("Alpha", "lives_in", "CityA")
+        self._fact("Beta", "lives_in", "CityB")
+        self._patch_llm(lambda prompt: _summary_reply(prompt))
+        runtime = mock.MagicMock(
+            spec=anchor_summary_refresh.AnchorSummaryRefreshRuntime
+        )
+        calls: list[tuple[list[str], str]] = []
+
+        def schedule_access(
+            ids: list[str], *, trigger: str = "access", scope_id: str = ""
+        ) -> int:
+            self.assertEqual(trigger, "scheduled")
+            calls.append((list(ids), scope_id))
+            return len(ids)
+
+        runtime.schedule_access.side_effect = schedule_access
+        service = MemoryService(
+            TenantContext.default_local(),
+            cast(Any, mock.MagicMock()),
+            runtime,
+        )
+        with mock.patch.object(store, "graph_db_path", return_value=Path(self.db)):
+            first = await service.maintenance_anchor_refresh()
+            self.assertEqual(first, {"scheduled": 2, "anchors": 2, "due": 2})
+            self.assertEqual(
+                sorted(anchor for ids, _ in calls for anchor in ids),
+                sorted([self.alpha, self.beta]),
+            )
+            calls.clear()
+            generated = anchor_summary_generate.generate_summary(
+                self.alpha, db_path=self.db
+            )
+            self.assertTrue(generated["ok"])
+            second = await service.maintenance_anchor_refresh()
+            self.assertEqual(second, {"scheduled": 1, "anchors": 2, "due": 1})
+            self.assertEqual(
+                [anchor for ids, _ in calls for anchor in ids], [self.beta]
+            )
 
 
 class RefreshWorkerTests(SummaryFixture):

@@ -58,12 +58,3 @@ def set_hot_memory(value: Any) -> None:
 def get_qdrant() -> Any:
     slots = _active()
     return slots.qdrant if slots is not None else _qdrant
-
-
-def set_qdrant(value: Any) -> None:
-    global _qdrant
-    slots = _active()
-    if slots is not None:
-        slots.qdrant = value
-        return
-    _qdrant = value

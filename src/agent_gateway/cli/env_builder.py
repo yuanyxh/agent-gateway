@@ -23,7 +23,6 @@ from agent_gateway.core.config import (
     proxy_providers_text,
     proxy_response_annotation_enabled,
     proxy_tool_output_dedup,
-    proxy_url,
 )
 
 
@@ -184,8 +183,6 @@ def proxy_environment(
     providers = _ProxyPayloads.providers(context)
     if providers:
         env["MODEL_PROXY_PROVIDERS"] = proxy_providers_text(context)
-    else:
-        env["MODEL_PROXY_URL"] = proxy_url(context)
     accel = _ProxyPayloads.client_accel(context)
     if accel is not None:
         env["MODEL_PROXY_CLIENT_ACCEL"] = _dumps(accel)
