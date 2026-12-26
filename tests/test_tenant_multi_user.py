@@ -113,6 +113,7 @@ class RequestContextAndJwtTests(unittest.TestCase):
             "server:\n"
             "  auth:\n"
             "    mode: jwt\n"
+            '    members: ["*"]\n'
             "    jwt:\n"
             "      issuer: https://issuer.test\n"
             "      audience: gateway\n"

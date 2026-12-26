@@ -10,12 +10,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from agent_gateway.core import config as gateway_config, prompt_loader
+from agent_gateway.core import config as gateway_config, prompt_loader, rate_limit
+from agent_gateway.core.access import is_admin
 from agent_gateway.core.auth import auth_denied_counts, jwks_age_seconds
 from agent_gateway.core.conventions import (
     ERROR_INTERNAL,
     ERROR_INVALID_REQUEST,
     ERROR_LLM_UNAVAILABLE,
+    ERROR_RATE_LIMITED,
+    ERROR_UNAUTHORIZED,
     HEALTH_STATUS_OK,
     MCP_SERVICE_NAME,
     error_envelope,
@@ -24,6 +27,7 @@ from agent_gateway.core.conventions import (
 )
 from agent_gateway.core.numbers import optional_float, optional_int
 from agent_gateway.core.principal import ScopeError, validate_scope_id
+from agent_gateway.core.scope import current_principal
 from agent_gateway.core.tenant import current_tenant_context
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.protocol.args import int_arg
@@ -59,7 +63,25 @@ def summarize_args(arguments: dict[str, Any]) -> tuple[str, str, int]:
     )
 
 
+def _admin_denied() -> JSONResponse | None:
+    if is_admin(current_principal()):
+        return None
+    return JSONResponse(error_envelope(ERROR_UNAUTHORIZED), status_code=403)
+
+
+def _rate_limited(bucket: str) -> JSONResponse | None:
+    allowed, retry_after = rate_limit.allow(bucket, current_principal())
+    if allowed:
+        return None
+    response = JSONResponse(error_envelope(ERROR_RATE_LIMITED), status_code=429)
+    response.headers["Retry-After"] = str(retry_after)
+    return response
+
+
 async def api_summarize(request: Request) -> JSONResponse:
+    limited = _rate_limited("summarize")
+    if limited is not None:
+        return limited
     text, instruction, max_tokens = summarize_args(await request.json())
     result = await asyncio.to_thread(
         summarize_service.summarize_text, text, instruction, max_tokens
@@ -68,11 +90,17 @@ async def api_summarize(request: Request) -> JSONResponse:
 
 
 async def api_read(request: Request) -> JSONResponse:
+    limited = _rate_limited("read")
+    if limited is not None:
+        return limited
     result = await asyncio.to_thread(read_url, *read_args(await request.json()))
     return JSONResponse(result)
 
 
 async def api_llm_chat(request: Request) -> JSONResponse:
+    limited = _rate_limited("llm_chat")
+    if limited is not None:
+        return limited
     body = await request.json()
     number = (int, float)
     temperature = body.get("temperature")
@@ -136,6 +164,9 @@ def _filter_types(body: dict[str, Any]) -> list[str]:
 
 
 async def api_quality_score(request: Request) -> JSONResponse:
+    limited = _rate_limited("quality_score")
+    if limited is not None:
+        return limited
     body = await _json_body(request)
     if body is None:
         return JSONResponse(error_envelope(ERROR_INVALID_REQUEST))
@@ -153,6 +184,9 @@ async def api_quality_score(request: Request) -> JSONResponse:
 
 
 async def api_quality_score_batch(request: Request) -> JSONResponse:
+    limited = _rate_limited("quality_score_batch")
+    if limited is not None:
+        return limited
     body = await _json_body(request)
     if body is None:
         return JSONResponse(error_envelope(ERROR_INVALID_REQUEST))
@@ -193,6 +227,9 @@ async def api_quality_stats(request: Request) -> JSONResponse:
 
 
 async def api_prompts_reload(request: Request) -> JSONResponse:
+    denied = _admin_denied()
+    if denied is not None:
+        return denied
     try:
         cleared = prompt_loader.clear_cache(context=current_tenant_context())
     except Exception as exc:  # noqa: BLE001 - endpoint must not return 500
@@ -220,6 +257,8 @@ MEMORY_REST_SPECS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("/api/memories/processed", ("POST",), "rest.memories.processed"),
     ("/api/memories/status", ("POST",), "rest.memories.status"),
     ("/api/memories/archive", ("GET", "POST"), "rest.memories.archive"),
+    ("/api/memories/promote", ("POST",), "rest.memories.promote"),
+    ("/api/memory/network/promote", ("POST",), "rest.memory.network_promote"),
     ("/api/memory/schedules", ("GET",), "rest.memory.schedules"),
     ("/api/memory/anchor-summaries", ("GET",), "rest.memory.anchor_summaries"),
     ("/api/memory/snapshot/export", ("POST",), "rest.memory.snapshot_export"),
@@ -255,6 +294,20 @@ def _memory_rest_endpoint(
         context = current_tenant_context()
         if context is None:
             return _tenant_error()
+        if method_name in (
+            "rest.memories.promote",
+            "rest.memory.network_promote",
+        ):
+            denied = _admin_denied()
+            if denied is not None:
+                return denied
+        if method_name in (
+            "rest.retrieval.diagnose",
+            "rest.memory.snapshot_export",
+        ):
+            limited = _rate_limited(method_name)
+            if limited is not None:
+                return limited
         client = request.app.state.memory_client
         body = await _request_body(request) if request.method != "GET" else {}
         try:
@@ -524,15 +577,20 @@ def runtime_metrics_route(
             f"agent_gateway_queue_oldest_age_seconds {float(queue.get('oldest_age_s') or 0.0)}",
             "# TYPE agent_gateway_auth_denied_total counter",
         ]
-        for reason, count in sorted(auth_denied_counts().items()):
+        for reason, count in sorted(auth_denied_counts(context.tenant_id).items()):
             lines.append(
                 f'agent_gateway_auth_denied_total{{reason="{reason}"}} {int(count)}'
             )
         lines.append("# TYPE agent_gateway_jwks_age_seconds gauge")
-        for source, age in sorted(jwks_age_seconds().items()):
+        for source, age in sorted(jwks_age_seconds(context.tenant_id).items()):
             lines.append(
                 f'agent_gateway_jwks_age_seconds{{source="{source}"}} {float(age):.3f}'
             )
+        lines.append("# TYPE agent_gateway_rate_limited_total counter")
+        lines.append(
+            "agent_gateway_rate_limited_total "
+            f"{rate_limit.rejected_total(context.tenant_id)}"
+        )
         migrations = payload.get("migrations", {})
         remaining = int(migrations.get("scope_backfill_remaining") or 0)
         lines.extend(

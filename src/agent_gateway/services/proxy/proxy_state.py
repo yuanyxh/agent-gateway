@@ -50,11 +50,8 @@ def _request_profile(request: web.Request, context: Any) -> str:
     ).strip()
     if not raw_root:
         return ""
-    try:
-        entry = project_registry.resolve_project_path(context, raw_root)
-    except ScopeError:
-        return ""
-    project = project_config_loader.load_project_config(entry.root)
+    entry = project_registry.resolve_project_path(context, raw_root)
+    project = project_config_loader.load_project_config(entry.root, context)
     return project.llm_provider_profile
 
 
@@ -113,7 +110,19 @@ async def handle_proxy(request: web.Request) -> web.StreamResponse:
     path = _upstream_path(request.path)
     if request.method == "GET" and path == "v1/models":
         return await _handle_models(request)
-    state = await _prepare_request(request, path, raw=raw, cfg=cfg)
+    try:
+        state = await _prepare_request(request, path, raw=raw, cfg=cfg)
+    except ScopeError as exc:
+        if getattr(exc, "code", "") == "project_path_denied":
+            return web.json_response(
+                {
+                    "error": "project_path_denied",
+                    "error_code": "project_path_denied",
+                    "detail": str(exc),
+                },
+                status=403,
+            )
+        raise
     _apply_rewrites(state)
     return await _forward(state)
 

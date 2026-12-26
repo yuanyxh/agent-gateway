@@ -38,6 +38,7 @@ from agent_gateway.core.scope import (
     current_principal,
     current_scope_filter,
     metadata_visible,
+    metadata_writable,
     scope_filter_for_context,
 )
 from agent_gateway.services.memory.dimensions import (
@@ -806,6 +807,9 @@ def _touch_hot_access(results: list[dict[str, Any]]) -> None:
             meta = dict(current.get("metadata") or {})
             if not meta:
                 continue
+            bound_filter = current_scope_filter()
+            if bound_filter is not None and not metadata_writable(meta, bound_filter):
+                continue
             meta["access_count"] = int(meta.get("access_count", 0) or 0) + 1
             meta["last_accessed_at"] = now
             _update_metadata(memory_id, meta)
@@ -839,7 +843,10 @@ def _mark_superseded(
         return [], list(old_ids)
     for sid in old_ids:
         old, in_archive = _read_memory_row(sid)
-        if not old or not _row_visible(old.get("metadata") or {}, context):
+        bound_filter = current_scope_filter() or scope_filter_for_context(
+            _resolve_context(context)
+        )
+        if not old or not metadata_writable(old.get("metadata") or {}, bound_filter):
             failed.append(sid)
             continue
         meta = dict(old.get("metadata") or {})
@@ -949,6 +956,15 @@ def _write_memory(
     context: TenantContext | None = None,
 ) -> dict[str, Any]:
     """Dedupe, persist one memory, then soft-supersede the ids it replaces."""
+    bound = current_scope_filter()
+    if bound is not None and not bound.can_write(bound.active_scope_id):
+        return {
+            "success": False,
+            "memory_id": None,
+            "layer": "hot",
+            "error": "scope_forbidden",
+            "error_code": "scope_forbidden",
+        }
     tuning = _tuning(context)
     content = item["content"]
     agent_id = _effective_agent_id(item.get("agent_id"), context)
@@ -1244,10 +1260,14 @@ def _entity_resolution_maps(
                 connection, name, scope_id=scope_value
             )
             if eid is None:
-                eid = memory_anchors.canonical_entity_id(name, scope_value)
+                eid = memory_anchors.canonical_entity_id(
+                    name, scope_value, memory_anchor_facts.current_user_id()
+                )
             if str(eid) in (
                 memory_anchor_facts.SELF_ENTITY_ID,
-                memory_anchor_facts.self_entity_id(scope_value),
+                memory_anchor_facts.self_entity_id(
+                    scope_value, memory_anchor_facts.current_user_id()
+                ),
             ):
                 continue
             name_map[eid] = name
@@ -1302,7 +1322,11 @@ async def _persist_semantics(
                 scope_value = request_scope_id()
                 ids = sorted(
                     {
-                        memory_anchors.canonical_entity_id(name, scope_value)
+                        memory_anchors.canonical_entity_id(
+                            name,
+                            scope_value,
+                            memory_anchor_facts.current_user_id(),
+                        )
                         for name in names
                         if name
                     }
@@ -1499,7 +1523,7 @@ def set_processed_bit(
             return False
         meta = dict(old.get("metadata", {}) or {})
         filt = scope_filter or scope_filter_for_context(_resolve_context(context))
-        if not metadata_visible(meta, filt):
+        if not metadata_visible(meta, filt) or not metadata_writable(meta, filt):
             return False
         flags = int(meta.get(PROCESSED_FIELD, 0) or 0)
         mask = 1 << bit
@@ -1554,7 +1578,9 @@ def set_memory_status(
             failed.append(mid)
             continue
         meta = dict(old.get("metadata") or {})
-        if not metadata_visible(meta, active_filter):
+        if not metadata_visible(meta, active_filter) or not metadata_writable(
+            meta, active_filter
+        ):
             failed.append(mid)
             continue
         meta[STATUS_FIELD] = status

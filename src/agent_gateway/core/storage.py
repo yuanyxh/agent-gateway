@@ -22,7 +22,7 @@ RUN_DIR = "run"
 MEMORY_SNAPSHOT_DIR = "snapshots/memory"
 MEMORY_SYNC_DB = "data/memory_sync.sqlite"
 SCHEDULER_STATE_DB = "data/scheduler_state.sqlite"
-MEMORY_SCHEMA_VERSION = 12
+MEMORY_SCHEMA_VERSION = 13
 DATA_CONTRACT_SCHEMA_VERSION = 1
 
 
@@ -133,6 +133,25 @@ MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
         },
         "backfill": "legacy rows assigned to the default personal scope",
         "backup": "pre-v12",
+    },
+    {
+        "version": 13,
+        "kind": "columns_and_backfill",
+        "columns": {
+            "entities": ["owner_user_id"],
+            "anchors": ["owner_user_id"],
+            "entity_aliases": ["owner_user_id"],
+        },
+        "description": (
+            "attribute self entities, anchors and aliases per user; rebuild "
+            "attributable shared self rows and degrade unattributable ones to "
+            "role=legacy_self"
+        ),
+        "backfill": (
+            "personal self keeps legacy entity id; shared self rebuilt per "
+            "evidence user when attributable, otherwise legacy_self"
+        ),
+        "backup": "pre-v13",
     },
 )
 

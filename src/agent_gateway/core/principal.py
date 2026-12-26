@@ -72,7 +72,7 @@ def validate_tenant_id(value: object) -> str:
         raise ScopeError("tenant_id must be a string")
     text = value.strip()
     if not text or not _TENANT_ID_RE.fullmatch(text):
-        raise ScopeError("tenant_id contains invalid characters")
+        raise ScopeError("tenant_id contains invalid characters or path separators")
     return text
 
 
@@ -135,7 +135,7 @@ def personal_scope_id(tenant_id: str, user_id: str) -> str:
 
 @dataclass(frozen=True)
 class Principal:
-    """Verified caller identity. `readable_scope_ids` comes from trusted claims."""
+    """Verified caller identity. Scope grants come from trusted claims."""
 
     tenant_id: str
     user_id: str
@@ -144,6 +144,7 @@ class Principal:
     run_id: str = ""
     roles: tuple[str, ...] = ()
     readable_scope_ids: tuple[str, ...] = ()
+    writable_scope_ids: tuple[str, ...] | None = None
     active_scope_id: str = ""
     issuer: str = ""
     token_id: str = ""
@@ -167,6 +168,26 @@ class Principal:
         if not scopes:
             raise ScopeError("principal requires readable scopes")
         object.__setattr__(self, "readable_scope_ids", tuple(scopes))
+        writable: list[str] = []
+        if self.writable_scope_ids is None:
+            if self.mode == "local":
+                raw_writable: tuple[str, ...] = tuple(scopes)
+            else:
+                personal = personal_scope_id(self.tenant_id, user_id)
+                if personal not in scopes:
+                    raise ScopeError("default writable scope is not readable")
+                raw_writable = (personal,)
+        else:
+            raw_writable = tuple(self.writable_scope_ids)
+        for item in raw_writable:
+            scope = validate_scope_id(item)
+            if not _scope_belongs_to_tenant(scope, self.tenant_id):
+                raise ScopeError("scope does not belong to tenant")
+            if scope not in scopes:
+                raise ScopeError("writable scope must be readable")
+            if scope not in writable:
+                writable.append(scope)
+        object.__setattr__(self, "writable_scope_ids", tuple(writable))
         if self.active_scope_id:
             active = validate_scope_id(self.active_scope_id)
             if active not in scopes:
@@ -192,6 +213,7 @@ class Principal:
             user_id=user_id,
             agent_id=agent_id,
             readable_scope_ids=tuple(scopes),
+            writable_scope_ids=tuple(scopes),
             active_scope_id=scopes[-1],
             mode="local",
         )
@@ -206,6 +228,9 @@ class Principal:
 
     def has_scope(self, scope_id: str) -> bool:
         return scope_id in self.readable_scope_ids
+
+    def can_write(self, scope_id: str) -> bool:
+        return scope_id in (self.writable_scope_ids or ())
 
 
 @dataclass(frozen=True)
@@ -244,12 +269,13 @@ def _unique_scopes(values: Iterable[str]) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class ScopeFilter:
-    """Readable scope set plus active scope for one request."""
+    """Readable and writable scope sets plus active scope for one request."""
 
     tenant_id: str
     readable_scope_ids: tuple[str, ...]
     active_scope_id: str = ""
     mode: Literal["personal", "authorized", "global"] = "personal"
+    writable_scope_ids: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "tenant_id", validate_tenant_id(self.tenant_id))
@@ -262,6 +288,14 @@ class ScopeFilter:
             if not _scope_belongs_to_tenant(scope, self.tenant_id):
                 raise ScopeError("scope does not belong to tenant")
         object.__setattr__(self, "readable_scope_ids", scopes)
+        if self.writable_scope_ids is None:
+            writable = scopes
+        else:
+            writable = _unique_scopes(self.writable_scope_ids)
+        for scope in writable:
+            if scope not in scopes:
+                raise ScopeError("writable scope must be readable")
+        object.__setattr__(self, "writable_scope_ids", writable)
         if self.active_scope_id:
             active = validate_scope_id(self.active_scope_id)
             if active not in scopes:
@@ -274,6 +308,14 @@ class ScopeFilter:
         if not scope_id:
             return False
         return scope_id in self.readable_scope_ids
+
+    def can_read(self, scope_id: str | None) -> bool:
+        return self.contains(scope_id)
+
+    def can_write(self, scope_id: str | None) -> bool:
+        if not scope_id:
+            return False
+        return scope_id in (self.writable_scope_ids or ())
 
     @property
     def scope_ids(self) -> tuple[str, ...]:

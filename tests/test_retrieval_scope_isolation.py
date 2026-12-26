@@ -83,6 +83,7 @@ class RetrievalScopeIsolationTest(unittest.TestCase):
             user_id="bob",
             agent_id="agent-b",
             readable_scope_ids=(self.alice.scope_id,),
+            writable_scope_ids=(),
             active_scope_id=self.alice.scope_id,
             mode="jwt",
         )
@@ -568,7 +569,9 @@ class RetrievalScopeIsolationTest(unittest.TestCase):
         )
         with bind_identity(admin, self.alice, self.fa):
             self.assertIsNone(service._admin_denied())
-        self.assertIsNone(service._admin_denied())
+        unbound = service._admin_denied()
+        assert unbound is not None
+        self.assertEqual(unbound.status_code, 403)
 
 
 if __name__ == "__main__":

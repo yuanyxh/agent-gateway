@@ -216,7 +216,8 @@ class MultitenantScopeMatrixTest(unittest.TestCase):
         project = self.base / "project"
         (project / ".agent-gateway").mkdir(parents=True)
         (project / ".agent-gateway" / "config.json").write_text(
-            '{"version":2,"llm":{"providerProfile":"corp"}}', encoding="utf-8"
+            '{"version":2,"ownership":{"tenant":"acme"},"llm":{"providerProfile":"corp"}}',
+            encoding="utf-8",
         )
         acme, globex = self.ctxs["acme"], self.ctxs["globex"]
         register_project(acme, "shared-name", str(project))
@@ -226,7 +227,8 @@ class MultitenantScopeMatrixTest(unittest.TestCase):
             resolve_project_path(globex, str(project))
         request = SimpleNamespace(headers={"X-Gateway-Project-Root": str(project)})
         self.assertEqual(proxy_state._request_profile(request, acme), "corp")  # type: ignore[arg-type]
-        self.assertEqual(proxy_state._request_profile(request, globex), "")  # type: ignore[arg-type]
+        with self.assertRaises(ProjectPathDenied):
+            proxy_state._request_profile(request, globex)  # type: ignore[arg-type]
 
     def test_llm_profiles_resolve_per_tenant_and_project(self) -> None:
         for tenant, profile_model in (

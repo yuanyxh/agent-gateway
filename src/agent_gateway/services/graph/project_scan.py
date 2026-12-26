@@ -87,8 +87,9 @@ class ProjectFilter:
         return self.allows_language(lang)
 
 
-def project_filter(root: str) -> ProjectFilter:
-    config = load_project_config(root)
+def project_filter(root: str, *, context: Any | None = None) -> ProjectFilter:
+    ctx = project_paths.context_or_default(context)
+    config = load_project_config(root, ctx)
     allowed = config.graph_languages
     if not allowed:
         fallback = gateway_config.raw("graph.languages", [])
@@ -101,8 +102,8 @@ def project_filter(root: str) -> ProjectFilter:
     )
 
 
-def _discover(root: str) -> dict[str, DiscoveredFile]:
-    filter_ = project_filter(root)
+def _discover(root: str, *, context: Any | None = None) -> dict[str, DiscoveredFile]:
+    filter_ = project_filter(root, context=context)
     found: dict[str, DiscoveredFile] = {}
     for full in walk_files(root):
         rel = os.path.relpath(full, root).replace(os.sep, "/")
@@ -346,11 +347,12 @@ def sync(root: str, engine: str, schema: str) -> dict[str, object]:
     if not os.path.isdir(root):
         raise FileNotFoundError(root)
     started = time.perf_counter()
+    ctx = project_paths.context_or_default()
     current_head = _git_head(root)
-    db_path = project_paths.graph_db_path(root)
+    db_path = project_paths.graph_db_path(root, ctx)
     db = store.GraphStore(str(db_path))
     try:
-        discovered = _discover(root)
+        discovered = _discover(root, context=ctx)
         known = db.all_file_meta()
         if db.is_up_to_date(root, engine, schema):
             meta = db.meta()

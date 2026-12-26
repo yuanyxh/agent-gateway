@@ -1,6 +1,6 @@
 """MCP project graph tools: symbol lookup and impact traversal.
 
-Both tools take a project root and read `<root>/.agent-gateway/graph.sqlite`.
+Both tools take a project root and read `<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/graph.sqlite` via `project_paths.graph_db_path()`.
 Results carry provenance (file, line, resolver, confidence).
 """
 
@@ -36,8 +36,12 @@ NodeInfo: TypeAlias = tuple[str | None, str | None, int | None]
 NodeCache: TypeAlias = dict[str, NodeInfo]
 
 
-def _graph_db_path(project_path: str) -> str:
-    return str(project_paths.graph_db_path(project_path))
+def _graph_db_path(project_path: str, context: Any | None = None) -> str:
+    return str(
+        project_paths.graph_db_path(
+            project_path, project_paths.context_or_default(context)
+        )
+    )
 
 
 #: Edge kinds the graph stores; anything else is a known blind spot.
@@ -306,7 +310,7 @@ def tool_project_lookup(
             "error": f"project directory not found: {project_path}",
             "trace_id": trace_id,
         }
-    db_path = _graph_db_path(project_path)
+    db_path = _graph_db_path(project_path, context)
     if not os.path.isfile(db_path):
         return {
             "status": TOOL_STATUS_ERROR,
@@ -704,7 +708,7 @@ def tool_project_impact(
             "error": f"project directory not found: {project_path}",
             "trace_id": trace_id,
         }
-    db_path = _graph_db_path(project_path)
+    db_path = _graph_db_path(project_path, context)
     if not os.path.isfile(db_path):
         return {
             "status": TOOL_STATUS_ERROR,

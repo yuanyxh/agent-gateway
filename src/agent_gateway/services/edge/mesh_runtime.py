@@ -23,6 +23,20 @@ from agent_gateway.services.mesh.transport import DirectoryTransport, HTTPTransp
 class _Entry:
     router: Router
     settings: mesh_settings.MeshSettings
+    fingerprint: tuple[Any, ...] = ()
+
+    @property
+    def remote(self) -> Any:
+        return getattr(self.router, "remote", None)
+
+
+def _settings_fingerprint(settings: mesh_settings.MeshSettings) -> tuple[Any, ...]:
+    return (
+        settings.gateway_id,
+        str(settings.data_dir),
+        settings.token,
+        tuple((peer.name, peer.base_url, peer.token) for peer in settings.peers),
+    )
 
 
 class MeshRuntime:
@@ -39,11 +53,23 @@ class MeshRuntime:
         key = self._key(context)
         with self._lock:
             cached = self._entries.get(key)
-            if cached is not None:
-                return cached
             resolved = mesh_settings.load(True, context)
+            fingerprint = (
+                _settings_fingerprint(resolved) if resolved is not None else ()
+            )
+            if cached is not None and cached.fingerprint == fingerprint:
+                return cached
             if resolved is None:
+                self._entries.pop(key, None)
+                if cached is not None:
+                    close = getattr(cached.remote, "close", None)
+                    if close is not None:
+                        close()
                 return None
+            if cached is not None:
+                close = getattr(cached.remote, "close", None)
+                if close is not None:
+                    close()
             for other_key, other in self._entries.items():
                 if (
                     other_key != key
@@ -69,7 +95,7 @@ class MeshRuntime:
                 remote=remote,
                 gateway_id=resolved.gateway_id,
             )
-            entry = _Entry(router=router, settings=resolved)
+            entry = _Entry(router=router, settings=resolved, fingerprint=fingerprint)
             self._entries[key] = entry
             return entry
 

@@ -14,6 +14,7 @@ from agent_gateway.cli.runtime_contracts import (
     runtime_contract,
 )
 from agent_gateway.core import config_schema, daemon, project_paths, storage
+from agent_gateway.core.principal import ScopeError
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
     ERROR_NAMESPACES,
@@ -37,6 +38,9 @@ class _ConventionsErrors(TypedDict):
 
 
 class _ProjectConfig(TypedDict):
+    file: str
+    location: str
+    role: str
     fields: dict[str, object]
     current_version: int
     versions: list[int]
@@ -44,7 +48,7 @@ class _ProjectConfig(TypedDict):
 
 class _StateDirFiles(TypedDict):
     graph_db: str
-    project_config: str
+    refresh_lock: str
     indexer_marker: str
     indexer_lock: str
     graph_log: str
@@ -52,7 +56,9 @@ class _StateDirFiles(TypedDict):
 
 class _StateDir(TypedDict):
     default: str
+    tenant_default: str
     config_key: str
+    resolution_order: list[str]
     files: _StateDirFiles
 
 
@@ -221,28 +227,48 @@ class GraphProtocolContractTest(unittest.TestCase):
     def test_state_dir_rules_match_constants(self) -> None:
         state = self.payload["state_dir"]
         self.assertEqual(state["default"], project_paths.DEFAULT_STATE_DIR)
+        self.assertEqual(
+            state["tenant_default"],
+            "<tenant_root>/" + project_paths.TENANT_STATE_DIR_TEMPLATE,
+        )
         self.assertEqual(state["config_key"], "graph.stateDir")
         self.assertEqual(state["files"]["graph_db"], project_paths.GRAPH_DB)
-        self.assertEqual(state["files"]["project_config"], "config.json")
+        self.assertEqual(self.payload["project_config"]["file"], "config.json")
+        self.assertEqual(state["files"]["refresh_lock"], "refresh.lock")
         self.assertEqual(state["files"]["indexer_marker"], "indexer.json")
         self.assertEqual(state["files"]["indexer_lock"], "indexer.lock")
         self.assertEqual(state["files"]["graph_log"], "graph.log")
+        from agent_gateway.core.tenant import TenantContext
+
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "project"
+            base = Path(tmp)
+            tenant_root = base / "tenant"
+            tenant_root.mkdir()
+            real_tenant_root = Path(os.path.realpath(str(tenant_root)))
+            root = base / "project"
             root.mkdir()
+            ctx = TenantContext("tenant-a", "user-a", str(tenant_root))
             with mock.patch.dict(
                 os.environ, {"GATEWAY_PROJECT_DIR": "custom-state"}, clear=False
             ):
                 self.assertEqual(
-                    project_paths.project_state_dir(str(root)),
-                    root / "custom-state",
+                    project_paths.project_state_dir(str(root), ctx),
+                    real_tenant_root / "custom-state",
                 )
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("GATEWAY_PROJECT_DIR", None)
-                self.assertEqual(
-                    project_paths.graph_db_path(str(root)),
-                    root / project_paths.DEFAULT_STATE_DIR / project_paths.GRAPH_DB,
+                expected = (
+                    real_tenant_root
+                    / "projects"
+                    / project_paths._project_digest(str(root))
+                    / project_paths.GRAPH_DB
                 )
+                self.assertEqual(project_paths.graph_db_path(str(root), ctx), expected)
+            with mock.patch.dict(
+                os.environ, {"GATEWAY_PROJECT_DIR": str(base / "abs")}, clear=False
+            ):
+                with self.assertRaises(ScopeError):
+                    project_paths.graph_db_path(str(root), ctx)
 
     def test_legacy_host_skip_removed(self) -> None:
         self.assertIn(".agent-gateway", analysis.SKIP_DIRS)

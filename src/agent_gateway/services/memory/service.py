@@ -286,12 +286,22 @@ class MemoryService:
         }
 
     def _admin_denied(self) -> ServiceResponse | None:
+        from agent_gateway.core.access import is_admin
         from agent_gateway.core.scope import current_principal
 
-        principal = current_principal()
-        if principal is None or principal.mode == "local" or "admin" in principal.roles:
+        if is_admin(current_principal()):
             return None
         return ServiceResponse(403, error_envelope("unauthorized"))
+
+    def _write_denied(self) -> dict[str, Any] | None:
+        filt = self._scope_filter()
+        if filt.can_write(filt.active_scope_id):
+            return None
+        return {
+            "success": False,
+            "error": "scope_forbidden",
+            "error_code": "scope_forbidden",
+        }
 
     def _queue_stats(self) -> dict[str, Any]:
         try:
@@ -324,69 +334,245 @@ class MemoryService:
         async with self.active():
             return await handler(arguments)
 
-    async def tool_remember(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        if not await ensure_hot_memory(self.context):
-            return self._hot_not_ready()
-        now_iso = datetime.now().isoformat()
-        result = _write_memory(arguments, now_iso, context=self.context)
-        if result.get("memory_id") and not result.get("deduped"):
-            spawn_contradiction_check(
-                _contradiction_check_hot(
-                    _embed_text(arguments),
-                    str(result["memory_id"]),
-                    str(arguments.get("content") or ""),
-                    self.context,
-                )
-            )
-        return result
-
-    async def tool_remember_batch(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        if not await ensure_hot_memory(self.context):
-            return self._hot_not_ready()
-        memories = arguments.get("memories", [])
-        if not memories:
-            return {"error": "memories array is empty"}
-        results: list[dict[str, Any]] = []
-        now_iso = datetime.now().isoformat()
-        keys = (
-            "episode_id",
-            "project",
-            "subsystem",
-            "task",
-            "task_type",
-            "ticket",
-            "language",
-            "interaction",
-            "session_id",
-            "role",
+    async def _resolve_project_scope(
+        self, arguments: dict[str, Any], *, require_write: bool
+    ) -> tuple[str, Any, dict[str, Any] | None]:
+        selector = str(
+            arguments.get("project_id") or arguments.get("project_path") or ""
+        ).strip()
+        if not selector:
+            return "", None, None
+        from agent_gateway.core import project_config as project_config_module
+        from agent_gateway.core.principal import Principal, ScopeError
+        from agent_gateway.core.project_registry import (
+            ProjectPathDenied,
+            resolve_project_path,
         )
-        defaults = {key: str(arguments.get(key) or "").strip() for key in keys}
-        defaults = {key: value for key, value in defaults.items() if value}
-        for raw in memories:
-            item = raw
-            for key, value in defaults.items():
-                if not str(raw.get(key) or "").strip():
-                    item = {**item, key: value}
-            try:
-                item_result = _write_memory(item, now_iso, context=self.context)
-            except Exception as exc:  # noqa: BLE001
-                item_result = {"success": False, "error": str(exc)}
-            results.append(item_result)
-            if item_result.get("memory_id") and not item_result.get("deduped"):
+        from agent_gateway.core.scope import current_principal
+
+        try:
+            entry = await asyncio.to_thread(
+                resolve_project_path, self.context, selector
+            )
+        except ProjectPathDenied as exc:
+            return (
+                "",
+                None,
+                {
+                    "error": "project_path_denied",
+                    "error_code": "project_path_denied",
+                    "detail": str(exc),
+                },
+            )
+        try:
+            project_cfg = await asyncio.to_thread(
+                project_config_module.load_project_config, entry.root, self.context
+            )
+        except ScopeError as exc:
+            return (
+                "",
+                None,
+                {
+                    "error": exc.code,
+                    "error_code": exc.code,
+                    "detail": str(exc),
+                },
+            )
+        principal = current_principal() or Principal.local(
+            self.context.tenant_id, self.context.user_id
+        )
+        try:
+            scope_id = project_config_module.resolve_project_memory_scope(
+                self.context,
+                principal,
+                project_cfg,
+                entry,
+                require_write=require_write,
+            )
+        except ScopeError as exc:
+            return (
+                "",
+                project_cfg,
+                {
+                    "error": exc.code,
+                    "error_code": exc.code,
+                    "detail": str(exc),
+                },
+            )
+        return scope_id, project_cfg, None
+
+    def _project_write_identity(
+        self, arguments: dict[str, Any], scope_id: str, project_cfg: Any
+    ) -> Any:
+        from agent_gateway.core.principal import Principal, ScopeRef
+        from agent_gateway.core.scope import (
+            bind_identity,
+            current_principal,
+            resolve_retrieval_mode,
+        )
+
+        ctx = self.context
+        principal = current_principal() or Principal.local(ctx.tenant_id, ctx.user_id)
+        filt = resolve_retrieval_mode(
+            "authorized", principal, project_cfg, project_scope_id=scope_id
+        )
+        ref = ScopeRef(ctx.tenant_id, scope_id, principal.user_id)
+        return bind_identity(principal, ref, filt)
+
+    async def tool_remember(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        from agent_gateway.core.principal import ScopeError
+
+        scope_id, project_cfg, error = await self._resolve_project_scope(
+            arguments, require_write=True
+        )
+        if error is not None:
+            return {"success": False, **error}
+        if not scope_id:
+            denied = self._write_denied()
+            if denied is not None:
+                return denied
+            if not await ensure_hot_memory(self.context):
+                return self._hot_not_ready()
+            now_iso = datetime.now().isoformat()
+            result = _write_memory(arguments, now_iso, context=self.context)
+            if result.get("memory_id") and not result.get("deduped"):
                 spawn_contradiction_check(
                     _contradiction_check_hot(
-                        _embed_text(item),
-                        str(item_result["memory_id"]),
-                        str(item.get("content") or ""),
+                        _embed_text(arguments),
+                        str(result["memory_id"]),
+                        str(arguments.get("content") or ""),
                         self.context,
                     )
                 )
-        return {
-            "results": results,
-            "total": len(results),
-            "succeeded": sum(1 for r in results if r.get("success")),
-            "failed": sum(1 for r in results if not r.get("success")),
-        }
+            return result
+        try:
+            identity = self._project_write_identity(arguments, scope_id, project_cfg)
+        except ScopeError as exc:
+            return {
+                "success": False,
+                "error": exc.code,
+                "error_code": exc.code,
+                "detail": str(exc),
+            }
+        with identity:
+            denied = self._write_denied()
+            if denied is not None:
+                return denied
+            if not await ensure_hot_memory(self.context):
+                return self._hot_not_ready()
+            now_iso = datetime.now().isoformat()
+            result = _write_memory(arguments, now_iso, context=self.context)
+            if result.get("memory_id") and not result.get("deduped"):
+                spawn_contradiction_check(
+                    _contradiction_check_hot(
+                        _embed_text(arguments),
+                        str(result["memory_id"]),
+                        str(arguments.get("content") or ""),
+                        self.context,
+                    )
+                )
+        return result
+
+    async def tool_remember_batch(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        from agent_gateway.core.principal import ScopeError
+
+        scope_id, project_cfg, error = await self._resolve_project_scope(
+            arguments, require_write=True
+        )
+        if error is not None:
+            memories = arguments.get("memories", [])
+            total = len(memories) if isinstance(memories, list) else 0
+            return {
+                "results": [
+                    {"success": False, "error": error["error"]} for _ in range(total)
+                ],
+                "total": total,
+                "succeeded": 0,
+                "failed": total,
+                "error": error["error"],
+                "error_code": error["error_code"],
+            }
+        identity = None
+        if scope_id:
+            try:
+                identity = self._project_write_identity(
+                    arguments, scope_id, project_cfg
+                )
+            except ScopeError as exc:
+                return {
+                    "results": [],
+                    "total": 0,
+                    "succeeded": 0,
+                    "failed": 0,
+                    "error": exc.code,
+                    "error_code": exc.code,
+                }
+            identity.__enter__()
+        try:
+            denied = self._write_denied()
+            if denied is not None:
+                memories = arguments.get("memories", [])
+                total = len(memories) if isinstance(memories, list) else 0
+                return {
+                    "results": [
+                        {"success": False, "error": "scope_forbidden"}
+                        for _ in range(total)
+                    ],
+                    "total": total,
+                    "succeeded": 0,
+                    "failed": total,
+                    "error": "scope_forbidden",
+                    "error_code": "scope_forbidden",
+                }
+            if not await ensure_hot_memory(self.context):
+                return self._hot_not_ready()
+            memories = arguments.get("memories", [])
+            if not memories:
+                return {"error": "memories array is empty"}
+            results: list[dict[str, Any]] = []
+            now_iso = datetime.now().isoformat()
+            keys = (
+                "episode_id",
+                "project",
+                "subsystem",
+                "task",
+                "task_type",
+                "ticket",
+                "language",
+                "interaction",
+                "session_id",
+                "role",
+            )
+            defaults = {key: str(arguments.get(key) or "").strip() for key in keys}
+            defaults = {key: value for key, value in defaults.items() if value}
+            for raw in memories:
+                item = raw
+                for key, value in defaults.items():
+                    if not str(raw.get(key) or "").strip():
+                        item = {**item, key: value}
+                try:
+                    item_result = _write_memory(item, now_iso, context=self.context)
+                except Exception as exc:  # noqa: BLE001
+                    item_result = {"success": False, "error": str(exc)}
+                results.append(item_result)
+                if item_result.get("memory_id") and not item_result.get("deduped"):
+                    spawn_contradiction_check(
+                        _contradiction_check_hot(
+                            _embed_text(item),
+                            str(item_result["memory_id"]),
+                            str(item.get("content") or ""),
+                            self.context,
+                        )
+                    )
+            return {
+                "results": results,
+                "total": len(results),
+                "succeeded": sum(1 for r in results if r.get("success")),
+                "failed": sum(1 for r in results if not r.get("success")),
+            }
+        finally:
+            if identity is not None:
+                identity.__exit__(None, None, None)
 
     async def tool_forget(self, arguments: dict[str, Any]) -> dict[str, Any]:
         memory_id = str(arguments.get("memory_id") or "")
@@ -457,16 +643,74 @@ class MemoryService:
             ids=[point_id],
             with_payload=True,
         )
+        filt = self._scope_filter()
+        owner = ""
+        visibility = ""
+        legacy_user = ""
         if isinstance(points, (list, tuple)) and points:
             payload = dict(points[0].payload or {})
-            filt = self._scope_filter()
-            scope_id = str(payload.get(SCOPE_FIELD) or payload.get("scope_id") or "")
-            if not (
-                (scope_id and filt.contains(scope_id))
-                or (not scope_id and str(payload.get("user_id") or "") == ctx.user_id)
-            ):
+            owner = str(
+                payload.get("owner_scope_id")
+                or payload.get(SCOPE_FIELD)
+                or payload.get("scope_id")
+                or ""
+            )
+            visibility = str(payload.get("visibility_scope_id") or owner or "")
+            legacy_user = str(payload.get("user_id") or "")
+        else:
+            node = await asyncio.to_thread(memory_store.find_node_by_point_id, point_id)
+            if node is None:
                 self._scope_denied(point_id, "forget_cold")
-                return {"success": False, "point_id": point_id, "error": "not_found"}
+                return {
+                    "success": False,
+                    "point_id": point_id,
+                    "error": "not_found",
+                    "error_code": "not_found",
+                }
+            meta = node.get("metadata")
+            if isinstance(meta, str) and meta.strip().startswith("{"):
+                try:
+                    meta = json.loads(meta)
+                except ValueError:
+                    meta = {}
+            meta = meta if isinstance(meta, dict) else {}
+            owner = str(
+                node.get("owner_scope_id")
+                or meta.get("owner_scope_id")
+                or meta.get(SCOPE_FIELD)
+                or meta.get("scope_id")
+                or ""
+            )
+            visibility = str(
+                node.get("visibility_scope_id")
+                or meta.get("visibility_scope_id")
+                or owner
+                or ""
+            )
+            legacy_user = str(
+                node.get("user_id")
+                or meta.get("user_id")
+                or meta.get("owner_user_id")
+                or ""
+            )
+        if owner or visibility:
+            readable = bool(
+                (owner and filt.contains(owner))
+                or (visibility and filt.contains(visibility))
+            )
+            target = owner or visibility
+            writable = readable and filt.can_write(target)
+        else:
+            readable = bool(legacy_user and legacy_user == ctx.user_id)
+            writable = readable and filt.can_write(filt.active_scope_id)
+        if not readable or not writable:
+            self._scope_denied(point_id, "forget_cold")
+            return {
+                "success": False,
+                "point_id": point_id,
+                "error": "scope_forbidden" if readable else "not_found",
+                "error_code": "scope_forbidden" if readable else "not_found",
+            }
         intent = await asyncio.to_thread(
             write_sync.begin,
             ctx,
@@ -594,11 +838,13 @@ class MemoryService:
         principal = current_principal() or Principal.local(ctx.tenant_id, ctx.user_id)
         project_cfg = None
         project_mode = ""
+        project_scope = ""
         selector = str(
             arguments.get("project_id") or arguments.get("project_path") or ""
         ).strip()
         if selector:
             from agent_gateway.core import project_config as project_config_module
+            from agent_gateway.core.principal import ScopeError
             from agent_gateway.core.project_registry import (
                 ProjectPathDenied,
                 resolve_project_path,
@@ -612,25 +858,47 @@ class MemoryService:
                     "error_code": "project_path_denied",
                     "detail": str(exc),
                 }
-            config_path = project_config_module.project_config_path(entry.root)
-            if os.path.isfile(config_path):
+            try:
                 project_cfg = await asyncio.to_thread(
-                    project_config_module.load_project_config, entry.root
+                    project_config_module.load_project_config, entry.root, ctx
                 )
-                project_mode = project_cfg.retrieval_mode
+            except ScopeError as exc:
+                return {
+                    "error": exc.code,
+                    "error_code": exc.code,
+                    "detail": str(exc),
+                }
+            project_mode = project_cfg.retrieval_mode
+            try:
+                project_scope = project_config_module.resolve_project_memory_scope(
+                    ctx, principal, project_cfg, entry
+                )
+            except ScopeError as exc:
+                return {
+                    "error": exc.code,
+                    "error_code": exc.code,
+                    "detail": str(exc),
+                }
         explicit_mode = str(
             arguments.get("scope_mode") or arguments.get("retrieval_mode") or ""
         ).strip()
         requested_mode = explicit_mode or project_mode or config.retrieval_mode(ctx)
         try:
             resolved_scope_filter = resolve_retrieval_mode(
-                requested_mode, principal, project_cfg
+                requested_mode,
+                principal,
+                project_cfg,
+                project_scope_id=project_scope,
             )
         except Exception as exc:  # noqa: BLE001 - unauthorized mode fails closed
             from agent_gateway.core.principal import ScopeError
 
             if isinstance(exc, ScopeError):
-                return {"error": "scope_invalid", "detail": str(exc)}
+                return {
+                    "error": exc.code,
+                    "error_code": exc.code,
+                    "detail": str(exc),
+                }
             raise
         dimension_filters, dimension_boost = _recall_dimensions(arguments)
         request = Query(
@@ -1519,6 +1787,9 @@ class MemoryService:
     # ------------------------------------------------------------------ REST
 
     async def memory_add_knowledge(self, body: dict[str, Any]) -> ServiceResponse:
+        denied = self._write_denied()
+        if denied is not None:
+            return ServiceResponse(403, error_envelope("scope_forbidden"))
         if not self.runtime.get_qdrant():
             return ServiceResponse(500, {"error": "Cold layer not initialized"})
         content = body["content"]
@@ -1908,6 +2179,99 @@ class MemoryService:
             },
         )
 
+    def _promotion_principal(self) -> Any:
+        from agent_gateway.core.principal import Principal
+        from agent_gateway.core.scope import current_principal
+
+        principal = current_principal()
+        if principal is not None:
+            return principal
+        user = str(self.context.user_id or "local")
+        return Principal.local(self.context.tenant_id, user)
+
+    async def memories_promote(self, body: dict[str, Any]) -> ServiceResponse:
+        from dataclasses import asdict
+
+        from agent_gateway.core.principal import ScopeError
+        from agent_gateway.services.memory import promotion
+
+        denied = self._admin_denied()
+        if denied is not None:
+            return denied
+        source = str(body.get("source_scope_id") or "").strip()
+        target = str(body.get("target_scope_id") or "").strip()
+        raw_ids = body.get("memory_ids")
+        if isinstance(raw_ids, str):
+            ids = [raw_ids]
+        elif isinstance(raw_ids, list):
+            ids = [str(item) for item in raw_ids if str(item).strip()]
+        else:
+            ids = []
+        if not source or not target or not ids:
+            return ServiceResponse(
+                400,
+                error_envelope("invalid_request", detail="missing promotion fields"),
+            )
+        reason = str(body.get("reason") or "")
+        try:
+            result = await asyncio.to_thread(
+                promotion.promote_memories,
+                source,
+                target,
+                ids,
+                self._promotion_principal(),
+                reason=reason,
+                context=self.context,
+            )
+        except ScopeError as exc:
+            status = 400 if exc.code == "scope_invalid" else 403
+            return ServiceResponse(status, error_envelope(exc.code, detail=str(exc)))
+        payload = asdict(result)
+        payload["count"] = result.count
+        return ServiceResponse(200, payload)
+
+    async def memory_network_promote(self, body: dict[str, Any]) -> ServiceResponse:
+        from agent_gateway.core.principal import ScopeError
+        from agent_gateway.services.memory import promotion
+
+        denied = self._admin_denied()
+        if denied is not None:
+            return denied
+        source = str(body.get("source_scope_id") or "").strip()
+        target = str(body.get("target_scope_id") or "").strip()
+        left = str(body.get("from_neuron") or "").strip()
+        right = str(body.get("to_neuron") or "").strip()
+        if not source or not target or not left or not right:
+            return ServiceResponse(
+                400,
+                error_envelope("invalid_request", detail="missing promotion fields"),
+            )
+        try:
+            weight = float(body.get("weight", 0.5))
+        except (TypeError, ValueError):
+            return ServiceResponse(
+                400, error_envelope("invalid_request", detail="invalid weight")
+            )
+        try:
+            synapse_id = await asyncio.to_thread(
+                promotion.promote_network_edge,
+                source,
+                target,
+                left,
+                right,
+                self._promotion_principal(),
+                network_id=str(body.get("network_id") or ""),
+                target_network_id=str(body.get("target_network_id") or ""),
+                weight=weight,
+                reason=str(body.get("reason") or ""),
+            )
+        except ScopeError as exc:
+            status = 400 if exc.code == "scope_invalid" else 403
+            return ServiceResponse(status, error_envelope(exc.code, detail=str(exc)))
+        return ServiceResponse(
+            200, {"synapse_id": synapse_id, "promoted": bool(synapse_id)}
+        )
+
     async def consolidation_run(self, body: dict[str, Any]) -> ServiceResponse:
         denied = self._admin_denied()
         if denied is not None:
@@ -2115,6 +2479,13 @@ class MemoryService:
         )
 
     async def memory_snapshot_export(self, body: dict[str, Any]) -> ServiceResponse:
+        full_tenant = body.get("scope_ids") == "all" or bool(
+            body.get("full_tenant", False)
+        )
+        if full_tenant:
+            denied = self._admin_denied()
+            if denied is not None:
+                return denied
         target_dir = body.get("target_dir")
         if not isinstance(target_dir, str) or not target_dir.strip():
             return ServiceResponse(
@@ -2125,9 +2496,6 @@ class MemoryService:
         await ensure_hot_memory(self.context)
         hot = self.runtime.get_hot_memory()
         hot_client = getattr(getattr(hot, "vector_store", None), "client", None)
-        full_tenant = body.get("scope_ids") == "all" or bool(
-            body.get("full_tenant", False)
-        )
         scope_filter = None if full_tenant else self._scope_filter()
         try:
             manifest = await asyncio.to_thread(
@@ -2160,6 +2528,9 @@ class MemoryService:
         return ServiceResponse(200, {"ok": True, **manifest})
 
     async def memory_snapshot_restore(self, body: dict[str, Any]) -> ServiceResponse:
+        denied = self._admin_denied()
+        if denied is not None:
+            return denied
         source_dir = body.get("source_dir")
         if not isinstance(source_dir, str) or not source_dir.strip():
             return ServiceResponse(

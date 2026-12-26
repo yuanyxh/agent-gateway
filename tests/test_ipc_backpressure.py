@@ -94,6 +94,140 @@ class IpcBackpressureTests(unittest.IsolatedAsyncioTestCase):
             await client.close()
             await server.stop()
 
+    async def test_disconnect_cancels_inflight_and_releases_budget(self) -> None:
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def blocking(_context: Any, _params: Any, _progress: Any) -> Any:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        dispatcher = IpcDispatcher()
+        dispatcher.register("plain", blocking, heavy=True)
+        server = IpcServer(
+            dispatcher,
+            socket_path=self.socket_path,
+            contexts=[self.context],
+            max_concurrency=1,
+            heavy_per_tenant=1,
+            queue_limit=4,
+        )
+        await server.start()
+        client = IpcClient(socket_path=self.socket_path)
+        try:
+            pending = asyncio.create_task(
+                client.call("plain", {}, self.context, timeout_s=5)
+            )
+            await started.wait()
+            writer = client._writer
+            assert writer is not None
+            writer.close()
+            await writer.wait_closed()
+            await asyncio.sleep(0.15)
+            self.assertTrue(cancelled.is_set())
+            self.assertEqual(server._budget.snapshot(), {"active": 0, "waiting": 0})
+            self.assertEqual(server._tasks, {})
+            self.assertEqual(server._connections, set())
+            fresh = IpcClient(socket_path=self.socket_path)
+            try:
+                dispatcher.register("fast", self._fast, heavy=False)
+                result = await fresh.call("fast", {}, self.context, timeout_s=2)
+                self.assertEqual(result["ok"], True)
+            finally:
+                await fresh.close()
+            with self.assertRaises(IpcError):
+                await pending
+        finally:
+            await client.close()
+            await server.stop()
+
+    async def test_disconnect_cancels_queued_budget_waiter(self) -> None:
+        first_started = asyncio.Event()
+        first_release = asyncio.Event()
+        heavy_started = asyncio.Event()
+
+        async def plain(_context: Any, _params: Any, _progress: Any) -> Any:
+            first_started.set()
+            await first_release.wait()
+            return {"ok": True}
+
+        async def heavy(_context: Any, _params: Any, _progress: Any) -> Any:
+            heavy_started.set()
+            await asyncio.Event().wait()
+            return {"ok": True}
+
+        dispatcher = IpcDispatcher()
+        dispatcher.register("plain", plain, heavy=False)
+        dispatcher.register("heavy", heavy, heavy=True)
+        server = IpcServer(
+            dispatcher,
+            socket_path=self.socket_path,
+            contexts=[self.context],
+            max_concurrency=1,
+            heavy_per_tenant=1,
+            queue_limit=4,
+        )
+        await server.start()
+        client = IpcClient(socket_path=self.socket_path)
+        heavy_client = IpcClient(socket_path=self.socket_path)
+        try:
+            first = asyncio.create_task(
+                client.call("plain", {}, self.context, timeout_s=5)
+            )
+            await first_started.wait()
+            queued = asyncio.create_task(
+                heavy_client.call("heavy", {}, self.context, timeout_s=5)
+            )
+            for _ in range(50):
+                if server._budget.snapshot()["waiting"] == 1:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(server._budget.snapshot(), {"active": 1, "waiting": 1})
+            self.assertFalse(heavy_started.is_set())
+            writer = heavy_client._writer
+            assert writer is not None
+            writer.close()
+            await writer.wait_closed()
+            for _ in range(50):
+                if server._budget.snapshot()["waiting"] == 0:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(server._budget.snapshot(), {"active": 1, "waiting": 0})
+            self.assertFalse(server._budget._heavy_sem("t1").locked())
+            self.assertFalse(heavy_started.is_set())
+            with self.assertRaises(IpcError):
+                await asyncio.wait_for(queued, timeout=1)
+            first_release.set()
+            self.assertEqual((await first)["ok"], True)
+            fresh = IpcClient(socket_path=self.socket_path)
+            try:
+                heavy_release = asyncio.Event()
+
+                async def fast_heavy(
+                    _context: Any, _params: Any, _progress: Any
+                ) -> Any:
+                    heavy_release.set()
+                    return {"ok": True}
+
+                dispatcher.register("fast_heavy", fast_heavy, heavy=True)
+                result = await fresh.call("fast_heavy", {}, self.context, timeout_s=2)
+                self.assertTrue(result["ok"])
+            finally:
+                await fresh.close()
+            with self.assertRaises(Exception):
+                await queued
+        finally:
+            await heavy_client.close()
+            await client.close()
+            await server.stop()
+
+    async def _fast(self, _context: Any, _params: Any, _progress: Any) -> Any:
+        return {"ok": True}
+
 
 if __name__ == "__main__":
     unittest.main()

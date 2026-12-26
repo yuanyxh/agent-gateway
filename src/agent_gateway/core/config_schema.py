@@ -1227,6 +1227,21 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
             constraints={"items": {"type": "string"}},
         )
     )
+    for jwks_key, jwks_default in (
+        ("jwksTtlSeconds", 300),
+        ("jwksMaxStaleSeconds", 900),
+        ("jwksMinRefreshSeconds", 60),
+        ("jwksFetchTimeoutSeconds", 3),
+    ):
+        add(
+            _key(
+                f"server.auth.jwt.{jwks_key}",
+                jwks_default,
+                type_="integer",
+                owner=OWNER_GATEWAY,
+                constraints={"min": 0},
+            )
+        )
     add(
         _key(
             "server.auth.jwt.clockSkewSeconds",

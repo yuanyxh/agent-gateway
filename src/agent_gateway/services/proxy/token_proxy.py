@@ -1,5 +1,7 @@
 """Token proxy monitoring entry point: HTTP endpoints and startup."""
 
+import asyncio
+from typing import Any
 import json
 import sys
 import time
@@ -26,10 +28,11 @@ from agent_gateway.core.scope import (
 from agent_gateway.llm import client as llm_client  # noqa: F401 - 测试注入点
 from agent_gateway.core.tenant import (
     MembershipResolver,
+    StaticTenantResolver,
     TenantContext,
     TenantError,
     bind_tenant_context,
-    tenant_contexts_from_env,
+    load_tenant_contexts_strict,
     tenant_from_env,
 )
 from agent_gateway.services.proxy.usage_constants import (
@@ -70,34 +73,67 @@ from agent_gateway.services.proxy.proxy_state import handle_proxy
 SLOW_REQUEST_MS = 60_000
 
 
-def _tenant_loader(base: TenantContext) -> Callable[[str | None], TenantContext]:
-    contexts: dict[str, TenantContext] = {base.tenant_id: base}
-    try:
-        for ctx in tenant_contexts_from_env():
-            contexts[ctx.tenant_id] = ctx
-    except Exception:  # noqa: BLE001 - fall back to the app context
-        pass
+def _proxy_contexts(
+    base: TenantContext | None,
+    contexts: list[TenantContext] | None,
+) -> list[TenantContext]:
+    if contexts:
+        return list(contexts)
+    env_contexts = load_tenant_contexts_strict()
+    if base is not None:
+        selected = [
+            base,
+            *[ctx for ctx in env_contexts if ctx.tenant_id != base.tenant_id],
+        ]
+    else:
+        selected = list(env_contexts)
+    if not selected:
+        selected = [TenantContext.default_local()]
+    return selected
 
+
+def _context_loader(
+    resolver: StaticTenantResolver,
+    contexts: list[TenantContext],
+) -> Callable[[str | None], TenantContext]:
     def load(hint: str | None) -> TenantContext:
-        key = str(hint or base.tenant_id)
-        resolved = contexts.get(key)
-        if resolved is None:
-            raise TenantError("unknown tenant")
-        return resolved
+        return resolver.base_context(hint or contexts[0].tenant_id, None)
 
     return load
 
 
-def _auth_mode(base: TenantContext) -> str:
-    raw = gateway_config.raw("server.auth.mode", None, context=base)
+def _auth_mode(context: TenantContext) -> str:
+    raw = gateway_config.raw("server.auth.mode", None, context=context)
     if raw is None or raw == "":
-        return "local" if base.tenant_id == "local" else "jwt"
+        if context.tenant_id != "local":
+            raise AuthConfigError(
+                "server.auth.mode is required for named tenants",
+                code="unauthorized",
+            )
+        return "local"
     mode = str(raw).strip().lower()
     if mode not in ("local", "jwt"):
         raise AuthConfigError(
             "server.auth.mode must be local or jwt", code="unauthorized"
         )
+    if mode == "local" and context.tenant_id != "local":
+        raise AuthConfigError(
+            "local auth mode is only allowed for the local tenant",
+            code="unauthorized",
+        )
     return mode
+
+
+def _validate_proxy_contexts(contexts: list[TenantContext]) -> str:
+    """Validate every configured tenant before binding the proxy port."""
+    from agent_gateway.core.auth import load_auth_config
+
+    modes: set[str] = set()
+    for context in contexts:
+        mode = _auth_mode(context)
+        load_auth_config(context)
+        modes.add(mode)
+    return "jwt" if "jwt" in modes else "local"
 
 
 @web.middleware
@@ -106,54 +142,95 @@ async def gateway_log_middleware(
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
 ) -> web.StreamResponse:
     app = getattr(request, "app", None)
-    context = app.get("tenant") if app is not None and hasattr(app, "get") else None
-    base = (
-        context if isinstance(context, TenantContext) else TenantContext.default_local()
-    )
-    try:
-        mode = _auth_mode(base)
-    except AuthConfigError as exc:
-        code = getattr(exc, "code", "unauthorized")
-        return web.json_response({"error": str(exc), "code": code}, status=401)
-    if mode == "jwt":
-        if (
-            request.method == "GET"
-            and request.path == "/health"
-            and not request.headers.get("Authorization")
-        ):
-            ensure_usage_db(base)
-            request["tenant"] = base
-            with bind_tenant_context(base), bind_identity(None, None, None):
-                return await _gateway_logged(request, handler)
+    resolver = app.get("resolver") if app is not None and hasattr(app, "get") else None
+    contexts = getattr(resolver, "contexts", ()) if resolver is not None else ()
+    if not isinstance(resolver, StaticTenantResolver) or not contexts:
+        base = app.get("tenant") if app is not None and hasattr(app, "get") else None
+        if not isinstance(base, TenantContext):
+            base = TenantContext.default_local()
+        resolver = StaticTenantResolver([base])
+        contexts = resolver.contexts
+    base = contexts[0]
+    loader = _context_loader(resolver, list(contexts))
+
+    if (
+        request.method == "GET"
+        and request.path == "/health"
+        and not request.headers.get("Authorization")
+    ):
+        hint = request.headers.get("x-tenant-id") or base.tenant_id
         try:
-            subject, principal = authenticate_request_with_context(
-                request, _tenant_loader(base)
-            )
-            MembershipResolver([subject]).validate_principal(subject, principal)
-            requested = request.headers.get("x-scope-id") or None
-            with bind_tenant_context(subject):
-                scope_ref = resolve_scope(principal, requested)
-                scope_filter = scope_filter_for(principal, "authorized")
+            health_context = loader(hint)
+            _auth_mode(health_context)
         except (AuthConfigError, AuthError) as exc:
             code = getattr(exc, "code", "unauthorized")
             return web.json_response({"error": str(exc), "code": code}, status=401)
-        except (ScopeError, TenantError) as exc:
+        except (ScopeError, TenantError):
             return web.json_response(
-                {"error": "scope_invalid", "detail": str(exc)}, status=400
+                {"error": "tenant_invalid", "detail": "unknown tenant"}, status=400
             )
-        ensure_usage_db(subject)
-        request["tenant"] = subject
-        request["principal"] = principal
-        request["scope_ref"] = scope_ref
-        request["scope_filter"] = scope_filter
-        with (
-            bind_tenant_context(subject),
-            bind_identity(principal, scope_ref, scope_filter),
-        ):
+        ensure_usage_db(health_context)
+        request["tenant"] = health_context
+        with bind_tenant_context(health_context), bind_identity(None, None, None):
             return await _gateway_logged(request, handler)
-    ensure_usage_db(base)
-    request["tenant"] = base
-    with bind_tenant_context(base), bind_identity(None, None, None):
+
+    if not request.headers.get("Authorization"):
+        tenant_header = request.headers.get("x-tenant-id")
+        if not tenant_header and any(ctx.tenant_id != "local" for ctx in contexts):
+            return web.json_response(
+                {"error": "tenant header required", "code": "unauthorized"},
+                status=401,
+            )
+        try:
+            resolved = loader(tenant_header or base.tenant_id)
+            _auth_mode(resolved)
+        except (AuthConfigError, AuthError) as exc:
+            code = getattr(exc, "code", "unauthorized")
+            return web.json_response({"error": str(exc), "code": code}, status=401)
+        except (ScopeError, TenantError):
+            return web.json_response(
+                {"error": "tenant_invalid", "detail": "unknown tenant"}, status=400
+            )
+
+    def _authenticate() -> tuple[TenantContext, Any, Any, Any]:
+        subject_value, principal_value = authenticate_request_with_context(
+            request, loader
+        )
+        validator = getattr(resolver, "validate_principal", None)
+        if callable(validator) and getattr(principal_value, "mode", "") == "jwt":
+            validator(subject_value, principal_value)
+        requested = request.headers.get("x-scope-id") or None
+        with bind_tenant_context(subject_value):
+            scope_ref_value = resolve_scope(principal_value, requested)
+            scope_filter_value = scope_filter_for(principal_value, "authorized")
+        return subject_value, principal_value, scope_ref_value, scope_filter_value
+
+    try:
+        subject, principal, scope_ref, scope_filter = await asyncio.to_thread(
+            _authenticate
+        )
+    except (AuthConfigError, AuthError) as exc:
+        code = getattr(exc, "code", "unauthorized")
+        return web.json_response({"error": str(exc), "code": code}, status=401)
+    except (ScopeError, TenantError) as exc:
+        return web.json_response(
+            {"error": "scope_invalid", "detail": str(exc)}, status=400
+        )
+    ensure_usage_db(subject)
+    request["tenant"] = subject
+    if getattr(principal, "mode", "") == "local":
+        request["principal"] = None
+        request["scope_ref"] = None
+        request["scope_filter"] = None
+        with bind_tenant_context(subject), bind_identity(None, None, None):
+            return await _gateway_logged(request, handler)
+    request["principal"] = principal
+    request["scope_ref"] = scope_ref
+    request["scope_filter"] = scope_filter
+    with (
+        bind_tenant_context(subject),
+        bind_identity(principal, scope_ref, scope_filter),
+    ):
         return await _gateway_logged(request, handler)
 
 
@@ -232,14 +309,21 @@ async def _gateway_logged(
     return resp
 
 
-def create_app(context: TenantContext | None = None) -> web.Application:
+def create_app(
+    context: TenantContext | None = None,
+    *,
+    contexts: list[TenantContext] | None = None,
+) -> web.Application:
     # aiohttp's default client_max_size is only 1MB; once a Claude Code request body
     # (including CLAUDE.md/skills/MCP tool definitions) exceeds it, it directly returns
     # 413 "Maximum request body size exceeded" and never reaches the upstream.
     # Set 64MB for headroom, with the client's 32MB check as a fallback; the proxy is no
     # longer the bottleneck.
+    selected = _proxy_contexts(context, contexts)
+    resolver = MembershipResolver(selected)
     app = web.Application(client_max_size=64 * 1024 * 1024)
-    app["tenant"] = context or TenantContext.default_local()
+    app["tenant"] = selected[0]
+    app["resolver"] = resolver
     app.middlewares.append(gateway_log_middleware)
     # The upstream pool is process-wide, so it is closed once here, not per request.
     app.on_cleanup.append(_close_session)
@@ -257,7 +341,10 @@ def create_app(context: TenantContext | None = None) -> web.Application:
 
 def main() -> None:
     try:
-        context = tenant_from_env()
+        contexts = load_tenant_contexts_strict()
+        if not contexts:
+            contexts = [tenant_from_env()]
+        _validate_proxy_contexts(contexts)
     except Exception as exc:  # noqa: BLE001 - invalid tenant exits with code 2
         logger.error(
             json.dumps(
@@ -268,6 +355,7 @@ def main() -> None:
             )
         )
         sys.exit(2)
+    context = contexts[0]
     import os
 
     os.environ["GATEWAY_LOG_ROLE"] = "token-proxy"
@@ -300,7 +388,7 @@ def main() -> None:
         )
     )
 
-    app = create_app(context)
+    app = create_app(context, contexts=contexts)
     web.run_app(app, host="127.0.0.1", port=cfg.port, print=None)
 
 

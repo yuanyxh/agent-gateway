@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import base64
+import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
 from mcp.types import TextContent
 from starlette.testclient import TestClient
 
@@ -123,12 +128,58 @@ class EdgeTenantRoutingTests(unittest.TestCase):
         self.ctx2 = TenantContext("t2", "u2", str(root / "b"))
         Path(self.ctx1.root).mkdir()
         Path(self.ctx2.root).mkdir()
-        self.tokens = {"t1": "token-t1", "t2": "token-t2"}
+        private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        numbers = private.public_key().public_numbers()
+
+        def b64(value: int) -> str:
+            raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        jwk = {
+            "kty": "RSA",
+            "kid": "rs1",
+            "use": "sig",
+            "alg": "RS256",
+            "n": b64(numbers.n),
+            "e": b64(numbers.e),
+        }
+        now = int(time.time())
+        self.tokens: dict[str, str] = {}
         for ctx, token in ((self.ctx1, "token-t1"), (self.ctx2, "token-t2")):
+            (Path(ctx.root) / "jwks.json").write_text(
+                json.dumps({"keys": [jwk]}), encoding="utf-8"
+            )
             (Path(ctx.root) / "agent-gateway.yaml").write_text(
-                f"server:\n  auth:\n    mode: local\n  mesh:\n    token: {token}\n",
+                "server:\n"
+                "  auth:\n"
+                "    mode: jwt\n"
+                '    members: ["*"]\n'
+                "    jwt:\n"
+                "      issuer: https://issuer.test\n"
+                "      audience: gateway\n"
+                "      jwksFile: jwks.json\n"
+                f"  mesh:\n    token: {token}\n",
                 encoding="utf-8",
             )
+            self.tokens[ctx.tenant_id] = jwt.encode(
+                {
+                    "iss": "https://issuer.test",
+                    "aud": "gateway",
+                    "sub": ctx.user_id,
+                    "tenant_id": ctx.tenant_id,
+                    "scope_ids": [f"personal:{ctx.tenant_id}:{ctx.user_id}"],
+                    "agent_id": "agent-1",
+                    "exp": now + 300,
+                    "iat": now,
+                },
+                private,
+                algorithm="RS256",
+                headers={"kid": "rs1"},
+            )
+        from agent_gateway.core import auth, config_loader
+
+        config_loader.reset_cache()
+        auth.clear_jwks_caches()
         self.resolver = StaticTenantResolver([self.ctx1, self.ctx2])
         self.client = _FakeMemoryClient()
         self.scheduler = _FakeSchedulerClient()
@@ -174,7 +225,7 @@ class EdgeTenantRoutingTests(unittest.TestCase):
                 "/api/memories/recent?limit=5",
                 headers={
                     "X-Tenant-Id": "t2",
-                    "Authorization": "Bearer token-t2",
+                    "Authorization": f"Bearer {self.tokens['t2']}",
                 },
             )
             self.assertEqual(rest.status_code, 200)
@@ -188,15 +239,19 @@ class EdgeTenantRoutingTests(unittest.TestCase):
         with TestClient(
             self.app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
         ) as client:
-            missing = client.get("/health")
-            self.assertEqual(missing.status_code, 400)
-            self.assertEqual(missing.json()["error_code"], "tenant_invalid")
-            unknown = client.get("/health", headers={"X-Tenant-Id": "nope"})
-            self.assertEqual(unknown.status_code, 400)
-            self.assertEqual(unknown.json()["error_code"], "tenant_invalid")
+            public = client.get("/health")
+            self.assertEqual(public.status_code, 200)
+            self.assertNotIn("tenant_id", public.json())
+            missing = client.get("/api/runtime/status")
+            self.assertEqual(missing.status_code, 401)
+            unknown = client.get("/api/runtime/status", headers={"X-Tenant-Id": "nope"})
+            self.assertIn(unknown.status_code, (400, 401))
 
     def test_health_compatible_fields_and_components(self) -> None:
-        headers = {"X-Tenant-Id": "t1", "Authorization": "Bearer token-t1"}
+        headers = {
+            "X-Tenant-Id": "t1",
+            "Authorization": f"Bearer {self.tokens['t1']}",
+        }
         with TestClient(
             self.app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
         ) as client:

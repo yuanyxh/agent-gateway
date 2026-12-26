@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 374,
+  "key_count": 378,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -7140,6 +7140,82 @@
       },
       "description": ""
     },
+    "server.auth.jwt.jwksTtlSeconds": {
+      "path": "server.auth.jwt.jwksTtlSeconds",
+      "type": "integer",
+      "default": 300,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "server.auth.jwt.jwksMaxStaleSeconds": {
+      "path": "server.auth.jwt.jwksMaxStaleSeconds",
+      "type": "integer",
+      "default": 900,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "server.auth.jwt.jwksMinRefreshSeconds": {
+      "path": "server.auth.jwt.jwksMinRefreshSeconds",
+      "type": "integer",
+      "default": 60,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "server.auth.jwt.jwksFetchTimeoutSeconds": {
+      "path": "server.auth.jwt.jwksFetchTimeoutSeconds",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
     "server.auth.jwt.clockSkewSeconds": {
       "path": "server.auth.jwt.clockSkewSeconds",
       "type": "integer",
@@ -7269,7 +7345,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 213,
+      "count": 217,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7451,7 +7527,11 @@
         "server.auth.jwt.audience",
         "server.auth.jwt.clockSkewSeconds",
         "server.auth.jwt.issuer",
+        "server.auth.jwt.jwksFetchTimeoutSeconds",
         "server.auth.jwt.jwksFile",
+        "server.auth.jwt.jwksMaxStaleSeconds",
+        "server.auth.jwt.jwksMinRefreshSeconds",
+        "server.auth.jwt.jwksTtlSeconds",
         "server.auth.jwt.jwksUrl",
         "server.auth.jwt.scopeClaim",
         "server.auth.jwt.tenantClaim",

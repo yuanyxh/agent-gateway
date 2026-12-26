@@ -1,7 +1,7 @@
 {
   "package": "agent-gateway",
   "contract_version": 1,
-  "schema_version": 12,
+  "schema_version": 13,
   "data_contract_schema_version": 1,
   "files": [
     {
@@ -303,10 +303,28 @@
       },
       "backfill": "legacy rows assigned to the default personal scope",
       "backup": "pre-v12"
+    },
+    {
+      "version": 13,
+      "kind": "columns_and_backfill",
+      "columns": {
+        "entities": [
+          "owner_user_id"
+        ],
+        "anchors": [
+          "owner_user_id"
+        ],
+        "entity_aliases": [
+          "owner_user_id"
+        ]
+      },
+      "description": "attribute self entities, anchors and aliases per user; rebuild attributable shared self rows and degrade unattributable ones to role=legacy_self",
+      "backfill": "personal self keeps legacy entity id; shared self rebuilt per evidence user when attributable, otherwise legacy_self",
+      "backup": "pre-v13"
     }
   ],
   "migration_runtime": {
-    "memory_schema_version": 12,
+    "memory_schema_version": 13,
     "backup_method": "VACUUM INTO",
     "backup_versions": [
       "pre-v4",
@@ -317,9 +335,10 @@
       "pre-v9",
       "pre-v10",
       "pre-v11",
-      "pre-v12"
+      "pre-v12",
+      "pre-v13"
     ],
-    "sqlite_user_version": 12
+    "sqlite_user_version": 13
   },
   "qdrant": {
     "stores": {

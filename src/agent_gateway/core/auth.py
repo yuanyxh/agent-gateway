@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from urllib.parse import urlsplit
+
 import httpx
 import jwt
 
@@ -30,7 +32,7 @@ from agent_gateway.core.principal import (
 from agent_gateway.core.tenant import TenantContext, TenantError
 
 logger = logging.getLogger("server")
-_AUTH_DENIED_COUNTS: dict[str, int] = {}
+_AUTH_DENIED_COUNTS: dict[tuple[str, str], int] = {}
 _CACHE_LOCK = threading.Lock()
 _MAX_JWKS_BYTES = 1_048_576
 
@@ -47,31 +49,45 @@ def _emit(event: Event, **fields: object) -> None:
 
 
 def _denied(reason: str, tenant_id: str = "") -> None:
-    _AUTH_DENIED_COUNTS[reason] = _AUTH_DENIED_COUNTS.get(reason, 0) + 1
+    key = (tenant_id or "local", reason)
+    with _CACHE_LOCK:
+        _AUTH_DENIED_COUNTS[key] = _AUTH_DENIED_COUNTS.get(key, 0) + 1
     fields: dict[str, object] = {"reason": reason}
     if tenant_id:
         fields["tenant_id"] = tenant_id
     _emit(Event.AUTH_DENIED, **fields)
 
 
-def auth_denied_counts() -> dict[str, int]:
+def auth_denied_counts(tenant_id: str | None = None) -> dict[str, int]:
     with _CACHE_LOCK:
-        return dict(_AUTH_DENIED_COUNTS)
+        snapshot = dict(_AUTH_DENIED_COUNTS)
+    if tenant_id is not None:
+        return {
+            reason: count
+            for (owner, reason), count in snapshot.items()
+            if owner == tenant_id
+        }
+    totals: dict[str, int] = {}
+    for (_owner, reason), count in snapshot.items():
+        totals[reason] = totals.get(reason, 0) + count
+    return totals
 
 
-def jwks_age_seconds() -> dict[str, float]:
+def jwks_age_seconds(tenant_id: str | None = None) -> dict[str, float]:
     with _CACHE_LOCK:
         caches = list(_CACHES.values())
     ages: dict[str, float] = {}
     for cache in caches:
+        if tenant_id is not None and cache.tenant_id != tenant_id:
+            continue
         age = cache.age_seconds()
         if age is not None:
             ages[cache.source] = age
     return ages
 
 
-def auth_metrics() -> dict[str, float]:
-    return jwks_age_seconds()
+def auth_metrics(tenant_id: str | None = None) -> dict[str, float]:
+    return jwks_age_seconds(tenant_id)
 
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"})
@@ -125,6 +141,10 @@ class AuthConfig:
     user_claim: str = "sub"
     scope_claim: str = "scope_ids"
     agent_claim: str = "agent_id"
+    jwks_ttl_seconds: float = 300.0
+    jwks_max_stale_seconds: float = 900.0
+    jwks_min_refresh_seconds: float = 60.0
+    jwks_fetch_timeout_seconds: float = 3.0
 
 
 def load_auth_config(context: TenantContext) -> AuthConfig:
@@ -141,6 +161,11 @@ def load_auth_config(context: TenantContext) -> AuthConfig:
         raise AuthConfigError(
             "server.auth.mode must be local or jwt", code=ERROR_UNAUTHORIZED
         )
+    if mode == "local" and context.tenant_id != "local":
+        raise AuthConfigError(
+            "local auth mode is only allowed for the local tenant",
+            code=ERROR_UNAUTHORIZED,
+        )
     config = AuthConfig(
         mode=mode,
         issuer=gateway_config.jwt_issuer(context),
@@ -153,13 +178,19 @@ def load_auth_config(context: TenantContext) -> AuthConfig:
         user_claim=gateway_config.jwt_user_claim(context),
         scope_claim=gateway_config.jwt_scope_claim(context),
         agent_claim=gateway_config.jwt_agent_claim(context),
+        jwks_ttl_seconds=gateway_config.jwt_jwks_ttl_seconds(context),
+        jwks_max_stale_seconds=gateway_config.jwt_jwks_max_stale_seconds(context),
+        jwks_min_refresh_seconds=gateway_config.jwt_jwks_min_refresh_seconds(context),
+        jwks_fetch_timeout_seconds=gateway_config.jwt_jwks_fetch_timeout_seconds(
+            context
+        ),
     )
     if mode == "jwt":
-        _validate_jwt_config(config)
+        _validate_jwt_config(config, context)
     return config
 
 
-def _validate_jwt_config(config: AuthConfig) -> None:
+def _validate_jwt_config(config: AuthConfig, context: TenantContext) -> None:
     if not config.issuer:
         raise AuthConfigError(
             "server.auth.jwt.issuer is required", code=ERROR_UNAUTHORIZED
@@ -173,12 +204,33 @@ def _validate_jwt_config(config: AuthConfig) -> None:
             "server.auth.jwt.jwksUrl or jwksFile is required",
             code=ERROR_UNAUTHORIZED,
         )
-    if config.jwks_url and not config.jwks_url.lower().startswith(
-        ("http://", "https://")
-    ):
-        raise AuthConfigError(
-            "server.auth.jwt.jwksUrl must be http(s)", code=ERROR_UNAUTHORIZED
-        )
+    if config.jwks_file:
+        import os
+
+        raw_path = Path(config.jwks_file).expanduser()
+        if not raw_path.is_absolute():
+            raw_path = Path(context.root) / raw_path
+        root_real = os.path.realpath(context.root)
+        file_real = os.path.realpath(raw_path)
+        try:
+            inside = os.path.commonpath([root_real, file_real]) == root_real
+        except ValueError:
+            inside = False
+        if not inside or file_real == root_real:
+            raise AuthConfigError(
+                "server.auth.jwt.jwksFile must stay inside the tenant root",
+                code=ERROR_UNAUTHORIZED,
+            )
+    if config.jwks_url:
+        parsed_url = urlsplit(config.jwks_url)
+        scheme = parsed_url.scheme.lower()
+        hostname = (parsed_url.hostname or "").lower()
+        loopback = hostname in ("127.0.0.1", "::1", "localhost")
+        if scheme != "https" and not (scheme == "http" and loopback):
+            raise AuthConfigError(
+                "server.auth.jwt.jwksUrl must use https (http only for loopback)",
+                code=ERROR_UNAUTHORIZED,
+            )
     if not config.algorithms:
         raise AuthConfigError(
             "server.auth.jwt.algorithms must not be empty", code=ERROR_UNAUTHORIZED
@@ -273,6 +325,7 @@ _NON_TENANT_CLAIMS = frozenset(
         "jti",
         "scope",
         "scope_ids",
+        "writable_scope_ids",
         "active_scope_id",
         "agent_id",
         "actor_id",
@@ -325,7 +378,9 @@ class JwksCache:
         min_refresh_interval: float = 60.0,
         fetcher: Callable[[str], dict[str, Any]] | None = None,
         clock: Callable[[], float] | None = None,
+        tenant_id: str = "",
     ) -> None:
+        self.tenant_id = tenant_id
         self.jwks_url = jwks_url
         self.jwks_file = jwks_file
         self.ttl_seconds = ttl_seconds
@@ -477,7 +532,7 @@ class JwksCache:
         raise AuthError("unknown signing key")
 
 
-_CACHES: dict[tuple[str, str, tuple[str, ...]], JwksCache] = {}
+_CACHES: dict[tuple[Any, ...], JwksCache] = {}
 
 
 def clear_jwks_caches() -> None:
@@ -485,15 +540,38 @@ def clear_jwks_caches() -> None:
         _CACHES.clear()
 
 
+def reset_denied_counts() -> None:
+    with _CACHE_LOCK:
+        _AUTH_DENIED_COUNTS.clear()
+
+
 def jwks_cache_for(config: AuthConfig, context: TenantContext) -> JwksCache:
     file_path = config.jwks_file
     if file_path and not Path(file_path).expanduser().is_absolute():
         file_path = str(Path(context.root) / file_path)
-    key = (config.jwks_url, file_path, config.algorithms)
+    key = (
+        context.tenant_id,
+        config.issuer,
+        config.jwks_url,
+        file_path,
+        config.algorithms,
+        config.jwks_ttl_seconds,
+        config.jwks_max_stale_seconds,
+        config.jwks_min_refresh_seconds,
+        config.jwks_fetch_timeout_seconds,
+    )
     with _CACHE_LOCK:
         cache = _CACHES.get(key)
         if cache is None:
-            cache = JwksCache(jwks_url=config.jwks_url, jwks_file=file_path)
+            cache = JwksCache(
+                jwks_url=config.jwks_url,
+                jwks_file=file_path,
+                ttl_seconds=config.jwks_ttl_seconds,
+                max_stale_seconds=config.jwks_max_stale_seconds,
+                min_refresh_interval=config.jwks_min_refresh_seconds,
+                fetch_timeout=config.jwks_fetch_timeout_seconds,
+                tenant_id=context.tenant_id,
+            )
             _CACHES[key] = cache
         return cache
 
@@ -578,6 +656,27 @@ def _principal_from_claims(
     if not active:
         personal = personal_scope_id(tenant, user)
         active = personal if personal in scopes else scopes[0]
+    has_writable = "writable_scope_ids" in claims
+    raw_writable = claims.get("writable_scope_ids")
+    try:
+        writable_scopes = parse_scope_ids(raw_writable) if has_writable else ()
+    except ScopeError as exc:
+        _emit(
+            Event.SCOPE_INVALID,
+            tenant_id=context.tenant_id,
+            reason="claim_writable_scope_invalid",
+        )
+        raise AuthError("invalid writable scope claim") from exc
+    personal = personal_scope_id(tenant, user)
+    if not has_writable:
+        if personal not in scopes:
+            _emit(
+                Event.SCOPE_INVALID,
+                tenant_id=context.tenant_id,
+                reason="missing_writable_scope",
+            )
+            raise AuthError("default writable scope is not readable")
+        writable_scopes = (personal,)
     try:
         return Principal(
             tenant_id=tenant,
@@ -587,6 +686,7 @@ def _principal_from_claims(
             run_id=_claim_text(claims, "run_id"),
             roles=_claim_roles(claims),
             readable_scope_ids=scopes,
+            writable_scope_ids=writable_scopes,
             active_scope_id=active,
             issuer=_claim_text(claims, "iss"),
             token_id=_claim_text(claims, "jti"),
@@ -608,12 +708,19 @@ def _resolve_context(
 ) -> TenantContext:
     hints: list[str | None] = []
     header_hint = _header(headers, "x-tenant-id")
-    if header_hint and header_hint not in hints:
-        hints.append(header_hint)
-    if token:
-        for candidate in _tenant_hints(token):
-            if candidate not in hints:
-                hints.append(candidate)
+    token_hints = _tenant_hints(token) if token else []
+    if header_hint:
+        if token_hints and header_hint not in token_hints:
+            _denied("tenant_mismatch", header_hint)
+            _emit(Event.INVALID_TOKEN, reason="tenant_mismatch")
+            raise AuthError(
+                "tenant header does not match token", code=ERROR_UNAUTHORIZED
+            )
+        if header_hint not in hints:
+            hints.append(header_hint)
+    for candidate in token_hints:
+        if candidate not in hints:
+            hints.append(candidate)
     if not hints:
         hints.append(None)
     last_error: Exception | None = None
@@ -644,6 +751,12 @@ def authenticate_request_with_context(
         _denied("config_error", context.tenant_id)
         raise
     if config.mode == "local":
+        if _header(handler, "authorization"):
+            _denied("unexpected_authorization", context.tenant_id)
+            raise AuthError(
+                "authorization header is not accepted in local mode",
+                code=ERROR_UNAUTHORIZED,
+            )
         if not is_loopback_handler(handler):
             _denied("local_non_loopback", context.tenant_id)
             raise AuthError("local mode requires loopback", code=ERROR_UNAUTHORIZED)

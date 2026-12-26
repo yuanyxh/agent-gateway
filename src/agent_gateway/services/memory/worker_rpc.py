@@ -236,6 +236,16 @@ def register_memory_methods(
     ) -> dict[str, Any]:
         return _response(await lookup(context).memory_anchor_summaries())
 
+    async def _promote(
+        context: TenantContext, params: dict[str, Any], _p: Any
+    ) -> dict[str, Any]:
+        return _response(await lookup(context).memories_promote(_body(params)))
+
+    async def _network_promote(
+        context: TenantContext, params: dict[str, Any], _p: Any
+    ) -> dict[str, Any]:
+        return _response(await lookup(context).memory_network_promote(_body(params)))
+
     async def _snapshot_export(
         context: TenantContext, params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
@@ -252,6 +262,8 @@ def register_memory_methods(
         "rest.memories.processed": _processed,
         "rest.memories.status": _status_change,
         "rest.memories.archive": _archive,
+        "rest.memories.promote": _promote,
+        "rest.memory.network_promote": _network_promote,
         "rest.consolidation.run": _consolidation,
         "rest.retrieval.rebuild": _rebuild,
         "rest.retrieval.rebuild_status": _rebuild_status,

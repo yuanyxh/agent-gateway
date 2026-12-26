@@ -50,6 +50,12 @@ class Stage4SoakTest(unittest.TestCase):
             for index in range(6):
                 path = self.base / f"{tenant}-p{index}"
                 path.mkdir()
+                state = path / ".agent-gateway"
+                state.mkdir()
+                (state / "config.json").write_text(
+                    json.dumps({"version": 2, "ownership": {"tenant": tenant}}),
+                    encoding="utf-8",
+                )
                 pid = f"{tenant}-{index}"
                 register_project(self.ctxs[tenant], pid, str(path))
                 projects[pid] = (tenant, path)

@@ -74,6 +74,9 @@
         },
         "llm_unavailable": {
           "http_status": 200
+        },
+        "rate_limited": {
+          "http_status": 429
         }
       },
       "auth": {
@@ -89,6 +92,9 @@
           "http_status": 403
         },
         "promotion_denied": {
+          "http_status": 403
+        },
+        "scope_forbidden": {
           "http_status": 403
         },
         "scope_invalid": {
@@ -515,13 +521,13 @@
       },
       {
         "name": "graph_indexer_marker",
-        "file": "<project>/.agent-gateway/indexer.lock",
+        "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/indexer.lock",
         "mechanism": "fcntl.flock",
         "mode": "LOCK_EX"
       },
       {
         "name": "graph_refresh",
-        "file": "<project>/.agent-gateway/refresh.lock",
+        "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/refresh.lock",
         "mechanism": "fcntl.flock",
         "mode": "LOCK_EX|LOCK_NB"
       },
@@ -542,7 +548,7 @@
       },
       {
         "service": "graph",
-        "file": "<project>/.agent-gateway/graph.sqlite",
+        "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/graph.sqlite",
         "journal_mode": "WAL",
         "busy_timeout_ms": 5000
       },

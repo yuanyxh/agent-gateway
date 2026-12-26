@@ -228,7 +228,8 @@ def graph_protocol_contract() -> dict[str, Any]:
         "conventions_errors": {"namespace": "graph", "codes": GRAPH_ERROR_CODES},
         "project_config": {
             "file": PROJECT_CONFIG_FILE,
-            "location": "<project_state_dir>/config.json",
+            "location": "<project_root>/.agent-gateway/config.json",
+            "role": "declarative read-only project config; state lives under tenant root",
             "encoding": "utf-8",
             "versions": [1, 2],
             "current_version": 2,
@@ -295,17 +296,23 @@ def graph_protocol_contract() -> dict[str, Any]:
         },
         "state_dir": {
             "default": DEFAULT_STATE_DIR,
+            "tenant_default": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>",
             "config_key": "graph.stateDir",
             "env_overrides": ["GATEWAY_PROJECT_DIR"],
-            "resolution_order": ["GATEWAY_PROJECT_DIR", "graph.stateDir", "default"],
-            "relative_path": "joined to absolute project root",
-            "absolute_path": "used as-is after expanduser",
+            "resolution_order": [
+                "GATEWAY_PROJECT_DIR",
+                "graph.stateDir",
+                "tenant_default",
+            ],
+            "default_semantics": "'.agent-gateway' is a legacy sentinel; the effective default is tenant_default",
+            "relative_path": "resolved under tenant_root; escaping paths rejected",
+            "absolute_path": "rejected with project_path_denied",
             "files": {
                 "graph_db": GRAPH_DB,
-                "project_config": PROJECT_CONFIG_FILE,
                 "graph_log": GRAPH_LOG_FILE,
                 "indexer_marker": MARKER_NAME,
                 "indexer_lock": LOCK_NAME,
+                "refresh_lock": "refresh.lock",
             },
             "indexer_marker": {
                 "format": {

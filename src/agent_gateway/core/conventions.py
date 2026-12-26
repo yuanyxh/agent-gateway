@@ -63,6 +63,8 @@ ERROR_REGISTRY_FULL = "registry_full"
 ERROR_UNAUTHORIZED = "unauthorized"
 ERROR_INVALID_TOKEN = "invalid_token"
 ERROR_SCOPE_INVALID = "scope_invalid"
+ERROR_SCOPE_FORBIDDEN = "scope_forbidden"
+ERROR_RATE_LIMITED = "rate_limited"
 ERROR_CROSS_SCOPE_DENIED = "cross_scope_denied"
 ERROR_PROMOTION_DENIED = "promotion_denied"
 ERROR_PROJECT_PATH_DENIED = "project_path_denied"
@@ -165,6 +167,7 @@ _MESH_STATUS = {
 #: Namespaced error-code registry; values are stable across repositories.
 ERROR_NAMESPACES: dict[str, dict[str, dict[str, int | None]]] = {
     "rest": {
+        ERROR_RATE_LIMITED: {"http_status": 429},
         ERROR_INVALID_REQUEST: {"http_status": _ERROR_HTTP_200},
         ERROR_INTERNAL: {"http_status": _ERROR_HTTP_200},
         ERROR_LLM_UNAVAILABLE: {"http_status": _ERROR_HTTP_200},
@@ -176,6 +179,7 @@ ERROR_NAMESPACES: dict[str, dict[str, dict[str, int | None]]] = {
     },
     "scope": {
         ERROR_SCOPE_INVALID: {"http_status": 400},
+        ERROR_SCOPE_FORBIDDEN: {"http_status": 403},
         ERROR_CROSS_SCOPE_DENIED: {"http_status": 403},
         ERROR_PROMOTION_DENIED: {"http_status": 403},
     },
@@ -670,13 +674,13 @@ def conventions_contract() -> dict[str, object]:
                 },
                 {
                     "name": "graph_indexer_marker",
-                    "file": "<project>/.agent-gateway/indexer.lock",
+                    "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/indexer.lock",
                     "mechanism": "fcntl.flock",
                     "mode": "LOCK_EX",
                 },
                 {
                     "name": "graph_refresh",
-                    "file": "<project>/.agent-gateway/refresh.lock",
+                    "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/refresh.lock",
                     "mechanism": "fcntl.flock",
                     "mode": "LOCK_EX|LOCK_NB",
                 },
@@ -697,7 +701,7 @@ def conventions_contract() -> dict[str, object]:
                 },
                 {
                     "service": "graph",
-                    "file": "<project>/.agent-gateway/graph.sqlite",
+                    "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/graph.sqlite",
                     "journal_mode": "WAL",
                     "busy_timeout_ms": 5000,
                 },

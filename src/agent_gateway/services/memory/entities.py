@@ -172,12 +172,16 @@ def upsert_entities(
             else []
         )
         if self_entry:
+            user_id = anchor_facts.current_user_id()
             key = (
-                anchor_facts.self_entity_id(scope_id)
+                anchor_facts.self_entity_id(scope_id, user_id)
                 if scope_id
                 else anchor_facts.SELF_ENTITY_ID
             )
-            canonical_name = anchor_facts.SELF_ENTITY_NAME
+            canonical_name = anchor_facts.self_entity_name(scope_id, user_id)
+            alias_scope = (
+                user_id if anchor_facts.is_shared_scope_id(scope_id) and user_id else ""
+            )
             surfaces = [
                 alias
                 for alias in ([name] + aliases)
@@ -185,11 +189,14 @@ def upsert_entities(
             ]
             connection.execute(
                 "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
-                "created_at, updated_at, scope_id) VALUES (?, ?, ?, ?, '{}', ?, ?, ?) "
+                "created_at, updated_at, scope_id, owner_user_id) "
+                "VALUES (?, ?, ?, ?, '{}', ?, ?, ?, ?) "
                 "ON CONFLICT(entity_id) DO UPDATE SET "
                 "type=COALESCE(NULLIF(excluded.type, ''), entities.type), "
                 "aliases=CASE WHEN excluded.aliases='[]' THEN entities.aliases "
-                "ELSE excluded.aliases END, updated_at=excluded.updated_at",
+                "ELSE excluded.aliases END, updated_at=excluded.updated_at, "
+                "owner_user_id=CASE WHEN excluded.owner_user_id<>'' "
+                "THEN excluded.owner_user_id ELSE entities.owner_user_id END",
                 (
                     key,
                     canonical_name,
@@ -198,16 +205,19 @@ def upsert_entities(
                     now,
                     now,
                     scope_id,
+                    user_id,
                 ),
             )
             written_aliases = anchors.record_aliases(
                 connection,
                 key,
                 surfaces,
+                scope=alias_scope,
                 scope_id=scope_id,
                 now=now,
                 role=anchors.ALIAS_ROLE_SELF_REF,
                 source=anchors.ALIAS_SOURCE_EXTRACT,
+                owner_user_id=user_id,
             )
             if changed is not None and written_aliases:
                 changed.add(key)
@@ -577,6 +587,51 @@ def _ensure_entity(
     anchors = _anchors_module()
     anchor_facts = _anchor_facts_module()
     scope = _scope_id(connection) if scope_id is None else scope_id
+    anchor_facts = _anchor_facts_module()
+    self_entry = anchor_facts.is_reserved_self_name(name)
+    user_id = anchor_facts.current_user_id() if self_entry else ""
+    if self_entry:
+        self_id = (
+            anchor_facts.self_entity_id(scope, user_id)
+            if scope
+            else anchor_facts.SELF_ENTITY_ID
+        )
+        key_candidate = self_id
+    else:
+        self_id = anchor_facts.SELF_ENTITY_ID
+        key_candidate = _canonical_entity_id(name, scope)
+    legacy_self = not scope and key_candidate == anchor_facts.SELF_ENTITY_ID
+    if self_entry or legacy_self:
+        existing = connection.execute(
+            "SELECT entity_id FROM entities WHERE entity_id=?", (self_id,)
+        ).fetchone()
+        key = str(existing[0]) if existing is not None else self_id
+        alias_scope = (
+            user_id if anchor_facts.is_shared_scope_id(scope) and user_id else ""
+        )
+        written_aliases = anchors.record_aliases(
+            connection,
+            key,
+            [name],
+            scope=alias_scope,
+            scope_id=scope,
+            now=now,
+            role=anchors.ALIAS_ROLE_SELF_LABEL,
+            source=anchors.ALIAS_SOURCE_RESERVED,
+            owner_user_id=user_id,
+        )
+        if changed is not None and written_aliases:
+            changed.add(key)
+        if existing is not None:
+            return key
+        canonical_name = anchor_facts.self_entity_name(scope, user_id)
+        connection.execute(
+            "INSERT OR IGNORE INTO entities (entity_id, name, type, aliases, metadata, "
+            "created_at, updated_at, scope_id, owner_user_id) "
+            "VALUES (?, ?, '', '[]', '{}', ?, ?, ?, ?)",
+            (key, canonical_name.strip(), now, now, scope, user_id),
+        )
+        return key
     existing = entity_merge.find_exact_entity(connection, name, scope_id=scope)
     if existing is not None:
         written = anchors.record_aliases(
@@ -585,21 +640,13 @@ def _ensure_entity(
         if changed is not None and written:
             changed.add(existing)
         return existing
-    self_id = (
-        anchor_facts.self_entity_id(scope) if scope else anchor_facts.SELF_ENTITY_ID
-    )
-    self_entry = anchor_facts.is_reserved_self_name(name)
-    key = self_id if self_entry else _canonical_entity_id(name, scope)
-    if key == self_id:
-        self_entry = True
+    key = _canonical_entity_id(name, scope)
     written_aliases = anchors.record_aliases(
         connection,
         key,
         [name],
         scope_id=scope,
         now=now,
-        role=(anchors.ALIAS_ROLE_SELF_LABEL if self_entry else ""),
-        source=(anchors.ALIAS_SOURCE_RESERVED if self_entry else ""),
     )
     if changed is not None and written_aliases:
         changed.add(key)
@@ -608,12 +655,10 @@ def _ensure_entity(
     ).fetchone()
     if row is not None:
         return str(row[0])
-    canonical_name = anchor_facts.SELF_ENTITY_NAME if self_entry else name
-    name = str(canonical_name).strip()
     connection.execute(
         "INSERT OR IGNORE INTO entities (entity_id, name, type, aliases, metadata, "
         "created_at, updated_at, scope_id) VALUES (?, ?, '', '[]', '{}', ?, ?, ?)",
-        (key, name, now, now, scope),
+        (key, name.strip(), now, now, scope),
     )
     row = connection.execute(
         "SELECT entity_id FROM entities WHERE name=? AND scope_id=?", (name, scope)

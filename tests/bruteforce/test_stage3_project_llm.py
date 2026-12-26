@@ -42,7 +42,16 @@ class Stage3BruteforceTest(unittest.TestCase):
         config_loader.reset_cache()
         self.addCleanup(config_loader.reset_cache)
 
+    def _write_ownership(self, tenant: str) -> None:
+        config_dir = self.project / ".agent-gateway"
+        config_dir.mkdir(exist_ok=True)
+        (config_dir / "config.json").write_text(
+            json.dumps({"version": 2, "ownership": {"tenant": tenant}}),
+            encoding="utf-8",
+        )
+
     def test_path_fuzz_only_registered_real_paths_pass(self) -> None:
+        self._write_ownership("acme")
         register_project(self.ctx, "proj", str(self.project))
         link = self.project / "escape"
         link.symlink_to(self.outside, target_is_directory=True)
@@ -126,6 +135,7 @@ class Stage3BruteforceTest(unittest.TestCase):
                     self.assertIsInstance(entries, tuple)
 
     def test_tenant_isolation_and_config_entries(self) -> None:
+        self._write_ownership("acme")
         register_project(self.ctx, "proj", str(self.project))
         other = TenantContext("globex", "bob", str(self.base / "tenant-globex"))
         Path(other.root).mkdir()
@@ -134,7 +144,8 @@ class Stage3BruteforceTest(unittest.TestCase):
         with self.assertRaises(ProjectPathDenied):
             resolve_project_path(other, "proj")
         (self.tenant_root / "agent-gateway.yaml").write_text(
-            f'projects:\n  - project_id: cfg\n    root: "{self.project}"\n',
+            f'projects:\n  - project_id: cfg\n    root: "{self.project}"\n'
+            "ownership:\n  tenant: acme\n",
             encoding="utf-8",
         )
         config_loader.reset_cache()
@@ -149,6 +160,7 @@ class Stage3BruteforceTest(unittest.TestCase):
             json.dumps(
                 {
                     "version": 2,
+                    "ownership": {"tenant": "acme"},
                     "project": {"id": "p1", "name": "Proj"},
                     "memory": {"scope": "bad scope!!", "retrievalMode": "nope"},
                     "llm": {"providerProfile": "corp", "apiKey": "sk-leak"},
@@ -164,6 +176,7 @@ class Stage3BruteforceTest(unittest.TestCase):
             json.dumps(
                 {
                     "version": 2,
+                    "ownership": {"tenant": "acme"},
                     "project": {"id": "p1", "name": "Proj"},
                     "memory": {
                         "scope": "personal:acme:alice",
@@ -229,13 +242,24 @@ llm:
         selected, model = proxy_config._resolve_provider("", cfg, "corp")
         self.assertEqual((selected["name"], model), ("corp", "m2"))
         request = SimpleNamespace(headers={"X-Gateway-Project-Root": str(self.project)})
-        self.assertEqual(proxy_state._request_profile(request, self.ctx), "")  # type: ignore[arg-type]
+        with self.assertRaises(ProjectPathDenied):
+            proxy_state._request_profile(request, self.ctx)  # type: ignore[arg-type]
         register_project(self.ctx, "proj", str(self.project))
-        self.assertEqual(proxy_state._request_profile(request, self.ctx), "")  # type: ignore[arg-type]
-        config_dir = self.project / ".agent-gateway"
-        config_dir.mkdir()
-        (config_dir / "config.json").write_text(
-            '{"version":2,"llm":{"providerProfile":"corp"}}', encoding="utf-8"
+        with self.assertRaises(Exception) as missing_ownership:
+            proxy_state._request_profile(request, self.ctx)  # type: ignore[arg-type]
+        self.assertEqual(
+            getattr(missing_ownership.exception, "code", ""), "project_path_denied"
+        )
+        self._write_ownership("acme")
+        (self.project / ".agent-gateway" / "config.json").write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "ownership": {"tenant": "acme"},
+                    "llm": {"providerProfile": "corp"},
+                }
+            ),
+            encoding="utf-8",
         )
         self.assertEqual(proxy_state._request_profile(request, self.ctx), "corp")  # type: ignore[arg-type]
 

@@ -101,7 +101,7 @@ def backup_before_upgrade(
     if version == 3:
         backup_via_connection(connection, db_path, "pre-v4", once=True)
     if version > 0:
-        for target_version in range(5, 13):
+        for target_version in range(5, 14):
             if version < target_version:
                 backup_via_connection(
                     connection, db_path, f"pre-v{target_version}", once=True

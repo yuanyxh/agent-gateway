@@ -50,8 +50,13 @@ class PromptReloadTest(unittest.TestCase):
         cached = prompt_loader.prompt("translate", source="en", target="zh")
         self.assertTrue(cached.startswith("你是一个翻译引擎"))
         self.assertNotIn("override-v2", cached)
+        from agent_gateway.core.principal import Principal
+        from agent_gateway.core.scope import bind_principal
+
+        local = Principal.local("local", "tester")
         client = TestClient(Starlette(routes=server_rest.REST_ROUTES))
-        response = client.post("/api/prompts/reload")
+        with bind_principal(local):
+            response = client.post("/api/prompts/reload")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
         self.assertGreaterEqual(response.json()["cleared"], 1)

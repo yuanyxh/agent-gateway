@@ -16,7 +16,12 @@ from typing import Any
 
 from agent_gateway.cli import env_builder
 from agent_gateway.core import config_loader, daemon, ports
-from agent_gateway.core.tenant import TenantContext, TenantError, tenant_from_env
+from agent_gateway.core.tenant import (
+    TenantContext,
+    TenantError,
+    load_tenant_contexts_strict,
+    tenant_from_env,
+)
 
 MIN_PYTHON = (3, 12)
 
@@ -267,7 +272,6 @@ def projects_command(argv: list[str]) -> int:
     register = action.add_parser("register")
     register.add_argument("--project-id", required=True)
     register.add_argument("--root", required=True)
-    register.add_argument("--scope-id", default="")
     listing = action.add_parser("list")
     listing.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -288,14 +292,12 @@ def projects_command(argv: list[str]) -> int:
                 context,
                 args.project_id,
                 args.root,
-                scope_id=args.scope_id,
             )
             print(
                 json.dumps(
                     {
                         "project_id": entry.project_id,
                         "root": entry.root,
-                        "scope_id": entry.scope_id,
                         "tenant_id": entry.tenant_id,
                     },
                     ensure_ascii=False,
@@ -313,7 +315,6 @@ def projects_command(argv: list[str]) -> int:
         {
             "project_id": entry.project_id,
             "root": entry.root,
-            "scope_id": entry.scope_id,
             "tenant_id": entry.tenant_id,
         }
         for entry in entries
@@ -322,8 +323,263 @@ def projects_command(argv: list[str]) -> int:
         print(json.dumps(rows, ensure_ascii=False))
     else:
         for row in rows:
-            print(f"{row['project_id']}\t{row['root']}\t{row['scope_id']}")
+            print(f"{row['project_id']}\t{row['root']}\t{row['tenant_id']}")
     return 0
+
+
+def memories_command(argv: list[str]) -> int:
+    """`agent-gateway memories promote ...` (local admin identity)."""
+    import argparse
+    import getpass
+    import json
+
+    parser = argparse.ArgumentParser(prog="agent-gateway memories")
+    action = parser.add_subparsers(dest="action", required=True)
+    promote = action.add_parser("promote")
+    promote.add_argument("--source-scope", required=True)
+    promote.add_argument("--target-scope", required=True)
+    promote.add_argument("--memory-id", action="append", required=True)
+    promote.add_argument("--reason", default="")
+    args = parser.parse_args(argv)
+    try:
+        context = tenant_from_env()
+    except TenantError as exc:
+        print(f"[agent-gateway] invalid tenant: {exc}")
+        return 2
+    if context.tenant_id == "local" and not context.user_id:
+        context = TenantContext("local", getpass.getuser(), context.root)
+    from agent_gateway.core.principal import Principal, ScopeError, ScopeRef
+    from agent_gateway.core.tenant import bind_tenant_context
+    from agent_gateway.services.memory import promotion
+
+    base = Principal.local(context.tenant_id, context.user_id or "local")
+    scopes = list(base.readable_scope_ids)
+    try:
+        for scope in (args.source_scope, args.target_scope):
+            ref = ScopeRef(context.tenant_id, scope)
+            if ref.scope_id not in scopes:
+                scopes.append(ref.scope_id)
+        actor = Principal(
+            tenant_id=base.tenant_id,
+            user_id=base.user_id,
+            roles=base.roles,
+            readable_scope_ids=tuple(scopes),
+            writable_scope_ids=tuple(scopes),
+            active_scope_id=base.active_scope_id,
+            mode="local",
+        )
+        with bind_tenant_context(context):
+            result = promotion.promote_memories(
+                args.source_scope,
+                args.target_scope,
+                args.memory_id,
+                actor,
+                reason=args.reason,
+                context=context,
+            )
+    except (ScopeError, ValueError, OSError) as exc:
+        print(f"[agent-gateway] promote failed: {exc}")
+        return 2
+    payload = dict(result.__dict__)
+    payload["count"] = result.count
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0
+
+
+def _tenant_table() -> dict[str, TenantContext]:
+
+    contexts = load_tenant_contexts_strict()
+    if contexts:
+        return {context.tenant_id: context for context in contexts}
+    return {"local": TenantContext.default_local()}
+
+
+def _members_from_config(raw: object, tenant_id: str) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [part.strip() for part in raw.split(",") if part.strip()]
+    if isinstance(raw, list):
+        if not all(isinstance(item, str) for item in raw):
+            raise ValueError("server.auth.members entries must be strings")
+        return [item.strip() for item in raw if item.strip()]
+    if isinstance(raw, dict):
+        value = raw.get(tenant_id, raw.get("*", []))
+        return _members_from_config(value, tenant_id)
+    raise ValueError("server.auth.members must be a list, string or object")
+
+
+def tenants_command(argv: list[str]) -> int:
+    """`agent-gateway tenants validate`."""
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(prog="agent-gateway tenants")
+    action = parser.add_subparsers(dest="action", required=True)
+    action.add_parser("validate")
+    args = parser.parse_args(argv)
+    if args.action != "validate":
+        return 2
+    try:
+        contexts = load_tenant_contexts_strict()
+        if not contexts:
+            contexts = [tenant_from_env()]
+        from agent_gateway.core.auth import load_auth_config
+        from agent_gateway.core.tenant import MembershipResolver
+
+        resolver = MembershipResolver(contexts)
+        rows = []
+        for context in contexts:
+            members = resolver._members(context)
+            if context.tenant_id != "local":
+                config = load_auth_config(context)
+                if config.mode == "jwt" and not members:
+                    raise ValueError("server.auth.members is required for jwt tenants")
+            rows.append(
+                {
+                    "tenant_id": context.tenant_id,
+                    "root": context.root,
+                    "members": len(members),
+                }
+            )
+    except Exception as exc:  # noqa: BLE001 - CLI maps validation failures
+        print(f"[agent-gateway] tenants invalid: {exc}")
+        return 2
+    print(json.dumps({"tenants": rows}, ensure_ascii=False))
+    return 0
+
+
+def members_command(argv: list[str]) -> int:
+    """`agent-gateway members list|add|remove --tenant <id> --user <id>`."""
+    import argparse
+    import json
+    import tempfile
+    import time
+
+    parser = argparse.ArgumentParser(prog="agent-gateway members")
+    action = parser.add_subparsers(dest="action", required=True)
+    for name in ("list", "add", "remove"):
+        sub = action.add_parser(name)
+        sub.add_argument("--tenant", required=True)
+        if name != "list":
+            sub.add_argument("--user", required=True)
+    args = parser.parse_args(argv)
+    try:
+        contexts = _tenant_table()
+        context = contexts.get(args.tenant)
+        if context is None:
+            raise ValueError("unknown tenant")
+        from agent_gateway.core import config_loader
+
+        path = config_loader.config_file_for_root(context.root)
+        try:
+            import yaml
+        except ImportError as exc:
+            raise ValueError("PyYAML is not installed") from exc
+        document: dict[str, Any] = {}
+        original = b""
+        if path.is_file():
+            original = path.read_bytes()
+            loaded = yaml.safe_load(original.decode("utf-8"))
+            if loaded is None:
+                loaded = {}
+            if not isinstance(loaded, dict):
+                raise ValueError("tenant config must be an object")
+            document = loaded
+        server = document.setdefault("server", {})
+        if not isinstance(server, dict):
+            raise ValueError("server must be an object")
+        auth = server.setdefault("auth", {})
+        if not isinstance(auth, dict):
+            raise ValueError("server.auth must be an object")
+        raw_members = auth.get("members")
+        members = sorted(set(_members_from_config(raw_members, context.tenant_id)))
+        if args.action == "add":
+            if args.user not in members:
+                members.append(args.user)
+            members.sort()
+        elif args.action == "remove":
+            members = [item for item in members if item != args.user]
+        else:
+            print(
+                json.dumps(
+                    {"tenant_id": context.tenant_id, "members": members},
+                    ensure_ascii=False,
+                )
+            )
+            return 0
+        if isinstance(raw_members, dict):
+            updated = dict(raw_members)
+            updated[context.tenant_id] = members
+            auth["members"] = updated
+        elif isinstance(raw_members, str):
+            auth["members"] = ", ".join(members)
+        else:
+            auth["members"] = members
+        path.parent.mkdir(parents=True, exist_ok=True)
+        backup = path.with_name(path.name + ".bak")
+        if original:
+            backup.write_bytes(original)
+        text = yaml.safe_dump(document, allow_unicode=True, sort_keys=False)
+        fd, temp_name = tempfile.mkstemp(
+            prefix=".config-", suffix=".yaml", dir=str(path.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            os.chmod(temp_name, 0o600)
+            os.replace(temp_name, path)
+        except Exception:
+            if original and backup.is_file():
+                path.write_bytes(backup.read_bytes())
+            raise
+        finally:
+            if os.path.exists(temp_name):
+                os.unlink(temp_name)
+            config_loader.reset_cache()
+        print(
+            json.dumps(
+                {
+                    "event": "members_updated",
+                    "tenant_id": context.tenant_id,
+                    "action": args.action,
+                    "user": args.user,
+                    "count": len(members),
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    except Exception as exc:  # noqa: BLE001 - CLI maps failures
+        print(f"[agent-gateway] members failed: {exc}")
+        return 2
+
+
+def supervisor_command(argv: list[str]) -> int:
+    """`agent-gateway supervisor run`."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="agent-gateway supervisor")
+    action = parser.add_subparsers(dest="action", required=True)
+    run = action.add_parser("run")
+    run.add_argument("--interval", type=float, default=0.5)
+    args = parser.parse_args(argv)
+    if args.action != "run":
+        return 2
+    try:
+        contexts = load_tenant_contexts_strict()
+        if not contexts:
+            contexts = [tenant_from_env()]
+    except (TenantError, ValueError) as exc:
+        print(f"[agent-gateway] tenant_invalid: {exc}")
+        return 2
+    from agent_gateway.services.supervisor.tenant_supervisor import (
+        TenantProcessSupervisor,
+    )
+
+    supervisor = TenantProcessSupervisor(contexts)
+    return supervisor.run_forever(interval=args.interval)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -336,6 +592,14 @@ def main(argv: list[str] | None = None) -> int:
         return runtime_command(args_in[1:])
     if args_in[:1] == ["projects"]:
         return projects_command(args_in[1:])
+    if args_in[:1] == ["memories"]:
+        return memories_command(args_in[1:])
+    if args_in[:1] == ["tenants"]:
+        return tenants_command(args_in[1:])
+    if args_in[:1] == ["members"]:
+        return members_command(args_in[1:])
+    if args_in[:1] == ["supervisor"]:
+        return supervisor_command(args_in[1:])
 
     parser = argparse.ArgumentParser(
         prog="agent-gateway", description="AI capability layer for Utility clients"

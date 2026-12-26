@@ -117,6 +117,7 @@ class ProxyMultiuserTest(unittest.IsolatedAsyncioTestCase):
 server:
   auth:
     mode: jwt
+    members: ["*"]
     jwt:
       issuer: https://issuer.test
       audience: gateway
@@ -347,8 +348,9 @@ server:
         self.assertEqual(self._rows(self.ctx_b), [])
 
     async def test_local_mode_proxy_regression(self) -> None:
-        client = TestClient(TestServer(token_proxy.create_app(self.ctx_local)))
-        await client.start_server()
+        with mock.patch.dict(os.environ, {"GATEWAY_TENANTS": ""}, clear=False):
+            client = TestClient(TestServer(token_proxy.create_app(self.ctx_local)))
+            await client.start_server()
         try:
             self.upstream_local.enqueue_usage(2)
             resp = await client.post(

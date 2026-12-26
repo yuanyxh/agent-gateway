@@ -100,7 +100,7 @@ class EdgeApplication:
         self.static_allowed_origins = allowed_origins
         self._secured_apps: dict[tuple[Any, ...], ASGIApp] = {}
         self._mesh_apps: dict[tuple[Any, ...], ASGIApp] = {}
-        self._security: dict[tuple[str, str], dict[str, Any]] = {}
+        self._security: dict[tuple[Any, ...], dict[str, Any]] = {}
 
     def _bind_host(self, context: TenantContext) -> str:
         if self.bind_host is not None:
@@ -124,17 +124,30 @@ class EdgeApplication:
             return 9001
 
     def security_for(self, context: TenantContext) -> dict[str, Any]:
-        key = (context.tenant_id, context.root)
+        bind_host = self._bind_host(context)
+        port = self._port(context)
+        fingerprint = edge_routes.security_fingerprint(context, bind_host, port)
+        key = (
+            *fingerprint,
+            tuple(self.static_allowed_hosts or ()),
+            tuple(self.static_allowed_origins or ()),
+        )
         cached = self._security.get(key)
         if cached is not None:
             return cached
-        security = edge_routes.tenant_security(
-            context, self._bind_host(context), self._port(context)
-        )
+        security = edge_routes.tenant_security(context, bind_host, port)
         if self.static_allowed_hosts is not None:
             security["allowed_hosts"] = list(self.static_allowed_hosts)
         if self.static_allowed_origins is not None:
             security["allowed_origins"] = list(self.static_allowed_origins)
+        security["fingerprint"] = fingerprint
+        # Drop stale security caches for this tenant root.
+        for old_key in [
+            item
+            for item in self._security
+            if len(item) >= 2 and item[:2] == fingerprint[:2] and item != key
+        ]:
+            self._security.pop(old_key, None)
         self._security[key] = security
         return security
 
@@ -167,6 +180,8 @@ class EdgeApplication:
             context.tenant_id,
             context.root,
             security["token"],
+            security.get("fingerprint") or (),
+            entry.fingerprint,
             entry.settings.gateway_id,
             str(entry.settings.data_dir),
             security["advertised"],

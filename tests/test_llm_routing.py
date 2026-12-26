@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -170,7 +171,14 @@ llm:
         project = project_root / ".agent-gateway"
         project.mkdir()
         (project / "config.json").write_text(
-            '{"version":2,"llm":{"providerProfile":"corp"}}', encoding="utf-8"
+            json.dumps(
+                {
+                    "version": 2,
+                    "ownership": {"tenant": self.ctx.tenant_id},
+                    "llm": {"providerProfile": "corp"},
+                }
+            ),
+            encoding="utf-8",
         )
         register_project(self.ctx, "proj", str(project_root))
         request = SimpleNamespace(headers={"X-Gateway-Project-Root": str(project_root)})

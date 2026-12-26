@@ -11,7 +11,12 @@ from typing import Any, Protocol, runtime_checkable
 
 from agent_gateway.core import paths
 from agent_gateway.core.conventions import GATEWAY_HOME_ENV
-from agent_gateway.core.principal import Principal, ScopeRef
+from agent_gateway.core.principal import (
+    Principal,
+    ScopeError,
+    ScopeRef,
+    validate_tenant_id as _validate_principal_tenant_id,
+)
 
 LOCAL_TENANT_ID = "local"
 TENANT_INVALID = "tenant_invalid"
@@ -65,14 +70,11 @@ def _tenant_invalid(message: str) -> TenantError:
 
 
 def validate_tenant_id(tenant_id: object) -> str:
-    if not isinstance(tenant_id, str):
-        raise _tenant_invalid("tenant_id must be a string")
-    value = tenant_id.strip()
-    if not value:
-        raise _tenant_invalid("tenant_id must not be empty")
-    if value in {".", ".."} or any(sep in value for sep in ("/", "\\", "\x00")):
-        raise _tenant_invalid("tenant_id must not contain path separators")
-    return value
+    """Use the same strict tenant-id rule as Principal and scope ids."""
+    try:
+        return _validate_principal_tenant_id(tenant_id)
+    except ScopeError as exc:
+        raise _tenant_invalid(str(exc)) from exc
 
 
 def validate_tenant_root(root: object) -> str:
@@ -114,11 +116,13 @@ def ensure_within_root(root: str, path: str) -> str:
 
 
 def _roots_overlap(left: str, right: str) -> bool:
-    if left == right:
-        return True
-    left_prefix = left.rstrip(os.path.sep) + os.path.sep
-    right_prefix = right.rstrip(os.path.sep) + os.path.sep
-    return left.startswith(right_prefix) or right.startswith(left_prefix)
+    canonical_left = os.path.realpath(left)
+    canonical_right = os.path.realpath(right)
+    try:
+        common = os.path.commonpath([canonical_left, canonical_right])
+    except ValueError:
+        return False
+    return common == canonical_left or common == canonical_right
 
 
 @dataclass(frozen=True)
@@ -273,37 +277,55 @@ class MembershipResolver(StaticTenantResolver):
     """Tenant resolver allowing declared members within a tenant."""
 
     def _members(self, context: TenantContext) -> tuple[str, ...]:
-        try:
-            from agent_gateway.core import config as gateway_config
-        except Exception:
-            return ()
-        for key in ("server.auth.members",):
-            raw = gateway_config.raw(key, None, context=context)
-            if isinstance(raw, str):
-                items = [part.strip() for part in raw.split(",") if part.strip()]
-                if items:
-                    return tuple(items)
-            elif isinstance(raw, list):
-                items = [str(part).strip() for part in raw if str(part).strip()]
-                if items:
-                    return tuple(items)
-            elif isinstance(raw, dict):
-                raw_value = raw.get(context.tenant_id)
-                if isinstance(raw_value, str):
-                    raw_value = [
-                        part.strip() for part in raw_value.split(",") if part.strip()
-                    ]
-                if isinstance(raw_value, list):
-                    items = [
-                        str(part).strip() for part in raw_value if str(part).strip()
-                    ]
-                    if items:
-                        return tuple(items)
-        return ()
+        from agent_gateway.core import config as gateway_config
 
-    def _check_member(self, context: TenantContext, user_id: str) -> None:
+        raw = gateway_config.raw("server.auth.members", {}, context=context)
+        if raw is None:
+            return ()
+        if isinstance(raw, str):
+            return tuple(part.strip() for part in raw.split(",") if part.strip())
+        if isinstance(raw, list):
+            result: list[str] = []
+            for part in raw:
+                if not isinstance(part, str):
+                    raise _tenant_invalid("server.auth.members entries must be strings")
+                text = part.strip()
+                if text:
+                    result.append(text)
+            return tuple(result)
+        if isinstance(raw, dict):
+            value = raw.get(context.tenant_id, raw.get("*", []))
+            if value is None:
+                return ()
+            if isinstance(value, str):
+                return tuple(part.strip() for part in value.split(",") if part.strip())
+            if isinstance(value, list):
+                result = []
+                for part in value:
+                    if not isinstance(part, str):
+                        raise _tenant_invalid(
+                            "server.auth.members entries must be strings"
+                        )
+                    text = part.strip()
+                    if text:
+                        result.append(text)
+                return tuple(result)
+            raise _tenant_invalid("server.auth.members entries must be strings")
+        raise _tenant_invalid("server.auth.members must be a list, string or object")
+
+    def _check_member(
+        self,
+        context: TenantContext,
+        user_id: str,
+        *,
+        require_configured: bool = False,
+    ) -> None:
         members = self._members(context)
-        if members and user_id not in members and "*" not in members:
+        if not members:
+            if require_configured:
+                raise _tenant_invalid("tenant members are not configured")
+            return
+        if user_id not in members and "*" not in members:
             raise _tenant_invalid("user is not a member of tenant")
 
     def validate_principal(self, context: TenantContext, principal: Any) -> None:
@@ -312,7 +334,8 @@ class MembershipResolver(StaticTenantResolver):
         user_id = str(getattr(principal, "user_id", "") or "").strip()
         if not user_id:
             raise _tenant_invalid("user_id is required")
-        self._check_member(context, user_id)
+        is_jwt = str(getattr(principal, "mode", "") or "") == "jwt"
+        self._check_member(context, user_id, require_configured=is_jwt)
 
     def resolve(self, request: RequestContext) -> TenantContext:
         if not isinstance(request.tenant_id, str) or not request.tenant_id.strip():
@@ -361,6 +384,26 @@ def tenant_from_env() -> TenantContext:
     if not user_id:
         raise TenantError("GATEWAY_USER_ID is required for named tenants")
     return TenantContext(tenant_id=tenant_id, user_id=user_id, root=root)
+
+
+def validate_tenant_table(contexts: Iterable[TenantContext]) -> list[TenantContext]:
+    """Reject duplicate tenant ids and overlapping tenant roots."""
+    selected = list(contexts)
+    seen: dict[str, TenantContext] = {}
+    for context in selected:
+        if context.tenant_id in seen:
+            raise _tenant_invalid("duplicate tenant_id")
+        seen[context.tenant_id] = context
+    for index, left in enumerate(selected):
+        for right in selected[index + 1 :]:
+            if _roots_overlap(left.root, right.root):
+                raise _tenant_invalid("tenant roots must not overlap")
+    return selected
+
+
+def load_tenant_contexts_strict() -> list[TenantContext]:
+    """Strict multi-tenant table used by every role at startup."""
+    return validate_tenant_table(tenant_contexts_from_env())
 
 
 def tenant_contexts_from_env() -> list[TenantContext]:

@@ -169,6 +169,7 @@ def principal_to_dict(principal: Principal) -> dict[str, Any]:
         "run_id": principal.run_id,
         "roles": list(principal.roles),
         "readable_scope_ids": list(principal.readable_scope_ids),
+        "writable_scope_ids": list(principal.writable_scope_ids or ()),
         "active_scope_id": principal.active_scope_id,
         "issuer": principal.issuer,
         "token_id": principal.token_id,
@@ -181,7 +182,13 @@ def principal_from_dict(payload: object) -> Principal:
         raise IpcError(IPC_TENANT_INVALID, "principal is required")
     raw_roles = payload.get("roles", [])
     raw_scopes = payload.get("readable_scope_ids", [])
-    if not isinstance(raw_roles, list) or not isinstance(raw_scopes, list):
+    has_writable = "writable_scope_ids" in payload
+    raw_writable = payload.get("writable_scope_ids", [])
+    if (
+        not isinstance(raw_roles, list)
+        or not isinstance(raw_scopes, list)
+        or not isinstance(raw_writable, list)
+    ):
         raise IpcError(IPC_TENANT_INVALID, "principal claims must be lists")
     mode = str(payload.get("mode") or "local")
     if mode not in ("local", "jwt"):
@@ -195,6 +202,9 @@ def principal_from_dict(payload: object) -> Principal:
             run_id=str(payload.get("run_id") or ""),
             roles=tuple(str(item) for item in raw_roles),
             readable_scope_ids=tuple(str(item) for item in raw_scopes),
+            writable_scope_ids=(
+                tuple(str(item) for item in raw_writable) if has_writable else None
+            ),
             active_scope_id=str(payload.get("active_scope_id") or ""),
             issuer=str(payload.get("issuer") or ""),
             token_id=str(payload.get("token_id") or ""),

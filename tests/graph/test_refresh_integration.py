@@ -42,7 +42,7 @@ class RefreshIntegrationTest(unittest.TestCase):
 
     def test_refresh_builds_missing_graph(self) -> None:
         refresh._run_refresh(str(self.root))
-        db = self.root / ".agent-gateway" / "graph.sqlite"
+        db = self.root / "home" / ".agent-gateway" / "graph.sqlite"
         self.assertTrue(db.is_file())
         lookup = tool_project_lookup(str(self.root), "demo")
         self.assertEqual(lookup["status"], "ok", lookup)
@@ -62,7 +62,7 @@ class RefreshIntegrationTest(unittest.TestCase):
         self.assertTrue(
             refresh.schedule_project_graph_refresh(str(self.root), delay=0.05)
         )
-        db = self.root / ".agent-gateway" / "graph.sqlite"
+        db = self.root / "home" / ".agent-gateway" / "graph.sqlite"
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and not db.is_file():
             time.sleep(0.01)

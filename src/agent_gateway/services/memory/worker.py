@@ -18,7 +18,7 @@ from agent_gateway.core.settings import StorageLayout
 from agent_gateway.core.tenant import (
     TenantContext,
     TenantError,
-    tenant_contexts_from_env,
+    load_tenant_contexts_strict,
     tenant_from_env,
 )
 from agent_gateway.services.ipc.server import IpcDispatcher, IpcServer
@@ -347,7 +347,11 @@ async def serve(
 
 def main() -> int:
     try:
-        contexts = tenant_contexts_from_env()
+        contexts = load_tenant_contexts_strict()
+        if len(contexts) > 1:
+            raise TenantError(
+                "worker process accepts a single tenant; use the tenant supervisor"
+            )
         if not contexts:
             contexts = [tenant_from_env()]
     except (TenantError, ValueError, json.JSONDecodeError) as exc:

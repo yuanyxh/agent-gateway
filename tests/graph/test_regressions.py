@@ -327,13 +327,37 @@ CREATE TABLE unresolved (
 """
 
 
+_SAVED_HOME: dict[str, str | None] = {}
+
+
+def setUpModule() -> None:
+    _SAVED_HOME["GATEWAY_HOME"] = os.environ.get("GATEWAY_HOME")
+
+
+def tearDownModule() -> None:
+    from agent_gateway.core import config_loader
+
+    saved = _SAVED_HOME.get("GATEWAY_HOME")
+    if saved is None:
+        os.environ.pop("GATEWAY_HOME", None)
+    else:
+        os.environ["GATEWAY_HOME"] = saved
+    config_loader.reset_cache()
+
+
 def _make_db(
     root: str,
     symbols: list[tuple[str, str, str, str, int, int]],
     edges: list[tuple[str, str, str, str, int, int, float, str, str]],
     files: list[str] | None = None,
 ) -> str:
-    path = os.path.join(root, ".agent-gateway", "graph.sqlite")
+    from agent_gateway.core import config_loader, project_paths
+    from agent_gateway.core.tenant import TenantContext
+
+    os.environ["GATEWAY_HOME"] = os.path.join(root, "home")
+    config_loader.reset_cache()
+    ctx = TenantContext("local", "", os.path.join(root, "home"))
+    path = str(project_paths.graph_db_path(root, ctx))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     connection = sqlite3.connect(path)
     try:

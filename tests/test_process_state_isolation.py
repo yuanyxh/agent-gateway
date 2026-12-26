@@ -53,7 +53,8 @@ class ProcessStateIsolationTest(unittest.TestCase):
 
     def _trace_clear(self) -> None:
         with trace._lock:
-            trace._ring.clear()
+            trace._rings.clear()
+            trace._write_errors.clear()
 
     def test_trace_dir_and_scope_visibility(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):

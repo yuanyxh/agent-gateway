@@ -296,7 +296,13 @@ class ConsolidationScopeTest(unittest.TestCase):
         actor = Principal(
             tenant_id="acme",
             user_id="alice",
+            roles=("admin",),
             readable_scope_ids=(
+                self.alice.scope_id,
+                "tenant_public:acme",
+                "tenant:acme",
+            ),
+            writable_scope_ids=(
                 self.alice.scope_id,
                 "tenant_public:acme",
                 "tenant:acme",

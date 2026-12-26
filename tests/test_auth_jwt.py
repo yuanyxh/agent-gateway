@@ -16,6 +16,7 @@ from starlette.testclient import TestClient
 
 from agent_gateway.core import auth
 from agent_gateway.core.auth import (
+    AuthConfigError,
     AuthError,
     JwksCache,
     authenticate_request,
@@ -82,7 +83,9 @@ server:
 """
         )
         auth.clear_jwks_caches()
+        auth.reset_denied_counts()
         self.addCleanup(auth.clear_jwks_caches)
+        self.addCleanup(auth.reset_denied_counts)
         self.addCleanup(self.tmp.cleanup)
 
     def _write_config(self, text: str) -> None:
@@ -283,6 +286,7 @@ server:
 class LocalAuthenticationTests(AuthFixture):
     def test_local_loopback_and_non_loopback(self) -> None:
         self._write_config("server:\n  auth:\n    mode: local\n")
+        self.context = TenantContext("local", "alice", str(self.root))
         scope = self._scope(client=("127.0.0.1", 5000), headers={"x-agent-id": "cli"})
         principal = self._authenticate(scope)
         self.assertEqual(principal.mode, "local")
@@ -296,6 +300,11 @@ class LocalAuthenticationTests(AuthFixture):
         with self.assertRaises(AuthError) as caught:
             self._authenticate(remote)
         self.assertEqual(caught.exception.code, "unauthorized")
+
+    def test_named_tenant_local_mode_rejected(self) -> None:
+        self._write_config("server:\n  auth:\n    mode: local\n")
+        with self.assertRaises(AuthConfigError):
+            self._authenticate(self._scope())
 
 
 class JwksCacheTests(unittest.TestCase):
@@ -438,6 +447,7 @@ class EdgeAuthIntegrationTests(AuthFixture):
 
     def test_local_edge_rejects_non_loopback_client(self) -> None:
         self._write_config("server:\n  auth:\n    mode: local\n")
+        self.context = TenantContext("local", "alice", str(self.root))
         from agent_gateway.core.tenant import StaticTenantResolver
 
         def make_app() -> Any:
@@ -449,15 +459,42 @@ class EdgeAuthIntegrationTests(AuthFixture):
 
         with self._client(make_app(), host="10.0.0.8") as client:
             response = client.get(
-                "/api/runtime/status", headers={"x-tenant-id": "acme"}
+                "/api/runtime/status", headers={"x-tenant-id": "local"}
             )
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.json()["error_code"], "unauthorized")
         with self._client(make_app()) as client:
             response = client.get(
-                "/api/runtime/status", headers={"x-tenant-id": "acme"}
+                "/api/runtime/status", headers={"x-tenant-id": "local"}
             )
             self.assertEqual(response.status_code, 200)
+
+    def test_bad_tenant_fails_closed_other_tenant_still_works(self) -> None:
+        from agent_gateway.core.tenant import StaticTenantResolver
+
+        bad_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(bad_tmp.cleanup)
+        bad_root = Path(bad_tmp.name)
+        (bad_root / "agent-gateway.yaml").write_text(
+            "server:\n  auth:\n    mode: local\n", encoding="utf-8"
+        )
+        bad = TenantContext("bad", "user-bad", str(bad_root))
+        app = build_asgi(
+            memory_client=_FakeMemoryClient(),
+            resolver=StaticTenantResolver([bad, self.context]),
+            port=9001,
+        )
+        with self._client(app) as client:
+            denied = client.get("/api/runtime/status", headers={"x-tenant-id": "bad"})
+            self.assertEqual(denied.status_code, 401)
+            allowed = client.get(
+                "/api/runtime/status",
+                headers={
+                    "x-tenant-id": "acme",
+                    "authorization": f"Bearer {self._token()}",
+                },
+            )
+            self.assertEqual(allowed.status_code, 200)
 
     def test_local_edge_default_app_allows_loopback(self) -> None:
         app = build_asgi(memory_client=_FakeMemoryClient())

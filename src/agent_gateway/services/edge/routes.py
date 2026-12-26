@@ -188,6 +188,21 @@ def _advertised_base(bind_host: str, port: int, context: TenantContext) -> str:
     return f"http://{host}:{port}"
 
 
+def security_fingerprint(
+    context: TenantContext, bind_host: str, port: int
+) -> tuple[Any, ...]:
+    from agent_gateway.core import config as gateway_config
+
+    revision = gateway_config.config_file_fingerprint(context)
+    return (
+        context.tenant_id,
+        context.root,
+        bind_host,
+        int(port),
+        *revision,
+    )
+
+
 def tenant_security(
     context: TenantContext, bind_host: str, port: int
 ) -> dict[str, Any]:

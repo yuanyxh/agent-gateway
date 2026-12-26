@@ -639,8 +639,8 @@ def merge_entities(
         connection.execute("DELETE FROM entity_mentions WHERE entity_id=?", (source,))
         aliases = 0
         alias_rows = connection.execute(
-            "SELECT alias_key, scope, scope_id, alias, created_at, role, source "
-            "FROM entity_aliases WHERE entity_id=?",
+            "SELECT alias_key, scope, scope_id, alias, created_at, role, source, "
+            "owner_user_id FROM entity_aliases WHERE entity_id=?",
             (source,),
         ).fetchall()
         for (
@@ -651,11 +651,12 @@ def merge_entities(
             created_at,
             role,
             alias_source,
+            alias_owner,
         ) in alias_rows:
             owner = connection.execute(
                 "SELECT entity_id, role, source FROM entity_aliases "
-                "WHERE alias_key=? AND scope=? AND scope_id=?",
-                (alias_key, scope, alias_scope_id),
+                "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=?",
+                (alias_key, scope, alias_scope_id, alias_owner),
             ).fetchone()
             if owner is not None and str(owner[0]) not in (target, source):
                 continue
@@ -663,7 +664,7 @@ def merge_entities(
                 cursor = connection.execute(
                     "INSERT INTO entity_aliases "
                     "(alias_key, scope, scope_id, entity_id, alias, created_at, "
-                    "role, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "role, source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         alias_key,
                         scope,
@@ -673,6 +674,7 @@ def merge_entities(
                         created_at,
                         role,
                         alias_source,
+                        alias_owner,
                     ),
                 )
                 aliases += cursor.rowcount
@@ -682,7 +684,7 @@ def merge_entities(
                 merged_source = str(alias_source or owner[2] or "")
                 connection.execute(
                     "UPDATE entity_aliases SET entity_id=?, alias=?, role=?, source=? "
-                    "WHERE alias_key=? AND scope=? AND scope_id=?",
+                    "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=?",
                     (
                         target,
                         alias,
@@ -691,6 +693,7 @@ def merge_entities(
                         alias_key,
                         scope,
                         alias_scope_id,
+                        alias_owner,
                     ),
                 )
                 aliases += 1
