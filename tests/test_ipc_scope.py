@@ -109,6 +109,7 @@ class IpcScopeTests(unittest.IsolatedAsyncioTestCase):
                     tenant_id="beta",
                     user_id="alice",
                     readable_scope_ids=("tenant:beta", "tenant_public:beta"),
+                    writable_scope_ids=(),
                     mode="jwt",
                 ),
                 ScopeRef("beta", "tenant:beta", "alice"),

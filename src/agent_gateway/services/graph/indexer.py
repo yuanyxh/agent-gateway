@@ -167,7 +167,9 @@ def _result(index: ProjectIndex, analysis: FileAnalysis) -> dict[str, Any]:
 
 
 def _store_path(index: ProjectIndex) -> str:
-    path = str(project_paths.graph_db_path(index.root))
+    path = str(
+        project_paths.graph_db_path(index.root, project_paths.context_or_default())
+    )
     if os.path.isfile(path):
         with store.GraphStore(path, readonly=True) as db:
             if db.is_up_to_date(index.root, ENGINE_VERSION, SCHEMA_VERSION):
@@ -255,7 +257,9 @@ def _file_size(full: str) -> int:
 def _index_file(req: dict[str, Any]) -> dict[str, Any]:
     index = _index_for(req)
     rel_path, full = _normalize_path(index, req.get("path"))
-    filter_ = project_scan.project_filter(index.root)
+    filter_ = project_scan.project_filter(
+        index.root, context=project_paths.context_or_default()
+    )
     if _skip_path(rel_path) or not filter_.allows_path(rel_path):
         return {"ok": True, "path": rel_path, "skipped": True}
     size = _file_size(full)
@@ -266,7 +270,9 @@ def _index_file(req: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, "path": rel_path, "skipped": True}
     data = _read_source(index, rel_path, full, req)
     digest = store.sha1(data)
-    db_path = str(project_paths.graph_db_path(index.root))
+    db_path = str(
+        project_paths.graph_db_path(index.root, project_paths.context_or_default())
+    )
     if req.get("force") is False and os.path.isfile(db_path):
         with store.GraphStore(db_path, readonly=True) as db:
             if db.file_hash(rel_path) == digest:
@@ -287,7 +293,9 @@ def _index_batch(req: dict[str, Any]) -> dict[str, Any]:
         raise ProtocolError(ERROR_BAD_REQUEST, "files must be a non-empty list")
     index = _index_for(req)
     index.ensure_loaded()
-    filter_ = project_scan.project_filter(index.root)
+    filter_ = project_scan.project_filter(
+        index.root, context=project_paths.context_or_default()
+    )
     results: list[dict[str, Any] | None] = [None] * len(files)
     parsed: list[tuple[int, FileAnalysis, str, str, bytes]] = []
     for position, item in enumerate(files):
@@ -344,7 +352,9 @@ def _prepare(req: dict[str, Any]) -> dict[str, Any]:
     raw = req.get("paths")
     if not isinstance(raw, list):
         raise ProtocolError(ERROR_BAD_REQUEST, "paths must be a list")
-    filter_ = project_scan.project_filter(index.root)
+    filter_ = project_scan.project_filter(
+        index.root, context=project_paths.context_or_default()
+    )
     paths: set[str] = set()
     for item in raw:
         rel_path, _ = _normalize_path(index, item)
@@ -358,7 +368,9 @@ def _remove_file(req: dict[str, Any]) -> dict[str, Any]:
     index = _index_for(req)
     rel_path, _ = _normalize_path(index, req.get("path"))
     index.remove(rel_path)
-    db_path = str(project_paths.graph_db_path(index.root))
+    db_path = str(
+        project_paths.graph_db_path(index.root, project_paths.context_or_default())
+    )
     if os.path.isfile(db_path):
         with store.GraphStore(db_path) as db:
             db.delete_path_subtree(rel_path)
@@ -383,7 +395,7 @@ def _sync(req: dict[str, Any]) -> dict[str, Any]:
 
 def _status(req: dict[str, Any]) -> dict[str, Any]:
     root = _root(req)
-    db_path = str(project_paths.graph_db_path(root))
+    db_path = str(project_paths.graph_db_path(root, project_paths.context_or_default()))
     if not os.path.isfile(db_path):
         return {
             "ok": True,

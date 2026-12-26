@@ -21,11 +21,7 @@ from agent_gateway.core.conventions import (
     format_utc_timestamp,
 )
 from agent_gateway.core.observability import Event
-from agent_gateway.core.principal import (
-    ScopeError,
-    personal_scope_id,
-    validate_scope_id,
-)
+from agent_gateway.core.principal import ScopeError
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
 logger = logging.getLogger("graph")
@@ -37,7 +33,6 @@ LOCK_FILE = "projects.lock"
 class ProjectEntry:
     project_id: str
     root: str
-    scope_id: str
     tenant_id: str
 
 
@@ -166,19 +161,10 @@ def _parse_entries(
             )
         except ValueError:
             continue
-        scope_raw = str(
-            item.get("scope_id")
-            or personal_scope_id(context.tenant_id, context.user_id)
-        ).strip()
-        try:
-            scope_id = validate_scope_id(scope_raw)
-        except ScopeError:
-            continue
         entries.append(
             ProjectEntry(
                 project_id=project_id,
                 root=root,
-                scope_id=scope_id,
                 tenant_id=context.tenant_id,
             )
         )
@@ -234,7 +220,6 @@ def _write_entries_unlocked(ctx: TenantContext, entries: list[ProjectEntry]) -> 
             {
                 "project_id": entry.project_id,
                 "root": entry.root,
-                "scope_id": entry.scope_id,
                 "tenant_id": entry.tenant_id,
             }
             for entry in entries
@@ -274,19 +259,15 @@ def register_project(
     context: TenantContext | None,
     project_id: str,
     root: str,
-    *,
-    scope_id: str = "",
 ) -> ProjectEntry:
     ctx = _context(context)
     pid = str(project_id or "").strip()
     if not pid:
         raise ScopeError("project_id must not be empty", code="scope_invalid")
     canonical = _canonical_root(root)
-    scope = validate_scope_id(scope_id or personal_scope_id(ctx.tenant_id, ctx.user_id))
     entry = ProjectEntry(
         project_id=pid,
         root=canonical,
-        scope_id=scope,
         tenant_id=ctx.tenant_id,
     )
     with _registry_lock(ctx, exclusive=True):
@@ -298,6 +279,21 @@ def register_project(
         existing.append(entry)
         _write_entries_unlocked(ctx, existing)
     return entry
+
+
+def _validate_ownership(ctx: TenantContext, entry: ProjectEntry) -> None:
+    if ctx.tenant_id == "local":
+        return
+    from agent_gateway.core import project_config
+
+    try:
+        project_config.load_project_config(entry.root, ctx)
+    except ScopeError as exc:
+        _log_denied("tenant_mismatch", ctx)
+        raise ProjectPathDenied(
+            "project ownership.tenant does not match tenant",
+            reason="tenant_mismatch",
+        ) from exc
 
 
 def _matches_root(candidate: str, root: str) -> bool:
@@ -328,6 +324,7 @@ def resolve_project_path(
                 raise ProjectPathDenied(
                     "project root was replaced by a symlink", reason="path_escape"
                 )
+            _validate_ownership(ctx, entry)
             return entry
     if "\x00" in raw:
         _log_denied("path_invalid", ctx)
@@ -345,6 +342,7 @@ def resolve_project_path(
         if not _root_still_contained(entry):
             continue
         if _matches_root(real, entry.root):
+            _validate_ownership(ctx, entry)
             return entry
         if lexical_match is None and _matches_root(normalized, entry.root):
             lexical_match = entry

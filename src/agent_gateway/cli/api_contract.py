@@ -563,6 +563,94 @@ def _routes() -> list[dict[str, Any]]:
     )
     routes.append(
         _route(
+            "/api/memories/promote",
+            ("POST",),
+            service="mcp",
+            handler="api_memories_promote",
+            request={
+                "body": {
+                    "source_scope_id": _field("string", required=True),
+                    "target_scope_id": _field("string", required=True),
+                    "memory_ids": _field("array<string>", required=True),
+                    "reason": _field("string", default=""),
+                }
+            },
+            response={
+                "format": "json",
+                "fields": {
+                    "source_scope_id": "string",
+                    "target_scope_id": "string",
+                    "promoted": "array<string>",
+                    "sources": "array<string>",
+                    "skipped": "array<string>",
+                    "audit_ids": "array<integer>",
+                    "edges": "integer",
+                    "count": "integer",
+                },
+                "error_fields": {
+                    "ok": "boolean",
+                    "error_code": "string",
+                    "detail": "string",
+                },
+            },
+            errors=[
+                ERROR_INVALID_REQUEST,
+                "scope_forbidden",
+                "scope_invalid",
+                "unauthorized",
+            ],
+            status_codes=[200, 400, 403],
+            notes=(
+                "admin/local only; source must be readable, target writable; "
+                "shared target requires admin"
+            ),
+        )
+    )
+    routes.append(
+        _route(
+            "/api/memory/network/promote",
+            ("POST",),
+            service="mcp",
+            handler="api_memory_network_promote",
+            request={
+                "body": {
+                    "source_scope_id": _field("string", required=True),
+                    "target_scope_id": _field("string", required=True),
+                    "from_neuron": _field("string", required=True),
+                    "to_neuron": _field("string", required=True),
+                    "network_id": _field("string", default=""),
+                    "target_network_id": _field("string", default=""),
+                    "weight": _field("number", default=0.5),
+                    "reason": _field("string", default=""),
+                }
+            },
+            response={
+                "format": "json",
+                "fields": {
+                    "synapse_id": "integer",
+                    "promoted": "boolean",
+                },
+                "error_fields": {
+                    "ok": "boolean",
+                    "error_code": "string",
+                    "detail": "string",
+                },
+            },
+            errors=[
+                ERROR_INVALID_REQUEST,
+                "scope_forbidden",
+                "scope_invalid",
+                "unauthorized",
+            ],
+            status_codes=[200, 400, 403],
+            notes=(
+                "admin/local only; source must be readable, target writable; "
+                "shared target requires admin"
+            ),
+        )
+    )
+    routes.append(
+        _route(
             "/api/memory/snapshot/export",
             ("POST",),
             service="mcp",
@@ -1225,5 +1313,57 @@ def api_contract() -> dict[str, Any]:
             for route in routes
             if route["kind"] == "health"
         ],
+        "authentication": {
+            "modes": ["local", "jwt"],
+            "local": {
+                "tenant": "local tenant only",
+                "transport": "loopback requests only",
+                "admin": True,
+            },
+            "jwt": {
+                "transport": "Authorization: Bearer <token>",
+                "issuer_config": "server.auth.jwt.issuer",
+                "audience_config": "server.auth.jwt.audience",
+                "tenant_header": "x-tenant-id must match the token tenant claim when present",
+                "claims": {
+                    "tenant_id": {
+                        "config": "server.auth.jwt.tenantClaim",
+                        "required": True,
+                    },
+                    "sub": {
+                        "config": "server.auth.jwt.userClaim",
+                        "required": True,
+                    },
+                    "agent_id": {
+                        "config": "server.auth.jwt.agentClaim",
+                        "required": False,
+                    },
+                    "scope_ids": {
+                        "config": "server.auth.jwt.scopeClaim",
+                        "required": True,
+                        "description": "readable scope ids as an array or comma/space separated string",
+                    },
+                    "writable_scope_ids": {
+                        "required": False,
+                        "description": (
+                            "writable scope ids; omitted defaults to the caller's personal "
+                            "scope (must be readable), an explicit empty array grants zero "
+                            "write access; every entry must be readable"
+                        ),
+                    },
+                    "active_scope_id": {
+                        "required": False,
+                        "description": "must be readable; defaults to personal scope when readable",
+                    },
+                },
+                "members": {
+                    "config": "server.auth.members",
+                    "description": (
+                        "required for named JWT tenants; list, comma string, tenant "
+                        'mapping object or ["*"]; enforced fail-closed'
+                    ),
+                },
+            },
+        },
         "routes": routes,
     }

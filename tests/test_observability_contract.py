@@ -1130,11 +1130,7 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
             with (
                 mock.patch.object(retrieval_trace, "trace_dir", return_value=tmp),
                 mock.patch.object(retrieval_trace, "_ENABLED", True),
-                mock.patch.object(
-                    retrieval_trace,
-                    "_ring",
-                    type(retrieval_trace._ring)(maxlen=retrieval_trace._RING_SIZE),
-                ),
+                mock.patch.object(retrieval_trace, "_rings", {}),
             ):
                 trace_id = server._record_web_trace(
                     "websearch_engine",
@@ -1202,7 +1198,6 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
         )
 
     def test_retrieval_stats_api_hides_controlled_fields(self) -> None:
-        from collections import deque
         from types import SimpleNamespace
 
         from agent_gateway.core.tenant import TenantContext
@@ -1223,7 +1218,7 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
         }
         with (
             mock.patch.object(retrieval_trace, "_ENABLED", False),
-            mock.patch.object(retrieval_trace, "_ring", deque(maxlen=5)),
+            mock.patch.object(retrieval_trace, "_rings", {}),
         ):
             retrieval_trace.record(dict(row))
             service = MemoryService(
@@ -1525,6 +1520,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             method = "POST"
             path = "/v1/messages"
             content_length = 12
+            remote = "127.0.0.1"
             headers = {"X-Trace-Id": "rt_20261223_120000_abcdef"}
 
         response = SimpleNamespace(status=200, prepared=False, headers={})

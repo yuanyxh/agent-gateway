@@ -24,9 +24,17 @@ logger = setup_logging("server")
 _ENABLED = os.environ.get("RETRIEVAL_TRACE", "1") != "0"
 _RETENTION_DAYS = int(os.environ.get("RETRIEVAL_TRACE_DAYS", "14"))
 _RING_SIZE = 500
-_ring: deque[dict[str, Any]] = deque(maxlen=_RING_SIZE)
+_rings: dict[str, deque[dict[str, Any]]] = {}
 _lock = threading.Lock()
-_write_errors = 0
+_write_errors: dict[str, int] = {}
+
+
+def _ring_for(tenant_id: str) -> deque[dict[str, Any]]:
+    ring = _rings.get(tenant_id)
+    if ring is None:
+        ring = deque(maxlen=_RING_SIZE)
+        _rings[tenant_id] = ring
+    return ring
 
 
 def enabled() -> bool:
@@ -111,7 +119,6 @@ def _prune(directory: str) -> None:
 
 def record(payload: dict[str, Any]) -> None:
     """Append a trace line; never raises."""
-    global _write_errors
     if "trace_id" not in payload:
         current = trace_context.current()
         if current:
@@ -121,8 +128,9 @@ def record(payload: dict[str, Any]) -> None:
         payload.setdefault("tenant_id", tenant_id)
     if scope_id:
         payload.setdefault("scope_id", scope_id)
+    shard = tenant_id or ""
     with _lock:
-        _ring.append(payload)
+        _ring_for(shard).append(payload)
     if not _ENABLED:
         return
     try:
@@ -134,18 +142,20 @@ def record(payload: dict[str, Any]) -> None:
         if datetime.now().minute == 0 and datetime.now().second < 5:
             _prune(directory)
     except Exception as e:  # noqa: BLE001 - tracing must not break retrieval
-        _write_errors += 1
-        if _write_errors in (1, 10, 100):
-            logger.warning(f"[retrieval-trace] write failed ({_write_errors}): {e}")
+        errors = _write_errors.get(shard, 0) + 1
+        _write_errors[shard] = errors
+        if errors in (1, 10, 100):
+            logger.warning(f"[retrieval-trace] write failed ({errors}): {e}")
 
 
 def recent(limit: int = 50, scope_filter: Any = None) -> list[dict[str, Any]]:
     tenant_id, _ = _scope_key()
     scopes = _allowed_scopes(scope_filter)
     with _lock:
+        ring = _rings.get(tenant_id or "")
         entries = [
             entry
-            for entry in _ring
+            for entry in (ring or ())
             if _visible(entry, tenant_id=tenant_id, scopes=scopes)
         ]
     return entries[-limit:]
@@ -168,9 +178,10 @@ def stats(scope_filter: Any = None) -> dict[str, Any]:
     tenant_id, _ = _scope_key()
     scopes = _allowed_scopes(scope_filter)
     with _lock:
+        ring = _rings.get(tenant_id or "")
         entries = [
             entry
-            for entry in _ring
+            for entry in (ring or ())
             if _visible(entry, tenant_id=tenant_id, scopes=scopes)
         ]
     by_status: dict[str, int] = {}
@@ -198,5 +209,5 @@ def stats(scope_filter: Any = None) -> dict[str, Any]:
         "by_tool": by_tool,
         "latency_p50": pct(0.5),
         "latency_p95": pct(0.95),
-        "write_errors": _write_errors,
+        "write_errors": _write_errors.get(tenant_id or "", 0),
     }

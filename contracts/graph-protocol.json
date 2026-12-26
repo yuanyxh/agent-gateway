@@ -287,7 +287,8 @@
   },
   "project_config": {
     "file": "config.json",
-    "location": "<project_state_dir>/config.json",
+    "location": "<project_root>/.agent-gateway/config.json",
+    "role": "declarative read-only project config; state lives under tenant root",
     "encoding": "utf-8",
     "versions": [
       1,
@@ -376,6 +377,7 @@
   },
   "state_dir": {
     "default": ".agent-gateway",
+    "tenant_default": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>",
     "config_key": "graph.stateDir",
     "env_overrides": [
       "GATEWAY_PROJECT_DIR"
@@ -383,16 +385,17 @@
     "resolution_order": [
       "GATEWAY_PROJECT_DIR",
       "graph.stateDir",
-      "default"
+      "tenant_default"
     ],
-    "relative_path": "joined to absolute project root",
-    "absolute_path": "used as-is after expanduser",
+    "default_semantics": "'.agent-gateway' is a legacy sentinel; the effective default is tenant_default",
+    "relative_path": "resolved under tenant_root; escaping paths rejected",
+    "absolute_path": "rejected with project_path_denied",
     "files": {
       "graph_db": "graph.sqlite",
-      "project_config": "config.json",
       "graph_log": "graph.log",
       "indexer_marker": "indexer.json",
-      "indexer_lock": "indexer.lock"
+      "indexer_lock": "indexer.lock",
+      "refresh_lock": "refresh.lock"
     },
     "indexer_marker": {
       "format": {

@@ -16,6 +16,8 @@ SERVER_REST_ROUTE_SPECS: tuple[RestRouteSpec, ...] = (
     {"path": "/api/memories/processed", "methods": ("POST",)},
     {"path": "/api/memories/status", "methods": ("POST",)},
     {"path": "/api/memories/archive", "methods": ("GET", "POST")},
+    {"path": "/api/memories/promote", "methods": ("POST",)},
+    {"path": "/api/memory/network/promote", "methods": ("POST",)},
     {"path": "/api/memory/schedules", "methods": ("GET",)},
     {"path": "/api/memory/anchor-summaries", "methods": ("GET",)},
     {"path": "/api/memory/snapshot/export", "methods": ("POST",)},

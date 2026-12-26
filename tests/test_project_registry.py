@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
 import unittest
@@ -32,6 +33,10 @@ class ProjectRegistryTest(unittest.TestCase):
         self.project = self.base / "project"
         (self.project / "src").mkdir(parents=True)
         (self.project / "src" / "app.py").write_text("def a(): pass\n")
+        (self.project / ".agent-gateway").mkdir(parents=True)
+        (self.project / ".agent-gateway" / "config.json").write_text(
+            '{"version": 2, "ownership": {"tenant": "acme"}}', encoding="utf-8"
+        )
         self.outside = self.base / "outside"
         self.outside.mkdir()
         (self.outside / "secret.py").write_text("def s(): pass\n")
@@ -41,9 +46,7 @@ class ProjectRegistryTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
 
     def test_registered_project_resolves_by_id_and_path(self) -> None:
-        entry = register_project(
-            self.ctx, "proj-1", str(self.project), scope_id="personal:acme:alice"
-        )
+        entry = register_project(self.ctx, "proj-1", str(self.project))
         by_id = resolve_project_path(self.ctx, "proj-1")
         self.assertEqual(by_id, entry)
         by_path = resolve_project_path(self.ctx, str(self.project / "src" / "app.py"))
@@ -72,7 +75,6 @@ class ProjectRegistryTest(unittest.TestCase):
                 ProjectEntry(
                     project_id="other",
                     root=os.path.realpath(self.project),
-                    scope_id="personal:globex:carol",
                     tenant_id="globex",
                 )
             ],
@@ -186,8 +188,9 @@ class ProjectRegistryTest(unittest.TestCase):
             local = TenantContext("local", "alice", str(home))
             entry = resolve_project_path(local, "cli-proj")
         self.assertEqual(entry.project_id, "cli-proj")
-        self.assertEqual(entry.scope_id, "personal:alice")
         self.assertEqual(entry.root, os.path.realpath(self.project))
+        persisted = json.loads((home / "projects.json").read_text(encoding="utf-8"))
+        self.assertNotIn("scope_id", persisted["projects"][0])
         self.assertTrue((home / "projects.json").is_file())
 
 

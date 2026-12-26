@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from agent_gateway.core.access import is_admin
 from agent_gateway.core.conventions import ERROR_PROMOTION_DENIED, format_utc_timestamp
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
@@ -103,9 +104,17 @@ def _authorize(
             source_scope.scope_id,
             actor.tenant_id,
         )
-    if not actor.has_scope(target_scope.scope_id):
+    if not actor.can_write(target_scope.scope_id):
         raise _denied(
             "actor cannot write target scope",
+            target_scope.scope_id,
+            actor.tenant_id,
+        )
+    from agent_gateway.services.memory.anchor_facts import is_shared_scope_id
+
+    if is_shared_scope_id(target_scope.scope_id) and not is_admin(actor):
+        raise _denied(
+            "promotion into shared scope requires admin",
             target_scope.scope_id,
             actor.tenant_id,
         )

@@ -266,7 +266,7 @@ class RetrievalModesTest(unittest.TestCase):
         project = self.root / "project"
         (project / ".agent-gateway").mkdir(parents=True)
         (project / ".agent-gateway" / "config.json").write_text(
-            '{"version":2,"memory":{"retrievalMode":"authorized"}}',
+            '{"version":2,"ownership":{"tenant":"acme"},"memory":{"retrievalMode":"authorized"}}',
             encoding="utf-8",
         )
         register_project(self.ctx, "proj", str(project))

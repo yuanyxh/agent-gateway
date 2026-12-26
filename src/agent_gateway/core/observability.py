@@ -1577,7 +1577,7 @@ CHANNELS: tuple[ChannelSpec, ...] = (
     ),
     ChannelSpec(
         name="graph",
-        path=".agent-gateway/graph.log (project root) or cache/graph.log",
+        path="<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/graph.log (or cache/graph.log when no project root is registered)",
         format="jsonl",
         events=[
             "graph_indexer",

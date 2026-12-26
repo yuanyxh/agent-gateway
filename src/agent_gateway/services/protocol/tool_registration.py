@@ -226,6 +226,12 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
         disputed_by: list[str] | None = None,
         episode_id: EpisodeIdParam = None,
         project: ProjectParam = None,
+        project_path: Annotated[
+            str | None, Field(description=param_text("param.recall_project_path"))
+        ] = None,
+        project_id: Annotated[
+            str | None, Field(description=param_text("param.project_id"))
+        ] = None,
         task: TaskParam = None,
         subsystem: SubsystemParam = None,
         task_type: TaskTypeParam = None,
@@ -255,6 +261,8 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
                     "disputed_by": disputed_by,
                     "episode_id": episode_id,
                     "project": project,
+                    "project_path": project_path,
+                    "project_id": project_id,
                     "task": task,
                     "subsystem": subsystem,
                     "task_type": task_type,
@@ -278,6 +286,12 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
         ],
         episode_id: BatchEpisodeIdParam = None,
         project: BatchProjectParam = None,
+        project_path: Annotated[
+            str | None, Field(description=param_text("param.recall_project_path"))
+        ] = None,
+        project_id: Annotated[
+            str | None, Field(description=param_text("param.project_id"))
+        ] = None,
         task: BatchTaskParam = None,
         subsystem: SubsystemParam = None,
         task_type: TaskTypeParam = None,
@@ -295,6 +309,8 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
                     "memories": memories,
                     "episode_id": episode_id,
                     "project": project,
+                    "project_path": project_path,
+                    "project_id": project_id,
                     "task": task,
                     "subsystem": subsystem,
                     "task_type": task_type,

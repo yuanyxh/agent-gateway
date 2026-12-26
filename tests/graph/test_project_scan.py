@@ -52,13 +52,19 @@ class ProjectScanTest(unittest.TestCase):
         self.assertEqual(stats["files"], 2)
         self.assertEqual(stats["symbols"], 2)
         self.assertEqual(stats["edges"], 2)
-        self.assertTrue((self.root / ".agent-gateway" / "graph.sqlite").is_file())
+        self.assertTrue(
+            (self.root / "home" / ".agent-gateway" / "graph.sqlite").is_file()
+        )
 
     def test_sync_is_idempotent(self) -> None:
         project_scan.sync(str(self.root), "2", "1")
-        before = (self.root / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
+        before = (
+            (self.root / "home" / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
+        )
         project_scan.sync(str(self.root), "2", "1")
-        after = (self.root / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
+        after = (
+            (self.root / "home" / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
+        )
         self.assertEqual(before, after)
 
     def test_head_change_forces_rebuild(self) -> None:
@@ -66,7 +72,7 @@ class ProjectScanTest(unittest.TestCase):
             project_scan.sync(str(self.root), "2", "1")
         with mock.patch.object(project_scan, "_git_head", return_value="bbb"):
             project_scan.sync(str(self.root), "2", "1")
-        conn = sqlite3.connect(self.root / ".agent-gateway" / "graph.sqlite")
+        conn = sqlite3.connect(self.root / "home" / ".agent-gateway" / "graph.sqlite")
         try:
             value = conn.execute(
                 "SELECT value FROM meta WHERE key='git_head'"
@@ -76,7 +82,7 @@ class ProjectScanTest(unittest.TestCase):
         self.assertEqual(value, "bbb")
 
     def _meta(self, key: str) -> object:
-        conn = sqlite3.connect(self.root / ".agent-gateway" / "graph.sqlite")
+        conn = sqlite3.connect(self.root / "home" / ".agent-gateway" / "graph.sqlite")
         try:
             value: object = conn.execute(
                 "SELECT value FROM meta WHERE key=?", (key,)
@@ -149,7 +155,7 @@ class ProjectScanTest(unittest.TestCase):
         (self.root / "broken.py").write_text("def broken(:\n    pass\n")
         result = project_scan.sync(str(self.root), "2", "1")
         self.assertEqual(result["partial_parse_files"], 1)
-        conn = sqlite3.connect(self.root / ".agent-gateway" / "graph.sqlite")
+        conn = sqlite3.connect(self.root / "home" / ".agent-gateway" / "graph.sqlite")
         try:
             value = conn.execute(
                 "SELECT value FROM diagnostics WHERE key='partial_parse_files'"

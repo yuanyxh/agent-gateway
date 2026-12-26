@@ -9,11 +9,17 @@ import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core import project_paths
 from agent_gateway.core.conventions import format_utc_timestamp
 from agent_gateway.core.observability import Event
-from agent_gateway.core.principal import ScopeError, validate_scope_id
+from agent_gateway.core.principal import (
+    ScopeError,
+    ScopeRef,
+    personal_scope_id,
+    validate_scope_id,
+)
 from agent_gateway.core.types import JsonValue
 
 logger = logging.getLogger("graph")
@@ -59,9 +65,7 @@ _CACHE: dict[str, tuple[tuple[int, ...], ProjectConfig]] = {}
 
 
 def project_config_path(project_root: str) -> str:
-    return str(
-        project_paths.project_state_dir(project_root) / project_paths.PROJECT_CONFIG
-    )
+    return str(project_paths.project_config_path(project_root))
 
 
 def _text(node: object) -> str:
@@ -197,16 +201,41 @@ def _cache_key(stat: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def load_project_config(project_root: str) -> ProjectConfig:
+def _check_ownership(config: ProjectConfig, context: Any) -> None:
+    if context is None:
+        return
+    tenant = str(getattr(context, "tenant_id", "") or "")
+    if not tenant or tenant == "local":
+        return
+    if not config.tenant or config.tenant != tenant:
+        _log(
+            Event.PROJECT_PATH_DENIED,
+            {
+                "reason": "tenant_mismatch",
+                "tenant_id": tenant,
+                "config_tenant": config.tenant,
+            },
+        )
+        raise ScopeError(
+            "project ownership.tenant does not match tenant",
+            code="project_path_denied",
+        )
+
+
+def load_project_config(project_root: str, context: Any = None) -> ProjectConfig:
     path = project_config_path(project_root)
+    ctx = context if context is not None else project_paths.context_or_default(None)
     try:
         stat = os.stat(path)
     except OSError:
+        _check_ownership(_DEFAULT, ctx)
         return _DEFAULT
     key = _cache_key(stat)
     cached = _CACHE.get(path)
     if cached is not None and cached[0] == key:
-        return cached[1]
+        config = cached[1]
+        _check_ownership(config, ctx)
+        return config
     try:
         with open(path, "r", encoding="utf-8") as handle:
             raw: JsonValue = json.load(handle)
@@ -228,7 +257,51 @@ def load_project_config(project_root: str) -> ProjectConfig:
             level=logging.INFO,
         )
     _CACHE[path] = (key, config)
+    _check_ownership(config, ctx)
     return config
+
+
+def resolve_project_memory_scope(
+    context: Any,
+    principal: Any,
+    project_cfg: ProjectConfig | None = None,
+    project_entry: Any = None,
+    *,
+    require_write: bool = False,
+) -> str:
+    """Resolve the effective memory scope for a project-scoped tool call."""
+    tenant_id = str(getattr(context, "tenant_id", "") or "")
+    user_id = str(
+        getattr(principal, "user_id", "") or getattr(context, "user_id", "") or ""
+    )
+    raw = (
+        str(getattr(project_cfg, "memory_scope", "") or "").strip()
+        if project_cfg is not None
+        else ""
+    )
+    if project_cfg is not None:
+        owner_tenant = str(getattr(project_cfg, "tenant", "") or "").strip()
+        if owner_tenant and owner_tenant != tenant_id:
+            raise ScopeError("project tenant does not match", code="scope_invalid")
+    if not raw or raw == "personal":
+        scope_id = personal_scope_id(tenant_id, user_id)
+    else:
+        try:
+            scope_id = validate_scope_id(raw)
+            ScopeRef(tenant_id, scope_id)
+        except ScopeError as exc:
+            raise ScopeError(str(exc), code="scope_invalid") from exc
+    mode = str(getattr(principal, "mode", "") or "")
+    local = mode == "local"
+    if require_write:
+        allowed = local or principal.can_write(scope_id)
+        if not allowed:
+            raise ScopeError("project scope is not writable", code="scope_forbidden")
+    else:
+        allowed = local or principal.has_scope(scope_id)
+        if not allowed:
+            raise ScopeError("project scope is not readable", code="scope_forbidden")
+    return scope_id
 
 
 def project_config_payload(config: ProjectConfig) -> dict[str, JsonValue]:

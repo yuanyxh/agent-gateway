@@ -12,25 +12,23 @@ import uvicorn
 
 from agent_gateway.core import config as gateway_config
 from agent_gateway.core import daemon
-from agent_gateway.core.auth import AuthConfigError, AuthError, load_auth_config
+from agent_gateway.core.auth import AuthConfigError, AuthError
 from agent_gateway.core.conventions import (
     ERROR_INVALID_REQUEST,
-    ERROR_UNAUTHORIZED,
     PACKAGE_NAME,
 )
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import (
-    LOCAL_TENANT_ID,
     LocalTenantResolver,
     MembershipResolver,
     TenantContext,
     TenantError,
+    load_tenant_contexts_strict,
 )
 from agent_gateway.services.mesh import settings as mesh_settings
 from agent_gateway.services.edge.app import (
     EdgeApplication,
     build_asgi,
-    tenant_contexts_from_env,
 )
 from agent_gateway.services.edge.routes import (
     _warn_dead_letters_if_needed,
@@ -67,7 +65,7 @@ def _effective_contexts(
     extracted = _contexts_from_resolver(resolver)
     if extracted:
         return extracted
-    env_contexts = tenant_contexts_from_env()
+    env_contexts = load_tenant_contexts_strict()
     return env_contexts or [TenantContext.default_local()]
 
 
@@ -77,44 +75,17 @@ def validate_tenant_security(
     bind_host: str | None = None,
     port: int | None = None,
 ) -> None:
-    """Reject insecure or conflicting tenant deployments before binding."""
+    """Reject conflicting tenant topology before binding.
+
+    Per-tenant auth configuration errors are enforced at request time so one
+    misconfigured tenant cannot take the whole edge process down.
+    """
     selected = contexts if contexts else [TenantContext.default_local()]
     gateway_ids: dict[str, str] = {}
     ports: set[str] = set()
     hosts: set[str] = set()
     env_port = (os.environ.get("MCP_PORT") or "").strip()
     for context in selected:
-        raw_mode = gateway_config.raw("server.auth.mode", None, context=context)
-        if raw_mode is None or raw_mode == "":
-            if context.tenant_id != LOCAL_TENANT_ID:
-                raise AuthConfigError(
-                    "server.auth.mode is required for named tenants",
-                    code=ERROR_UNAUTHORIZED,
-                )
-            mode = "local"
-        else:
-            mode = str(raw_mode).strip().lower()
-            if mode not in ("local", "jwt"):
-                raise AuthConfigError(
-                    "server.auth.mode must be local or jwt",
-                    code=ERROR_UNAUTHORIZED,
-                )
-        if mode == "jwt":
-            load_auth_config(context)
-        else:
-            host = (
-                bind_host
-                if bind_host is not None
-                else str(
-                    gateway_config.raw("server.mcp.bind", "127.0.0.1", context=context)
-                    or "127.0.0.1"
-                )
-            )
-            if host not in _LOOPBACK_BIND:
-                raise AuthConfigError(
-                    "local auth mode requires a loopback bind host",
-                    code=ERROR_UNAUTHORIZED,
-                )
         if bind_host is None:
             hosts.add(_bind_host(context))
         resolved_mesh = mesh_settings.load(True, context)
@@ -168,7 +139,7 @@ def build_edge_application(
     bind_host: str | None = None,
     port: int | None = None,
 ) -> EdgeApplication:
-    raw_selected = contexts if contexts is not None else tenant_contexts_from_env()
+    raw_selected = contexts if contexts is not None else load_tenant_contexts_strict()
     resolved: Any
     if resolver is not None:
         resolved = resolver
@@ -264,14 +235,16 @@ async def serve(
         if task.done():
             await app.close()
             return 1
-        daemon.write_state_for(
-            SERVICE_NAME,
-            local,
-            port=listen_port,
-            host=host,
-            version=VERSION,
-            ready=True,
-        )
+        for tenant_context in selected or [local]:
+            daemon.write_state_for(
+                SERVICE_NAME,
+                tenant_context,
+                port=listen_port,
+                host=host,
+                version=VERSION,
+                ready=True,
+                shared=True,
+            )
         if ready_event is not None:
             ready_event.set()
         await stop.wait()
@@ -282,7 +255,8 @@ async def serve(
         except asyncio.TimeoutError:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        daemon.clear_state_for(SERVICE_NAME, local)
+        for tenant_context in selected or [local]:
+            daemon.clear_state_for(SERVICE_NAME, tenant_context)
         await app.close()
     return 0
 
@@ -302,7 +276,7 @@ async def run_server() -> None:
 def main() -> int:
     os.environ["GATEWAY_LOG_ROLE"] = SERVICE_NAME
     try:
-        contexts = tenant_contexts_from_env()
+        contexts = load_tenant_contexts_strict()
         os.environ["GATEWAY_TENANT_ID"] = (
             contexts[0].tenant_id
             if len(contexts) == 1

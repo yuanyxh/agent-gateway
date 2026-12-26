@@ -14,7 +14,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from agent_gateway.core import config_loader
-from agent_gateway.core.auth import AuthConfigError
+from agent_gateway.core.auth import AuthConfigError, load_auth_config
 from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.services.edge.server import validate_tenant_security
 from agent_gateway.services.mesh import settings as mesh_settings
@@ -48,10 +48,11 @@ class StartupSecurityTests(unittest.TestCase):
         config_loader._cache.clear()
         return TenantContext(tenant, "u-" + tenant, str(root))
 
-    def test_named_tenant_requires_explicit_auth_mode(self) -> None:
+    def test_named_tenant_requires_explicit_auth_mode_request_time(self) -> None:
         ctx = self._context("acme", "server:\n  mesh:\n    token: t\n")
+        validate_tenant_security([ctx], bind_host="127.0.0.1")
         with self.assertRaises(AuthConfigError) as caught:
-            validate_tenant_security([ctx], bind_host="127.0.0.1")
+            load_auth_config(ctx)
         self.assertEqual(caught.exception.code, "unauthorized")
 
     def test_named_tenant_jwt_requires_issuer_audience_jwks(self) -> None:
@@ -59,25 +60,70 @@ class StartupSecurityTests(unittest.TestCase):
             "acme",
             "server:\n  auth:\n    mode: jwt\n    jwt:\n      issuer: https://i\n",
         )
+        validate_tenant_security([ctx], bind_host="127.0.0.1")
         with self.assertRaises(AuthConfigError):
-            validate_tenant_security([ctx], bind_host="127.0.0.1")
+            load_auth_config(ctx)
 
-    def test_explicit_local_requires_loopback_bind(self) -> None:
+    def test_named_tenant_cannot_use_local_mode(self) -> None:
         ctx = self._context("acme", "server:\n  auth:\n    mode: local\n")
         validate_tenant_security([ctx], bind_host="127.0.0.1")
         with self.assertRaises(AuthConfigError) as caught:
-            validate_tenant_security([ctx], bind_host="0.0.0.0")
+            load_auth_config(ctx)
         self.assertEqual(caught.exception.code, "unauthorized")
 
-    def test_local_tenant_default_passes_loopback_only(self) -> None:
+    def test_local_tenant_auth_mode_allowed(self) -> None:
         local = TenantContext("local", "alice", str(self.root))
+        (self.root / "agent-gateway.yaml").write_text(
+            "server:\n  auth:\n    mode: local\n", encoding="utf-8"
+        )
+        config_loader._cache.clear()
+        self.assertEqual(load_auth_config(local).mode, "local")
         validate_tenant_security([local], bind_host="127.0.0.1")
+
+    def test_one_bad_tenant_does_not_block_startup(self) -> None:
+        bad = self._context("acme", "server:\n  auth:\n    mode: local\n")
+        beta_root = self.root / "beta"
+        beta_root.mkdir(parents=True, exist_ok=True)
+        (beta_root / "jwks.json").write_text(json.dumps({"keys": []}), encoding="utf-8")
+        good = self._context(
+            "beta",
+            """
+server:
+  auth:
+    mode: jwt
+    jwt:
+      issuer: https://issuer.test
+      audience: gateway
+      jwksFile: jwks.json
+    members: ["*"]
+""",
+        )
+        validate_tenant_security([bad, good], bind_host="127.0.0.1")
         with self.assertRaises(AuthConfigError):
-            validate_tenant_security([local], bind_host="0.0.0.0")
+            load_auth_config(bad)
+        self.assertEqual(load_auth_config(good).mode, "jwt")
 
     def test_jwt_tenant_with_valid_config_passes(self) -> None:
-        jwks = self.root / "jwks.json"
-        jwks.write_text(json.dumps({"keys": []}), encoding="utf-8")
+        root = self.root / "acme"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "jwks.json").write_text(json.dumps({"keys": []}), encoding="utf-8")
+        ctx = self._context(
+            "acme",
+            """
+server:
+  auth:
+    mode: jwt
+    jwt:
+      issuer: https://issuer.test
+      audience: gateway
+      jwksFile: jwks.json
+""",
+        )
+        validate_tenant_security([ctx], bind_host="0.0.0.0")
+
+    def test_jwks_file_outside_tenant_root_rejected(self) -> None:
+        outside = self.root / "outside-jwks.json"
+        outside.write_text(json.dumps({"keys": []}), encoding="utf-8")
         ctx = self._context(
             "acme",
             f"""
@@ -87,10 +133,11 @@ server:
     jwt:
       issuer: https://issuer.test
       audience: gateway
-      jwksFile: {jwks}
+      jwksFile: {outside}
 """,
         )
-        validate_tenant_security([ctx], bind_host="0.0.0.0")
+        with self.assertRaises(AuthConfigError):
+            load_auth_config(ctx)
 
     def test_duplicate_gateway_id_fails(self) -> None:
         first = self._context(

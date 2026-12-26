@@ -108,21 +108,14 @@ class RefreshTest(unittest.TestCase):
             seen.append(current_tenant_context())
             return {"ok": True}
 
-        saved_dir = os.environ.pop("GATEWAY_PROJECT_DIR", None)
-        self.addCleanup(
-            lambda: (
-                os.environ.__setitem__("GATEWAY_PROJECT_DIR", saved_dir)
-                if saved_dir is not None
-                else None
-            )
-        )
+        os.environ.pop("GATEWAY_PROJECT_DIR", None)
         with (
             mock.patch.object(indexer_marker, "has_active", side_effect=[False, False]),
             mock.patch.object(project_scan, "sync", side_effect=fake_sync),
         ):
             refresh._run_refresh(str(self.root), context=ctx)
         self.assertEqual(seen, [ctx])
-        self.assertTrue((self.root / "custom-state").is_dir())
+        self.assertTrue((tenant_root / "custom-state").is_dir())
 
     def test_refresh_skips_when_another_process_holds_lock(self) -> None:
         with (

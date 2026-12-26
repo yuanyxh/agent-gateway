@@ -40,7 +40,7 @@ class IndexerMarkerTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def _marker(self) -> Path:
-        return self.root / ".agent-gateway" / "indexer.json"
+        return self.root / "home" / ".agent-gateway" / "indexer.json"
 
     def test_register_and_unregister_current_process(self) -> None:
         indexer_marker.register(str(self.root))
@@ -58,7 +58,7 @@ class IndexerMarkerTest(unittest.TestCase):
         self.assertEqual(data["indexers"], [])
 
     def test_corrupt_marker_is_treated_as_empty(self) -> None:
-        state = self.root / ".agent-gateway"
+        state = self.root / "home" / ".agent-gateway"
         state.mkdir(parents=True)
         self._marker().write_text("{not-json", encoding="utf-8")
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [])
@@ -78,7 +78,7 @@ class IndexerMarkerTest(unittest.TestCase):
             self.assertEqual(indexer_marker.active_pids(str(self.root)), [os.getpid()])
 
     def test_large_pid_is_ignored(self) -> None:
-        state = self.root / ".agent-gateway"
+        state = self.root / "home" / ".agent-gateway"
         state.mkdir(parents=True)
         self._marker().write_text(
             json.dumps(
@@ -96,8 +96,7 @@ class IndexerMarkerTest(unittest.TestCase):
         self.assertEqual(indexer_marker.active_pids(str(self.root)), [])
 
     def test_entries_from_another_root_are_ignored(self) -> None:
-        shared = self.root / "shared-state"
-        os.environ["GATEWAY_PROJECT_DIR"] = str(shared)
+        os.environ["GATEWAY_PROJECT_DIR"] = "shared-state"
         config_loader.reset_cache()
         other = self.root / "other"
         other.mkdir()

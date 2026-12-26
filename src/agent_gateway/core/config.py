@@ -219,6 +219,24 @@ def raw(
     return _yaml_node(path, default, context)
 
 
+def config_file_fingerprint(context: TenantContext) -> tuple[int, int, str]:
+    """Stat + sha256 fingerprint of a tenant config file for caches."""
+    import hashlib
+    from pathlib import Path
+
+    ctx = _effective_context(context)
+    if ctx is None or _uses_global_config(ctx):
+        path = Path(config_loader.config_file())
+    else:
+        path = Path(config_loader.config_file_for_root(ctx.root))
+    try:
+        raw = path.read_bytes()
+        stat = path.stat()
+    except OSError:
+        return (0, 0, "")
+    return (stat.st_mtime_ns, stat.st_size, hashlib.sha256(raw).hexdigest())
+
+
 def cfg_int(
     path: str,
     default: int,
@@ -1169,6 +1187,26 @@ def jwt_scope_claim(context: TenantContext | None = None) -> str:
 
 def jwt_agent_claim(context: TenantContext | None = None) -> str:
     return _auth_jwt_text("server.auth.jwt.agentClaim", "agent_id", context)
+
+
+def jwt_jwks_ttl_seconds(context: TenantContext | None = None) -> float:
+    value = cfg_float("server.auth.jwt.jwksTtlSeconds", 300.0, context=context)
+    return max(1.0, min(86400.0, value))
+
+
+def jwt_jwks_max_stale_seconds(context: TenantContext | None = None) -> float:
+    value = cfg_float("server.auth.jwt.jwksMaxStaleSeconds", 900.0, context=context)
+    return max(0.0, min(604800.0, value))
+
+
+def jwt_jwks_min_refresh_seconds(context: TenantContext | None = None) -> float:
+    value = cfg_float("server.auth.jwt.jwksMinRefreshSeconds", 60.0, context=context)
+    return max(0.0, min(86400.0, value))
+
+
+def jwt_jwks_fetch_timeout_seconds(context: TenantContext | None = None) -> float:
+    value = cfg_float("server.auth.jwt.jwksFetchTimeoutSeconds", 3.0, context=context)
+    return max(0.1, min(60.0, value))
 
 
 def retrieval_mode(context: TenantContext | None = None) -> str:

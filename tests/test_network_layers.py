@@ -136,7 +136,9 @@ class NetworkLayersTest(unittest.TestCase):
         actor = Principal(
             tenant_id="acme",
             user_id="alice",
+            roles=("admin",),
             readable_scope_ids=(self.personal.scope_id, self.dept.scope_id),
+            writable_scope_ids=(self.personal.scope_id, self.dept.scope_id),
             active_scope_id=self.personal.scope_id,
             mode="jwt",
         )
@@ -186,7 +188,9 @@ class NetworkLayersTest(unittest.TestCase):
         actor = Principal(
             tenant_id="acme",
             user_id="alice",
+            roles=("admin",),
             readable_scope_ids=(self.personal.scope_id, self.dept.scope_id),
+            writable_scope_ids=(self.personal.scope_id, self.dept.scope_id),
             active_scope_id=self.personal.scope_id,
             mode="jwt",
         )
@@ -206,7 +210,9 @@ class NetworkLayersTest(unittest.TestCase):
         actor = Principal(
             tenant_id="acme",
             user_id="alice",
+            roles=("admin",),
             readable_scope_ids=(self.personal.scope_id, self.dept.scope_id),
+            writable_scope_ids=(self.personal.scope_id, self.dept.scope_id),
             active_scope_id=self.personal.scope_id,
             mode="jwt",
         )

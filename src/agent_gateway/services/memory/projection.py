@@ -1227,6 +1227,7 @@ def _job_identity(
         tenant_id=tenant_id,
         user_id=user_id or "unknown",
         readable_scope_ids=(scope_id_value,),
+        writable_scope_ids=(scope_id_value,),
         active_scope_id=scope_id_value,
         mode="local" if tenant_id == "local" else "jwt",
     )

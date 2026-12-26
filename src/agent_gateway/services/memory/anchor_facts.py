@@ -21,8 +21,61 @@ SELF_ENTITY_ID = entity_store.entity_id(LEGACY_SELF_ENTITY_NAME)
 _SELF_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/self")
 
 
-def self_entity_id(scope_id: str) -> str:
+def is_shared_scope_id(scope_id: str) -> bool:
+    scope = str(scope_id or "")
+    return bool(scope) and not scope.startswith("personal:")
+
+
+def legacy_self_entity_id(scope_id: str) -> str:
     return str(uuid.uuid5(_SELF_NAMESPACE, str(scope_id or "")))
+
+
+def self_entity_id(scope_id: str, user_id: str = "") -> str:
+    scope = str(scope_id or "")
+    user = str(user_id or "").strip()
+    if is_shared_scope_id(scope):
+        if not user:
+            from agent_gateway.core.principal import ScopeError
+
+            raise ScopeError(
+                "shared scope self identity requires a user_id", code="scope_forbidden"
+            )
+        return str(uuid.uuid5(_SELF_NAMESPACE, f"{scope}\x00{user}"))
+    return legacy_self_entity_id(scope)
+
+
+def self_entity_name(scope_id: str, user_id: str = "") -> str:
+    if (
+        str(scope_id or "")
+        and str(user_id or "").strip()
+        and is_shared_scope_id(scope_id)
+    ):
+        return f"{SELF_ENTITY_NAME}#{self_entity_id(scope_id, user_id)}"
+    return SELF_ENTITY_NAME
+
+
+def is_internal_self_name(name: object) -> bool:
+    return str(name or "").strip().lower().startswith(f"{SELF_ENTITY_NAME}#")
+
+
+def current_user_id(user_id: str = "", context: Any = None) -> str:
+    explicit = str(user_id or "").strip()
+    if explicit:
+        return explicit
+    from agent_gateway.core.scope import current_principal, current_scope_ref
+
+    principal = current_principal()
+    if principal is not None and str(principal.user_id or "").strip():
+        return str(principal.user_id).strip()
+    ref = current_scope_ref()
+    if ref is not None and str(ref.user_id or "").strip():
+        return str(ref.user_id).strip()
+    if context is not None:
+        return str(getattr(context, "user_id", "") or "").strip()
+    from agent_gateway.core.tenant import current_tenant_context
+
+    ctx = current_tenant_context()
+    return str(getattr(ctx, "user_id", "") or "").strip() if ctx is not None else ""
 
 
 _FACT_SQL = (
@@ -62,6 +115,7 @@ def display_name(
     return (
         SELF_ENTITY_NAME
         if is_self_entity(entity_id, role=role, implicit=implicit)
+        or is_internal_self_name(name)
         else str(name or "")
     )
 
@@ -99,6 +153,7 @@ def resolve_anchor_row(
     from agent_gateway.core.scope import legacy_unscoped_visible
 
     legacy = legacy_unscoped_visible()
+    clauses.append("a.role != 'legacy_self'")
     if allowed:
         marks = ",".join("?" for _ in allowed)
         if legacy:
@@ -113,6 +168,14 @@ def resolve_anchor_row(
             clause_params.extend(allowed)
             alias_scope = f"ea.scope_id IN ({marks})"
         alias_params.extend(allowed)
+        self_user = str(user_id or "").strip()
+        if self_user and any(is_shared_scope_id(item) for item in allowed):
+            clauses.append(
+                "(a.role<>? OR a.scope_id LIKE 'personal:%' OR a.scope_id='' "
+                "OR (a.owner_user_id<>'' AND a.owner_user_id=?) "
+                "OR (a.owner_user_id='' AND a.scope=?))"
+            )
+            clause_params.extend([SELF_ROLE, self_user, self_user])
     else:
         alias_scope = "1=1"
         if str(user_id or ""):
@@ -125,7 +188,7 @@ def resolve_anchor_row(
     )
     sql = (
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.status, "
-        "a.role, a.implicit, a.scope_id FROM anchors a "
+        "a.role, a.implicit, a.scope_id, a.owner_user_id, a.scope FROM anchors a "
         f"JOIN entities e ON e.entity_id=a.entity_id AND {entity_match} "
         f"WHERE {' AND '.join(clauses)} AND ("
         "a.entity_id=? OR e.name=? COLLATE NOCASE OR EXISTS ("
@@ -144,6 +207,18 @@ def resolve_anchor_row(
         text,
     ]
     row: tuple[Any, ...] | None = connection.execute(sql, params).fetchone()
+    if row is not None:
+        row_scope = str(row[7] or "") if len(row) > 7 else ""
+        role = str(row[5] or "") if len(row) > 5 else ""
+        if (
+            is_self_role(role)
+            and is_shared_scope_id(row_scope)
+            and str(user_id or "").strip()
+        ):
+            owner = str(row[8] or "") if len(row) > 8 else ""
+            label = owner or (str(row[9] or "") if len(row) > 9 else "")
+            if label and label != str(user_id).strip():
+                return None
     return row
 
 
@@ -186,7 +261,9 @@ def _decode_fact_row(
         "edge_id": int(edge_id),
         "predicate": str(predicate or ""),
         "object": (
-            SELF_ENTITY_NAME if str(to_id) == SELF_ENTITY_ID else str(to_name or to_id)
+            SELF_ENTITY_NAME
+            if str(to_id) == SELF_ENTITY_ID or is_internal_self_name(to_name)
+            else str(to_name or to_id)
         ),
         "object_id": str(to_id),
         "supports": int(supports or 0),

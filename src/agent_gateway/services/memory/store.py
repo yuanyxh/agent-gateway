@@ -185,7 +185,8 @@ CREATE TABLE IF NOT EXISTS entities (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   scope_id TEXT NOT NULL DEFAULT '',
-  UNIQUE(scope_id, name)
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  UNIQUE(scope_id, name, owner_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS entity_mentions (
@@ -215,7 +216,8 @@ CREATE TABLE IF NOT EXISTS anchors (
   updated_at TEXT NOT NULL,
   metadata TEXT,
   scope_id TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (entity_id, scope_id)
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (entity_id, scope_id, owner_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS entity_aliases (
@@ -227,7 +229,8 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
   role TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT '',
   scope_id TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (alias_key, scope_id, scope)
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (alias_key, scope_id, scope, owner_user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
 
@@ -377,6 +380,9 @@ CREATE INDEX IF NOT EXISTS idx_nodes_visibility_scope
 CREATE INDEX IF NOT EXISTS idx_edges_scope ON memory_edges(scope_id, cross_scope);
 CREATE INDEX IF NOT EXISTS idx_entities_scope ON entities(scope_id);
 CREATE INDEX IF NOT EXISTS idx_anchors_scope_id ON anchors(scope_id);
+CREATE INDEX IF NOT EXISTS idx_entities_owner ON entities(scope_id, owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_anchors_owner ON anchors(scope_id, owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_aliases_owner ON entity_aliases(scope_id, owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_neurons_network ON neurons(network_id, scope_id);
 CREATE INDEX IF NOT EXISTS idx_synapses_network ON synapses(network_id, scope_id);
 CREATE INDEX IF NOT EXISTS idx_promotion_audit_scope
@@ -574,6 +580,147 @@ V12_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
     "anchor_summaries": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
     "entity_merges": (("scope_id", "TEXT NOT NULL DEFAULT ''"),),
 }
+
+
+#: Columns added in v13 for per-user self attribution.
+V13_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "entities": (("owner_user_id", "TEXT NOT NULL DEFAULT ''"),),
+    "anchors": (("owner_user_id", "TEXT NOT NULL DEFAULT ''"),),
+    "entity_aliases": (("owner_user_id", "TEXT NOT NULL DEFAULT ''"),),
+}
+
+
+def ensure_columns_v13(connection: sqlite3.Connection) -> list[str]:
+    """Add missing v13 owner_user_id columns to self-aware tables."""
+    return _ensure_schema_columns(connection, V13_COLUMNS)
+
+
+_V13_OWNER_TABLES: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
+    "entities": (
+        """CREATE TABLE {name} (
+  entity_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT,
+  aliases TEXT,
+  metadata TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  scope_id TEXT NOT NULL DEFAULT '',
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  UNIQUE(scope_id, name, owner_user_id)
+)""",
+        "unique(scope_id,name,owner_user_id)",
+        "CREATE TABLE {name} (",
+        (
+            "entity_id",
+            "name",
+            "type",
+            "aliases",
+            "metadata",
+            "created_at",
+            "updated_at",
+            "scope_id",
+            "owner_user_id",
+        ),
+    ),
+    "anchors": (
+        """CREATE TABLE {name} (
+  entity_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT '',
+  priority INTEGER NOT NULL DEFAULT 5,
+  status TEXT NOT NULL DEFAULT 'active',
+  protected INTEGER NOT NULL DEFAULT 0,
+  implicit INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL DEFAULT '',
+  use_count INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT,
+  embedding BLOB,
+  embedding_model TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  metadata TEXT,
+  scope_id TEXT NOT NULL DEFAULT '',
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (entity_id, scope_id, owner_user_id)
+)""",
+        "primarykey(entity_id,scope_id,owner_user_id)",
+        "CREATE TABLE {name} (",
+        (
+            "entity_id",
+            "kind",
+            "scope",
+            "priority",
+            "status",
+            "protected",
+            "implicit",
+            "role",
+            "use_count",
+            "last_used_at",
+            "embedding",
+            "embedding_model",
+            "created_at",
+            "updated_at",
+            "metadata",
+            "scope_id",
+            "owner_user_id",
+        ),
+    ),
+    "entity_aliases": (
+        """CREATE TABLE {name} (
+  alias_key TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT '',
+  entity_id TEXT NOT NULL,
+  alias TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  scope_id TEXT NOT NULL DEFAULT '',
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (alias_key, scope_id, scope, owner_user_id)
+)""",
+        "primarykey(alias_key,scope_id,scope,owner_user_id)",
+        "CREATE TABLE {name} (",
+        (
+            "alias_key",
+            "scope",
+            "entity_id",
+            "alias",
+            "created_at",
+            "role",
+            "source",
+            "scope_id",
+            "owner_user_id",
+        ),
+    ),
+}
+
+
+def _normalized_table_sql(connection: sqlite3.Connection, table: str) -> str:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if row is None or not row[0]:
+        return ""
+    return " ".join(str(row[0]).split()).replace(" ", "").lower()
+
+
+def upgrade_owner_constraints_v13(connection: sqlite3.Connection) -> list[str]:
+    """Rebuild v13 tables so unique/primary keys include owner_user_id."""
+    rebuilt: list[str] = []
+    for table, (template, marker, _, columns) in _V13_OWNER_TABLES.items():
+        sql = _normalized_table_sql(connection, table)
+        if not sql or marker in sql:
+            continue
+        temp = f"{table}_v13"
+        connection.execute(f"DROP TABLE IF EXISTS {temp}")
+        connection.execute(template.format(name=temp))
+        cols = ", ".join(columns)
+        connection.execute(f"INSERT INTO {temp} ({cols}) SELECT {cols} FROM {table}")
+        connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"ALTER TABLE {temp} RENAME TO {table}")
+        rebuilt.append(table)
+    return rebuilt
 
 
 def ensure_columns(connection: sqlite3.Connection) -> list[str]:
@@ -946,7 +1093,7 @@ def upgrade_scope_tables_v12(connection: sqlite3.Connection) -> None:
             connection.execute("RELEASE SAVEPOINT upgrade_scope_v12")
             raise
     if rebuilt:
-        connection.executescript(INDEXES)
+        _ = rebuilt
 
 
 def _migration_event(event: Event, **fields: object) -> None:
@@ -1074,6 +1221,21 @@ def connect(
                     default_scope_name=default_scope_name,
                 )
                 upgrade_scope_tables_v12(connection)
+            ensure_columns_v13(connection)
+            upgrade_owner_constraints_v13(connection)
+            if 0 < version < 13:
+                from agent_gateway.services.memory import self_migration_v13
+
+                stats = self_migration_v13.migrate_owner_user_v13(connection)
+                _migration_event(
+                    Event.LEGACY_SCOPE_BACKFILL,
+                    tenant_id="",
+                    mode="owner_user_v13",
+                    updated=stats["updated"],
+                    remaining=stats["legacy"],
+                    rebuilt=stats["rebuilt"],
+                    legacy=stats["legacy"],
+                )
             connection.executescript(INDEXES)
             if version < 5:
                 backfill_aliases_v5(connection)
@@ -1089,6 +1251,11 @@ def connect(
                 remaining=0,
             )
         else:
+            added_v13 = ensure_columns_v13(connection)
+            rebuilt_v13 = upgrade_owner_constraints_v13(connection)
+            if added_v13 or rebuilt_v13:
+                connection.executescript(INDEXES)
+                connection.commit()
             _repair_functional_v7(connection)
             connection.executescript(
                 "CREATE TABLE IF NOT EXISTS entity_merge_proposals ("

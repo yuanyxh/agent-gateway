@@ -260,6 +260,9 @@ def scope_filter_for(
     readable = readable_scopes(principal, connection)
     active = resolve_scope(principal, active_scope_id, connection).scope_id
     personal = personal_scope_id(principal.tenant_id, principal.user_id)
+    writable = tuple(
+        scope for scope in (principal.writable_scope_ids or ()) if scope in readable
+    )
     if mode == "personal":
         if personal not in readable:
             raise ScopeError("personal scope is not authorized")
@@ -268,6 +271,7 @@ def scope_filter_for(
             readable_scope_ids=(personal,),
             active_scope_id=personal,
             mode="personal",
+            writable_scope_ids=(personal,) if personal in writable else (),
         )
     if mode == "authorized":
         ordered = [scope for scope in principal.readable_scope_ids if scope in readable]
@@ -278,6 +282,7 @@ def scope_filter_for(
             readable_scope_ids=tuple(ordered),
             active_scope_id=active_value,
             mode="authorized",
+            writable_scope_ids=writable,
         )
     if mode == "global":
         public = tenant_public_scope_id(principal.tenant_id)
@@ -288,6 +293,7 @@ def scope_filter_for(
             readable_scope_ids=(public,),
             active_scope_id=public,
             mode="global",
+            writable_scope_ids=(public,) if public in writable else (),
         )
     raise ScopeError(f"unknown scope mode: {mode!r}")
 
@@ -297,6 +303,8 @@ def resolve_retrieval_mode(
     principal: Principal,
     project_config: Any | None = None,
     connection: sqlite3.Connection | None = None,
+    *,
+    project_scope_id: str = "",
 ) -> ScopeFilter:
     """Resolve a retrieval mode without exceeding the principal's grants."""
     project_mode = str(getattr(project_config, "retrieval_mode", "") or "").strip()
@@ -311,7 +319,28 @@ def resolve_retrieval_mode(
             raise ScopeError(f"unknown project retrieval mode: {project_mode!r}")
         if project_mode != mode:
             scope_filter_for(principal, project_mode, connection)
-    return scope_filter_for(principal, mode, connection)
+    base = scope_filter_for(principal, mode, connection)
+    target = str(project_scope_id or "").strip()
+    if not target or target == base.active_scope_id:
+        return base
+    local = principal.mode == "local"
+    readable = list(base.readable_scope_ids)
+    if target not in readable:
+        if not local and not principal.has_scope(target):
+            raise ScopeError(
+                "project memory scope is not readable", code="scope_forbidden"
+            )
+        readable.append(target)
+    writable = list(base.writable_scope_ids or ())
+    if target not in writable and (local or principal.can_write(target)):
+        writable.append(target)
+    return ScopeFilter(
+        tenant_id=principal.tenant_id,
+        readable_scope_ids=tuple(readable),
+        active_scope_id=target,
+        mode=base.mode,
+        writable_scope_ids=tuple(writable),
+    )
 
 
 def scope_filter_for_context(
@@ -387,6 +416,7 @@ def tenant_wide_scope_filter(
         readable_scope_ids=ordered,
         active_scope_id=active,
         mode="authorized",
+        writable_scope_ids=ordered,
     )
 
 
@@ -450,6 +480,39 @@ def metadata_visible(meta: Mapping[str, Any] | None, scope_filter: ScopeFilter) 
         return True
     legacy_user = str(values.get("user_id") or values.get("owner_user_id") or "")
     return bool(legacy_user and legacy_user == principal.user_id)
+
+
+def metadata_writable(
+    meta: Mapping[str, Any] | None, scope_filter: ScopeFilter
+) -> bool:
+    """Whether a row in this metadata may be mutated by the bound caller."""
+    values = meta or {}
+    owner = str(values.get(OWNER_SCOPE_FIELD) or values.get(SCOPE_FIELD) or "")
+    visibility = str(values.get(VISIBILITY_SCOPE_FIELD) or owner or "")
+    target = owner or visibility
+    if target:
+        return scope_filter.can_write(target)
+    principal = current_principal()
+    if principal is None or principal.mode == "local":
+        return scope_filter.can_write(scope_filter.active_scope_id)
+    legacy_user = str(values.get("user_id") or values.get("owner_user_id") or "")
+    return bool(
+        legacy_user
+        and legacy_user == principal.user_id
+        and scope_filter.can_write(scope_filter.active_scope_id)
+    )
+
+
+def row_writable(
+    owner_scope_id: str,
+    visibility_scope_id: str,
+    scope_filter: ScopeFilter,
+) -> bool:
+    if owner_scope_id:
+        return scope_filter.can_write(owner_scope_id)
+    if visibility_scope_id:
+        return scope_filter.can_write(visibility_scope_id)
+    return False
 
 
 def node_visible(node: Mapping[str, Any] | None, scope_filter: ScopeFilter) -> bool:

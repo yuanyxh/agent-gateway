@@ -47,7 +47,10 @@ def log_file() -> str | None:
     if not root:
         return None
     try:
-        return str(project_paths.ensure_state_dir(root) / "graph.log")
+        return str(
+            project_paths.ensure_state_dir(root, project_paths.context_or_default())
+            / "graph.log"
+        )
     except OSError:
         return None
 

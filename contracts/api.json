@@ -27,7 +27,7 @@
     "time_format": "UTC RFC3339 milliseconds",
     "trace_header": "X-Trace-Id"
   },
-  "route_count": 40,
+  "route_count": 42,
   "services": [
     "mcp",
     "mesh",
@@ -83,6 +83,54 @@
       ]
     }
   ],
+  "authentication": {
+    "modes": [
+      "local",
+      "jwt"
+    ],
+    "local": {
+      "tenant": "local tenant only",
+      "transport": "loopback requests only",
+      "admin": true
+    },
+    "jwt": {
+      "transport": "Authorization: Bearer <token>",
+      "issuer_config": "server.auth.jwt.issuer",
+      "audience_config": "server.auth.jwt.audience",
+      "tenant_header": "x-tenant-id must match the token tenant claim when present",
+      "claims": {
+        "tenant_id": {
+          "config": "server.auth.jwt.tenantClaim",
+          "required": true
+        },
+        "sub": {
+          "config": "server.auth.jwt.userClaim",
+          "required": true
+        },
+        "agent_id": {
+          "config": "server.auth.jwt.agentClaim",
+          "required": false
+        },
+        "scope_ids": {
+          "config": "server.auth.jwt.scopeClaim",
+          "required": true,
+          "description": "readable scope ids as an array or comma/space separated string"
+        },
+        "writable_scope_ids": {
+          "required": false,
+          "description": "writable scope ids; omitted defaults to the caller's personal scope (must be readable), an explicit empty array grants zero write access; every entry must be readable"
+        },
+        "active_scope_id": {
+          "required": false,
+          "description": "must be readable; defaults to personal scope when readable"
+        }
+      },
+      "members": {
+        "config": "server.auth.members",
+        "description": "required for named JWT tenants; list, comma string, tenant mapping object or [\"*\"]; enforced fail-closed"
+      }
+    }
+  },
   "routes": [
     {
       "path": "/api/prompts/reload",
@@ -926,6 +974,142 @@
       "streaming": false,
       "sse": false,
       "notes": "read-only anchor summary refresh queue and cache status"
+    },
+    {
+      "path": "/api/memories/promote",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memories_promote",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "source_scope_id": {
+            "type": "string",
+            "required": true
+          },
+          "target_scope_id": {
+            "type": "string",
+            "required": true
+          },
+          "memory_ids": {
+            "type": "array<string>",
+            "required": true
+          },
+          "reason": {
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "source_scope_id": "string",
+          "target_scope_id": "string",
+          "promoted": "array<string>",
+          "sources": "array<string>",
+          "skipped": "array<string>",
+          "audit_ids": "array<integer>",
+          "edges": "integer",
+          "count": "integer"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error_code": "string",
+          "detail": "string"
+        }
+      },
+      "error_codes": [
+        "invalid_request",
+        "scope_forbidden",
+        "scope_invalid",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        400,
+        403
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "admin/local only; source must be readable, target writable; shared target requires admin"
+    },
+    {
+      "path": "/api/memory/network/promote",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_memory_network_promote",
+      "transport": "starlette",
+      "auth": "none",
+      "request": {
+        "body": {
+          "source_scope_id": {
+            "type": "string",
+            "required": true
+          },
+          "target_scope_id": {
+            "type": "string",
+            "required": true
+          },
+          "from_neuron": {
+            "type": "string",
+            "required": true
+          },
+          "to_neuron": {
+            "type": "string",
+            "required": true
+          },
+          "network_id": {
+            "type": "string",
+            "default": ""
+          },
+          "target_network_id": {
+            "type": "string",
+            "default": ""
+          },
+          "weight": {
+            "type": "number",
+            "default": 0.5
+          },
+          "reason": {
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "synapse_id": "integer",
+          "promoted": "boolean"
+        },
+        "error_fields": {
+          "ok": "boolean",
+          "error_code": "string",
+          "detail": "string"
+        }
+      },
+      "error_codes": [
+        "invalid_request",
+        "scope_forbidden",
+        "scope_invalid",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        400,
+        403
+      ],
+      "streaming": false,
+      "sse": false,
+      "notes": "admin/local only; source must be readable, target writable; shared target requires admin"
     },
     {
       "path": "/api/memory/snapshot/export",

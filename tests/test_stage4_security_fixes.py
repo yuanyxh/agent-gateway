@@ -31,6 +31,10 @@ class Stage4SecurityFixesTest(unittest.TestCase):
         self.root.mkdir()
         self.project = self.base / "project"
         self.project.mkdir()
+        (self.project / ".agent-gateway").mkdir()
+        (self.project / ".agent-gateway" / "config.json").write_text(
+            '{"version": 2, "ownership": {"tenant": "acme"}}', encoding="utf-8"
+        )
         self.outside = self.base / "outside"
         self.outside.mkdir()
         self.ctx = TenantContext("acme", "alice", str(self.root))
@@ -55,6 +59,10 @@ class Stage4SecurityFixesTest(unittest.TestCase):
     def test_yaml_config_entry_shadowing_and_delete(self) -> None:
         new_root = self.base / "new"
         new_root.mkdir()
+        (new_root / ".agent-gateway").mkdir()
+        (new_root / ".agent-gateway" / "config.json").write_text(
+            '{"version": 2, "ownership": {"tenant": "acme"}}', encoding="utf-8"
+        )
         (self.root / "agent-gateway.yaml").write_text(
             f'projects:\n  - project_id: p\n    root: "{self.project}"\n',
             encoding="utf-8",

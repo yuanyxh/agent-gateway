@@ -309,6 +309,14 @@ def build_tools() -> list[Tool]:
                         "type": "string",
                         "description": "Optional project dimension, recorded for grouping.",
                     },
+                    "project_path": {
+                        "type": "string",
+                        "description": param_text("param.recall_project_path"),
+                    },
+                    "project_id": {
+                        "type": "string",
+                        "description": param_text("param.project_id"),
+                    },
                     "task": {
                         "type": "string",
                         "description": "Optional task dimension, recorded for grouping.",
@@ -342,6 +350,14 @@ def build_tools() -> list[Tool]:
                             "Optional project dimension applied to every memory "
                             "in the batch that does not set its own."
                         ),
+                    },
+                    "project_path": {
+                        "type": "string",
+                        "description": param_text("param.recall_project_path"),
+                    },
+                    "project_id": {
+                        "type": "string",
+                        "description": param_text("param.project_id"),
                     },
                     "task": {
                         "type": "string",

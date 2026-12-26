@@ -27,16 +27,22 @@ def _root_path(root: str) -> str:
 
 
 def _marker_path(root: str) -> Path:
-    return project_paths.project_state_dir(root) / MARKER_NAME
+    return (
+        project_paths.project_state_dir(root, project_paths.context_or_default())
+        / MARKER_NAME
+    )
 
 
 def _lock_path(root: str) -> Path:
-    return project_paths.project_state_dir(root) / LOCK_NAME
+    return (
+        project_paths.project_state_dir(root, project_paths.context_or_default())
+        / LOCK_NAME
+    )
 
 
 @contextmanager
 def _locked(root: str) -> Iterator[Path]:
-    project_paths.ensure_state_dir(root)
+    project_paths.ensure_state_dir(root, project_paths.context_or_default())
     with open(_lock_path(root), "a+", encoding="utf-8") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:

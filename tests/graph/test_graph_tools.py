@@ -7,6 +7,8 @@ import sqlite3
 import tempfile
 import unittest
 
+from agent_gateway.core import config_loader, project_paths
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.graph import tools as graph_tools
 
 SCHEMA = """
@@ -34,8 +36,15 @@ CREATE TABLE unresolved (
 """
 
 
+def _db_path(project_root: str) -> str:
+    ctx = TenantContext("local", "", os.path.join(project_root, "home"))
+    return str(project_paths.graph_db_path(project_root, ctx))
+
+
 def _create_db(project_root: str) -> str:
-    db_path = os.path.join(project_root, ".agent-gateway", "graph.sqlite")
+    os.environ["GATEWAY_HOME"] = os.path.join(project_root, "home")
+    config_loader.reset_cache()
+    db_path = _db_path(project_root)
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     connection = sqlite3.connect(db_path)
     try:
@@ -126,6 +135,22 @@ def _create_db(project_root: str) -> str:
     finally:
         connection.close()
     return db_path
+
+
+_SAVED_ENV: dict[str, str | None] = {}
+
+
+def setUpModule() -> None:
+    _SAVED_ENV["GATEWAY_HOME"] = os.environ.get("GATEWAY_HOME")
+
+
+def tearDownModule() -> None:
+    saved = _SAVED_ENV.get("GATEWAY_HOME")
+    if saved is None:
+        os.environ.pop("GATEWAY_HOME", None)
+    else:
+        os.environ["GATEWAY_HOME"] = saved
+    config_loader.reset_cache()
 
 
 class LookupTest(unittest.TestCase):
@@ -264,7 +289,7 @@ class ImpactTest(unittest.TestCase):
     def test_file_import_edge_is_traversed(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             project = self._project(root)
-            db_path = os.path.join(project, ".agent-gateway", "graph.sqlite")
+            db_path = _db_path(project)
             with sqlite3.connect(db_path) as connection:
                 connection.execute(
                     "INSERT INTO edges (from_key,to_key,kind,path,start_line,"
@@ -300,7 +325,7 @@ class ImpactTest(unittest.TestCase):
     def test_duplicate_names_surface_alternatives(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             project = self._project(root)
-            db_path = os.path.join(project, ".agent-gateway", "graph.sqlite")
+            db_path = _db_path(project)
             with sqlite3.connect(db_path) as connection:
                 connection.execute(
                     "INSERT INTO symbols VALUES (?,?,?,?,?,?,?)",

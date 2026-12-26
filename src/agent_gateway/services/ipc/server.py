@@ -188,6 +188,7 @@ class _Connection:
         self.reader = reader
         self.writer = writer
         self._lock = asyncio.Lock()
+        self.tasks: set[asyncio.Task[Any]] = set()
 
     async def send(self, frame: Mapping[str, Any]) -> None:
         async with self._lock:
@@ -435,11 +436,17 @@ class IpcServer:
                 )
                 self._tasks[request.request_id] = task
                 self._tasks_by_request[request.request_id] = task
+                conn.tasks.add(task)
                 request_key = request.request_id
 
-                def _cleanup(_task: asyncio.Task[Any], rid: str = request_key) -> None:
+                def _cleanup(
+                    finished: asyncio.Task[Any],
+                    rid: str = request_key,
+                    owner: _Connection = conn,
+                ) -> None:
                     self._tasks.pop(rid, None)
                     self._tasks_by_request.pop(rid, None)
+                    owner.tasks.discard(finished)
 
                 task.add_done_callback(_cleanup)
             elif kind == FRAME_CANCEL:
@@ -456,6 +463,13 @@ class IpcServer:
         try:
             await self._read_connection(conn)
         finally:
+            tasks = list(conn.tasks)
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            conn.tasks.clear()
             self._connections.discard(conn)
             await conn.close()
 

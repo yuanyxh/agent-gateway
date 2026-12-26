@@ -29,8 +29,8 @@ _TIMERS: dict[str, threading.Timer] = {}
 _TIMERS_LOCK = threading.Lock()
 
 
-def _lock_path(root: str) -> Path:
-    return project_paths.project_state_dir(root) / REFRESH_LOCK_NAME
+def _lock_path(root: str, context: Any | None = None) -> Path:
+    return project_paths.project_state_dir(root, context) / REFRESH_LOCK_NAME
 
 
 def _timer_key(root: str, entry: Any | None = None) -> str:
@@ -121,8 +121,8 @@ def _run_refresh_impl(
             timer_key = _timer_key(root, entry)
         if indexer_marker.has_active(root):
             return
-        project_paths.ensure_state_dir(root)
-        lock_handle = open(_lock_path(root), "a+", encoding="utf-8")
+        project_paths.ensure_state_dir(root, context)
+        lock_handle = open(_lock_path(root, context), "a+", encoding="utf-8")
         try:
             fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:

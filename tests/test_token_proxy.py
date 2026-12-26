@@ -1012,6 +1012,22 @@ class OutputPreviewExtractionTests(unittest.TestCase):
         )
 
 
+class ProjectProfileDeniedTests(ProxyTestBase):
+    async def test_unregistered_project_root_returns_403(self) -> None:
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+            headers={"X-Gateway-Project-Root": "/tmp/not-registered-project"},
+        )
+        self.assertEqual(resp.status, 403)
+        payload = await resp.json()
+        self.assertEqual(payload["error_code"], "project_path_denied")
+        self.assertEqual(self.upstream.requests, [])
+
+
 class RequestProfileUnitTests(unittest.TestCase):
     def test_classifier_policy_requires_shape_and_allowlist(self) -> None:
         body = {
