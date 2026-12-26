@@ -176,6 +176,113 @@ class ConsolidationScopeTest(unittest.TestCase):
         assert node is not None
         self.assertEqual(node["owner_scope_id"], self.alice.scope_id)
 
+    def test_maintenance_compress_writes_member_scope_not_tenant_wide(self) -> None:
+        from agent_gateway.core.scope import (
+            current_scope_filter,
+            tenant_wide_scope_filter,
+        )
+
+        _node("m1", self.alice)
+        _node("m2", self.alice)
+        rows = {
+            "m1": {"payload": {"data": "fact one"}},
+            "m2": {"payload": {"data": "fact two"}},
+        }
+        scopes: list[str] = []
+
+        async def fake_chat(*args: Any, **kwargs: Any) -> str:
+            return json.dumps({"summary": "merged fact", "context": "ctx"})
+
+        def fake_write(
+            payload: dict[str, Any], now: str, **kwargs: Any
+        ) -> dict[str, Any]:
+            filt = current_scope_filter()
+            active = filt.active_scope_id if filt is not None else ""
+            scopes.append(active)
+            node_id = "summary-maint"
+            store.upsert_node(
+                node_id,
+                layer="hot",
+                status="active",
+                content_hash_value=node_id,
+                title=node_id,
+                metadata=payload,
+                owner_scope_id=active,
+                visibility_scope_id=active,
+            )
+            return {"memory_id": node_id}
+
+        wide = tenant_wide_scope_filter(self.ctx)
+        wide_ref = ScopeRef(self.ctx.tenant_id, wide.active_scope_id)
+        with (
+            bind_identity(self.alice_p, wide_ref, wide),
+            mock.patch(
+                "agent_gateway.services.memory.consolidate.llm_client.is_configured",
+                return_value=True,
+            ),
+            mock.patch(
+                "agent_gateway.services.memory.consolidate.llm_client.achat",
+                side_effect=fake_chat,
+            ),
+            mock.patch.object(hot, "_write_memory", side_effect=fake_write),
+        ):
+            written = asyncio.run(
+                consolidate.compress_clusters(
+                    [["m1", "m2"]],
+                    rows,
+                    db_path=self.db,
+                    context=self.ctx,
+                )
+            )
+        self.assertEqual(written, 1)
+        self.assertEqual(scopes, [self.alice.scope_id])
+        with store.connect(self.db) as connection:
+            row = connection.execute(
+                "SELECT scope_id FROM memory_edges WHERE from_id='summary-maint' "
+                "AND type='derived_from'"
+            ).fetchall()
+        self.assertEqual([str(item[0]) for item in row], [self.alice.scope_id] * 2)
+
+    def test_merge_impl_binds_group_scope_under_tenant_wide_filter(self) -> None:
+        from agent_gateway.core.scope import (
+            current_scope_filter,
+            tenant_wide_scope_filter,
+        )
+
+        wide = tenant_wide_scope_filter(self.ctx)
+        wide_ref = ScopeRef(self.ctx.tenant_id, wide.active_scope_id)
+        nodes = [
+            {"node_id": "s1", "owner_scope_id": self.alice.scope_id, "metadata": {}},
+            {"node_id": "s2", "owner_scope_id": self.alice.scope_id, "metadata": {}},
+        ]
+        seen: list[str] = []
+
+        async def fake_merge(kept: list[dict[str, Any]], **kwargs: Any) -> int:
+            filt = current_scope_filter()
+            seen.append(filt.active_scope_id if filt is not None else "")
+            return 1
+
+        with (
+            bind_identity(self.alice_p, wide_ref, wide),
+            mock.patch.object(config, "memory_max_summaries", return_value=1),
+            mock.patch.object(
+                config, "memory_max_summaries_per_episode", return_value=0
+            ),
+            mock.patch(
+                "agent_gateway.services.memory.consolidate.llm_client.is_configured",
+                return_value=True,
+            ),
+            mock.patch.object(consolidate, "_summary_nodes", return_value=nodes),
+            mock.patch.object(consolidate, "_merge_groups", return_value=[nodes]),
+            mock.patch.object(consolidate, "_is_protected", return_value=False),
+            mock.patch.object(consolidate, "_merge_group", side_effect=fake_merge),
+        ):
+            merged = asyncio.run(
+                consolidate.merge_summaries(db_path=self.db, context=self.ctx)
+            )
+        self.assertEqual(merged, 1)
+        self.assertEqual(seen, [self.alice.scope_id])
+
     def test_cross_scope_supersede_is_rejected(self) -> None:
         _node("old-a", self.alice, created_at="2026-01-01T00:00:00")
         _node("new-b", self.bob, created_at="2026-01-02T00:00:00")

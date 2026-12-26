@@ -21,7 +21,11 @@ from agent_gateway.core.conventions import (
     format_utc_timestamp,
 )
 from agent_gateway.core.observability import Event
-from agent_gateway.core.principal import ScopeError, validate_scope_id
+from agent_gateway.core.principal import (
+    ScopeError,
+    personal_scope_id,
+    validate_scope_id,
+)
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
 logger = logging.getLogger("graph")
@@ -163,7 +167,8 @@ def _parse_entries(
         except ValueError:
             continue
         scope_raw = str(
-            item.get("scope_id") or f"personal:{context.tenant_id}:{context.user_id}"
+            item.get("scope_id")
+            or personal_scope_id(context.tenant_id, context.user_id)
         ).strip()
         try:
             scope_id = validate_scope_id(scope_raw)
@@ -277,7 +282,7 @@ def register_project(
     if not pid:
         raise ScopeError("project_id must not be empty", code="scope_invalid")
     canonical = _canonical_root(root)
-    scope = validate_scope_id(scope_id or f"personal:{ctx.tenant_id}:{ctx.user_id}")
+    scope = validate_scope_id(scope_id or personal_scope_id(ctx.tenant_id, ctx.user_id))
     entry = ProjectEntry(
         project_id=pid,
         root=canonical,

@@ -190,6 +190,33 @@ def _patch_mem0_fastembed() -> None:
 
             setattr(_alias_aware_create_col, "_agent_gateway_alias_aware", True)
             Mem0Qdrant.create_col = _alias_aware_create_col
+
+        if not getattr(
+            Mem0Qdrant._get_bm25_encoder, "_agent_gateway_cache_aware", False
+        ):
+
+            def _cache_aware_get_bm25_encoder(self: Any) -> Any:
+                if self._bm25_encoder is None:
+                    try:
+                        from fastembed import SparseTextEmbedding
+
+                        cache_dir = _layout(_resolve_context()).fastembed_cache_dir
+                        self._bm25_encoder = SparseTextEmbedding(
+                            model_name="Qdrant/bm25", cache_dir=cache_dir
+                        )
+                        logger.info(f"BM25 encoder loaded (cache={cache_dir})")
+                    except ImportError:
+                        logger.warning(
+                            "fastembed not installed - BM25 keyword search disabled."
+                        )
+                        self._bm25_encoder = False
+                    except Exception as e:  # noqa: BLE001 - BM25 is optional
+                        logger.warning(f"Failed to load BM25 encoder: {e}")
+                        self._bm25_encoder = False
+                return self._bm25_encoder if self._bm25_encoder is not False else None
+
+            setattr(_cache_aware_get_bm25_encoder, "_agent_gateway_cache_aware", True)
+            Mem0Qdrant._get_bm25_encoder = _cache_aware_get_bm25_encoder
     except ImportError:
         pass
 

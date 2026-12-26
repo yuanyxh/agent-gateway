@@ -89,7 +89,7 @@
 
 ## 多租户阶段 3（项目与 LLM）
 
-- 项目注册表：`core/project_registry.py` 读写租户 `<root>/projects.json`（flock，损坏移入废纸篓并拒绝），合并租户配置 `projects`；`resolve_project_path` 拒绝未登记、相对路径、`..`、符号链接越界（`project_path_denied`）。`project_lookup`/`project_impact`、memory 图工具、`graph/refresh` 统一走白名单，MCP 支持 `project_id`，定时器键含 tenant/project。
+- 项目注册表：`core/project_registry.py` 读写租户 `<root>/projects.json`（flock，损坏移入废纸篓并拒绝），合并租户配置 `projects`；CLI `agent-gateway projects register|list` 提供登记与查询；`resolve_project_path` 拒绝未登记、相对路径、`..`、符号链接越界（`project_path_denied`）。`project_lookup`/`project_impact`、memory 图工具、`graph/refresh` 统一走白名单，MCP 支持 `project_id`，定时器键含 tenant/project。
 - LLM profile：`llm.profiles.<name>.{baseURL,model,apiFormat,apiKey,apiKeyEnv}` 与 `llm.defaultProfile`；`resolve_llm_target(context, profile, project)` 顺序为显式 profile > 项目 `llm.providerProfile` > `llm.defaultProfile` > `llm.*`，`apiKeyEnv` 优先；日志 `llm_profile_resolved` 脱敏。`/api/llm/chat` 接受 `profile`/`provider`，token-proxy provider 支持 `profile`，路由顺序 `X-Gateway-Profile`/项目配置 > `body.model` > 默认 provider。
 - 跨仓契约 `contracts/{config,tools,observability}.json` 已同步 utility 副本与生成文件；配置、工具、事件变更须重导并运行双仓契约检查。
 

@@ -93,6 +93,23 @@ class ProjectionMappingTest(unittest.TestCase):
         self.assertTrue(record.node_id.startswith("cold:"))
         self.assertEqual(record.status, "active")
 
+    def test_unscoped_cold_payload_keeps_legacy_node_id(self) -> None:
+        payload = _cold_payload("p1", "body", "a.md")
+        record = projection.project_payload(self.ctx, "cold", payload, generation=1)
+        body_hash = store.content_hash("body")
+        self.assertEqual(record.node_id, store.cold_node_id("a.md", body_hash))
+        self.assertEqual(record.owner_scope_id, "personal:u1")
+        self.assertEqual(record.visibility_scope_id, "personal:u1")
+        scoped = _cold_payload("p2", "body", "a.md")
+        scoped["metadata"]["scope_id"] = "personal:u1"
+        scoped_record = projection.project_payload(
+            self.ctx, "cold", scoped, generation=2
+        )
+        self.assertEqual(
+            scoped_record.node_id,
+            store.cold_node_id("a.md", body_hash, "personal:u1"),
+        )
+
 
 class ApplyProjectionTest(unittest.TestCase):
     def setUp(self) -> None:

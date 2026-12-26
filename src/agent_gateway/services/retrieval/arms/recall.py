@@ -268,10 +268,14 @@ class HotMemoryArm:
             # hybrid scoring, so a memory that literally contains the query terms
             # is dropped there and never reaches this arm. The floor is applied
             # below, where a verbatim hit can override it.
-            bound = current_scope_filter()
             search_filters: dict[str, Any] = {}
-            if bound is None or scope_filter.mode == "personal":
+            if scope_filter.mode == "personal":
                 search_filters["user_id"] = _user_id(self._context)
+            else:
+                # mem0 requires an entity key on every search; "*" is its wildcard
+                # (the Qdrant filter is skipped) and metadata_visible below limits
+                # rows to the readable scopes of this request.
+                search_filters["user_id"] = "*"
             if not self._include_archived:
                 # Keep archived rows out of the top_k slots instead of fetching
                 # them and dropping them afterwards.

@@ -181,8 +181,9 @@ def next_generation() -> int:
 
 
 def _record_scope_ids(scope: TenantContext, meta: dict[str, Any]) -> tuple[str, str]:
-    del scope
     owner = str(meta.get(OWNER_SCOPE_FIELD) or meta.get(SCOPE_FIELD) or "")
+    if not owner:
+        owner = personal_scope_id(scope.tenant_id, scope.user_id)
     visibility = str(meta.get(VISIBILITY_SCOPE_FIELD) or owner)
     return owner, visibility
 
@@ -463,11 +464,23 @@ def _project_cold(
     source_file = str(raw.get("source_file") or meta.get("source_file") or "")
     content_hash = store.content_hash(content)
     owner_scope, visibility_scope = _record_scope_ids(scope, meta)
-    node_id = str(
-        raw.get("node_id")
-        or meta.get("node_id")
-        or store.cold_node_id(source_file, content_hash, owner_scope)
-    ).strip()
+    explicit_node_id = str(raw.get("node_id") or meta.get("node_id") or "").strip()
+    if explicit_node_id:
+        node_id = explicit_node_id
+    else:
+        explicit_scope = bool(
+            str(
+                meta.get(OWNER_SCOPE_FIELD)
+                or meta.get(SCOPE_FIELD)
+                or meta.get(VISIBILITY_SCOPE_FIELD)
+                or ""
+            ).strip()
+        )
+        node_id = store.cold_node_id(
+            source_file,
+            content_hash,
+            owner_scope if explicit_scope else "",
+        )
     if not node_id:
         raise ProjectionError("cold payload missing node_id")
     point_id = str(

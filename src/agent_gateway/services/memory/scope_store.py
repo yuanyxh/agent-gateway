@@ -195,24 +195,6 @@ def _cursor_value(key: str, raw: str) -> object:
     return raw
 
 
-def _pending_for_table(
-    connection: sqlite3.Connection,
-    table: str,
-    column: str,
-    key: str,
-    cursor_value: object,
-) -> int:
-    condition = _empty_condition(table, column)
-    params: list[object] = []
-    if cursor_value is not None:
-        condition += f" AND {key} > ?"
-        params.append(cursor_value)
-    row = connection.execute(
-        f"SELECT COUNT(*) FROM {table} WHERE {condition}", params
-    ).fetchone()
-    return int(row[0]) if row else 0
-
-
 def migrate_scope_v12(
     connection: sqlite3.Connection,
     tenant_id: str,
@@ -267,11 +249,12 @@ def migrate_scope_v12(
     updated_total = 0
     remaining_budget = max(0, limit)
     next_cursor: str | None = None
+    chunk_size = 500
     for index in range(start_index, len(entries)):
         table, column, key = entries[index]
         active_cursor = _cursor_value(key, cursor_key if index == start_index else "")
         while remaining_budget > 0:
-            requested = remaining_budget
+            requested = min(remaining_budget, chunk_size)
             params: list[object] = []
             where = _empty_condition(table, column)
             if active_cursor is not None:
@@ -308,10 +291,20 @@ def migrate_scope_v12(
             active_cursor = keys[-1]
             if len(keys) < requested:
                 break
-        if _pending_for_table(connection, table, column, key, active_cursor) > 0:
-            next_cursor = (
-                f"{table}:{active_cursor if active_cursor is not None else ''}"
-            )
+            if remaining_budget == 0:
+                peek_where = _empty_condition(table, column)
+                peek_params: list[object] = []
+                if active_cursor is not None:
+                    peek_where += f" AND {key} > ?"
+                    peek_params.append(active_cursor)
+                peek = connection.execute(
+                    f"SELECT 1 FROM {table} WHERE {peek_where} LIMIT 1",
+                    peek_params,
+                ).fetchone()
+                if peek is not None:
+                    next_cursor = f"{table}:{active_cursor}"
+                    break
+        if next_cursor is not None:
             break
     pending = scope_backfill_status(connection)
     remaining = sum(pending.values())

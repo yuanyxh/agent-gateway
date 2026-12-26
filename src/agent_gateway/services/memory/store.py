@@ -985,12 +985,12 @@ def _backfill_scope_v12(
             return
     cursor: str | None = None
     updated = 0
-    for _ in range(10_000):
+    for _ in range(100):
         result = migrate_scope_v12(
             connection,
             context.tenant_id,
             context.user_id,
-            limit=500,
+            limit=2_000_000,
             cursor=cursor,
             default_scope_id=default_scope_id,
             default_scope_name=default_scope_name,
