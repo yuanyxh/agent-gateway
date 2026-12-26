@@ -340,14 +340,6 @@
           "background": {
             "type": "boolean",
             "default": false
-          },
-          "profile": {
-            "type": "string",
-            "default": ""
-          },
-          "provider": {
-            "type": "string",
-            "default": ""
           }
         }
       },

@@ -5,12 +5,7 @@ import json
 from typing import Any
 
 from aiohttp import web
-from agent_gateway.core import project_config as project_config_loader
-from agent_gateway.core import project_registry
-from agent_gateway.core.conventions import format_utc_timestamp
-from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
-from agent_gateway.core.principal import ScopeError
 from agent_gateway.services.proxy.proxy_protocol import (
     _detect_api_format,
     _inject_system_prompt,
@@ -27,44 +22,14 @@ from agent_gateway.services.proxy.proxy_config import (
     ProxyConfig,
     _api_format_from_path,
     _logged_first_body,
+    _match_provider,
     _provider_path,
-    _resolve_provider,
     _upstream_path,
     get_proxy_config,
     logger,
 )
 from agent_gateway.services.proxy.proxy_models import _handle_models
 from agent_gateway.services.proxy.proxy_rewrite import _apply_rewrites, _forward
-
-_server_logger = setup_logging("server")
-
-
-def _request_profile(request: web.Request, context: Any) -> str:
-    header_profile = str(request.headers.get("X-Gateway-Profile") or "").strip()
-    if header_profile:
-        return header_profile
-    raw_root = str(
-        request.headers.get("X-Gateway-Project-Root")
-        or request.headers.get("X-Project-Root")
-        or ""
-    ).strip()
-    if not raw_root:
-        return ""
-    entry = project_registry.resolve_project_path(context, raw_root)
-    project = project_config_loader.load_project_config(entry.root, context)
-    return project.llm_provider_profile
-
-
-def _log_profile(request: web.Request, context: Any, profile: str, model: str) -> None:
-    payload = {
-        "ts": format_utc_timestamp(),
-        "msg": str(Event.LLM_PROFILE_RESOLVED),
-        "event": str(Event.LLM_PROFILE_RESOLVED),
-        "profile": profile,
-        "tenant_id": str(getattr(context, "tenant_id", "") or ""),
-        "model": model,
-    }
-    _server_logger.info(json.dumps(payload, ensure_ascii=False))
 
 
 @dataclass
@@ -77,6 +42,7 @@ class _ProxyState:
     provider: dict[str, Any]
     provider_format: str
     request_body: dict[str, Any]
+    requested_model: str
     body_bytes: bytes
     record_request_body: dict[str, Any]
     note_parts: list[str]
@@ -93,7 +59,7 @@ class _ProxyState:
 
     @property
     def skip_rewrites(self) -> bool:
-        """True when content rewrites are bypassed (`/raw/*` or a profile)."""
+        """True when content rewrites are bypassed (`/raw/*` or a request policy)."""
         return self.raw or bool(self.policy and self.policy.bypass_rewrites)
 
 
@@ -110,19 +76,7 @@ async def handle_proxy(request: web.Request) -> web.StreamResponse:
     path = _upstream_path(request.path)
     if request.method == "GET" and path == "v1/models":
         return await _handle_models(request)
-    try:
-        state = await _prepare_request(request, path, raw=raw, cfg=cfg)
-    except ScopeError as exc:
-        if getattr(exc, "code", "") == "project_path_denied":
-            return web.json_response(
-                {
-                    "error": "project_path_denied",
-                    "error_code": "project_path_denied",
-                    "detail": str(exc),
-                },
-                status=403,
-            )
-        raise
+    state = await _prepare_request(request, path, raw=raw, cfg=cfg)
     _apply_rewrites(state)
     return await _forward(state)
 
@@ -167,51 +121,28 @@ async def _prepare_request(
                 )
             )
 
-    requested_model = request_body.get("model", "")
+    requested_model = str(request_body.get("model") or "")
     policy = resolve_request_policy(request_body, request.headers, context=cfg.context)
     if policy is not None:
         apply_request_policy(policy, request_body, api_format)
-    routing_model = request_body.get("model", "")
-    requested_profile = _request_profile(request, cfg.context)
-    provider, upstream_model = _resolve_provider(
-        routing_model, cfg, profile=requested_profile
-    )
+    routing_model = str(request_body.get("model") or "")
+    provider, upstream_model, route_reason = _match_provider(routing_model, cfg)
     request_body["model"] = upstream_model
-    profile_matched = bool(
-        requested_profile
-        and str(provider.get("profile") or "").strip() == requested_profile
-    )
-    if requested_profile:
-        _log_profile(
-            request,
-            cfg.context,
-            requested_profile if profile_matched else "",
-            upstream_model,
-        )
-    if not cfg.providers:
-        route_tier = provider.get("name") or "legacy"
-        route_reason = "legacy_upstream"
-    else:
-        route_tier = provider.get("name") or "unknown"
-        matched = any(routing_model in p.get("models", []) for p in cfg.providers)
-        if profile_matched:
-            route_reason = "profile_match"
-        else:
-            route_reason = "model_match" if matched else "default_provider"
-        if not profile_matched and not matched:
-            logger.warning(
-                json.dumps(
-                    {
-                        "msg": Event.ROUTE_FALLBACK,
-                        "requested": requested_model,
-                        "provider": route_tier,
-                        "upstream_model": upstream_model,
-                    }
-                )
+    route_tier = provider.get("name") or ("legacy" if not cfg.providers else "unknown")
+    if route_reason == "default_provider":
+        logger.warning(
+            json.dumps(
+                {
+                    "msg": Event.ROUTE_FALLBACK,
+                    "requested": requested_model,
+                    "provider": route_tier,
+                    "upstream_model": upstream_model,
+                }
             )
+        )
     route_detail = f"requested={requested_model or '<empty>'}"
-    if requested_profile:
-        route_detail += f" profile={requested_profile or '<empty>'}"
+    if route_reason == "alias_match":
+        route_detail += f" upstream={upstream_model}"
     if policy is not None and policy.model and policy.model != requested_model:
         route_detail += f" override={policy.model}"
 
@@ -277,6 +208,7 @@ async def _prepare_request(
         provider=provider,
         provider_format=provider_format,
         request_body=request_body,
+        requested_model=requested_model,
         body_bytes=body_bytes,
         record_request_body=record_request_body,
         note_parts=note_parts,

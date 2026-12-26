@@ -45,7 +45,6 @@ class ProjectConfigTests(unittest.TestCase):
                     "owner": "alice",
                 },
                 "memory": {"scope": "personal", "retrievalMode": "authorized"},
-                "llm": {"providerProfile": "corp"},
                 "graph": common,
                 "custom": {"flag": True},
             }
@@ -61,7 +60,6 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertEqual(v2.tenant, "acme")
         self.assertEqual(v2.department, "platform")
         self.assertEqual(v2.retrieval_mode, "authorized")
-        self.assertEqual(v2.llm_provider_profile, "corp")
         self.assertEqual(v2.unknown, {"custom": {"flag": True}})
 
     def test_invalid_json_returns_default_and_logs(self) -> None:
@@ -77,9 +75,12 @@ class ProjectConfigTests(unittest.TestCase):
         self._write(
             {
                 "version": 2,
-                "llm": {"providerProfile": "corp", "apiKey": "sk-secret"},
                 "project": {"id": "p", "name": "n", "Token": "abc"},
-                "extras": {"authorization": "Bearer x", "keep": 1},
+                "extras": {
+                    "authorization": "Bearer x",
+                    "keep": 1,
+                    "apiKey": "sk-secret",
+                },
                 "graphs": {
                     "password": "p",
                     "mySecret": "s",
@@ -95,7 +96,6 @@ class ProjectConfigTests(unittest.TestCase):
         joined = "\n".join(captured.output)
         self.assertIn("project_config_secret_rejected", joined)
         self.assertNotIn("sk-secret", joined)
-        self.assertEqual(config.llm_provider_profile, "corp")
         self.assertEqual(config.project_id, "p")
         self.assertEqual(config.unknown, {"extras": {"keep": 1}, "graphs": {}})
 

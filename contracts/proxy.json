@@ -420,6 +420,7 @@
     "config_contract": "config.json",
     "routing": {
       "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
+      "alias": "body.model matches a provider alias -> that provider; upstream model becomes the alias target",
       "fallback": "providers[0] with its models[0]",
       "legacy_single_upstream": "when providers empty use server.proxy.url and pass key"
     },
@@ -450,8 +451,9 @@
           "apiKey"
         ]
       },
-      "profile": {
-        "type": "string",
+      "aliases": {
+        "type": "object",
+        "additional_properties": "string",
         "required": false
       },
       "models": {
@@ -472,7 +474,7 @@
         "url",
         "apiFormat",
         "apiKey",
-        "profile",
+        "aliases",
         "models"
       ]
     },
@@ -485,7 +487,7 @@
         "url",
         "api_format",
         "api_key",
-        "profile",
+        "aliases",
         "models"
       ]
     },

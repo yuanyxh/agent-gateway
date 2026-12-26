@@ -66,11 +66,11 @@ python3 scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cu
 - 快照导出/恢复路径必须位于当前租户根目录内；恢复前会完整校验 manifest、embedder 与分片。共享 Qdrant 模式下快照只能包含当前租户 collection，恢复后自动执行投影对账，恢复结果仍成功时 `reconcile` 字段记录对账结果或错误码。
 - 调度状态由 scheduler-worker 写入租户 `data/scheduler_state.sqlite` 的 `schedule_status`；只读 `/api/memory/schedules` 合并 memory-worker 进程内状态与该持久化快照。
 
-## 项目注册与 LLM Profile
+## 项目注册与模型别名路由
 
 - 项目登记写入租户 `projects.json`（`project_id`/`root`/`tenant_id`，不含 `scope_id`；旧文件中的 `scope_id` 被忽略且不再写回），读写经 `flock`；也可由租户配置 `projects` 列表提供。用 `agent-gateway projects register --project-id <id> --root <path>` 登记，`agent-gateway projects list [--json]` 查看；local 租户未设置 `GATEWAY_USER_ID` 时使用当前系统用户。注册表损坏时移动到 `~/.Trash/projects.json.<tenant>.corrupt-<stamp>` 并拒绝项目请求。项目声明配置固定位于 `<project_root>/.agent-gateway/config.json`，命名租户必须声明 `ownership.tenant` 且与当前租户一致，否则返回 `project_path_denied`；`graph.stateDir`/`GATEWAY_PROJECT_DIR` 仅允许相对路径并解析到租户 root 内，项目图/锁/日志/索引标记位于 `<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/`（默认）或显式相对目录。旧 `<project_root>/.agent-gateway/graph.sqlite` 不迁移，首次按租户路径重建。
 - `project_lookup`/`project_impact`、memory 图工具与自动建图只接受 `project_id` 或登记根目录内的真实路径；未登记、相对路径、`..` 与符号链接越界统一返回 `project_path_denied` 并记录同事件日志（不含路径正文）。
-- LLM profile 在 `agent-gateway.yaml` 的 `llm.profiles.<name>` 定义，`apiKeyEnv` 优先于内联 `apiKey`；解析顺序为显式 profile > 项目 `llm.providerProfile` > `llm.defaultProfile` > `llm.*`。日志 `llm_profile_resolved` 仅含 profile、tenant 与 model。
+- token-proxy 的每个 provider 可配置可选 `aliases`（别名 → 真实模型名），真实模型必须在该 provider `models` 中；路由顺序为 `body.model` 精确匹配 `models` → `aliases` 命中（上游模型改写为真实模型，`route_reason=alias_match`）→ 默认 provider。`api_usage.requested_model` 记录请求模型、`model` 记录响应/真实模型。
 
 ## 多租户部署、迁移与回滚
 
@@ -80,7 +80,7 @@ python3 scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cu
 4. 成员生命周期：`agent-gateway tenants validate` 校验租户表/root/auth/成员配置；`agent-gateway members list|add|remove --tenant <id> --user <id>` 原子更新租户配置 `server.auth.members`（`.bak` 备份、失败回滚、审计事件、不输出凭据），成员移除后下一请求即拒绝。
 5. 多租户进程由 `agent-gateway supervisor run` 驱动：按严格租户表为每个租户拉起 memory-worker/scheduler-worker，独立崩溃检测、指数退避重启、状态写 `<tenant_root>/runtime/<role>.json`，关闭时先终止全部再限时等待；`memory-worker`/`scheduler-worker` 直接启动时遇到多租户表退出码 2。edge/proxy/supervisor 对非法/重复/重叠/符号链接租户表启动即退出 2。
 6. 管理接口（archive POST、consolidation、retrieval rebuild/calibrate、full-tenant snapshot、prompts reload、promotion 端点）要求 admin/local；高消耗接口按 `(tenant,user)` 限流，超限返回 429 `rate_limited` 并设置 `Retry-After`，`/metrics` 暴露 `agent_gateway_rate_limited_total`。
-7. 项目与 profile 配置先写入租户配置/项目配置，再校验 `--check-config-schema`；`projects.json` 由 `register_project` 原子写入，避免手工并发编辑。
+7. 项目与模型别名配置先写入租户配置/项目配置，再校验 `--check-config-schema`；`projects.json` 由 `register_project` 原子写入，避免手工并发编辑。
 8. 回滚：停止新版本，恢复上一步备份文件，切回旧 wheel/宿主版本；迁移后的数据库不能直接被旧版本读取，必须使用升级前备份。回滚后检查 `git status` 与运行日志确认无残留临时文件。
 
 ## 告警与排障

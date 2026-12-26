@@ -6,7 +6,6 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from agent_gateway.core import config_loader
@@ -27,7 +26,6 @@ from agent_gateway.core.scope import bind_identity, scope_filter_for
 from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.llm import client
 from agent_gateway.services.memory import hot, store
-from agent_gateway.services.proxy import proxy_state
 
 
 class MultitenantScopeMatrixTest(unittest.TestCase):
@@ -212,39 +210,30 @@ class MultitenantScopeMatrixTest(unittest.TestCase):
             ],
         )
 
-    def test_project_registry_and_proxy_profile_isolation(self) -> None:
+    def test_project_registry_isolation(self) -> None:
         project = self.base / "project"
         (project / ".agent-gateway").mkdir(parents=True)
         (project / ".agent-gateway" / "config.json").write_text(
-            '{"version":2,"ownership":{"tenant":"acme"},"llm":{"providerProfile":"corp"}}',
+            '{"version":2,"ownership":{"tenant":"acme"}}',
             encoding="utf-8",
         )
         acme, globex = self.ctxs["acme"], self.ctxs["globex"]
         register_project(acme, "shared-name", str(project))
+        self.assertEqual(
+            resolve_project_path(acme, "shared-name").root, str(project.resolve())
+        )
         with self.assertRaises(ProjectPathDenied):
             resolve_project_path(globex, "shared-name")
         with self.assertRaises(ProjectPathDenied):
             resolve_project_path(globex, str(project))
-        request = SimpleNamespace(headers={"X-Gateway-Project-Root": str(project)})
-        self.assertEqual(proxy_state._request_profile(request, acme), "corp")  # type: ignore[arg-type]
-        with self.assertRaises(ProjectPathDenied):
-            proxy_state._request_profile(request, globex)  # type: ignore[arg-type]
 
-    def test_llm_profiles_resolve_per_tenant_and_project(self) -> None:
-        for tenant, profile_model in (
-            ("acme", "acme-model"),
-            ("globex", "globex-model"),
-        ):
+    def test_llm_target_is_isolated_per_tenant(self) -> None:
+        for tenant in self.ctxs:
             Path(self.ctxs[tenant].root, "agent-gateway.yaml").write_text(
                 "llm:\n"
-                "  baseURL: https://legacy.example/v1\n"
-                "  model: legacy\n"
-                "  apiKey: legacy-key\n"
-                "  profiles:\n"
-                "    corp:\n"
-                f"      baseURL: https://{tenant}.example/v1\n"
-                f"      model: {profile_model}\n"
-                "      apiKey: key\n",
+                f"  baseURL: https://{tenant}.example/v1\n"
+                f"  model: {tenant}-model\n"
+                "  apiKey: key\n",
                 encoding="utf-8",
             )
         config_loader.reset_cache()
@@ -252,9 +241,9 @@ class MultitenantScopeMatrixTest(unittest.TestCase):
             mock.patch.dict("os.environ", {}, clear=True),
             bind_tenant_context(self.ctxs["acme"]),
         ):
-            acme_target = client.resolve_llm_target(self.ctxs["acme"], "corp")
+            acme_target = client.resolve_llm_target(self.ctxs["acme"])
         with bind_tenant_context(self.ctxs["globex"]):
-            globex_target = client.resolve_llm_target(self.ctxs["globex"], "corp")
+            globex_target = client.resolve_llm_target(self.ctxs["globex"])
         self.assertEqual(acme_target.model, "acme-model")
         self.assertEqual(globex_target.model, "globex-model")
         self.assertNotEqual(acme_target.endpoint, globex_target.endpoint)

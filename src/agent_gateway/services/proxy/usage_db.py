@@ -56,6 +56,7 @@ def init_db(context: TenantContext | None = None) -> None:
             stop_reason TEXT,
             response_valid INTEGER DEFAULT 1,
             model TEXT,
+            requested_model TEXT,
             input_tokens INTEGER DEFAULT 0,
             output_tokens INTEGER DEFAULT 0,
             cache_read_tokens INTEGER DEFAULT 0,
@@ -70,7 +71,6 @@ def init_db(context: TenantContext | None = None) -> None:
             error_message TEXT,
             route_tier TEXT,
             route_reason TEXT,
-            profile_hash TEXT,
             trace_id TEXT,
             tenant_id TEXT,
             user_id TEXT,
@@ -142,13 +142,15 @@ def init_db(context: TenantContext | None = None) -> None:
         conn.commit()
 
     # Migration: tiered-routing diagnostic columns (route_tier tier / route_reason decision
-    # reason / profile_hash fingerprint of the conversation's agent type). It is the only means
-    # to troubleshoot "why did this turn take this model" — the routing decision logs roll off
-    # in token_proxy.log, and these two columns are the traceable history.
+    # reason). It is the only means to troubleshoot "why did this turn take this model" —
+    # the routing decision logs roll off in token_proxy.log, and these columns are the
+    # traceable history.
     if "route_tier" not in columns:
         conn.execute("ALTER TABLE api_usage ADD COLUMN route_tier TEXT")
         conn.execute("ALTER TABLE api_usage ADD COLUMN route_reason TEXT")
-        conn.execute("ALTER TABLE api_usage ADD COLUMN profile_hash TEXT")
+        conn.commit()
+    if "requested_model" not in columns:
+        conn.execute("ALTER TABLE api_usage ADD COLUMN requested_model TEXT")
         conn.commit()
     # Migration: routing decision detail column. When a downgrade is blocked, record the
     # outside tool list; when upgrading, record the triggering signal name. The routing logs

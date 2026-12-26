@@ -19,6 +19,7 @@ from agent_gateway.core.tenant import (
     current_tenant_context,
 )
 from agent_gateway.services.proxy.proxy_provider import (
+    aliases_of,
     missing_keys,
 )
 
@@ -186,30 +187,33 @@ def _load_providers(providers_json: str | None = None) -> list[dict[str, Any]]:
     return out
 
 
-def _resolve_provider(
-    model: str, cfg: ProxyConfig | None = None, profile: str = ""
-) -> tuple[dict[str, Any], str]:
-    """Route by profile, then body.model, then providers[0]."""
+def _match_provider(
+    model: str, cfg: ProxyConfig | None = None
+) -> tuple[dict[str, Any], str, str]:
+    """Route by body.model, then provider aliases, then providers[0]."""
     cfg = cfg if cfg is not None else get_proxy_config()
     providers = list(cfg.providers)
-    requested_profile = str(profile or "").strip()
-    if requested_profile:
-        for p in providers:
-            if str(p.get("profile") or "").strip() == requested_profile:
-                return p, model or (p.get("models") or [model])[0]
     for p in providers:
         if model in p.get("models", []):
-            return p, model
+            return p, model, "model_match"
+    for p in providers:
+        aliases = aliases_of(p)
+        if model in aliases:
+            return p, aliases[model], "alias_match"
     if providers:
         default = providers[0]
         models = default.get("models") or ["unknown"]
-        return default, models[0]
-    return {
-        "name": "legacy",
-        "url": cfg.upstream_url,
-        "apiFormat": "anthropic",
-        "apiKey": "",
-    }, model
+        return default, models[0], "default_provider"
+    return (
+        {
+            "name": "legacy",
+            "url": cfg.upstream_url,
+            "apiFormat": "anthropic",
+            "apiKey": "",
+        },
+        model,
+        "legacy_upstream",
+    )
 
 
 _logged_first_body: bool = False

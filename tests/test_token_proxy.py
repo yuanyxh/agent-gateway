@@ -240,6 +240,81 @@ class RoutingRecordTests(ProxyTestBase):
         self.assertEqual(row, ("fake", "default_provider", "requested=unlisted-model"))
 
 
+class AliasRoutingTests(ProxyTestBase):
+    provider_format = "openai"
+
+    async def test_alias_routes_real_model_and_records_both(self) -> None:
+        upstream_url = f"http://127.0.0.1:{self.upstream_server.port}"
+        providers: list[dict[str, Any]] = [
+            {
+                "name": "personal",
+                "url": upstream_url,
+                "apiFormat": "openai",
+                "apiKey": "personal-key",
+                "models": ["shared-model"],
+            },
+            {
+                "name": "corp",
+                "url": upstream_url,
+                "apiFormat": "openai",
+                "apiKey": "corp-key",
+                "models": ["shared-model", "corp-model"],
+                "aliases": {"corp/shared": "shared-model"},
+            },
+        ]
+        self._proxy_config = replace(
+            self._proxy_config,
+            providers=tuple(providers),
+            providers_json=json.dumps(providers),
+        )
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-alias",
+                "model": "shared-model",
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 1,
+                    "completion_tokens": 1,
+                    "total_tokens": 2,
+                },
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "corp/shared",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        sent = self.upstream.requests[0]
+        self.assertEqual(sent["body"]["model"], "shared-model")
+        headers = {key.lower(): value for key, value in sent["headers"].items()}
+        self.assertEqual(headers.get("authorization"), "Bearer corp-key")
+        deadline = asyncio.get_running_loop().time() + 2
+        row = None
+        while asyncio.get_running_loop().time() < deadline:
+            with sqlite3.connect(usage_constants.db_path()) as conn:
+                row = conn.execute(
+                    "SELECT model, requested_model, route_tier, route_reason, route_detail "
+                    "FROM api_usage WHERE route_detail LIKE 'requested=corp/shared%' "
+                    "ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+            if row:
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual(
+            row,
+            (
+                "shared-model",
+                "corp/shared",
+                "corp",
+                "alias_match",
+                "requested=corp/shared upstream=shared-model",
+            ),
+        )
+
+
 class UpstreamErrorLogTests(ProxyTestBase):
     provider_format = "anthropic"
 
@@ -1010,22 +1085,6 @@ class OutputPreviewExtractionTests(unittest.TestCase):
         self.assertEqual(
             proxy_protocol._extract_output_from_sse(raw, "anthropic"), "hi"
         )
-
-
-class ProjectProfileDeniedTests(ProxyTestBase):
-    async def test_unregistered_project_root_returns_403(self) -> None:
-        resp = await self.proxy.post(
-            "/v1/chat/completions",
-            json={
-                "model": "test-model",
-                "messages": [{"role": "user", "content": "hi"}],
-            },
-            headers={"X-Gateway-Project-Root": "/tmp/not-registered-project"},
-        )
-        self.assertEqual(resp.status, 403)
-        payload = await resp.json()
-        self.assertEqual(payload["error_code"], "project_path_denied")
-        self.assertEqual(self.upstream.requests, [])
 
 
 class RequestProfileUnitTests(unittest.TestCase):

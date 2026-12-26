@@ -725,6 +725,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 route_tier=state.route_tier,
                                 route_reason=state.route_reason,
                                 route_detail=state.route_detail,
+                                requested_model=state.requested_model,
                                 context=state.proxy_config.context,
                             )
                         )
@@ -740,6 +741,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 "status": upstream_resp.status,
                                 "latency_ms": latency_ms,
                                 "model": state.request_body.get("model", ""),
+                                "requested_model": state.requested_model,
                             }
                         )
                     )

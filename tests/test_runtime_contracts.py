@@ -198,7 +198,7 @@ class GraphProtocolContractTest(unittest.TestCase):
         self.assertEqual(contract["versions"], [1, 2])
         self.assertEqual(
             set(contract["fields"]),
-            {"version", "project", "ownership", "memory", "llm", "graph"},
+            {"version", "project", "ownership", "memory", "graph"},
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

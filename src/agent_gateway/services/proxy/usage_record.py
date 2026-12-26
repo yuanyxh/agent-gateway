@@ -87,6 +87,7 @@ async def record_usage(
     route_tier: str = "",
     route_reason: str = "",
     route_detail: str = "",
+    requested_model: str = "",
     context: TenantContext | None = None,
 ) -> None:
     """Record the token usage of one API call."""
@@ -130,6 +131,7 @@ async def record_usage(
         "stop_reason": stop_reason,
         "response_valid": resp_ctx["response_valid"],
         "model": model,
+        "requested_model": requested_model,
         "input_tokens": usage["input_tokens"],
         "output_tokens": usage["output_tokens"],
         "cache_read_tokens": usage["cache_read_tokens"],
@@ -159,12 +161,12 @@ async def record_usage(
                 "INSERT INTO api_usage "
                 "(timestamp, request_type, context_summary, "
                 "input_preview, actual_user_input, input_message_count, has_tool_result, output_preview, "
-                "output_type, stop_reason, response_valid, model, input_tokens, "
+                "output_type, stop_reason, response_valid, model, requested_model, input_tokens, "
                 "output_tokens, cache_read_tokens, cache_write_tokens, "
                 "latency_ms, api_format, request_level, tool_name, tool_names, parent_id, "
                 "route_tier, route_reason, route_detail, error_message, trace_id, "
                 "tenant_id, user_id, scope_id, agent_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     record["timestamp"],
                     record["request_type"],
@@ -178,6 +180,7 @@ async def record_usage(
                     record["stop_reason"],
                     record["response_valid"],
                     record["model"],
+                    record["requested_model"],
                     record["input_tokens"],
                     record["output_tokens"],
                     record["cache_read_tokens"],

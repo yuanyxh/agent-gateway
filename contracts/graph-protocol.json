@@ -338,12 +338,6 @@
           }
         }
       },
-      "llm": {
-        "type": "object",
-        "fields": {
-          "providerProfile": "string"
-        }
-      },
       "graph": {
         "type": "object",
         "fields": {

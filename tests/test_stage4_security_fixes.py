@@ -80,24 +80,27 @@ class Stage4SecurityFixesTest(unittest.TestCase):
             resolve_project_path(self.ctx, "p").root, os.path.realpath(new_root)
         )
 
-    def test_yaml_provider_profile_preserved(self) -> None:
+    def test_yaml_provider_aliases_preserved(self) -> None:
         (self.root / "agent-gateway.yaml").write_text(
             "server:\n  proxy:\n    providers:\n"
             "      - name: corp\n        url: https://corp.example\n"
-            "        profile: corp\n        models: [m-corp]\n"
+            "        models: [m-corp]\n"
+            "        aliases:\n          corp/m-corp: m-corp\n"
             "      - name: default\n        url: https://default.example\n"
             "        models: [m-default]\n",
             encoding="utf-8",
         )
         config_loader.reset_cache()
         providers = proxy_config._load_providers(config.proxy_providers_text(self.ctx))
-        self.assertEqual(providers[0].get("profile"), "corp")
+        self.assertEqual(providers[0].get("aliases"), {"corp/m-corp": "m-corp"})
         from types import SimpleNamespace
         from typing import Any, cast
 
         cfg = cast(Any, SimpleNamespace(providers=providers, upstream_url=""))
-        selected, _model = proxy_config._resolve_provider("m-default", cfg, "corp")
-        self.assertEqual(selected["name"], "corp")
+        selected, model, reason = proxy_config._match_provider("corp/m-corp", cfg)
+        self.assertEqual(
+            (selected["name"], model, reason), ("corp", "m-corp", "alias_match")
+        )
 
     def test_invalid_proxy_auth_mode_fails_closed(self) -> None:
         (self.root / "agent-gateway.yaml").write_text(

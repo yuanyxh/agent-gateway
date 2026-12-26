@@ -30,7 +30,7 @@ KEY_URL = "url"
 KEY_API_FORMAT = "api_format"
 KEY_API_KEY = "api_key"
 KEY_MODELS = "models"
-KEY_PROFILE = "profile"
+KEY_ALIASES = "aliases"
 
 #: Legacy spellings (the Swift side used to be camelCase). Kept for reading only
 #: to support hand-written env debugging; new code always reads via the snake_case
@@ -79,6 +79,25 @@ def missing_keys(provider: dict[str, Any]) -> list[str]:
     return [k for k in REQUIRED_KEYS if not provider.get(k)]
 
 
-def profile_of(provider: dict[str, Any]) -> str:
-    value = provider.get(KEY_PROFILE)
-    return str(value or "").strip()
+def aliases_of(provider: dict[str, Any]) -> dict[str, str]:
+    """Return the provider's valid `alias -> real model` mappings."""
+    raw = provider.get(KEY_ALIASES)
+    if not isinstance(raw, dict):
+        return {}
+    models = {
+        str(model)
+        for model in (provider.get(KEY_MODELS) or [])
+        if isinstance(model, str)
+    }
+    aliases: dict[str, str] = {}
+    for alias, target in raw.items():
+        if not isinstance(alias, str) or not isinstance(target, str):
+            continue
+        alias_name = alias.strip()
+        target_model = target.strip()
+        if not alias_name or not target_model:
+            continue
+        if target_model not in models:
+            continue
+        aliases[alias_name] = target_model
+    return aliases

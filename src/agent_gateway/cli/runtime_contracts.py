@@ -263,10 +263,6 @@ def graph_protocol_contract() -> dict[str, Any]:
                         },
                     },
                 },
-                "llm": {
-                    "type": "object",
-                    "fields": {"providerProfile": "string"},
-                },
                 "graph": {
                     "type": "object",
                     "fields": {

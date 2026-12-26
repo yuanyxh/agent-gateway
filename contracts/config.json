@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 378,
+  "key_count": 376,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -4325,7 +4325,7 @@
             "url": "string",
             "apiFormat": "string",
             "apiKey": "string",
-            "profile": "string",
+            "aliases": "object",
             "models": "array"
           }
         }
@@ -6977,40 +6977,6 @@
       },
       "description": "env-mapped configuration with YAML fallback"
     },
-    "llm.profiles": {
-      "path": "llm.profiles",
-      "type": "object",
-      "default": {},
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
-    "llm.defaultProfile": {
-      "path": "llm.defaultProfile",
-      "type": "string",
-      "default": "",
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
     "projects": {
       "path": "projects",
       "type": "array",
@@ -7567,12 +7533,10 @@
       ]
     },
     "host": {
-      "count": 26,
+      "count": 24,
       "keys": [
         "graph.languages",
         "graph.stateDir",
-        "llm.defaultProfile",
-        "llm.profiles",
         "read.challengeMarkers",
         "read.headChars",
         "read.minChars",

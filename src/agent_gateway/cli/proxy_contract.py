@@ -300,6 +300,7 @@ def proxy_contract() -> dict[str, Any]:
             "config_contract": "config.json",
             "routing": {
                 "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
+                "alias": "body.model matches a provider alias -> that provider; upstream model becomes the alias target",
                 "fallback": "providers[0] with its models[0]",
                 "legacy_single_upstream": "when providers empty use server.proxy.url and pass key",
             },
@@ -317,20 +318,24 @@ def proxy_contract() -> dict[str, Any]:
                     "required": False,
                     "aliases": ["apiKey"],
                 },
-                proxy_provider.KEY_PROFILE: {"type": "string", "required": False},
+                proxy_provider.KEY_ALIASES: {
+                    "type": "object",
+                    "additional_properties": "string",
+                    "required": False,
+                },
                 proxy_provider.KEY_MODELS: {"type": "array<string>", "required": True},
             },
             "required_keys": list(proxy_provider.REQUIRED_KEYS),
             "yaml_shape": {
                 "location": "server.proxy.providers",
                 "field_style": "camelCase",
-                "fields": ["name", "url", "apiFormat", "apiKey", "profile", "models"],
+                "fields": ["name", "url", "apiFormat", "apiKey", "aliases", "models"],
             },
             "env_shape": {
                 "env": "MODEL_PROXY_PROVIDERS",
                 "serialization": "json",
                 "field_style": "snake_case",
-                "fields": ["name", "url", "api_format", "api_key", "profile", "models"],
+                "fields": ["name", "url", "api_format", "api_key", "aliases", "models"],
             },
             "config_keys": {
                 path: config_ref(
