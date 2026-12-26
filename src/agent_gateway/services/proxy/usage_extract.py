@@ -34,7 +34,7 @@ def _extract_user_text(content: object, context: TenantContext | None = None) ->
 #: The threshold (chars) for a "large user message" that misses the registered text. A user
 #: message exceeding this length that is neither a continuation prompt nor a summary prefix
 #: most likely comes from **unregistered** client-injected content. Register a sample so the
-#: new client's text can be added to config.yaml modelProxy.clientText — otherwise it only
+#: new client's text can be added to the gateway YAML `server.proxy.clientText` — otherwise it only
 #: silently pollutes actual_user_input and the session identifier anchor (both are inputs to
 #: downstream statistics and routing decisions).
 UNREGISTERED_BLOB_MIN_CHARS = 2000

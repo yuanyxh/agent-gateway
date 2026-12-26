@@ -319,7 +319,7 @@ class ProcessStateIsolationTest(unittest.TestCase):
             prompt_loader._cache,
         )
 
-    def test_notes_dir_scope_isolated_and_migrates_legacy(self) -> None:
+    def test_notes_dir_scope_isolated(self) -> None:
         legacy = Path(self.root_a) / "notes"
         legacy.mkdir()
         (legacy / "legacy.md").write_text("legacy note", encoding="utf-8")
@@ -330,8 +330,7 @@ class ProcessStateIsolationTest(unittest.TestCase):
                 bob_dir = Path(config.notes_dir(self.ctx_a))
         self.assertEqual(alice_dir, legacy / "scopes" / self.a.scope_id)
         self.assertEqual(bob_dir, legacy / "scopes" / self.b.scope_id)
-        self.assertTrue((alice_dir / "legacy.md").is_file())
-        self.assertFalse(legacy.joinpath("legacy.md").exists())
+        self.assertTrue(legacy.joinpath("legacy.md").is_file())
 
     def test_anchor_embedding_backfill_is_scope_filtered(self) -> None:
         db = str(self.base / "graph.sqlite")

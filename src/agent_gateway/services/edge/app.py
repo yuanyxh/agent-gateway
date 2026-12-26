@@ -48,7 +48,6 @@ from agent_gateway.services.rest.routes import (
 logger = setup_logging("server")
 
 TENANT_ID_HEADER = "x-tenant-id"
-USER_ID_HEADER = "x-user-id"
 TENANT_ROOT_HEADER = "x-tenant-root"
 
 
@@ -446,9 +445,6 @@ def build_asgi(
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
     )
-
-
-build_edge_app = build_asgi
 
 
 def build_mcp_server(memory_client: Any | None = None) -> Any:

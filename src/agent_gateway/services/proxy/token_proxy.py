@@ -361,12 +361,12 @@ def main() -> None:
     os.environ["GATEWAY_LOG_ROLE"] = "token-proxy"
     os.environ["GATEWAY_TENANT_ID"] = context.tenant_id
     cfg = get_proxy_config(context)
-    if not cfg.upstream_url and not cfg.providers:
+    if not cfg.providers:
         logger.error(
             json.dumps(
                 {
                     "msg": Event.STARTUP_FAILED,
-                    "error": "MODEL_PROXY_URL / MODEL_PROXY_PROVIDERS not set",
+                    "error": "MODEL_PROXY_PROVIDERS not set",
                 }
             )
         )
@@ -379,7 +379,6 @@ def main() -> None:
             {
                 "msg": Event.STARTUP,
                 "port": cfg.port,
-                "upstream": cfg.upstream_url,
                 "providers": [p.get("name", "") for p in cfg.providers],
                 "db": db_path(context),
                 "tool_output_db": tool_output_db_path(context),

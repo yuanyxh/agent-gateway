@@ -59,7 +59,6 @@ class EnvBuilderTest(unittest.TestCase):
         "EMBEDDER_IDLE_UNLOAD_SECONDS",
         "MCP_SYNONYMS",
         "MCP_TOOL_DEFAULTS",
-        "MODEL_PROXY_URL",
         "MODEL_PROXY_PROVIDERS",
         "MODEL_PROXY_CLIENT_ACCEL",
         "MODEL_PROXY_CLIENT_TEXT",
@@ -175,12 +174,12 @@ class EnvBuilderTest(unittest.TestCase):
         self.assertEqual(flt["max_bytes"], 500)
         self.assertEqual(flt["rules"][0]["command"], "npm")
 
-    def test_proxy_environment_falls_back_to_single_url(self) -> None:
+    def test_proxy_environment_omits_providers_when_unconfigured(self) -> None:
         self._write(
             "server:\n  proxy:\n    enabled: true\n    url: 'http://legacy/v1'\n"
         )
         env = env_builder.proxy_environment(8613)
-        self.assertEqual(env["MODEL_PROXY_URL"], "http://legacy/v1")
+        self.assertNotIn("MODEL_PROXY_URL", env)
         self.assertNotIn("MODEL_PROXY_PROVIDERS", env)
 
     def test_switches_are_always_injected(self) -> None:

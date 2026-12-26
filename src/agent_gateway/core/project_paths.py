@@ -38,11 +38,9 @@ def _name(context: Any) -> str:
     raw = (os.environ.get("GATEWAY_PROJECT_DIR") or "").strip()
     if raw:
         return raw
-    node = config.raw("graph.stateDir", DEFAULT_STATE_DIR, context=context)
-    if isinstance(node, str) and node.strip() and node.strip() != DEFAULT_STATE_DIR:
+    node = config.raw("graph.stateDir", "", context=context)
+    if isinstance(node, str) and node.strip():
         return node.strip()
-    # The default stateDir value is the legacy project-local directory; the
-    # tenant-scoped default below always applies unless explicitly overridden.
     return ""
 
 

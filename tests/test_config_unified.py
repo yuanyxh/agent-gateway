@@ -34,7 +34,6 @@ P8_ENV_KEYS = (
     "EMBEDDER_IDLE_UNLOAD_SECONDS",
     "MCP_SYNONYMS",
     "MCP_TOOL_DEFAULTS",
-    "MODEL_PROXY_URL",
     "MODEL_PROXY_PROVIDERS",
     "MODEL_PROXY_CLIENT_ACCEL",
     "MODEL_PROXY_CLIENT_TEXT",
@@ -72,7 +71,6 @@ payload = {
         "embedder_idle_unload_seconds": config.embedder_idle_unload_seconds(),
         "mcp_synonyms_text": config.mcp_synonyms_text(),
         "mcp_tool_defaults_text": config.mcp_tool_defaults_text(),
-        "proxy_url": config.proxy_url(),
         "proxy_providers_text": config.proxy_providers_text(),
         "proxy_client_accel_text": config.proxy_client_accel_text(),
         "proxy_client_text_text": config.proxy_client_text_text(),
@@ -104,7 +102,6 @@ payload = {
         "injected_tags": list(client_text.injected_tags),
     },
     "proxy_config": {
-        "UPSTREAM_URL": cfg.upstream_url,
         "PROVIDERS_JSON": cfg.providers_json,
         "CLIENT_ACCEL_JSON": cfg.client_accel_json,
         "OUTPUT_FILTER_JSON": cfg.output_filter_json,
@@ -143,7 +140,6 @@ server:
       recall:
         limit: 3
   proxy:
-    url: "http://legacy/v1"
     classifierModel: "cls-model"
     providers:
       - name: p1
@@ -260,7 +256,6 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertEqual(acc["embedder_idle_unload_seconds"], 0)
         self.assertEqual(acc["mcp_synonyms_text"], "")
         self.assertEqual(acc["mcp_tool_defaults_text"], "")
-        self.assertEqual(acc["proxy_url"], "")
         self.assertEqual(acc["proxy_providers_text"], "")
         self.assertEqual(acc["proxy_response_annotation_enabled"], True)
         self.assertEqual(acc["proxy_context_warn_tokens"], 300_000)
@@ -279,7 +274,6 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertEqual(payload["synonyms"], {})
         self.assertEqual(payload["tool_defaults"]["recall"]["limit"], 6)
         proxy = payload["proxy_config"]
-        self.assertEqual(proxy["UPSTREAM_URL"], "")
         self.assertEqual(proxy["PROVIDERS_JSON"], "")
         self.assertEqual(proxy["CLASSIFIER_MODEL"], "")
         self.assertTrue(proxy["TOOL_OUTPUT_DEDUP_ENABLED"])
@@ -309,7 +303,6 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertEqual(
             json.loads(acc["mcp_tool_defaults_text"]), {"recall": {"limit": 3}}
         )
-        self.assertEqual(acc["proxy_url"], "http://legacy/v1")
         self.assertEqual(acc["proxy_classifier_model"], "cls-model")
         self.assertEqual(acc["proxy_context_warn_tokens"], 12345)
         self.assertFalse(acc["proxy_tool_output_dedup"])
@@ -441,7 +434,7 @@ server:
         - name: c1
           userAgentContains: ["UA"]
     clientText:
-      replace_defaults: true
+      replaceDefaults: true
       continuationPrefixes: ["P"]
 """
         payload, _, _, _ = self._probe(yaml_text)
@@ -472,7 +465,6 @@ server:
                 "EMBEDDER_IDLE_UNLOAD_SECONDS": "75",
                 "MCP_SYNONYMS": json.dumps({"env": "环境"}, ensure_ascii=False),
                 "MCP_TOOL_DEFAULTS": json.dumps({"recall": {"limit": 9}}),
-                "MODEL_PROXY_URL": "http://env/v1",
                 "MODEL_PROXY_PROVIDERS": json.dumps(
                     [
                         {
@@ -529,7 +521,6 @@ server:
         self.assertEqual(
             json.loads(acc["mcp_tool_defaults_text"]), {"recall": {"limit": 9}}
         )
-        self.assertEqual(acc["proxy_url"], "http://env/v1")
         self.assertEqual(acc["proxy_classifier_model"], "env-cls")
         self.assertEqual(acc["proxy_context_warn_tokens"], 999)
         self.assertFalse(acc["proxy_tool_output_dedup"])

@@ -27,7 +27,6 @@ from agent_gateway.services.proxy.proxy_provider import (
 @dataclass(frozen=True)
 class ProxyConfig:
     port: int
-    upstream_url: str
     providers_json: str
     providers: tuple[dict[str, Any], ...]
     client_accel_json: str
@@ -61,7 +60,6 @@ class ProxyConfig:
         providers_json = config.proxy_providers_text(ctx)
         return cls(
             port=port,
-            upstream_url=config.proxy_url(ctx),
             providers_json=providers_json,
             providers=tuple(_load_providers(providers_json)),
             client_accel_json=config.proxy_client_accel_text(ctx),
@@ -204,16 +202,7 @@ def _match_provider(
         default = providers[0]
         models = default.get("models") or ["unknown"]
         return default, models[0], "default_provider"
-    return (
-        {
-            "name": "legacy",
-            "url": cfg.upstream_url,
-            "apiFormat": "anthropic",
-            "apiKey": "",
-        },
-        model,
-        "legacy_upstream",
-    )
+    raise ValueError("no proxy providers configured")
 
 
 _logged_first_body: bool = False

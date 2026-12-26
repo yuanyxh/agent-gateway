@@ -19,8 +19,6 @@ from agent_gateway.services.memory import store
 
 logger = setup_logging("server")
 
-NETWORK_SYNAPSE_LEGACY = ""
-
 
 @dataclass(frozen=True)
 class NetworkScope:
@@ -146,31 +144,6 @@ def _ensure_network_connection(
         f"UPDATE replay_runs SET network_id=? WHERE network_id='' AND {scope_cond}",
         (network_scope.network_id, network_scope.scope_id),
     )
-
-
-def ensure_network(
-    network_scope: Any,
-    *,
-    db_path: str | None = None,
-    connection: sqlite3.Connection | None = None,
-    parent_network_id: str = "",
-    kind: str = "",
-) -> NetworkScope:
-    scope = resolve_network_scope(network_scope)
-    if parent_network_id or kind:
-        scope = NetworkScope(
-            tenant_id=scope.tenant_id,
-            network_id=scope.network_id,
-            scope_id=scope.scope_id,
-            parent_network_id=parent_network_id or scope.parent_network_id,
-            kind=kind or scope.kind,
-        )
-    if connection is not None:
-        _ensure_network_connection(connection, scope)
-        return scope
-    with store.connect(db_path) as opened:
-        _ensure_network_connection(opened, scope)
-    return scope
 
 
 def _cross_scope_filter(
@@ -482,12 +455,6 @@ def membership_map(db_path: str | None = None) -> dict[str, str]:
             "SELECT memory_id, neuron_id FROM neuron_members"
         ).fetchall()
     return {str(memory_id): str(neuron_id) for memory_id, neuron_id in rows}
-
-
-def activation_ids(db_path: str | None = None) -> set[str]:
-    with store.connect(db_path) as connection:
-        rows = connection.execute("SELECT node_id FROM memory_activation").fetchall()
-    return {str(row[0]) for row in rows}
 
 
 def get_neuron(neuron_id: str, db_path: str | None = None) -> dict[str, Any] | None:

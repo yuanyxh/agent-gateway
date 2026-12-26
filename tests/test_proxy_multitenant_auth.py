@@ -292,14 +292,13 @@ server:
                 {
                     "name": f"{bound.tenant_id}-provider",
                     "url": f"http://127.0.0.1:{upstream.server.port}",
-                    "apiFormat": "openai",
-                    "apiKey": "",
+                    "api_format": "openai",
+                    "api_key": "",
                     "models": ["test-model"],
                 }
             ]
             return replace(
                 ProxyConfig.from_config(bound),
-                upstream_url="",
                 providers_json=json.dumps(providers),
                 providers=tuple(providers),
                 tool_output_dedup_enabled=False,

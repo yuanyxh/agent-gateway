@@ -66,9 +66,9 @@ class _ProxyState:
 async def handle_proxy(request: web.Request) -> web.StreamResponse:
     """Forward the request to the upstream API, returning the response in a streaming manner."""
     cfg = get_proxy_config()
-    if not cfg.upstream_url and not cfg.providers:
+    if not cfg.providers:
         return web.json_response(
-            {"error": "MODEL_PROXY_URL / MODEL_PROXY_PROVIDERS not configured"},
+            {"error": "MODEL_PROXY_PROVIDERS not configured"},
             status=503,
         )
 
@@ -128,7 +128,7 @@ async def _prepare_request(
     routing_model = str(request_body.get("model") or "")
     provider, upstream_model, route_reason = _match_provider(routing_model, cfg)
     request_body["model"] = upstream_model
-    route_tier = provider.get("name") or ("legacy" if not cfg.providers else "unknown")
+    route_tier = provider.get("name") or "unknown"
     if route_reason == "default_provider":
         logger.warning(
             json.dumps(

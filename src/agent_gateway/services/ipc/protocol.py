@@ -282,10 +282,6 @@ def tenant_identity_from_payload(
     return context, principal, scope
 
 
-def tenant_from_payload(payload: object) -> Any:
-    return tenant_identity_from_payload(payload)[0]
-
-
 def encode_frame(frame: Mapping[str, Any]) -> bytes:
     try:
         data = json.dumps(frame, ensure_ascii=False).encode("utf-8")

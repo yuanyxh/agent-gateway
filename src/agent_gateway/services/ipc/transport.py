@@ -24,7 +24,6 @@ from agent_gateway.services.ipc.protocol import (
 
 ROLE_MEMORY_WORKER = "memory-worker"
 ROLE_SCHEDULER_WORKER = "scheduler-worker"
-ROLE_GATEWAY_EDGE = "gateway-edge"
 RUN_SUBDIR = "run"
 
 

@@ -25,7 +25,6 @@ from agent_gateway.core.principal import (
 OWNER_SCOPE_FIELD = "owner_scope_id"
 VISIBILITY_SCOPE_FIELD = "visibility_scope_id"
 SCOPE_FIELD = "scope_id"
-_LEGACY_VISIBLE_FIELDS = (OWNER_SCOPE_FIELD, VISIBILITY_SCOPE_FIELD, SCOPE_FIELD)
 
 _CURRENT_PRINCIPAL: contextvars.ContextVar[Principal | None] = contextvars.ContextVar(
     "agent_gateway_principal", default=None
@@ -503,18 +502,6 @@ def metadata_writable(
     )
 
 
-def row_writable(
-    owner_scope_id: str,
-    visibility_scope_id: str,
-    scope_filter: ScopeFilter,
-) -> bool:
-    if owner_scope_id:
-        return scope_filter.can_write(owner_scope_id)
-    if visibility_scope_id:
-        return scope_filter.can_write(visibility_scope_id)
-    return False
-
-
 def node_visible(node: Mapping[str, Any] | None, scope_filter: ScopeFilter) -> bool:
     if node is None:
         return False
@@ -529,23 +516,3 @@ def node_visible(node: Mapping[str, Any] | None, scope_filter: ScopeFilter) -> b
         except ValueError:
             meta = None
     return metadata_visible(meta if isinstance(meta, Mapping) else None, scope_filter)
-
-
-def row_scope_visible(
-    owner_scope_id: str,
-    visibility_scope_id: str,
-    scope_filter: ScopeFilter,
-    *,
-    legacy_user_id: str = "",
-    owner_user_id: str = "",
-) -> bool:
-    if owner_scope_id or visibility_scope_id:
-        return scope_filter.contains(owner_scope_id) or scope_filter.contains(
-            visibility_scope_id
-        )
-    return scope_visible(
-        "",
-        scope_filter,
-        legacy_user_id=legacy_user_id,
-        owner_user_id=owner_user_id,
-    )

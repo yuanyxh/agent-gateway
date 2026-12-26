@@ -86,10 +86,6 @@ def jwks_age_seconds(tenant_id: str | None = None) -> dict[str, float]:
     return ages
 
 
-def auth_metrics(tenant_id: str | None = None) -> dict[str, float]:
-    return jwks_age_seconds(tenant_id)
-
-
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"})
 ALLOWED_JWT_ALGORITHMS = frozenset(
     {

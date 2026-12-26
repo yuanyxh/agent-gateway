@@ -291,14 +291,12 @@
     "role": "declarative read-only project config; state lives under tenant root",
     "encoding": "utf-8",
     "versions": [
-      1,
       2
     ],
     "current_version": 2,
     "missing_or_invalid": "missing file returns default silently; invalid content returns default and logs project_config_invalid",
     "hot_reload": "cache key (path, mtime_ns, ctime_ns, size, inode); written files invalidate cache",
     "secret_keys": "token|secret|password|authorization|apiKey|api_key|accessKey|access_key|privateKey|private_key|credential (case-insensitive) rejected; logged as project_config_secret_rejected",
-    "v1_compat": "top-level includes/excludes/languages map to graph.*; graph object presence wins over top-level",
     "fields": {
       "version": {
         "type": "integer",
@@ -362,11 +360,6 @@
         }
       }
     },
-    "legacy_top_level_fields": [
-      "includes",
-      "excludes",
-      "languages"
-    ],
     "unknown_fields": "top-level unknown into ProjectConfig.unknown, nested section unknown into section_unknown; preserved on write"
   },
   "state_dir": {
@@ -381,7 +374,7 @@
       "graph.stateDir",
       "tenant_default"
     ],
-    "default_semantics": "'.agent-gateway' is a legacy sentinel; the effective default is tenant_default",
+    "default_semantics": "state_dir.default names the project declaration directory; graph state defaults to tenant_default unless graph.stateDir or GATEWAY_PROJECT_DIR is set",
     "relative_path": "resolved under tenant_root; escaping paths rejected",
     "absolute_path": "rejected with project_path_denied",
     "files": {

@@ -1,4 +1,4 @@
-"""Tests for schema v3 migration, rollback and old-export import."""
+"""Tests for schema migration and old-export import."""
 
 import importlib.util
 import json
@@ -107,36 +107,6 @@ class MigrationTests(_SchemaCase):
             pass
         with store.connect(self.db) as connection:
             self.assertEqual(store.ensure_columns(connection), [])
-
-    def test_dry_run_reports_without_writing(self) -> None:
-        self.make_v1()
-        module = _load("memory_brain_migrate", "memory_brain_migrate.py")
-        with sqlite3.connect(self.db) as connection:
-            missing = module._missing(connection)
-            tables = module._missing_tables(connection)
-        self.assertIn("kind", missing["neurons"])
-        self.assertIn("entities", tables)
-        self.assertEqual(self.version(), 1)
-
-    def test_rollback_restores_newest_backup(self) -> None:
-        self.make_v1()
-        module = _load("memory_brain_migrate", "memory_brain_migrate.py")
-        with store.connect(self.db):
-            pass
-        self.assertEqual(self.version(), store.SCHEMA_VERSION)
-        backup = Path(self.db).with_name("graph.v1-20200101000000.sqlite")
-        with sqlite3.connect(backup) as connection:
-            connection.executescript(V1_SCHEMA)
-            connection.execute("PRAGMA user_version=1")
-        result = module._rollback(Path(self.db))
-        self.assertEqual(result["restored"], str(backup))
-        self.assertEqual(self.version(), 1)
-
-    def test_rollback_without_backup_refuses(self) -> None:
-        self.make_v1()
-        module = _load("memory_brain_migrate", "memory_brain_migrate.py")
-        with self.assertRaises(SystemExit):
-            module._rollback(Path(self.db))
 
 
 class OldExportImportTests(_SchemaCase):

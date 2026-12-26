@@ -89,9 +89,7 @@ class ApiContractTest(unittest.TestCase):
 
     def test_rest_routes_match_real_starlette_route_table(self) -> None:
         from agent_gateway.services.rest import routes as server_rest
-        from agent_gateway.services.mcp.server_rest_spec import (
-            SERVER_REST_ROUTE_SPECS,
-        )
+        from agent_gateway.services.rest.spec import SERVER_REST_ROUTE_SPECS
 
         actual: dict[str, set[str]] = {}
         for route in server_rest.REST_ROUTES:
@@ -187,7 +185,7 @@ class ApiContractTest(unittest.TestCase):
             self.assertEqual(contract[path], methods, path)
 
     def test_mcp_transport_and_health_routes_cover_server_surface(self) -> None:
-        from agent_gateway.services.mcp.server_rest_spec import (
+        from agent_gateway.services.rest.spec import (
             MCP_HEALTH_ROUTE,
             MCP_TRANSPORT_PATHS,
         )

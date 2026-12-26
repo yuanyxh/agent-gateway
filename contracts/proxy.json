@@ -381,7 +381,7 @@
       "proxy_not_configured": {
         "http_status": 503,
         "legacy_body": {
-          "error": "MODEL_PROXY_URL / MODEL_PROXY_PROVIDERS not configured"
+          "error": "MODEL_PROXY_PROVIDERS not configured"
         }
       },
       "upstream_error": {
@@ -421,8 +421,7 @@
     "routing": {
       "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
       "alias": "body.model matches a provider alias -> that provider; upstream model becomes the alias target",
-      "fallback": "providers[0] with its models[0]",
-      "legacy_single_upstream": "when providers empty use server.proxy.url and pass key"
+      "fallback": "providers[0] with its models[0]"
     },
     "provider_fields": {
       "name": {
@@ -439,17 +438,11 @@
           "anthropic",
           "openai"
         ],
-        "default": "anthropic",
-        "aliases": [
-          "apiFormat"
-        ]
+        "default": "anthropic"
       },
       "api_key": {
         "type": "string",
-        "required": false,
-        "aliases": [
-          "apiKey"
-        ]
+        "required": false
       },
       "aliases": {
         "type": "object",
@@ -492,15 +485,6 @@
       ]
     },
     "config_keys": {
-      "server.proxy.url": {
-        "path": "server.proxy.url",
-        "type": "string",
-        "default": "",
-        "owner": "shared",
-        "env": "MODEL_PROXY_URL",
-        "env_serialization": "text",
-        "yaml_fallback": true
-      },
       "server.proxy.providers": {
         "path": "server.proxy.providers",
         "type": "array",

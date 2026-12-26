@@ -201,14 +201,33 @@ class AnchorQueryBudgetTests(unittest.IsolatedAsyncioTestCase):
         }
         ok = error = stale = missing = 0
         oldest: str | None = None
+        empty_hash = anchor_summary_store.facts_hash(
+            anchor_summary_store.facts_snapshot([])
+        )
         for anchor_id in sorted(set(active_ids)):
             facts = anchor_facts.summary_facts(anchor_id, db_path=self.db)
+            row = by_key.get((anchor_id, lang))
             if not facts:
+                if row is None:
+                    continue
+                if (
+                    row["content"]
+                    and row["status"] == "ok"
+                    and row["facts_hash"] == empty_hash
+                    and row["model"] == model
+                    and row["prompt_sha256"] == prompt_sha
+                ):
+                    continue
+                stale += 1
+                if row["status"] == "error":
+                    error += 1
+                updated = row["updated_at"]
+                if updated and (oldest is None or updated < oldest):
+                    oldest = updated
                 continue
             snapshot_hash = anchor_summary_store.facts_hash(
                 anchor_summary_store.facts_snapshot(facts)
             )
-            row = by_key.get((anchor_id, lang))
             if row is None:
                 missing += 1
                 stale += 1

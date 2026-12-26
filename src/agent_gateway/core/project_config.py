@@ -1,4 +1,4 @@
-"""Unified project config at `.agent-gateway/config.json` (v1 read, v2 read/write)."""
+"""Unified project config at `.agent-gateway/config.json` (v2 read/write)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ _SECRET_KEY = re.compile(
     re.I,
 )
 _TOP_LEVEL_V2 = frozenset({"version", "project", "ownership", "memory", "graph"})
-_TOP_LEVEL_V1 = frozenset({"version", "includes", "excludes", "languages"})
 _SECTION_KEYS: dict[str, frozenset[str]] = {
     "project": frozenset({"id", "name"}),
     "ownership": frozenset({"tenant", "organization", "department", "owner"}),
@@ -130,34 +129,24 @@ def _parse(raw: JsonValue) -> ProjectConfig:
     version = (
         version_node
         if isinstance(version_node, int) and not isinstance(version_node, bool)
-        else 1
+        else None
     )
-    if version >= 2:
-        project = _object(data.get("project"))
-        ownership = _object(data.get("ownership"))
-        memory = _object(data.get("memory"))
-        sections = {
-            "project": project,
-            "ownership": ownership,
-            "memory": memory,
-            "graph": _object(data.get("graph")),
-        }
-        reserved = _TOP_LEVEL_V2
-    else:
-        project = {}
-        ownership = {}
-        memory = {}
-        sections = {"graph": _object(data.get("graph"))}
-        reserved = _TOP_LEVEL_V1
-    graph_node = sections.get("graph")
-    source = (
-        graph_node
-        if isinstance(graph_node, dict) and isinstance(data.get("graph"), dict)
-        else data
-    )
-    includes = _strings(source.get("includes"))
-    excludes = _strings(source.get("excludes"))
-    languages = _strings(source.get("languages"))
+    if version != 2:
+        raise ValueError("project config version must be 2")
+    project = _object(data.get("project"))
+    ownership = _object(data.get("ownership"))
+    memory = _object(data.get("memory"))
+    graph = _object(data.get("graph"))
+    sections = {
+        "project": project,
+        "ownership": ownership,
+        "memory": memory,
+        "graph": graph,
+    }
+    reserved = _TOP_LEVEL_V2
+    includes = _strings(graph.get("includes"))
+    excludes = _strings(graph.get("excludes"))
+    languages = _strings(graph.get("languages"))
     retrieval = _text(memory.get("retrievalMode"))
     if retrieval not in _RETRIEVAL_MODES:
         retrieval = "personal"
@@ -169,7 +158,7 @@ def _parse(raw: JsonValue) -> ProjectConfig:
     unknown = {key: value for key, value in data.items() if key not in reserved}
     nested = _section_unknown(data, sections)
     return ProjectConfig(
-        version=2 if version >= 2 else 1,
+        version=2,
         project_id=_text(project.get("id")),
         project_name=_text(project.get("name")),
         tenant=_text(ownership.get("tenant")),
@@ -321,9 +310,6 @@ def project_config_payload(config: ProjectConfig) -> dict[str, JsonValue]:
             "retrievalMode": config.retrieval_mode,
         },
         "graph": graph_node,
-        "includes": includes,
-        "excludes": excludes,
-        "languages": languages,
     }
     for section, extra in config.section_unknown.items():
         node = payload.get(section)

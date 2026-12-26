@@ -31,10 +31,6 @@ from agent_gateway.services.proxy.proxy_normalize import content_text, set_conte
 
 API_OPENAI = "openai"
 
-#: The config env name (injected by Swift `TokenProxyManager.outputFilterEnvKey`). This
-#: env does not go through `config.py`, so contract group 3 cannot cover it; the two
-#: sides' identical value is therefore asserted separately by the contract script.
-OUTPUT_FILTER_ENV_KEY = "MODEL_PROXY_OUTPUT_FILTER"
 
 #: Built-in shell tool names. The name differs across clients
 #: (Gemini=`run_shell_command`, Cursor=`run_terminal_cmd`, Codex=`local_shell`), so this

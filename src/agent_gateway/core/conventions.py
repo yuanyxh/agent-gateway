@@ -331,7 +331,6 @@ TRUNCATION_FIELD = "truncated"
 TRUNCATION_REASON_FIELD = "truncated_by"
 
 TraceIdPattern = re.compile(TRACE_ID_PATTERN)
-TimestampPattern = re.compile(TIMESTAMP_PATTERN)
 Rfc3339ParsePattern = re.compile(RFC3339_PARSE_PATTERN)
 
 
@@ -428,10 +427,6 @@ def validate_trace_id(value: object) -> str:
     if not is_valid_trace_id(value):
         raise ValueError(f"invalid trace_id: {value!r}")
     return str(value)
-
-
-def is_valid_service_id(value: object) -> bool:
-    return isinstance(value, str) and bool(re.match(SERVICE_ID_PATTERN, value))
 
 
 def validate_pagination(

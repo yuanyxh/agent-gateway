@@ -26,14 +26,7 @@ class ProjectConfigTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def test_v1_and_v2_read_the_same_graph_fields(self) -> None:
-        common = {
-            "includes": ["src/**"],
-            "excludes": ["**/*.gen.py"],
-            "languages": ["python"],
-        }
-        self._write(common)
-        v1 = project_config.load_project_config(str(self.root))
+    def test_v2_reads_graph_and_metadata(self) -> None:
         self._write(
             {
                 "version": 2,
@@ -45,22 +38,40 @@ class ProjectConfigTests(unittest.TestCase):
                     "owner": "alice",
                 },
                 "memory": {"scope": "personal", "retrievalMode": "authorized"},
-                "graph": common,
+                "graph": {
+                    "includes": ["src/**"],
+                    "excludes": ["**/*.gen.py"],
+                    "languages": ["python"],
+                },
                 "custom": {"flag": True},
             }
         )
         v2 = project_config.load_project_config(str(self.root))
-        self.assertEqual(v1.graph_includes, v2.graph_includes)
-        self.assertEqual(v1.graph_excludes, v2.graph_excludes)
-        self.assertEqual(v1.graph_languages, v2.graph_languages)
-        self.assertEqual(v1.version, 1)
         self.assertEqual(v2.version, 2)
+        self.assertEqual(v2.graph_includes, ("src/**",))
+        self.assertEqual(v2.graph_excludes, ("**/*.gen.py",))
+        self.assertEqual(v2.graph_languages, ("python",))
         self.assertEqual(v2.project_id, "proj-1")
         self.assertEqual(v2.project_name, "Demo")
         self.assertEqual(v2.tenant, "acme")
         self.assertEqual(v2.department, "platform")
         self.assertEqual(v2.retrieval_mode, "authorized")
         self.assertEqual(v2.unknown, {"custom": {"flag": True}})
+
+    def test_v1_top_level_payload_is_rejected(self) -> None:
+        self._write(
+            {
+                "includes": ["src/**"],
+                "excludes": ["**/*.gen.py"],
+                "languages": ["python"],
+            }
+        )
+        with self.assertLogs("graph", level="WARNING") as captured:
+            config = project_config.load_project_config(str(self.root))
+        self.assertEqual(config, project_config.ProjectConfig())
+        self.assertTrue(
+            any("project_config_invalid" in line for line in captured.output)
+        )
 
     def test_invalid_json_returns_default_and_logs(self) -> None:
         self._write("{not json", raw=True)
@@ -130,7 +141,7 @@ class ProjectConfigTests(unittest.TestCase):
             any("project_config_invalid" in line for line in captured.output)
         )
 
-    def test_graph_object_presence_wins_over_top_level(self) -> None:
+    def test_top_level_graph_fields_are_ignored(self) -> None:
         self._write(
             {
                 "version": 2,
@@ -144,16 +155,16 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertEqual(config.graph_languages, ())
 
     def test_hot_reload_uses_mtime_and_size(self) -> None:
-        path = self._write({"includes": ["a/**"], "excludes": [], "languages": []})
+        path = self._write({"version": 2, "graph": {"includes": ["a/**"]}})
         first = project_config.load_project_config(str(self.root))
         self.assertEqual(first.graph_includes, ("a/**",))
-        self._write({"includes": ["b/**"], "excludes": [], "languages": []})
+        self._write({"version": 2, "graph": {"includes": ["b/**"]}})
         stat = path.stat()
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
         second = project_config.load_project_config(str(self.root))
         self.assertEqual(second.graph_includes, ("b/**",))
 
-    def test_writer_keeps_v2_and_v1_mirror(self) -> None:
+    def test_writer_emits_v2_only(self) -> None:
         config = project_config.ProjectConfig(
             project_id="id",
             graph_includes=("src/**",),
@@ -166,9 +177,9 @@ class ProjectConfigTests(unittest.TestCase):
         self.assertIsInstance(graph, dict)
         assert isinstance(graph, dict)
         self.assertEqual(graph["includes"], ["src/**"])
-        self.assertEqual(payload["includes"], ["src/**"])
-        self.assertEqual(payload["excludes"], ["dist/**"])
-        self.assertEqual(payload["languages"], ["Python"])
+        self.assertNotIn("includes", payload)
+        self.assertNotIn("excludes", payload)
+        self.assertNotIn("languages", payload)
         target = project_config.write_project_config(str(self.root), config)
         loaded = project_config.load_project_config(str(self.root))
         self.assertEqual(loaded.graph_includes, ("src/**",))

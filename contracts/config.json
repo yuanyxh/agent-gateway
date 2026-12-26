@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 376,
+  "key_count": 375,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -4095,7 +4095,7 @@
     "graph.stateDir": {
       "path": "graph.stateDir",
       "type": "string",
-      "default": ".agent-gateway",
+      "default": "",
       "env": "GATEWAY_PROJECT_DIR",
       "env_serialization": "text",
       "yaml_fallback": false,
@@ -4266,24 +4266,6 @@
       },
       "description": ""
     },
-    "server.proxy.url": {
-      "path": "server.proxy.url",
-      "type": "string",
-      "default": "",
-      "env": "MODEL_PROXY_URL",
-      "env_serialization": "text",
-      "yaml_fallback": true,
-      "owner": "shared",
-      "writable_by": [
-        "host",
-        "gateway"
-      ],
-      "shared": true,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": "env-mapped configuration with YAML fallback"
-    },
     "server.proxy.classifierModel": {
       "path": "server.proxy.classifierModel",
       "type": "string",
@@ -4351,7 +4333,6 @@
         "fields": {
           "enabled": "boolean",
           "replaceDefaults": "boolean",
-          "replace_defaults": "boolean",
           "clients": "array"
         }
       },
@@ -4377,8 +4358,7 @@
           "continuationPrefixes": "array",
           "summaryPrefixes": "array",
           "injectedTags": "array",
-          "replaceDefaults": "boolean",
-          "replace_defaults": "boolean"
+          "replaceDefaults": "boolean"
         }
       },
       "description": "env-mapped configuration with YAML fallback"
@@ -7562,7 +7542,7 @@
       ]
     },
     "shared": {
-      "count": 135,
+      "count": 134,
       "keys": [
         "language",
         "llm.apiKey",
@@ -7697,8 +7677,7 @@
         "server.proxy.outputFilter",
         "server.proxy.providers",
         "server.proxy.responseAnnotationEnabled",
-        "server.proxy.toolOutputDedup",
-        "server.proxy.url"
+        "server.proxy.toolOutputDedup"
       ]
     }
   },

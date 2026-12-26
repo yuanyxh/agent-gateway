@@ -185,7 +185,7 @@ class LLMTarget:
 
     The reason the target can be specified explicitly: the classifier hits
     **a particular provider from the providers table**, not the main model in
-    the `config.yaml ai` section. When no target is specified,
+    the `llm` section of the gateway config. When no target is specified,
     `default_target()` (the main model) is used.
     """
 

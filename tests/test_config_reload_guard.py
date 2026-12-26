@@ -27,7 +27,6 @@ CONFIG_ACCESSORS = {
     "mcp_tool_defaults_text",
     "proxy_providers_text",
     "proxies_payload",
-    "proxy_url",
     "proxy_classifier_model",
     "proxy_client_accel_text",
     "proxy_client_text_text",

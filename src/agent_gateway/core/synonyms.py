@@ -1,6 +1,6 @@
 """User-defined retrieval synonym expansion.
 
-Users configure `mcp.synonyms` (env `MCP_SYNONYMS`): keys match raw query terms,
+Users configure `server.mcp.synonyms` (env `MCP_SYNONYMS`): keys match raw query terms,
 values are split on whitespace and appended to the retrieval terms. No built-in
 table is provided.
 """

@@ -906,7 +906,6 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "port",
                 "providers",
                 "tool_output_db",
-                "upstream",
             ],
             optional_fields=["tenant_id"],
             controlled_fields=[],
@@ -1682,12 +1681,6 @@ def legacy_logging_fields() -> dict[str, list[str]]:
         )
         for name in LEGACY_LOGGING_EVENTS
     }
-
-
-def _is_controlled_key(key: str, allowed: frozenset[str]) -> bool:
-    if key in allowed:
-        return True
-    return key in PRIVACY.all_controlled_fields
 
 
 def _scan_nested(value: Any, errors: list[str], path: str) -> None:

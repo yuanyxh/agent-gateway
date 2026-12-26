@@ -36,7 +36,7 @@ class AnthropicDedupTest(unittest.TestCase):
         self.assertEqual(second["tool_use_id"], "toolu_b")
         self.assertEqual(
             second["content"],
-            "本次工具调用结果与上一次工具调用结果相同，可直接复用，可复用工具结果 id: toolu_a",
+            "本次工具调用输出与上一次工具调用输出相同，可直接复用，可复用工具输出 id: toolu_a",
         )
 
     def test_distinct_text_is_untouched(self) -> None:
@@ -52,7 +52,7 @@ class AnthropicDedupTest(unittest.TestCase):
             "toolu_b", "write", "same body"
         )
         dedup_tool_results({"messages": messages}, "anthropic", "en")
-        self.assertIn("tool result id: ?", messages[3]["content"][0]["content"])
+        self.assertIn("tool output id: ?", messages[3]["content"][0]["content"])
 
 
 class OpenAIDedupTest(unittest.TestCase):
@@ -69,8 +69,8 @@ class OpenAIDedupTest(unittest.TestCase):
         self.assertEqual(messages[3]["tool_call_id"], "call_b")
         self.assertEqual(
             messages[3]["content"],
-            "This tool call result is identical to the previous tool call result "
-            "and can be reused directly; reusable tool result id: call_a",
+            "This tool call output is identical to the previous tool call output "
+            "and can be reused directly; reusable tool output id: call_a",
         )
 
 

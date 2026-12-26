@@ -29,7 +29,7 @@ UNKNOWN_REF = "?"
 
 
 def note_for(ref: str, lang: str) -> str:
-    """Render the short note, pointing at the first occurrence's tool result id."""
+    """Render the short note, pointing at the first occurrence's tool output id."""
     return t("proxy.dedup.note", lang=lang, tool_id=ref or UNKNOWN_REF)
 
 

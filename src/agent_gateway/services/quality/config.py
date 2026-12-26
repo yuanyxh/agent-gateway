@@ -71,9 +71,6 @@ class QualityConfig:
         return load_quality_config(context)
 
 
-QualitySettings = QualityConfig
-
-
 def default_profile() -> QualityProfile:
     return QualityProfile(
         name=DEFAULT_PROFILE_NAME,

@@ -62,7 +62,7 @@ load: on-demand
 
 ## 边界
 
-规则见 `security-audit.md`（AUD-01 至 AUD-08）；安全底线见 `safety.md`（SEC-01 至 SEC-06）；审计记录结构、留存与隐私见 `traceability.md`（TRC-01、TRC-05、TRC-06）；脱敏与信号发出见 `observability.md`（OBS-04、OBS-06）；认证与授权模式见 `authn.md` 与 `authorization.md`。
+规则见 `security-audit.md`（AUD-01 至 AUD-08）；安全底线见 `safety.md`（SEC-01 至 SEC-06）；审计记录结构、留存与隐私见 `traceability.md`（TRC-01、TRC-05、TRC-06）；脱敏与信号发出见 `observability.md`（OBS-04、OBS-06）。
 
 ## 来源
 

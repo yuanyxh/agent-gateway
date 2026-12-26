@@ -198,7 +198,7 @@ class Stage3BruteforceTest(unittest.TestCase):
                 "aliases": {"corp/m1": "m2"},
             },
         ]
-        cfg = cast(Any, SimpleNamespace(providers=providers, upstream_url=""))
+        cfg = cast(Any, SimpleNamespace(providers=providers))
         selected, model, reason = proxy_config._match_provider("corp/m1", cfg)
         self.assertEqual(
             (selected["name"], model, reason), ("corp", "m2", "alias_match")

@@ -57,7 +57,7 @@
 
 | 交互面 | 启动 | 驱动 | 观测 | 证据脚本 |
 | --- | --- | --- | --- | --- |
-| 协议 | `.venv/bin/python -c "from agent_gateway.services.mcp.server import main; main()"` | `curl 127.0.0.1:9001/health` | 响应与 `~/.cache/utility/server.log` | 待补 |
-| 终端 | 同上 | MCP 工具调用 | `~/.cache/utility/server.log` | 待补 |
+| 协议 | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --serve --service gateway-edge` | `curl 127.0.0.1:9001/health` | 响应与 `GATEWAY_CACHE/server-gateway-edge-<tenant>.log` | 待补 |
+| 终端 | 同上 | MCP 工具调用 | `GATEWAY_CACHE/server-gateway-edge-<tenant>.log` | 待补 |
 
 首次回路运行：升级到 1.6.0 时无交互改动，按 TST-09 人工移交。

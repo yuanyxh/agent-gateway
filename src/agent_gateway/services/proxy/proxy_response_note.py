@@ -46,16 +46,9 @@ _PART_KEYS: dict[str, str] = {
     "toolOutputDedup": "proxy.note.part.tool_output_dedup",
 }
 
-#: Above this many context tokens the line suggests starting a new session; 0 disables the hint.
-#: Config surface `server.proxy.contextWarnTokens` resolves via core.config at import.
-CONTEXT_WARN_ENV_KEY = "MODEL_PROXY_CONTEXT_WARN"
-DEFAULT_CONTEXT_WARN_TOKENS = 300_000
 
 #: The gap between the appended line and the body
 NOTE_SEPARATOR = "\n\n"
-
-#: Config surface `server.proxy.responseAnnotationEnabled` resolves via core.config.
-RESPONSE_NOTE_ENV_KEY = "MODEL_PROXY_RESPONSE_NOTE"
 
 
 def _label(key: str, lang: str) -> str:

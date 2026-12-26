@@ -195,7 +195,8 @@ class GraphProtocolContractTest(unittest.TestCase):
     def test_project_config_matches_actual_reader(self) -> None:
         contract = self.payload["project_config"]
         self.assertEqual(contract["current_version"], 2)
-        self.assertEqual(contract["versions"], [1, 2])
+        self.assertEqual(contract["versions"], [2])
+        self.assertNotIn("v1_compat", contract)
         self.assertEqual(
             set(contract["fields"]),
             {"version", "project", "ownership", "memory", "graph"},
@@ -210,9 +211,12 @@ class GraphProtocolContractTest(unittest.TestCase):
             (state / "config.json").write_text(
                 json.dumps(
                     {
-                        "includes": ["src/**"],
-                        "excludes": ["**/*.gen.py"],
-                        "languages": ["python"],
+                        "version": 2,
+                        "graph": {
+                            "includes": ["src/**"],
+                            "excludes": ["**/*.gen.py"],
+                            "languages": ["python"],
+                        },
                         "ignored": True,
                     }
                 ),

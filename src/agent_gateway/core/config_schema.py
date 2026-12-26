@@ -992,7 +992,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
 
     str_key(
         "graph.stateDir",
-        ".agent-gateway",
+        "",
         owner=OWNER_HOST,
         env="GATEWAY_PROJECT_DIR",
     )
@@ -1036,7 +1036,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         high=65535,
         owner=OWNER_HOST,
     )
-    str_key("server.proxy.url", "", owner=OWNER_SHARED)
     str_key("server.proxy.classifierModel", "", owner=OWNER_SHARED)
     list_key(
         "server.proxy.providers",
@@ -1064,7 +1063,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
             "fields": {
                 "enabled": "boolean",
                 "replaceDefaults": "boolean",
-                "replace_defaults": "boolean",
                 "clients": "array",
             }
         },
@@ -1079,7 +1077,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
                 "summaryPrefixes": "array",
                 "injectedTags": "array",
                 "replaceDefaults": "boolean",
-                "replace_defaults": "boolean",
             }
         },
     )

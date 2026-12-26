@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable, Sequence
 from typing import Any
 
 import numpy as np
@@ -37,52 +36,6 @@ class GraphIndex:
             forward = np.ones(len(indices), dtype=np.int8)
         self.forward = forward
         self.built_at = time.monotonic()
-
-    @classmethod
-    def from_rows(cls, rows: Iterable[Sequence[Any]]) -> "GraphIndex":
-        rows = list(rows)
-        if not rows:
-            return cls(
-                [],
-                np.zeros(1, dtype=np.int64),
-                np.zeros(0, dtype=np.int32),
-                np.zeros(0, dtype=np.float32),
-                np.zeros(0, dtype=np.int8),
-            )
-        nodes = sorted({row[0] for row in rows} | {row[1] for row in rows})
-        position = {name: index for index, name in enumerate(nodes)}
-        total = len(rows) * 2
-        source = np.empty(total, dtype=np.int64)
-        target = np.empty(total, dtype=np.int64)
-        weight = np.empty(total, dtype=np.float32)
-        polarity = np.empty(total, dtype=np.int8)
-        synapse_ids = np.zeros(total, dtype=np.int32)
-        forward = np.zeros(total, dtype=np.int8)
-        for offset, row in enumerate(rows):
-            left, right, link_weight, sign = row[:4]
-            if len(row) > 4:
-                synapse_ids[offset * 2] = synapse_ids[offset * 2 + 1] = int(row[4] or 0)
-            a, b = position[left], position[right]
-            forward[offset * 2] = 1
-            source[offset * 2], target[offset * 2] = a, b
-            source[offset * 2 + 1], target[offset * 2 + 1] = b, a
-            weight[offset * 2] = weight[offset * 2 + 1] = float(link_weight)
-            polarity[offset * 2] = polarity[offset * 2 + 1] = int(sign or 1)
-        order = np.argsort(source, kind="stable")
-        source = source[order]
-        target = target[order]
-        counts = np.bincount(source, minlength=len(nodes))[: len(nodes)]
-        indptr = np.zeros(len(nodes) + 1, dtype=np.int64)
-        indptr[1:] = np.cumsum(counts)
-        return cls(
-            nodes,
-            indptr,
-            target.astype(np.int32),
-            weight[order],
-            polarity[order],
-            synapse_ids[order],
-            forward[order],
-        )
 
     @classmethod
     def load(

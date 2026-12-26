@@ -361,6 +361,13 @@ def ensure_default_anchors(
         entity = conn.execute(
             "SELECT 1 FROM entities WHERE entity_id=?", (canonical_id,)
         ).fetchone()
+        if entity is None and scope_value and owner:
+            from agent_gateway.services.memory import self_migration_v13
+
+            self_migration_v13.reconcile_self_scope(conn, scope_value, owner, now=now)
+            entity = conn.execute(
+                "SELECT 1 FROM entities WHERE entity_id=?", (canonical_id,)
+            ).fetchone()
         anchor = conn.execute(
             "SELECT status, protected, implicit, scope, kind, priority, embedding, "
             "role FROM anchors WHERE entity_id=? AND scope_id=? AND owner_user_id=?",
@@ -391,9 +398,10 @@ def ensure_default_anchors(
             scope_value, label if is_shared_scope_id(scope_value) else ""
         )
         conn.execute(
-            "INSERT OR IGNORE INTO entities "
+            "INSERT INTO entities "
             "(entity_id, name, type, aliases, metadata, created_at, updated_at, "
-            "scope_id, owner_user_id) VALUES (?, ?, 'person', '[]', '{}', ?, ?, ?, ?)",
+            "scope_id, owner_user_id) VALUES (?, ?, 'person', '[]', '{}', ?, ?, ?, ?) "
+            "ON CONFLICT(entity_id) DO NOTHING",
             (canonical_id, entity_name, now, now, scope_value, owner),
         )
         conn.execute(
