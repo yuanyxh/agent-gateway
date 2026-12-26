@@ -1401,6 +1401,25 @@ class EmbedderPrefixTests(unittest.TestCase):
         self.assertEqual(seen, {"docs": ["c d"], "action": "add"})
         self.assertEqual(added, [1.0, 2.0])
 
+    def test_bm25_encoder_uses_configured_cache_dir(self) -> None:
+        memory_hot._patch_mem0_fastembed()
+        from mem0.vector_stores.qdrant import Qdrant as Mem0Qdrant
+
+        layout = SimpleNamespace(fastembed_cache_dir="/tmp/gateway-fastembed")
+        fake_encoder = object()
+        encoder_cls = mock.Mock(return_value=fake_encoder)
+        store = object.__new__(Mem0Qdrant)
+        store._bm25_encoder = None
+        with (
+            mock.patch.object(memory_hot, "_resolve_context", return_value=None),
+            mock.patch.object(memory_hot, "_layout", return_value=layout),
+            mock.patch("fastembed.SparseTextEmbedding", encoder_cls),
+        ):
+            self.assertIs(store._get_bm25_encoder(), fake_encoder)
+        encoder_cls.assert_called_once_with(
+            model_name="Qdrant/bm25", cache_dir="/tmp/gateway-fastembed"
+        )
+
     def test_hot_autocalibrate_uses_query_prefix(self) -> None:
         vec = np.array([0.5, 0.5], dtype=np.float32)
         hits = [SimpleNamespace(id="p1", score=0.8)]

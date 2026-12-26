@@ -202,6 +202,45 @@ class SchemaV12MigrationTests(unittest.TestCase):
             self.assertEqual(int(rerun["updated"]), 0)
             self.assertFalse(rerun["truncated"])
 
+    def test_large_backfill_uses_bounded_chunks_and_resumes(self) -> None:
+        with store.connect(str(self.db_path)):
+            pass
+        raw = sqlite3.connect(str(self.db_path))
+        raw.executemany(
+            "INSERT INTO memory_nodes (node_id, layer, type, status, content_hash, "
+            "title, source_file, created_at, updated_at, metadata, owner_scope_id, "
+            "visibility_scope_id) VALUES (?, 'hot','memory','active','h','t','f',"
+            "'2026-01-01','2026-01-01','{}','','')",
+            [(f"n{i:04d}",) for i in range(502)],
+        )
+        raw.commit()
+        raw.close()
+        with store.connect(str(self.db_path)) as connection:
+            first = scope_store.migrate_scope_v12(
+                connection, "local", "alice", limit=500
+            )
+            self.assertEqual(int(first["updated"]), 500)
+            self.assertTrue(first["truncated"])
+            self.assertEqual(first["next_cursor"], "memory_nodes:n0499")
+            resumed = scope_store.migrate_scope_v12(
+                connection,
+                "local",
+                "alice",
+                limit=500,
+                cursor=str(first["next_cursor"]),
+            )
+            self.assertEqual(int(resumed["updated"]), 2)
+            self.assertFalse(resumed["truncated"])
+            self.assertEqual(scope_store.scope_backfill_status(connection), {})
+            connection.execute(
+                "UPDATE memory_nodes SET owner_scope_id = '', visibility_scope_id = ''"
+            )
+            full = scope_store.migrate_scope_v12(
+                connection, "local", "alice", limit=1000
+            )
+            self.assertEqual(int(full["updated"]), 502)
+            self.assertFalse(full["truncated"])
+
     def test_cli_dry_run_apply_backup_and_idempotency(self) -> None:
         raw = sqlite3.connect(str(self.db_path))
         raw.execute(

@@ -67,7 +67,7 @@ python3 scripts/reconcile_memory_projection.py --apply --scan --cursor "<next_cu
 
 ## 项目注册与 LLM Profile
 
-- 项目登记写入租户 `projects.json`（`project_id`/`root`/`scope_id`/`tenant_id`），读写经 `flock`；也可由租户配置 `projects` 列表提供。注册表损坏时移动到 `~/.Trash/projects.json.<tenant>.corrupt-<stamp>` 并拒绝项目请求。
+- 项目登记写入租户 `projects.json`（`project_id`/`root`/`scope_id`/`tenant_id`），读写经 `flock`；也可由租户配置 `projects` 列表提供。用 `agent-gateway projects register --project-id <id> --root <path>` 登记，`agent-gateway projects list [--json]` 查看；local 租户未设置 `GATEWAY_USER_ID` 时使用当前系统用户。注册表损坏时移动到 `~/.Trash/projects.json.<tenant>.corrupt-<stamp>` 并拒绝项目请求。
 - `project_lookup`/`project_impact`、memory 图工具与自动建图只接受 `project_id` 或登记根目录内的真实路径；未登记、相对路径、`..` 与符号链接越界统一返回 `project_path_denied` 并记录同事件日志（不含路径正文）。
 - LLM profile 在 `agent-gateway.yaml` 的 `llm.profiles.<name>` 定义，`apiKeyEnv` 优先于内联 `apiKey`；解析顺序为显式 profile > 项目 `llm.providerProfile` > `llm.defaultProfile` > `llm.*`。日志 `llm_profile_resolved` 仅含 profile、tenant 与 model。
 

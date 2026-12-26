@@ -256,6 +256,76 @@ def graph_command(argv: list[str]) -> int:
     return 0 if result.get("ok") else 1
 
 
+def projects_command(argv: list[str]) -> int:
+    """`agent-gateway projects register|list --project-id --root`."""
+    import argparse
+    import getpass
+    import json
+
+    parser = argparse.ArgumentParser(prog="agent-gateway projects")
+    action = parser.add_subparsers(dest="action", required=True)
+    register = action.add_parser("register")
+    register.add_argument("--project-id", required=True)
+    register.add_argument("--root", required=True)
+    register.add_argument("--scope-id", default="")
+    listing = action.add_parser("list")
+    listing.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    try:
+        context = tenant_from_env()
+    except TenantError as exc:
+        print(f"[agent-gateway] invalid tenant: {exc}")
+        return 2
+    if context.tenant_id == "local" and not context.user_id:
+        context = TenantContext("local", getpass.getuser(), context.root)
+
+    from agent_gateway.core import project_registry
+
+    try:
+        if args.action == "register":
+            entry = project_registry.register_project(
+                context,
+                args.project_id,
+                args.root,
+                scope_id=args.scope_id,
+            )
+            print(
+                json.dumps(
+                    {
+                        "project_id": entry.project_id,
+                        "root": entry.root,
+                        "scope_id": entry.scope_id,
+                        "tenant_id": entry.tenant_id,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 0
+        entries = project_registry.list_projects(context)
+    except (ValueError, OSError) as exc:
+        print(f"[agent-gateway] projects failed: {exc}")
+        return 2
+    except Exception as exc:  # noqa: BLE001 - map scope errors to CLI failure
+        print(f"[agent-gateway] projects failed: {exc}")
+        return 2
+    rows = [
+        {
+            "project_id": entry.project_id,
+            "root": entry.root,
+            "scope_id": entry.scope_id,
+            "tenant_id": entry.tenant_id,
+        }
+        for entry in entries
+    ]
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False))
+    else:
+        for row in rows:
+            print(f"{row['project_id']}\t{row['root']}\t{row['scope_id']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args_in = list(sys.argv[1:] if argv is None else argv)
     if args_in[:1] == ["graph"]:
@@ -264,6 +334,8 @@ def main(argv: list[str] | None = None) -> int:
         from agent_gateway.cli.runtime_status import runtime_command
 
         return runtime_command(args_in[1:])
+    if args_in[:1] == ["projects"]:
+        return projects_command(args_in[1:])
 
     parser = argparse.ArgumentParser(
         prog="agent-gateway", description="AI capability layer for Utility clients"

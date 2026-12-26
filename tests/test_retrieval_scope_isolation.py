@@ -13,7 +13,12 @@ from unittest import mock
 
 from agent_gateway.core import config
 from agent_gateway.core.memory_lifecycle import visible_to
-from agent_gateway.core.principal import Principal, ScopeFilter, ScopeRef
+from agent_gateway.core.principal import (
+    Principal,
+    ScopeFilter,
+    ScopeRef,
+    tenant_public_scope_id,
+)
 from agent_gateway.core.scope import bind_identity
 from agent_gateway.core.settings import StorageLayout
 from agent_gateway.core.tenant import (
@@ -21,12 +26,17 @@ from agent_gateway.core.tenant import (
     bind_tenant_context,
     current_tenant_context,
 )
+from agent_gateway.core import runtime_state
 from agent_gateway.services.memory import graph, store
 from agent_gateway.services.memory.runtime import MemoryRuntime
 from agent_gateway.services.memory.service import MemoryService
 from agent_gateway.services.retrieval import autocalibrate
 from agent_gateway.services.retrieval.arms.lexical import LexicalMemoryArm
-from agent_gateway.services.retrieval.arms.recall import ColdMemoryArm, NotesArm
+from agent_gateway.services.retrieval.arms.recall import (
+    ColdMemoryArm,
+    HotMemoryArm,
+    NotesArm,
+)
 from agent_gateway.services.retrieval.arms.semantic import SemanticArm
 from agent_gateway.services.retrieval.gate import thresholds
 from agent_gateway.services.retrieval.types import Query, RetrievedItem
@@ -362,6 +372,59 @@ class RetrievalScopeIsolationTest(unittest.TestCase):
                 {"metadata": {"scope_id": self.alice.scope_id}}, self.fa
             )
         )
+
+    def test_hot_arm_scope_modes_use_mem0_wildcard_and_scope_visibility(self) -> None:
+        public = tenant_public_scope_id("acme")
+        rows = [
+            {
+                "id": "private",
+                "memory": "alice private needle",
+                "score": 0.9,
+                "metadata": {"owner_scope_id": self.alice.scope_id, "user_id": "alice"},
+            },
+            {
+                "id": "public",
+                "memory": "shared needle",
+                "score": 0.8,
+                "metadata": {"owner_scope_id": public, "user_id": "alice"},
+            },
+        ]
+
+        class FakeHot:
+            filters: dict[str, Any] = {}
+
+            def search(self, _query: str, **kwargs: Any) -> list[dict[str, Any]]:
+                self.filters = dict(kwargs.get("filters") or {})
+                return rows
+
+        hot = FakeHot()
+        authorized = ScopeFilter(
+            "acme",
+            (self.bob.scope_id, public),
+            self.bob.scope_id,
+            mode="authorized",
+        )
+        bob = Principal(
+            tenant_id="acme",
+            user_id="bob",
+            readable_scope_ids=(self.bob.scope_id, public),
+            active_scope_id=self.bob.scope_id,
+            mode="jwt",
+        )
+        ref = ScopeRef("acme", self.bob.scope_id, "bob")
+        with (
+            bind_identity(bob, ref, authorized),
+            mock.patch.object(runtime_state, "get_hot_memory", return_value=hot),
+            mock.patch(
+                "agent_gateway.services.retrieval.arms.recall.memory_store.get_nodes",
+                return_value={},
+            ),
+        ):
+            result = HotMemoryArm(min_score=0.0, scope_filter=authorized).retrieve(
+                Query(text="needle", language="en", root_text="needle"), 5
+            )
+        self.assertEqual(hot.filters["user_id"], "*")
+        self.assertEqual([item.id for item in result.items], ["public"])
 
     def test_notes_arm_scopes_directory_under_jwt(self) -> None:
         root = Path(self._tmp.name) / "notes"

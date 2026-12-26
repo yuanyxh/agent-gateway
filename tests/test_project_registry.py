@@ -159,6 +159,37 @@ class ProjectRegistryTest(unittest.TestCase):
         for timer in timers:
             timer.cancel()
 
+    def test_cli_projects_register_and_list(self) -> None:
+        from agent_gateway.cli import minod
+
+        home = self.base / "cli-home"
+        home.mkdir()
+        env = {
+            "GATEWAY_HOME": str(home),
+            "GATEWAY_USER_ID": "alice",
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            self.assertEqual(
+                minod.main(
+                    [
+                        "projects",
+                        "register",
+                        "--project-id",
+                        "cli-proj",
+                        "--root",
+                        str(self.project),
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(minod.main(["projects", "list", "--json"]), 0)
+            local = TenantContext("local", "alice", str(home))
+            entry = resolve_project_path(local, "cli-proj")
+        self.assertEqual(entry.project_id, "cli-proj")
+        self.assertEqual(entry.scope_id, "personal:alice")
+        self.assertEqual(entry.root, os.path.realpath(self.project))
+        self.assertTrue((home / "projects.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

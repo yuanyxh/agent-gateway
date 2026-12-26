@@ -22,7 +22,7 @@ Gateway 由四个独立角色组成，由宿主 `GatewayProcessSupervisor` 按�
 - `server.auth.mode` 按租户级 YAML 解析，命名租户必须显式配置 `local|jwt`（缺失 fail-closed）；`local` 仅允许 loopback 请求并用 `x-agent-id` 作标签，`jwt` 通过 `server.auth.jwt.*` 验签（issuer/audience/JWKS/算法/时钟偏差/claim 名），`x-tenant-id`/`x-user-id`/`x-agent-id` 不再作为身份依据。JWT 身份含 `Principal(tenant_id,user_id,agent_id,actor_id,run_id,roles,readable_scope_ids,active_scope_id,...)` 与受租户约束的 `ScopeRef`/`ScopeFilter`；自定义 `tenantClaim` 名从未验签 claim 值候选中解析；JWT 部署缺 Bearer 令牌且无法解析租户时返回 `401 unauthorized`；`/mesh/*` 非认证分支只解析租户基础上下文、不要求 `user_id`；JWKS 缓存 TTL 300s、stale 900s、拉取超时 3s、未知 kid 强刷限频 60s，失败 fail-closed 并记 `jwks_refresh`/`jwks_fetch_failed`/`jwks_stale` 与 `auth_denied`/`invalid_token`/`scope_resolved`/`scope_invalid`。
 - `server.mesh.token` 只用于 gateway 间 mesh：配置后所有 `/mesh/*` 请求必须携带匹配 Bearer 令牌（本地错误令牌不再回退 loopback）；未配置令牌时仅允许 loopback 来源。mesh 出站携带 `x-tenant-id`/`x-issuer` 与按租户绑定的 peer token，多租户部署校验 `gatewayId` 唯一、bind/port 一致；非回环绑定且启用 mesh 时必须配置 mesh token，JWT 模式本身不强制 mesh token。
 - 项目统一配置位于 `<stateDir>/config.json`（v1 顶层 / v2 `graph.*` 兼容，graph 对象优先），热重载缓存键含 path/mtime/ctime/size/inode；凭据类键拒绝并记 `project_config_secret_rejected`，解析失败回退默认配置并记 `project_config_invalid`；未知字段（含嵌套段）保留并在写回时保留。
-- 记忆库 schema v12 增加 `scopes`/`networks` 与各表 scope/network 列，重建 `entities`/`anchors`/`entity_aliases`/`anchor_summaries` 复合主键/唯一约束；旧库升级前 `VACUUM INTO` 生成 `pre-v12` 与 `pre-scope` 备份，旧行默认回填个人 scope，支持 `scripts/migrate_memory_scope.py --dry-run/--apply/--limit/--cursor` 与备份失败中止。冷层 scope 迁移 `scripts/migrate_cold_scope.py --limit/--cursor` 返回 `next_cursor` 续跑，图库改写只更新非跨 scope 且同 scope 的边；graph refresh Timer 线程绑定传入租户上下文；`recall` 经 `project_path`/`project_id` 读取已登记项目的 `memory.retrievalMode`，跨租户/未授权模式按 `scope_invalid` 拒绝。
+- 记忆库 schema v12 增加 `scopes`/`networks` 与各表 scope/network 列，重建 `entities`/`anchors`/`entity_aliases`/`anchor_summaries` 复合主键/唯一约束；旧库升级前 `VACUUM INTO` 生成 `pre-v12` 与 `pre-scope` 备份，旧行默认回填个人 scope，支持 `scripts/migrate_memory_scope.py --dry-run/--apply/--limit/--cursor` 与备份失败中止。冷层 scope 迁移 `scripts/migrate_cold_scope.py --limit/--cursor` 返回 `next_cursor` 续跑，图库改写只更新非跨 scope 且同 scope 的边；graph refresh Timer 线程绑定传入租户上下文；`recall` 经 `project_path`/`project_id` 读取已登记项目的 `memory.retrievalMode`，跨租户/未授权模式按 `scope_invalid` 拒绝；`authorized`/`global` 下热层稠密臂以 mem0 通配实体键搜索全部候选，再由 `metadata_visible` 按可读 scope 过滤。
 - 配置按租户根目录的 `agent-gateway.yaml` 解析；命名租户不继承进程级 `QDRANT_PATH` 等 env 覆盖。
 - 运行槽位 `RuntimeSlots` 通过 contextvars 绑定，热/冷 Qdrant 客户端不会跨租户共享。
 - `gateway-edge`、`memory-worker`、`scheduler-worker` 均可通过 `GATEWAY_TENANTS` 加载多租户表；未配置时回退 `GATEWAY_TENANT_ID`/`GATEWAY_TENANT_ROOT`，再回退本地租户。
@@ -60,7 +60,7 @@ Gateway 由四个独立角色组成，由宿主 `GatewayProcessSupervisor` 按�
 
 ## 项目注册与 LLM 路由
 
-- `core/project_registry.py` 是项目白名单的唯一入口：租户 `projects.json` 与配置 `projects` 列表合并，路径经 `realpath` 与 `commonpath` 校验；`project_lookup`/`project_impact`、记忆图工具与 `services/graph/refresh.py` 统一经 `resolve_project_path`，定时器键含 tenant/project。
+- `core/project_registry.py` 是项目白名单的唯一入口：租户 `projects.json` 与配置 `projects` 列表合并，路径经 `realpath` 与 `commonpath` 校验；CLI `agent-gateway projects register|list` 与宿主 local 工作区自动登记共用同一实现；`project_lookup`/`project_impact`、记忆图工具与 `services/graph/refresh.py` 统一经 `resolve_project_path`，定时器键含 tenant/project。
 - `llm/client.py` 的 `resolve_llm_target(context, profile, project)` 统一解析显式 profile、项目 `llm_provider_profile`、`llm.defaultProfile` 与 `llm.*`；token-proxy 的 provider `profile`、`X-Gateway-Profile` 与项目配置决定上游 provider，凭据仅经配置/env 解析且日志脱敏。
 
 ## 已知边界

@@ -213,7 +213,13 @@ class GraphWalkTest(_GraphCase):
 
 class LinkTest(_GraphCase):
     def test_hot_write_records_node_supersede_and_episode(self) -> None:
-        self.node("m0", episode="ep1")
+        link.record_hot_memory(
+            "m0",
+            "old fact",
+            {"episode_id": "ep1"},
+            created_at="2026-02-01",
+            db_path=self.db,
+        )
         link.record_hot_memory(
             "m1",
             "new fact",

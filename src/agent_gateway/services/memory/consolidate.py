@@ -267,6 +267,52 @@ def _payload_scope(payload: dict[str, Any]) -> str:
     return ""
 
 
+def _default_personal_scope(context: TenantContext | None) -> str:
+    from agent_gateway.core.principal import personal_scope_id
+
+    ctx = _ctx(context)
+    return personal_scope_id(ctx.tenant_id, ctx.user_id)
+
+
+def _node_scope(
+    node_id: str,
+    rows: dict[str, dict[str, Any]],
+    db_path: str | None,
+    context: TenantContext | None,
+    known: dict[str, str] | None = None,
+) -> str:
+    entry = rows.get(node_id)
+    if entry is not None:
+        scope = _payload_scope(entry.get("payload") or {})
+        if scope:
+            return scope
+    if known and known.get(node_id):
+        return known[node_id]
+    node = store.get_node(node_id, db_path=db_path)
+    if node:
+        scope = str(
+            node.get("owner_scope_id") or node.get("visibility_scope_id") or ""
+        ).strip()
+        if scope:
+            return scope
+    return _default_personal_scope(context)
+
+
+def _cluster_scope(
+    members: list[str],
+    rows: dict[str, dict[str, Any]],
+    db_path: str | None,
+    context: TenantContext | None,
+) -> str:
+    for member in members:
+        scope = _payload_scope((rows.get(member) or {}).get("payload") or {})
+        if scope:
+            return scope
+    for member in members:
+        return _node_scope(member, rows, db_path, context)
+    return _default_personal_scope(context)
+
+
 def sample_relations(
     *,
     db_path: str | None = None,
@@ -292,6 +338,16 @@ def sample_relations(
     ]
     if len(node_ids) < 2:
         return {"pairs": [], "edges": 0, "clusters": [], "rows": rows}
+    known_scopes = {
+        node_id: str(
+            node.get("owner_scope_id") or node.get("visibility_scope_id") or ""
+        ).strip()
+        for node_id, node in ((n["node_id"], n) for n in nodes)
+    }
+    scopes = {
+        node_id: _node_scope(node_id, rows, db_path, context, known=known_scopes)
+        for node_id in node_ids
+    }
     floor = _similarity_floor(context)
     rng = random.Random(now.date().toordinal())
     budget = min(resolved_sample, len(node_ids) * (len(node_ids) - 1) // 2)
@@ -301,9 +357,7 @@ def sample_relations(
         if len(pairs) >= budget:
             break
         left, right = rng.sample(node_ids, 2)
-        if _payload_scope(rows[left]["payload"]) != _payload_scope(
-            rows[right]["payload"]
-        ):
+        if scopes[left] != scopes[right]:
             continue
         key = (left, right) if left < right else (right, left)
         if key in seen:
@@ -404,15 +458,22 @@ async def _compress_clusters_impl(
     from agent_gateway.services.memory.hot import _write_memory
 
     now = now or datetime.now()
+    ctx = _ctx(context)
     min_members = _tuning(context).compress_min_members
     written = 0
-    skipped = {"generated": 0, "too_few": 0, "already": 0, "empty": 0, "write": 0}
+    skipped = {"generated": 0, "too_few": 0, "already": 0, "write": 0, "empty": 0}
     for members in clusters:
         facts, generated = _cluster_facts(members, rows)
         if generated:
             skipped["generated"] += 1
             continue
-        members = _uncovered_members(members, db_path)
+        from agent_gateway.core.principal import ScopeRef
+
+        cluster_scope = ScopeRef(
+            ctx.tenant_id, _cluster_scope(members, rows, db_path, context)
+        )
+        with _scope_guard(cluster_scope, None, ctx):
+            members = _uncovered_members(members, db_path)
         facts, _ = _cluster_facts(members, rows)
         if len(facts) < min_members:
             skipped["already"] += 1
@@ -437,26 +498,27 @@ async def _compress_clusters_impl(
             )
             skipped["empty"] += 1
             continue
-        result = _write_memory(
-            {
-                "content": summary,
-                "context": str(parsed.get("context") or ""),
-                "generated_by": GENERATED_BY,
-                "tags": [CONSOLIDATION_TAG],
-            },
-            now.isoformat(),
-            db_path=db_path,
-            context=context,
-        )
-        memory_id = result.get("memory_id")
-        if not memory_id:
-            logger.warning("[consolidate] cluster write returned no memory_id")
-            skipped["write"] += 1
-            continue
-        graph.add_edges(
-            [(memory_id, member, "derived_from") for member in members],
-            db_path=db_path,
-        )
+        with _scope_guard(cluster_scope, None, ctx):
+            result = _write_memory(
+                {
+                    "content": summary,
+                    "context": str(parsed.get("context") or ""),
+                    "generated_by": GENERATED_BY,
+                    "tags": [CONSOLIDATION_TAG],
+                },
+                now.isoformat(),
+                db_path=db_path,
+                context=context,
+            )
+            memory_id = result.get("memory_id")
+            if not memory_id:
+                logger.warning("[consolidate] cluster write returned no memory_id")
+                skipped["write"] += 1
+                continue
+            graph.add_edges(
+                [(memory_id, member, "derived_from") for member in members],
+                db_path=db_path,
+            )
         written += 1
     logger.info(
         f"[consolidate] compress: clusters={len(clusters)} written={written} skipped={skipped}"
@@ -504,13 +566,22 @@ def _merge_groups(
     groups: list[list[dict[str, Any]]] = []
     taken: set[str] = set()
     per_episode = config.memory_max_summaries_per_episode(ctx)
+
+    def node_scope(node: dict[str, Any]) -> str:
+        meta = node.get("metadata") or {}
+        return str(
+            node.get("owner_scope_id")
+            or meta.get("scope_id")
+            or meta.get("owner_scope_id")
+            or ""
+        )
+
     if per_episode:
         buckets: dict[str, list[dict[str, Any]]] = {}
         for node in summaries:
             meta = node.get("metadata") or {}
             episode = str(meta.get("episode_id") or "")
-            scope = str(meta.get("scope_id") or meta.get("owner_scope_id") or "")
-            buckets.setdefault(f"{scope}\x00{episode}", []).append(node)
+            buckets.setdefault(f"{node_scope(node)}\x00{episode}", []).append(node)
         for items in buckets.values():
             victims = foldable(_over_budget(items, per_episode))
             if len(victims) < 2:
@@ -520,9 +591,7 @@ def _merge_groups(
     rest = [node for node in summaries if node["node_id"] not in taken]
     scoped: dict[str, list[dict[str, Any]]] = {}
     for node in rest:
-        meta = node.get("metadata") or {}
-        scope = str(meta.get("scope_id") or meta.get("owner_scope_id") or "")
-        scoped.setdefault(scope, []).append(node)
+        scoped.setdefault(node_scope(node), []).append(node)
     for items in scoped.values():
         victims = foldable(_over_budget(items, config.memory_max_summaries(ctx)))
         if len(victims) >= 2:
@@ -575,9 +644,18 @@ async def _merge_summaries_impl(
         return 0
     protect_at = config.memory_protect_importance(ctx)
     merged = 0
+    from agent_gateway.core.principal import ScopeRef
+
     for group in _merge_groups(_summary_nodes(db_path, ctx), ctx):
         kept = [node for node in group if not _is_protected(node, protect_at)]
-        merged += await _merge_group(kept, db_path=db_path, now=now, context=ctx)
+        if len(kept) < 2:
+            continue
+        group_scope = ScopeRef(
+            ctx.tenant_id,
+            _node_scope(str(kept[0]["node_id"]), {}, db_path, ctx),
+        )
+        with _scope_guard(group_scope, None, ctx):
+            merged += await _merge_group(kept, db_path=db_path, now=now, context=ctx)
     return merged
 
 
