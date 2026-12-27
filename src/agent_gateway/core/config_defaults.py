@@ -233,3 +233,10 @@ class CacheConfig:
 @dataclass(frozen=True)
 class ObserveConfig:
     stats_retention_days: int = 30
+
+
+#: Default proxy pricing configuration (user-configured per upstream model).
+PROXY_PRICING_DEFAULTS: dict[str, Any] = {
+    "currencySymbol": "¥",
+    "models": [],
+}

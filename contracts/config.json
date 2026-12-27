@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 378,
+  "key_count": 379,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -4505,6 +4505,28 @@
       },
       "description": "env-mapped configuration with YAML fallback"
     },
+    "server.proxy.pricing": {
+      "path": "server.proxy.pricing",
+      "type": "object",
+      "default": {},
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "host",
+      "writable_by": [
+        "host"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "fields": {
+          "currencySymbol": "string",
+          "models": "array"
+        }
+      },
+      "description": ""
+    },
     "server.mesh.enabled": {
       "path": "server.mesh.enabled",
       "type": "boolean",
@@ -7574,7 +7596,7 @@
       ]
     },
     "host": {
-      "count": 24,
+      "count": 25,
       "keys": [
         "graph.languages",
         "graph.stateDir",
@@ -7599,7 +7621,8 @@
         "server.mesh.peers",
         "server.mesh.token",
         "server.proxy.enabled",
-        "server.proxy.port"
+        "server.proxy.port",
+        "server.proxy.pricing"
       ]
     },
     "shared": {

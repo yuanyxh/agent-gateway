@@ -41,6 +41,7 @@ SERVER_TOOL_NAMES: tuple[str, ...] = (
     "tool_resource",
     "websearch_engine",
     "read_url",
+    "usage_cost",
 )
 MESH_TOOL_NAMES: tuple[str, ...] = (
     "service_list",
@@ -69,6 +70,7 @@ CATEGORIES: dict[str, str] = {
     "tool_resource": "resource",
     "websearch_engine": "web",
     "read_url": "web",
+    "usage_cost": "usage",
     "service_list": "mesh",
     "service_send": "mesh",
     "service_inbox": "mesh",

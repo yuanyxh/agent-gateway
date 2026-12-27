@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-This page lists the arguments, defaults, and response notes for all 24 static MCP tools exposed by agent-gateway, plus dynamic skill tools. For connection steps, client configuration, and curl examples, see the [MCP access guide](../guides/mcp.md).
+This page lists the arguments, defaults, and response notes for all 25 static MCP tools exposed by agent-gateway, plus dynamic skill tools. For connection steps, client configuration, and curl examples, see the [MCP access guide](../guides/mcp.md).
 
 ## Endpoint and Result Format
 
@@ -83,6 +83,7 @@ Other dimension fields `episode_id`, `project`, `project_id`, `project_path`, `t
 | `websearch_engine` | `query` | `limit=5`, `fetch_top=0`, `max_chars=6000`, `engines` | Search multiple engines; `fetch_top` fetches up to 3 pages |
 | `read_url` | `url` | `max_chars=0` (unlimited), `use_proxy=false` | Read a page as Markdown |
 | `tool_resource` | `parentName`, `path` | — | Read a file under a skill's `references/` or `scripts/` |
+| `usage_cost` | — | `date` (defaults to today in the selected timezone), `timezone` (defaults to the current system timezone), `days=0` (end date only by default; `N` counts back `N` days from the end date inclusive) | Query daily or lookback-range usage and computed cost per upstream model |
 
 - `project_impact` accepts `direction` values `callers`, `callees`, and `both`; `target` can be a symbol name, `Class.method`, file path, or `file:<path>`.
 - `read_url` with `use_proxy=true` tries third-party readers only when local extraction fails or hits a login shell, and only for public, non-sensitive URLs. Paywalls, blocking, and render tiers are covered in [Web access](../guides/web-access.md).

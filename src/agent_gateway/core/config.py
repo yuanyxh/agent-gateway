@@ -767,6 +767,34 @@ def proxy_context_warn_tokens(context: TenantContext | None = None) -> int:
     )
 
 
+def proxy_pricing(context: TenantContext | None = None) -> dict[str, JsonValue]:
+    """Per-model pricing rules as edited by the user (validated by the pricing engine)."""
+    from agent_gateway.core.config_defaults import PROXY_PRICING_DEFAULTS
+
+    node = _yaml_node("server.proxy.pricing", None, context)
+    default_symbol = str(PROXY_PRICING_DEFAULTS["currencySymbol"])
+    symbol: JsonValue = default_symbol
+    models: list[JsonValue] = []
+    if isinstance(node, dict):
+        raw_symbol = node.get("currencySymbol")
+        if raw_symbol is not None:
+            symbol = raw_symbol if isinstance(raw_symbol, str) else ""
+        raw_models = node.get("models")
+        if isinstance(raw_models, list):
+            for item in raw_models:
+                if not isinstance(item, dict):
+                    continue
+                model = item.get("model", "")
+                formula = item.get("formula", "")
+                models.append(
+                    {
+                        "model": model if isinstance(model, str) else "",
+                        "formula": formula if isinstance(formula, str) else "",
+                    }
+                )
+    return {"currency_symbol": symbol, "models": models}
+
+
 def memory_protect_importance(context: TenantContext | None = None) -> int | None:
     """Importance at or above which contradiction checks skip a memory."""
     return _env_int_or_none("MEMORY_PROTECT_IMPORTANCE", positive=True, context=context)

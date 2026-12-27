@@ -84,8 +84,8 @@ def _probe_app() -> Starlette:
 
 class McpServerWiringTest(unittest.TestCase):
     def test_tools_list_contains_static_and_skill_tools(self) -> None:
-        # 16 legacy tools + 8 mesh service_* tools, plus every scanned skill.
-        expected = 24 + len(scan_skills())
+        # 17 legacy tools + 8 mesh service_* tools, plus every scanned skill.
+        expected = 25 + len(scan_skills())
         with _client() as client:
             client.post("/", json=INITIALIZE, headers=ACCEPT)
             body = _rpc(client, 2, "tools/list")

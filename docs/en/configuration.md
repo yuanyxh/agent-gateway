@@ -85,6 +85,7 @@ Endpoints, SSE, and client setup are covered in [MCP service](guides/mcp.md).
 | `server.proxy.toolOutputDedup` | `true` | Folds byte-identical repeated tool results into a short notice; env `MODEL_PROXY_TOOL_OUTPUT_DEDUP` |
 | `server.proxy.responseAnnotationEnabled` | `true` | Appends a rewrite summary line to final text replies; env `MODEL_PROXY_RESPONSE_NOTE` |
 | `server.proxy.contextWarnTokens` | `300000` | Suggests a new session once context tokens exceed this value; `0` disables; env `MODEL_PROXY_CONTEXT_WARN` |
+| `server.proxy.pricing` | `{}` | Per-actual-upstream-model pricing rules with `currencySymbol` (one character, default `¥`) and `models` (`model`, `formula` each); used for daily cost and the response-note cost segment |
 
 Fields of each `server.proxy.providers` item:
 

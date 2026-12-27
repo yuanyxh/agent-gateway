@@ -90,7 +90,7 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | 流式响应 | 请求 `stream: true` 时以 SSE 转发；协议转换开启时按行转换事件 |
 | 工具输出去重 | 同一会话中内容字节完全相同的工具结果，第二次起替换为短提示并指向首次调用，保留第一份；由 `toolOutputDedup` 控制 |
 | Shell 输出瘦身 | 仅作用于 shell 类工具输出：超长内容保留头尾并插入截断标记、无损压缩 JSON、折叠重复行、按命令规则裁剪；由 `outputFilter` 控制 |
-| 响应注记 | 在最终文本回复末尾追加一行改写摘要与模型名；上下文 token 超过 `contextWarnTokens` 时提示新开会话；下一轮请求自动剥离该行 |
+| 响应注记 | 在最终文本回复末尾追加一行改写摘要与模型名；上下文 token 超过 `contextWarnTokens` 时提示新开会话；配置 `pricing` 后在首段模型名后显示当前上游模型的当天费用（如 `deepseek-flash - 已使用 33.51¥`）；下一轮请求自动剥离该行 |
 | 客户端分类器请求 | 识别分类器类请求后跳过内容改写，把模型覆盖为 `classifierModel`，关闭思考并把过小的输出上限提升到 `256`；异常时重试一次；由 `clientAccel` 控制 |
 | 客户端文本识别 | `clientText` 声明续写前缀、摘要前缀与注入标签，用于用量解析 |
 
@@ -110,6 +110,7 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | `server.proxy.toolOutputDedup` | `true` | `MODEL_PROXY_TOOL_OUTPUT_DEDUP` | 重复工具输出去重 |
 | `server.proxy.responseAnnotationEnabled` | `true` | `MODEL_PROXY_RESPONSE_NOTE` | 响应注记开关 |
 | `server.proxy.contextWarnTokens` | `300000` | `MODEL_PROXY_CONTEXT_WARN` | 上下文提示 token 线 |
+| `server.proxy.pricing` | `{}` | 无 | 按上游模型的计费公式与单字符币种符号 |
 
 - provider 字段在 YAML 中使用 `apiFormat`、`apiKey`，在环境变量 JSON 中使用 `api_format`、`api_key`；其余为 `name`、`url`、`models`、`aliases`。
 - `outputFilter` 未设置 `maxBytes` 时使用内置上限 8000 字节，`formatCompress` 默认开启，`foldRepeatedLines` 默认关闭；`rules` 可声明 `command`、`subcommand`、`maxBytes`、`dropLines`、`keepLines`。
@@ -126,6 +127,7 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
 - `/usage/summary` 返回所选区间的输入、输出与缓存读取 token 汇总及请求计数，`days` 参数接受 1–90，默认 7。
+- MCP 工具 `usage_cost` 按天或回溯区间返回各上游模型的用量与计算费用，`date` 默认所选时区的今天，`timezone` 默认系统当前时区且可传 IANA 时区名，`days` 默认 `0` 仅查询截止日期当天、`N` 表示从截止日期往前数 `N` 天到截止日期（含首尾）；未配置公式的模型标记为未计价。
 - `/usage/tools` 按 `days`（1–90，默认 7）统计工具调用次数，旧记录单独统计。
 - `/usage/layers` 按 `level`（`core`、`process`、`other`，默认 `core`）分页返回明细，支持 `limit` 与 `offset`。
 - 用量记录中的输入预览总长上限 1000 字符、核心轮次用户输入总长上限 2000 字符（单条消息仍按 200/500 字符截取，超限以 `…` 结尾）；只有核心完成轮次保存用户输入，其余轮次留空。历史记录可用 `agent-gateway usage cleanup` 幂等裁剪并回收空间。

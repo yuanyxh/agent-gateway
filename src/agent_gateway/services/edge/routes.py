@@ -56,7 +56,7 @@ _MEMORY_TOOLS = (
     "project_lookup",
     "project_impact",
 )
-LOCAL_TOOLS = ("tool_resource", "websearch_engine", "read_url")
+LOCAL_TOOLS = ("tool_resource", "websearch_engine", "read_url", "usage_cost")
 MESH_ROUTE_PATHS = {
     "/mesh/register",
     "/mesh/deregister",
@@ -340,6 +340,58 @@ async def _handle_read_url(arguments: dict[str, Any]) -> list[TextContent]:
     return [TextContent(type="text", text=_dumps(result))]
 
 
+async def _handle_usage_cost(arguments: dict[str, Any]) -> list[TextContent]:
+    arguments.pop("_ctx", None)
+    date_arg = arguments.get("date")
+    tz_arg = arguments.get("timezone")
+    days_arg = arguments.get("days")
+    if days_arg is None:
+        days = 0
+    elif isinstance(days_arg, bool) or not isinstance(days_arg, int) or days_arg < 0:
+        return [
+            TextContent(
+                type="text",
+                text=_dumps({"error": "days must be a non-negative integer"}),
+            )
+        ]
+    else:
+        days = days_arg
+    if date_arg is not None and not isinstance(date_arg, str):
+        return [
+            TextContent(type="text", text=_dumps({"error": "date must be a string"}))
+        ]
+    if tz_arg is not None and not isinstance(tz_arg, str):
+        return [
+            TextContent(
+                type="text", text=_dumps({"error": "timezone must be a string"})
+            )
+        ]
+    context = current_tenant_context()
+    if context is None:
+        return [TextContent(type="text", text=_dumps({"error": "tenant_invalid"}))]
+    from agent_gateway.core.scope import current_principal, current_scope_filter
+    from agent_gateway.services.usage.cost import (
+        UsageCostError,
+        usage_cost_for_day,
+    )
+
+    principal = current_principal()
+    scope_filter = current_scope_filter()
+    try:
+        result = await asyncio.to_thread(
+            usage_cost_for_day,
+            context,
+            date_arg,
+            tz_arg,
+            days=days,
+            principal=principal,
+            scope_filter=scope_filter,
+        )
+    except UsageCostError as exc:
+        return [TextContent(type="text", text=_dumps({"error": str(exc)}))]
+    return [TextContent(type="text", text=_dumps(result.to_dict()))]
+
+
 async def _handle_tool_resource(arguments: dict[str, Any]) -> list[TextContent]:
     arguments.pop("_ctx", None)
     parent_name = str(arguments.get("parentName", "")).strip()
@@ -478,6 +530,8 @@ class EdgeToolDispatcher:
             return _handle_read_url
         if name == "tool_resource":
             return _handle_tool_resource
+        if name == "usage_cost":
+            return _handle_usage_cost
         raise KeyError(name)
 
     async def dispatch(self, name: str, arguments: dict[str, Any]) -> list[TextContent]:

@@ -63,6 +63,7 @@ data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{...}"
 | Project graph | `project_lookup`: locate a symbol or file definition with caller context | `project_impact`: analyze multi-hop impact of a change |
 | Web | `websearch_engine`: search multiple engines and optionally fetch page text | `read_url`: read a URL and convert it to Markdown |
 | Resource | `tool_resource`: read a skill's reference file or script | — |
+| Usage | `usage_cost`: query daily or lookback-range usage and computed cost per model | — |
 | Mesh | `service_list`: list local and peer service cards | `service_send`: send a message to a service |
 | Mesh | `service_inbox`: read a service inbox | `service_start`: ask a startable service to start |
 | Mesh | `service_heartbeat`: refresh a heartbeat and status | `service_probe`: check whether a service is alive |

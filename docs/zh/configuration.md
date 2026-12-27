@@ -85,6 +85,7 @@ agent-gateway --check-contracts
 | `server.proxy.toolOutputDedup` | `true` | 将逐字节相同的重复工具结果折叠为短提示；env `MODEL_PROXY_TOOL_OUTPUT_DEDUP` |
 | `server.proxy.responseAnnotationEnabled` | `true` | 在最终文本回复末尾追加一行改写摘要；env `MODEL_PROXY_RESPONSE_NOTE` |
 | `server.proxy.contextWarnTokens` | `300000` | 上下文超过该 token 数时提示新开会话，`0` 关闭；env `MODEL_PROXY_CONTEXT_WARN` |
+| `server.proxy.pricing` | `{}` | 按上游真实模型配置的计费规则，字段 `currencySymbol`（单字符，默认 `¥`）与 `models`（每项 `model`、`formula`）；用于按天费用与响应注记费用段 |
 
 `server.proxy.providers` 每项字段：
 

@@ -1729,7 +1729,9 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 return None
 
         class _Sink:
-            def __init__(self, _parts: list[str], _lang: str, *_args: Any) -> None:
+            def __init__(
+                self, _parts: list[str], _lang: str, *_args: Any, **_kwargs: Any
+            ) -> None:
                 self.message_starts = 2
 
             def feed(self, chunk: bytes) -> bytes:

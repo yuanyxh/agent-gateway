@@ -1127,6 +1127,17 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         low=0,
         owner=OWNER_SHARED,
     )
+    obj_key(
+        "server.proxy.pricing",
+        {},
+        owner=OWNER_HOST,
+        constraints={
+            "fields": {
+                "currencySymbol": "string",
+                "models": "array",
+            }
+        },
+    )
 
     bool_key("server.mesh.enabled", True, owner=OWNER_HOST)
     str_key("server.mesh.gatewayId", "", owner=OWNER_HOST)

@@ -73,6 +73,23 @@ def _body_error_message(body: bytes) -> str:
     return str(error) if error else ""
 
 
+def _note_cost_lookup(context: Any) -> Any:
+    """Return a per-response lookup for the model's cost accumulated today."""
+
+    def lookup(model: str) -> tuple[str, str] | None:
+        from agent_gateway.services.usage.cost import model_day_cost
+
+        try:
+            return model_day_cost(context, model)
+        except Exception as exc:  # noqa: BLE001 - note cost must not break forwarding
+            logger.warning(
+                json.dumps({"msg": "note_cost_lookup_failed", "error": str(exc)})
+            )
+            return None
+
+    return lookup
+
+
 def _apply_rewrites(state: _ProxyState) -> None:
     """Client-format rewrites before forwarding; the record copy stays untouched."""
     cfg = state.proxy_config
@@ -463,17 +480,25 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             cfg = state.proxy_config
                             if cfg.response_note_enabled and not state.skip_rewrites:
                                 lang = ui_language(context=cfg.context)
+                                billing_model = getattr(
+                                    state, "upstream_model", ""
+                                ) or str(state.request_body.get("model", ""))
+                                cost_lookup = _note_cost_lookup(cfg.context)
                                 if is_sse:
                                     note_sink = SSENoteInjector(
                                         state.note_parts,
                                         lang,
                                         cfg.context_warn_tokens,
+                                        cost_lookup=cost_lookup,
+                                        billing_model=billing_model,
                                     )
                                 elif upstream_resp.status < 400:
                                     note_sink = NoteBodyBuffer(
                                         state.note_parts,
                                         lang,
                                         cfg.context_warn_tokens,
+                                        cost_lookup=cost_lookup,
+                                        billing_model=billing_model,
                                     )
                             if (
                                 (guard is not None or retry_guard is not None)
@@ -726,6 +751,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 route_reason=state.route_reason,
                                 route_detail=state.route_detail,
                                 requested_model=state.requested_model,
+                                upstream_model=state.upstream_model,
                                 context=state.proxy_config.context,
                             )
                         )

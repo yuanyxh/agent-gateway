@@ -34,25 +34,13 @@ def _usage_context(request: web.Request) -> TenantContext:
 
 def _usage_scope_sql(request: web.Request) -> tuple[str, list[object], TenantContext]:
     from agent_gateway.core.scope import current_principal, current_scope_filter
+    from agent_gateway.services.usage.scope import usage_scope_sql
 
     ctx = _usage_context(request)
     principal = request.get("principal") or current_principal()
     scope_filter = request.get("scope_filter") or current_scope_filter()
-    if principal is None or principal.mode == "local":
-        return "", [], ctx
-    scopes = list(
-        scope_filter.readable_scope_ids
-        if scope_filter is not None
-        else principal.readable_scope_ids
-    )
-    if not scopes:
-        return "1=0", [], ctx
-    marks = ",".join("?" for _ in scopes)
-    sql = (
-        f"tenant_id=? AND (scope_id IN ({marks}) "
-        "OR (COALESCE(scope_id, '') = '' AND user_id=?))"
-    )
-    return sql, [ctx.tenant_id, *scopes, ctx.user_id], ctx
+    sql, params = usage_scope_sql(ctx, principal, scope_filter)
+    return sql, params, ctx
 
 
 def _models_schema_for(request: web.Request) -> str:

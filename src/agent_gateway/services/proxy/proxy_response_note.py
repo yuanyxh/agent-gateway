@@ -32,6 +32,7 @@ from __future__ import annotations
 import codecs
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 from agent_gateway.core import config
@@ -95,11 +96,25 @@ def build_note(
     lang: str,
     context_tokens: int | None = None,
     warn_tokens: int | None = None,
+    *,
+    cost: tuple[str, str] | None = None,
+    cost_model: str = "",
 ) -> str | None:
     """Build the appended line; None when the model name is unavailable."""
     if not model:
         return None
-    segs = [model]
+    if cost is not None:
+        cost_text, symbol = cost
+        first = t(
+            "proxy.note.cost",
+            lang=lang,
+            model=cost_model or model,
+            cost=cost_text,
+            symbol=symbol,
+        )
+    else:
+        first = model
+    segs = [first]
     ctx = _context_segment(context_tokens, lang, warn_tokens)
     if ctx:
         segs.append(ctx)
@@ -118,15 +133,51 @@ NOTE_APPLIED_PREFIXES: tuple[str, ...] = tuple(
 )
 NOTE_EMPTY_EXACT: frozenset[str] = frozenset(all_templates("proxy.note.empty").values())
 
-_MODEL_SEG_RE = re.compile(r"[\w.\-]+")
+_MODEL_SEG_RE = re.compile(r"[^\s|]+")
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+_COST_FIELDS = {
+    "model": r"[^|]+?",
+    "cost": r"\d+\.\d{2}",
+    "symbol": r"\S",
+}
+
+
+def _cost_segment_regex(template: str) -> re.Pattern[str]:
+    parts: list[str] = []
+    last = 0
+    for match in _PLACEHOLDER_RE.finditer(template):
+        parts.append(re.escape(template[last : match.start()]))
+        field = match.group(1)
+        parts.append(f"(?:{_COST_FIELDS.get(field, r'.+?')})")
+        last = match.end()
+    parts.append(re.escape(template[last:]))
+    return re.compile("^" + "".join(parts) + "$")
+
+
+NOTE_COST_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    _cost_segment_regex(tpl) for tpl in all_templates("proxy.note.cost").values()
+)
+
+
+def _is_cost_segment(segment: str) -> bool:
+    return any(pattern.fullmatch(segment) for pattern in NOTE_COST_PATTERNS)
 
 
 def is_note_line(line: str) -> bool:
     """Whether a line has the shape of the appended note — used to strip the model's echoes of it."""
     segs = [s.strip() for s in line.split(SEG_JOIN)]
-    if len(segs) < 2 or not _MODEL_SEG_RE.fullmatch(segs[0]):
+    if len(segs) < 2:
         return False
-    tail = segs[-1]
+    first = segs[0]
+    if not (_is_cost_segment(first) or _MODEL_SEG_RE.fullmatch(first)):
+        return False
+    body = segs[1:]
+    if body and _is_cost_segment(body[-1]):
+        body = body[:-1]
+    if not body:
+        return False
+    tail = body[-1]
     return tail in NOTE_EMPTY_EXACT or tail.startswith(NOTE_APPLIED_PREFIXES)
 
 
@@ -202,9 +253,20 @@ def append_note_to_body(
     lang: str,
     context_tokens: int | None = None,
     warn_tokens: int | None = None,
+    *,
+    cost: tuple[str, str] | None = None,
+    cost_model: str = "",
 ) -> bool:
     """Non-streaming: merge the appended line into the last text block."""
-    note = build_note(model, parts, lang, context_tokens, warn_tokens)
+    note = build_note(
+        model,
+        parts,
+        lang,
+        context_tokens,
+        warn_tokens,
+        cost=cost,
+        cost_model=cost_model,
+    )
     if note is None:
         return False
     content = resp.get("content")
@@ -223,10 +285,20 @@ def append_note_to_body(
 class SSENoteInjector:
     """Feed anthropic SSE bytes segment by segment, inserting the appended line before the final text block closes."""
 
-    def __init__(self, parts: list[str], lang: str, warn_tokens: int | None = None):
+    def __init__(
+        self,
+        parts: list[str],
+        lang: str,
+        warn_tokens: int | None = None,
+        *,
+        cost_lookup: Callable[[str], tuple[str, str] | None] | None = None,
+        billing_model: str = "",
+    ):
         self._parts = parts
         self._lang = lang
         self._warn_tokens = warn_tokens
+        self._cost_lookup = cost_lookup
+        self._billing_model = billing_model
         self._note: str | None = None
         self._buf = ""
         self._block_type: dict[int | None, Any] = {}
@@ -289,12 +361,21 @@ class SSENoteInjector:
             self.message_starts += 1
             message = data.get("message") or {}
             model = message.get("model") or ""
+            cost: tuple[str, str] | None = None
+            cost_model = self._billing_model or model
+            if self._cost_lookup is not None and cost_model:
+                try:
+                    cost = self._cost_lookup(cost_model)
+                except Exception:  # noqa: BLE001 - note cost must not break streaming
+                    cost = None
             self._note = build_note(
                 model,
                 self._parts,
                 self._lang,
                 context_tokens_of(message.get("usage") or {}),
                 self._warn_tokens,
+                cost=cost,
+                cost_model=cost_model,
             )
         elif etype in ("message_delta", "message_stop"):
             return self._release_pending(is_last=True) + event
@@ -336,10 +417,20 @@ class SSENoteInjector:
 class NoteBodyBuffer:
     """Non-streaming response: buffer the full body first, then parse and append."""
 
-    def __init__(self, parts: list[str], lang: str, warn_tokens: int | None = None):
+    def __init__(
+        self,
+        parts: list[str],
+        lang: str,
+        warn_tokens: int | None = None,
+        *,
+        cost_lookup: Callable[[str], tuple[str, str] | None] | None = None,
+        billing_model: str = "",
+    ):
         self._parts = parts
         self._lang = lang
         self._warn_tokens = warn_tokens
+        self._cost_lookup = cost_lookup
+        self._billing_model = billing_model
         self._raw = bytearray()
 
     def feed(self, chunk: bytes) -> bytes:
@@ -356,8 +447,22 @@ class NoteBodyBuffer:
             return raw
         model = resp.get("model") or ""
         ctx = context_tokens_of(resp.get("usage") or {})
+        cost: tuple[str, str] | None = None
+        cost_model = self._billing_model or model
+        if self._cost_lookup is not None and cost_model:
+            try:
+                cost = self._cost_lookup(cost_model)
+            except Exception:  # noqa: BLE001 - note cost must not break responses
+                cost = None
         if not append_note_to_body(
-            resp, model, self._parts, self._lang, ctx, self._warn_tokens
+            resp,
+            model,
+            self._parts,
+            self._lang,
+            ctx,
+            self._warn_tokens,
+            cost=cost,
+            cost_model=cost_model,
         ):
             return raw
         return json.dumps(resp, ensure_ascii=False).encode()

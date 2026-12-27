@@ -80,6 +80,7 @@ flowchart TD
 | `services/retrieval/` | 检索管线、重排、追踪、重建与下限校准 | [记忆系统](guides/memory.md) |
 | `services/scheduler/`、`services/runtime/` | 调度 worker、租约、定时任务与运行态辅助 | [运维操作](guides/operations.md) |
 | `services/proxy/` | 模型代理、协议转换、provider 路由、输出处理与用量 | [模型代理](guides/token-proxy.md) |
+| `services/usage/` | 可配置计价公式求值与按天用量费用聚合（proxy 与 edge 共用） | [模型代理](guides/token-proxy.md) |
 | `services/quality/` | 质量评分引擎、服务、缓存与统计 | [配置指南](configuration.md) |
 | `services/summarize/` | 每日摘要流水线、锁与节流 | [运维操作](guides/operations.md) |
 | `services/graph/` | 项目符号与调用图索引、解析器与查询 | [项目图](guides/project-graph.md) |

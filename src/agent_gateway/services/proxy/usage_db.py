@@ -64,6 +64,7 @@ def init_db(context: TenantContext | None = None) -> None:
             response_valid INTEGER DEFAULT 1,
             model TEXT,
             requested_model TEXT,
+            upstream_model TEXT,
             input_tokens INTEGER DEFAULT 0,
             output_tokens INTEGER DEFAULT 0,
             cache_read_tokens INTEGER DEFAULT 0,
@@ -171,6 +172,31 @@ def init_db(context: TenantContext | None = None) -> None:
     if "route_detail" not in columns:
         conn.execute("ALTER TABLE api_usage ADD COLUMN route_detail TEXT")
         conn.commit()
+    if "upstream_model" not in columns:
+        conn.execute("ALTER TABLE api_usage ADD COLUMN upstream_model TEXT")
+        conn.commit()
+    # Backfill actual upstream model for old rows: alias_match stores it in route_detail
+    # (`... upstream=<model>`), otherwise the recorded response model is the best key.
+    conn.execute(
+        "UPDATE api_usage SET upstream_model = ("
+        " CASE"
+        "   WHEN instr(COALESCE(route_detail, ''), 'upstream=') > 0 AND"
+        "        substr(COALESCE(route_detail, ''),"
+        "               instr(route_detail, 'upstream=') + 9) != ''"
+        "   THEN CASE"
+        "          WHEN instr(substr(route_detail, instr(route_detail, 'upstream=') + 9), ' ') > 0"
+        "          THEN substr(substr(route_detail, instr(route_detail, 'upstream=') + 9), 1,"
+        "                      instr(substr(route_detail, instr(route_detail, 'upstream=') + 9), ' ') - 1)"
+        "          ELSE substr(route_detail, instr(route_detail, 'upstream=') + 9)"
+        "        END"
+        "   ELSE model"
+        " END)"
+        " WHERE upstream_model IS NULL OR upstream_model = ''"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_api_usage_upstream ON api_usage(upstream_model, timestamp)"
+    )
+    conn.commit()
     # Request id shared by the proxy log, api_usage and the response header.
     if "trace_id" not in columns:
         conn.execute("ALTER TABLE api_usage ADD COLUMN trace_id TEXT")

@@ -16,7 +16,7 @@
       ]
     }
   },
-  "tool_count": 24,
+  "tool_count": 25,
   "tools": [
     {
       "name": "remember",
@@ -1954,6 +1954,76 @@
           "failure_kind",
           "hint"
         ]
+      }
+    },
+    {
+      "name": "usage_cost",
+      "description": "Trigger: you need the token usage or computed cost of proxied model calls for a day or a lookback range. Returns per-model usage and cost for the selected day and optional preceding days (defaults to today in the system timezone; days=0 means only that day).",
+      "input_schema": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional date in YYYY-MM-DD; defaults to today in the selected timezone"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional IANA timezone name such as Asia/Shanghai; defaults to the system timezone"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional non-negative integer days to count back from date/today; 0 = only that day (default)"
+          }
+        },
+        "type": "object"
+      },
+      "required": [],
+      "properties": [
+        "date",
+        "days",
+        "timezone"
+      ],
+      "defaults": {
+        "date": null,
+        "timezone": null,
+        "days": null
+      },
+      "category": "usage",
+      "source": "services.mcp.server_tools.register_tools",
+      "error_codes": [],
+      "response": {
+        "content": "text",
+        "format": "json",
+        "fields": [
+          "ok",
+          "results",
+          "error",
+          "success"
+        ],
+        "notes": "handler-specific JSON; error field is a message when no stable code applies"
       }
     },
     {

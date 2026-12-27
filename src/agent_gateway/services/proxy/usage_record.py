@@ -93,6 +93,7 @@ async def record_usage(
     route_reason: str = "",
     route_detail: str = "",
     requested_model: str = "",
+    upstream_model: str = "",
     context: TenantContext | None = None,
 ) -> None:
     """Record the token usage of one API call."""
@@ -105,6 +106,8 @@ async def record_usage(
     resp_ctx = extract_response_context(response_body)
 
     model = response_body.get("model", "unknown")
+    if not upstream_model:
+        upstream_model = model
     stop_reason = resp_ctx["stop_reason"]
 
     # Use error_message from resp_ctx (if not provided)
@@ -145,6 +148,7 @@ async def record_usage(
         "response_valid": resp_ctx["response_valid"],
         "model": model,
         "requested_model": requested_model,
+        "upstream_model": upstream_model,
         "input_tokens": usage["input_tokens"],
         "output_tokens": usage["output_tokens"],
         "cache_read_tokens": usage["cache_read_tokens"],
@@ -174,12 +178,13 @@ async def record_usage(
                 "INSERT INTO api_usage "
                 "(timestamp, request_type, context_summary, "
                 "input_preview, actual_user_input, input_message_count, has_tool_result, output_preview, "
-                "output_type, stop_reason, response_valid, model, requested_model, input_tokens, "
+                "output_type, stop_reason, response_valid, model, requested_model, "
+                "upstream_model, input_tokens, "
                 "output_tokens, cache_read_tokens, cache_write_tokens, "
                 "latency_ms, api_format, request_level, tool_name, tool_names, parent_id, "
                 "route_tier, route_reason, route_detail, error_message, trace_id, "
                 "tenant_id, user_id, scope_id, agent_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     record["timestamp"],
                     record["request_type"],
@@ -194,6 +199,7 @@ async def record_usage(
                     record["response_valid"],
                     record["model"],
                     record["requested_model"],
+                    record["upstream_model"],
                     record["input_tokens"],
                     record["output_tokens"],
                     record["cache_read_tokens"],
@@ -216,6 +222,14 @@ async def record_usage(
                 ),
             )
             record_id = cursor.lastrowid
+        try:
+            from agent_gateway.services.usage.cost import (
+                invalidate_usage_cost_cache,
+            )
+
+            invalidate_usage_cost_cache()
+        except Exception:  # noqa: BLE001 - cache invalidation must not break recording
+            pass
         logger.info(
             json.dumps(
                 {

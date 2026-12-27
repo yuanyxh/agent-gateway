@@ -737,3 +737,24 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
             "read_url",
             {"url": url, "max_chars": max_chars, "use_proxy": use_proxy},
         )
+
+    @tool(name="usage_cost", description=TOOL_DESCRIPTIONS["usage_cost"])
+    async def usage_cost(
+        date: Annotated[
+            str | None,
+            Field(description=param_text("param.usage_cost_date")),
+        ] = None,
+        timezone: Annotated[
+            str | None,
+            Field(description=param_text("param.usage_cost_timezone")),
+        ] = None,
+        days: Annotated[
+            int | None,
+            Field(description=param_text("param.usage_cost_days")),
+        ] = None,
+    ) -> str:
+        return await _run(
+            handlers,
+            "usage_cost",
+            _compact({"date": date, "timezone": timezone, "days": days}),
+        )

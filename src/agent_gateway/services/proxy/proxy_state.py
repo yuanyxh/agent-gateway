@@ -56,6 +56,8 @@ class _ProxyState:
     #: 命中的请求策略；None 表示默认处理。
     proxy_config: ProxyConfig
     policy: RequestPolicy | None = None
+    #: Model actually sent upstream after alias/classifier resolution (billing key).
+    upstream_model: str = ""
 
     @property
     def skip_rewrites(self) -> bool:
@@ -219,4 +221,5 @@ async def _prepare_request(
         route_detail=route_detail,
         policy=policy,
         proxy_config=cfg,
+        upstream_model=upstream_model,
     )

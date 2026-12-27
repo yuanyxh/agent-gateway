@@ -49,6 +49,7 @@ EXPECTED_TOOLS = {
     "tool_resource",
     "websearch_engine",
     "read_url",
+    "usage_cost",
     "service_list",
     "service_send",
     "service_inbox",

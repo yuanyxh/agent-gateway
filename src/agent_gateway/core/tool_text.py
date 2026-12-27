@@ -136,6 +136,16 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
         "Allow third-party readers (defuddle.md, r.jina.ai) when local extraction "
         "fails or is a login shell; only for public, non-sensitive URLs"
     ),
+    "param.usage_cost_date": (
+        "Optional date in YYYY-MM-DD; defaults to today in the selected timezone"
+    ),
+    "param.usage_cost_timezone": (
+        "Optional IANA timezone name such as Asia/Shanghai; defaults to the system timezone"
+    ),
+    "param.usage_cost_days": (
+        "Optional non-negative integer days to count back from date/today; "
+        "0 = only that day (default)"
+    ),
 }
 
 

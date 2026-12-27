@@ -90,7 +90,7 @@ The proxy routes by `model` in the request body:
 | Streaming | `stream: true` responses are forwarded as SSE; event lines are converted when protocol conversion is active |
 | Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
 | Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
-| Response annotation | Appends one line with the model and rewrite summary to the final text reply; when context tokens exceed `contextWarnTokens`, it suggests a new session; the line is stripped from the next request |
+| Response annotation | Appends one line with the model and rewrite summary to the final text reply; when context tokens exceed `contextWarnTokens`, it suggests a new session; with `pricing` configured it shows the actual upstream model's cost for today after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); the line is stripped from the next request |
 | Client classifier requests | Recognized classifier-style requests skip content rewrites, override the model with `classifierModel`, disable thinking, and raise a very small output limit to `256`; malformed replies are retried once; controlled by `clientAccel` |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
 
@@ -110,6 +110,7 @@ Response annotations are not appended to tool-call turns, error responses, `/raw
 | `server.proxy.toolOutputDedup` | `true` | `MODEL_PROXY_TOOL_OUTPUT_DEDUP` | Duplicate tool output dedup |
 | `server.proxy.responseAnnotationEnabled` | `true` | `MODEL_PROXY_RESPONSE_NOTE` | Response annotation toggle |
 | `server.proxy.contextWarnTokens` | `300000` | `MODEL_PROXY_CONTEXT_WARN` | Context warning token line |
+| `server.proxy.pricing` | `{}` | none | Per-upstream-model pricing formulas and single-character currency symbol |
 
 - Provider fields use `apiFormat` and `apiKey` in YAML and `api_format` and `api_key` in environment JSON; the others are `name`, `url`, `models`, and `aliases`.
 - When `outputFilter` omits `maxBytes`, a built-in limit of 8000 bytes applies; `formatCompress` is on by default and `foldRepeatedLines` is off by default. `rules` may declare `command`, `subcommand`, `maxBytes`, `dropLines`, and `keepLines`.
@@ -126,6 +127,7 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
 - `/usage/summary` returns input, output, and cache-read token totals plus request counts for the selected range; the `days` parameter accepts 1–90 and defaults to 7.
+- The `usage_cost` MCP tool returns daily or lookback-range usage and computed cost per upstream model; `date` defaults to today in the selected timezone, `timezone` defaults to the current system timezone with an optional IANA name, and `days` defaults to `0` for the end date only while `N` counts back `N` days from the end date inclusive; models without a formula are marked unpriced.
 - `/usage/tools` counts tool calls over `days` (1–90, default 7); older records are counted separately.
 - `/usage/layers` pages through detail records by `level` (`core`, `process`, or `other`; default `core`) with `limit` and `offset`.
 - Usage records cap the input preview at 1000 characters and core-turn user input at 2000 characters in total (per-message caps stay 200/500; over-limit values end with `…`). Only completed core turns store user input; other turns leave it empty. Historical rows are trimmed idempotently by `agent-gateway usage cleanup`, which also reclaims space.
