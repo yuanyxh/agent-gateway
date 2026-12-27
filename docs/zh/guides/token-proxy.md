@@ -1,0 +1,157 @@
+# 模型代理
+
+模型代理（Token Proxy）是只监听 `127.0.0.1` 的本地反向代理，兼容 Anthropic 与 OpenAI 协议，负责模型路由、协议转换、请求与响应改写以及用量记录。
+
+## 启用
+
+1. 在 `agent-gateway.yaml` 中开启代理并配置上游提供方：
+
+```yaml
+server:
+  proxy:
+    enabled: true
+    port: 8613
+    classifierModel: your-classifier-model
+    providers:
+      - name: example
+        url: https://api.example.com/v1
+        apiFormat: anthropic
+        apiKey: sk-provider-key
+        models: [your-model, your-fast-model]
+        aliases:
+          example/your-model: your-model
+```
+
+2. 启动代理服务（安装时需要 `proxy` extra）：
+
+```bash
+agent-gateway --serve --service proxy
+```
+
+- 仅在 `server.proxy.enabled` 为 `true` 时启动；未开启时命令输出 `nothing to serve` 并退出码 1。
+- 未配置任何 provider 时退出码 1；租户或鉴权配置非法时退出码 2。
+- 固定绑定 `127.0.0.1`；端口取 `server.proxy.port`（默认 `8613`），本地租户可用 `MODEL_PROXY_PORT` 覆盖。
+
+3. 验证存活：`curl -s http://127.0.0.1:8613/health` 返回 `{"status": "ok"}`。
+
+## 客户端接入
+
+代理提供三类入口路径：
+
+| 入口 | 说明 |
+| --- | --- |
+| `/v1/*` | 协议原生入口，例如 `/v1/messages`、`/v1/chat/completions` |
+| `/open/*` | 兼容入口，剥离 `/open/` 后按 `/v1` 处理，适合旧客户端配置 |
+| `/raw/*` | 透明入口，跳过内容改写与协议转换，路由与用量记录照常 |
+
+将客户端 Base URL 指向代理：
+
+```bash
+# Anthropic 协议客户端
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8613/open/v1
+
+# OpenAI 协议客户端
+export OPENAI_BASE_URL=http://127.0.0.1:8613/v1
+```
+
+使用原生入口转发一次 Anthropic 请求：
+
+```bash
+curl -s http://127.0.0.1:8613/v1/messages \
+  -H 'Content-Type: application/json' \
+  -H 'anthropic-version: 2023-06-01' \
+  -d '{
+    "model": "your-model",
+    "max_tokens": 64,
+    "messages": [{"role": "user", "content": "Say hello in one sentence."}]
+  }'
+```
+
+模型发现接口 `GET /v1/models`（或 `/open/v1/models`）返回所有 provider 声明的模型：携带 `anthropic-version` 头返回 Anthropic 结构，携带 `Authorization: Bearer ...` 返回 OpenAI 结构，两者都没有时回退 Anthropic 结构；没有配置模型时返回占位模型 `unknown`。
+
+## 路由规则
+
+代理按请求体中的 `model` 决定路由目标：
+
+| 优先级 | 条件 | 选中的 provider | 上游模型 | 路由原因 |
+| --- | --- | --- | --- | --- |
+| 1 | 命中某个 provider 的 `models` | 该 provider | 保持请求值 | `model_match` |
+| 2 | 命中某个 provider 的 `aliases` | 该 provider | 改写为别名目标 | `alias_match` |
+| 3 | 都未命中 | `providers[0]` | 该 provider 的 `models[0]` | `default_provider` |
+
+- `aliases` 的目标必须属于同一 provider 的 `models`，否则该别名会被忽略。
+- 配置了 `apiKey` 时按协议替换鉴权头（OpenAI 用 `Authorization: Bearer`，Anthropic 用 `x-api-key`）；为空时透传客户端自带的密钥头。
+- 用量记录分别保存客户端请求的模型与实际发往上游的模型。
+
+## 协议与改写
+
+| 能力 | 行为 |
+| --- | --- |
+| 协议转换 | 客户端协议与 provider 的 `apiFormat` 不一致时双向转换请求与响应（含 SSE 流）；路径在 `v1/messages` 与 `v1/chat/completions` 间互转，`v1/completions` 转 `v1/messages` |
+| 流式响应 | 请求 `stream: true` 时以 SSE 转发；协议转换开启时按行转换事件 |
+| 工具输出去重 | 同一会话中内容字节完全相同的工具结果，第二次起替换为短提示并指向首次调用，保留第一份；由 `toolOutputDedup` 控制 |
+| Shell 输出瘦身 | 仅作用于 shell 类工具输出：超长内容保留头尾并插入截断标记、无损压缩 JSON、折叠重复行、按命令规则裁剪；由 `outputFilter` 控制 |
+| 响应注记 | 在最终文本回复末尾追加一行改写摘要与模型名；上下文 token 超过 `contextWarnTokens` 时提示新开会话；下一轮请求自动剥离该行 |
+| 客户端分类器请求 | 识别分类器类请求后跳过内容改写，把模型覆盖为 `classifierModel`，关闭思考并把过小的 `max_tokens` 提升到 `256`；异常时重试一次；由 `clientAccel` 控制 |
+| 客户端文本识别 | `clientText` 声明续写前缀、摘要前缀与注入标签，用于用量解析 |
+
+响应注记不会追加在工具调用轮、错误响应、`/raw`、分类器请求以及本身就是单个 JSON 对象的回复上。`clientAccel` 与 `clientText` 的 `replaceDefaults`（环境变量中为 `replace_defaults`）默认为 `false`，把自定义条目追加到内置列表；设为 `true` 时替换内置列表。
+
+## 配置
+
+| 配置键 | 默认值 | 环境变量 | 说明 |
+| --- | --- | --- | --- |
+| `server.proxy.enabled` | `false` | 无 | 是否启动代理服务（仅主机侧 YAML 可写） |
+| `server.proxy.port` | `8613` | `MODEL_PROXY_PORT`（仅本地租户） | 监听端口 |
+| `server.proxy.providers` | `[]` | `MODEL_PROXY_PROVIDERS`（JSON） | provider 列表 |
+| `server.proxy.classifierModel` | `""` | `MODEL_PROXY_CLASSIFIER_MODEL` | 分类器请求覆盖模型 |
+| `server.proxy.clientAccel` | `{}` | `MODEL_PROXY_CLIENT_ACCEL`（JSON） | 客户端识别与分类器加速 |
+| `server.proxy.clientText` | `{}` | `MODEL_PROXY_CLIENT_TEXT`（JSON） | 客户端文本前缀与注入标签 |
+| `server.proxy.outputFilter` | `{}` | `MODEL_PROXY_OUTPUT_FILTER`（JSON） | shell 输出瘦身 |
+| `server.proxy.toolOutputDedup` | `true` | `MODEL_PROXY_TOOL_OUTPUT_DEDUP` | 重复工具输出去重 |
+| `server.proxy.responseAnnotationEnabled` | `true` | `MODEL_PROXY_RESPONSE_NOTE` | 响应注记开关 |
+| `server.proxy.contextWarnTokens` | `300000` | `MODEL_PROXY_CONTEXT_WARN` | 上下文提示 token 线 |
+
+- provider 字段在 YAML 中使用 `apiFormat`、`apiKey`，在环境变量 JSON 中使用 `api_format`、`api_key`；其余为 `name`、`url`、`models`、`aliases`。
+- `outputFilter` 未设置 `maxBytes` 时使用内置上限 8000 字节，`formatCompress` 默认开启，`foldRepeatedLines` 默认关闭；`rules` 可声明 `command`、`subcommand`、`maxBytes`、`dropLines`、`keepLines`。
+- 上游超时：总超时 300 秒、连接 10 秒、读取 120 秒；503 或连接阶段失败最多重试 2 次（间隔 0.5 秒），响应开始写回客户端后不再重试；请求体上限 64 MiB。
+
+## 用量
+
+代理按请求记录模型、路由原因、输入/输出 token、工具名与延迟，并提供只读接口：
+
+```bash
+curl -s 'http://127.0.0.1:8613/usage/summary?days=7'
+curl -s 'http://127.0.0.1:8613/usage/tools?days=7'
+curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
+```
+
+`/usage/summary` 响应示例：
+
+```json
+{"input_tokens": 1820, "output_tokens": 460, "cache_read_tokens": 0, "total_requests": 12, "invalid_requests": 0}
+```
+
+- `/usage/summary` 返回当日汇总，`days` 参数按契约接受 1–90，默认 7。
+- `/usage/tools` 按 `days`（1–90，默认 7）统计工具调用次数，旧记录单独计入 `legacy_calls`。
+- `/usage/layers` 按 `level`（`core`、`process`、`other`，默认 `core`）分页返回明细，支持 `limit` 与 `offset`。
+
+用量数据库位于租户根目录的 `token_usage.sqlite`，工具输出记录位于 `tool_output.sqlite`；位置、保留期与日志见[文件与日志](../reference/files-and-logs.md)。
+
+## 常见问题
+
+| 现象 | 原因与处理 |
+| --- | --- |
+| 返回 503 `proxy_not_configured` | 未配置任何 provider，检查 `server.proxy.providers` 或 `MODEL_PROXY_PROVIDERS` |
+| 启动输出 `nothing to serve` | `server.proxy.enabled` 未设为 `true` |
+| 启动提示 `MODEL_PROXY_PROVIDERS not set` | provider 列表为空或环境变量 JSON 非法 |
+| 返回 502 `upstream_error` | 上游超时或连接失败；检查 `url`、网络与上游状态 |
+| 返回 401 `unauthorized` | `local` 模式拒绝非空 `Authorization` 请求头；OpenAI 风格客户端改用 `jwt` 模式 |
+| 返回 413 | 请求体超过 64 MiB |
+| 请求落到默认 provider | `aliases` 目标不在该 provider 的 `models` 中，别名被忽略 |
+| 响应末尾没有注记 | `/raw`、分类器请求、工具调用轮或单个 JSON 对象回复不追加注记 |
+
+## 限制与相关文档
+
+- 代理只监听回环地址 `127.0.0.1`，不要暴露到公网；未配置 `apiKey` 时不会注入鉴权头；用量统计依赖上游可解析的 usage 字段。
+- 多租户与鉴权遵循 `server.auth.*`。相关文档：[配置](../configuration.md)、[LLM 与提示词](llm-and-prompts.md)、[REST API 参考](../reference/rest-api.md)、[文件与日志](../reference/files-and-logs.md)、[排查](../troubleshooting.md)、[`contracts/proxy.json`](../../../contracts/proxy.json)。

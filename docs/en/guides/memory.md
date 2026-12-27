@@ -1,0 +1,139 @@
+# Memory
+
+The memory system gives agents persistent memory across sessions: write facts, retrieve them by relevance, update or retire old entries, consolidate and archive, and export or restore snapshots. Make sure the service is running as described in [Getting started](../getting-started.md) and that an embedding model is available.
+
+## Memory tiers
+
+| Tier | Contents | Notes |
+| --- | --- | --- |
+| Hot | Raw memory entries: fact text, context, tags, and processing flags | Primary layer for writes and recall |
+| Cold | Consolidated knowledge, summaries, and external knowledge | Written by consolidation jobs or the cold knowledge API |
+| Archive | Historical memories moved out of hot | Same storage as hot; readable by id and rollback-able as a whole |
+
+Hot and cold share the same embedding model. After changing the model, rebuild the vector index as described in [Retrieval](retrieval.md).
+
+## Writing and retrieving
+
+| Tool | Purpose |
+| --- | --- |
+| `remember` / `remember_batch` | Write one or many facts, optionally with context, tags, importance, and supersession |
+| `recall` | Search hot, cold, and related entries; returns confirmed hits, candidates, and anchor profiles |
+| `memory_get` | Read the full text and lifecycle status by node id; archived and cold entries are supported |
+| `catch_up` | Page through memories written in the last few days |
+| `forget` / `set_memory_processed` | Retire memories / update processing bits |
+
+Example `remember` arguments:
+
+```json
+{"content": "The sample project runs release checks before tagging a version.", "context": "Confirmed while reviewing the release checklist.", "importance": 6, "tags": ["release", "process"], "episode_id": "ep-2026-01-release"}
+```
+
+- `content` holds only the fact; keep one fact per memory. Put background, trigger, and scope in `context`.
+- `importance` ranges from 1 to 10 (default 5). `tags` support filtering and grouping. Pass old memory ids in `supersedes`: the new fact becomes active and the old entry is marked superseded instead of deleted.
+- `visibility` is `all`, `agent-specific`, or `user-only`. `agent-specific` requires an `agent_id` other than `unknown`.
+- `episode_id` groups related memories so they are returned together as context during recall. Dimensions such as `project`, `task`, and `ticket` are used for filtering or ranking.
+- `remember_batch` takes a `memories` array with the same shape as `remember`; top-level `episode_id`, `project`, and similar dimensions apply to entries that do not set their own.
+
+Example `recall` arguments:
+
+```json
+{"keywords": ["release", "checklist"], "query": "Which checks run before tagging a release?", "limit": 5, "layers": ["hot", "cold"]}
+```
+
+- `keywords` is the main query and `query` adds a one-sentence semantic query; both are merged, deduplicated, and ranked.
+- Only `active` memories are returned by default. `include_superseded` and `include_archived` add superseded history and archived entries respectively; deleted memories are never returned.
+- `truncated` and `remaining` tell whether results were cut by budget or count and how many remain; `truncated_by` gives the reason. See [Retrieval](retrieval.md) for statuses and ranking.
+- `catch_up` takes `since_days` (default 3), `limit` (default 50), `offset`, `max_chars`, and `include_superseded`, for example `{"since_days": 7, "limit": 20}`; `memory_get` takes `{"node_id": "<memory-id>"}`; `forget` takes `{"memory_id": "<memory-id>", "layer": "hot"}` (or `point_id` for cold); `set_memory_processed` takes `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`.
+
+## Lifecycle and status
+
+| Status | Meaning | Recall visibility |
+| --- | --- | --- |
+| `active` | Current memory | Returned by default |
+| `superseded` | Replaced by a newer revision | Only with `include_superseded` |
+| `archived` | Archived | Only with `include_archived` |
+| `deleted` | Deleted | Never returned |
+
+Update status in bulk over REST. For hot memories `forget` marks `deleted`; for cold memories it deletes by `point_id`:
+
+```bash
+curl -sS -X POST http://127.0.0.1:9001/api/memories/status \
+  -H 'Content-Type: application/json' \
+  -d '{"memory_ids":["8f1c2a7e-4b1d-4e2f-9c3a-6d5b7e8f9a01"],"status":"archived"}'
+```
+
+The response contains `updated`, `failed`, `retired`, and `failed_ids`. Superseded or deleted memories update the memory graph and anchor facts as well; see [Memory graph](memory-graph.md) and [Memory anchors](memory-anchors.md).
+
+## Consolidation and archive
+
+The daily job merges and compresses duplicate memories and summaries; the weekly job runs contradiction review and maintenance. Check state at `GET /api/memory/schedules`, or trigger a run manually:
+
+```bash
+curl -sS -X POST http://127.0.0.1:9001/api/consolidation/run \
+  -H 'Content-Type: application/json' \
+  -d '{"job":"daily","dry_run":true}'
+```
+
+`job` is `daily` (default) or `weekly`. `dry_run` previews without writing. Model-dependent steps are skipped when no LLM is configured.
+
+Hot memories older than the retention window move to the archive tier by a scheduled job using a fixed copy, verify, delete sequence with no configuration switch. Inspect or trigger it manually:
+
+```bash
+curl -sS http://127.0.0.1:9001/api/memories/archive
+curl -sS -X POST http://127.0.0.1:9001/api/memories/archive \
+  -H 'Content-Type: application/json' -d '{"action":"run"}'
+```
+
+`action` is `run` to archive or `rollback` to move archived entries back to hot. Archived memories remain readable with `memory_get`; restoring one to `active` moves it and its vector back to hot with verification.
+
+The `processed` bitmap on memory metadata lets upstream workflows track progress. Bits 0 through 7 are supported and updates are idempotent:
+
+| Bit | Mask | Meaning |
+| --- | --- | --- |
+| 0 | 1 | Summarized |
+| 1 | 2 | Retired |
+
+Set bits with `set_memory_processed` or `POST /api/memories/processed` with a body of `memory_ids`, `bit`, and `value`.
+
+## Snapshots and backups
+
+A snapshot exports hot and cold vector data into a sharded directory with checksums and resumable cursors, useful before migrations or upgrades:
+
+```bash
+curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/export -H 'Content-Type: application/json' -d '{"target_dir":"snapshots/memory/2026-01-15"}'
+curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/restore -H 'Content-Type: application/json' -d '{"source_dir":"snapshots/memory/2026-01-15"}'
+```
+
+For offline use, the `memorySnapshot` entry works without a running service:
+
+```bash
+python -m agent_gateway.services.memory.snapshot export snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot validate snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot restore snapshots/memory/2026-01-15
+```
+
+Validation checks embedder identity, dimensions, and point counts; a failed check does not overwrite existing data. See [Operations](operations.md) for the full procedure and error handling.
+
+## Common configuration
+
+| Config key | Default | Notes |
+| --- | --- | --- |
+| `memory.qdrantPath` | `<GATEWAY_HOME>/data/qdrant` | Local vector storage directory; env `QDRANT_PATH` |
+| `memory.archive.days` | 90 | Hot memories older than this become archive candidates |
+| `memory.maxContentChars` | unlimited | Maximum length of a single memory's content |
+| `memory.protectImportance` | unlimited | Importance at or above this value skips automatic contradiction checks |
+
+For all keys, environment variables, and defaults see [Configuration](../configuration.md) and the [config contract](../../../contracts/config.json).
+
+## Limitations and notes
+
+- Write at fact granularity: one fact per memory. Mixing several facts hurts deduplication, contradiction checks, and recall quality.
+- Deletion is permanent; prefer `supersedes` or archiving when you need history. `visibility=agent-specific` memories are only retrievable with a non-`unknown` `agent_id`.
+- Archive, consolidation, and summary jobs depend on the background services; inspect them at `/api/memory/schedules`.
+
+## Related documentation
+
+- [Memory anchors](memory-anchors.md): entity profiles, fact judgment, and anchor summaries.
+- [Memory graph](memory-graph.md): version chains, episodes, fact edges, and the memory neural network.
+- [Retrieval](retrieval.md): hybrid retrieval, tuning, diagnosis, and calibration.
+- [MCP tools reference](../reference/mcp-tools.md), [REST API reference](../reference/rest-api.md), [Troubleshooting](../troubleshooting.md).

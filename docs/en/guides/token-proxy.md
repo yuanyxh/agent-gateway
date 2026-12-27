@@ -1,0 +1,157 @@
+# Model proxy
+
+The model proxy (Token Proxy) is a local reverse proxy bound to `127.0.0.1` that speaks both Anthropic and OpenAI protocols. It handles model routing, protocol conversion, request and response rewrites, and usage accounting.
+
+## Enable it
+
+1. Enable the proxy and configure providers in `agent-gateway.yaml`:
+
+```yaml
+server:
+  proxy:
+    enabled: true
+    port: 8613
+    classifierModel: your-classifier-model
+    providers:
+      - name: example
+        url: https://api.example.com/v1
+        apiFormat: anthropic
+        apiKey: sk-provider-key
+        models: [your-model, your-fast-model]
+        aliases:
+          example/your-model: your-model
+```
+
+2. Start the proxy service (install the `proxy` extra first):
+
+```bash
+agent-gateway --serve --service proxy
+```
+
+- It starts only when `server.proxy.enabled` is `true`; otherwise the command prints `nothing to serve` and exits with code 1.
+- It exits with code 1 when no provider is configured and with code 2 when tenant or auth configuration is invalid.
+- It always binds `127.0.0.1`. The port comes from `server.proxy.port` (default `8613`); local tenants can override it with `MODEL_PROXY_PORT`.
+
+3. Check health: `curl -s http://127.0.0.1:8613/health` returns `{"status": "ok"}`.
+
+## Connect a client
+
+The proxy exposes three entry prefixes:
+
+| Entry | Description |
+| --- | --- |
+| `/v1/*` | Protocol-native entry, such as `/v1/messages` and `/v1/chat/completions` |
+| `/open/*` | Compatibility entry; `/open/` is stripped and handled as `/v1` |
+| `/raw/*` | Transparent entry; skips content rewrites and protocol conversion, but routing and usage logs still apply |
+
+Point the client base URL at the proxy:
+
+```bash
+# Anthropic-protocol clients
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8613/open/v1
+
+# OpenAI-protocol clients
+export OPENAI_BASE_URL=http://127.0.0.1:8613/v1
+```
+
+Send an Anthropic request through the native entry:
+
+```bash
+curl -s http://127.0.0.1:8613/v1/messages \
+  -H 'Content-Type: application/json' \
+  -H 'anthropic-version: 2023-06-01' \
+  -d '{
+    "model": "your-model",
+    "max_tokens": 64,
+    "messages": [{"role": "user", "content": "Say hello in one sentence."}]
+  }'
+```
+
+Model discovery `GET /v1/models` (or `/open/v1/models`) returns every model declared by configured providers. The response shape follows the request headers: `anthropic-version` selects the Anthropic shape, `Authorization: Bearer ...` selects the OpenAI shape, and the Anthropic shape is the fallback. With no configured models it returns the placeholder model `unknown`.
+
+## Routing rules
+
+The proxy routes by `model` in the request body:
+
+| Priority | Condition | Selected provider | Upstream model | Route reason |
+| --- | --- | --- | --- | --- |
+| 1 | Matches a provider's `models` | That provider | Requested value unchanged | `model_match` |
+| 2 | Matches a provider's `aliases` | That provider | Rewritten to the alias target | `alias_match` |
+| 3 | No match | `providers[0]` | Its `models[0]` | `default_provider` |
+
+- An alias target must belong to the same provider's `models`, otherwise the alias is ignored.
+- When a provider has `apiKey`, the proxy replaces the auth header by protocol (OpenAI `Authorization: Bearer`, Anthropic `x-api-key`); when empty, the client's own auth header passes through.
+- Usage records store both the requested model and the actual upstream model.
+
+## Protocols and rewrites
+
+| Capability | Behavior |
+| --- | --- |
+| Protocol conversion | When client protocol and provider `apiFormat` differ, convert requests and responses in both directions, including SSE streams; paths map between `v1/messages` and `v1/chat/completions`, and `v1/completions` maps to `v1/messages` |
+| Streaming | `stream: true` responses are forwarded as SSE; event lines are converted when protocol conversion is active |
+| Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
+| Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
+| Response annotation | Appends one line with the model and rewrite summary to the final text reply; when context tokens exceed `contextWarnTokens`, it suggests a new session; the line is stripped from the next request |
+| Client classifier requests | Recognized classifier-style requests skip content rewrites, override the model with `classifierModel`, disable thinking, and raise very small `max_tokens` to `256`; malformed replies are retried once; controlled by `clientAccel` |
+| Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
+
+Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientAccel` and `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists.
+
+## Configuration
+
+| Config key | Default | Environment variable | Description |
+| --- | --- | --- | --- |
+| `server.proxy.enabled` | `false` | none | Whether to start the proxy service (host YAML only) |
+| `server.proxy.port` | `8613` | `MODEL_PROXY_PORT` (local tenant only) | Listen port |
+| `server.proxy.providers` | `[]` | `MODEL_PROXY_PROVIDERS` (JSON) | Provider list |
+| `server.proxy.classifierModel` | `""` | `MODEL_PROXY_CLASSIFIER_MODEL` | Model override for classifier requests |
+| `server.proxy.clientAccel` | `{}` | `MODEL_PROXY_CLIENT_ACCEL` (JSON) | Client detection and classifier acceleration |
+| `server.proxy.clientText` | `{}` | `MODEL_PROXY_CLIENT_TEXT` (JSON) | Client text prefixes and injected tags |
+| `server.proxy.outputFilter` | `{}` | `MODEL_PROXY_OUTPUT_FILTER` (JSON) | Shell output slimming |
+| `server.proxy.toolOutputDedup` | `true` | `MODEL_PROXY_TOOL_OUTPUT_DEDUP` | Duplicate tool output dedup |
+| `server.proxy.responseAnnotationEnabled` | `true` | `MODEL_PROXY_RESPONSE_NOTE` | Response annotation toggle |
+| `server.proxy.contextWarnTokens` | `300000` | `MODEL_PROXY_CONTEXT_WARN` | Context warning token line |
+
+- Provider fields use `apiFormat` and `apiKey` in YAML and `api_format` and `api_key` in environment JSON; the others are `name`, `url`, `models`, and `aliases`.
+- When `outputFilter` omits `maxBytes`, a built-in limit of 8000 bytes applies; `formatCompress` is on by default and `foldRepeatedLines` is off by default. `rules` may declare `command`, `subcommand`, `maxBytes`, `dropLines`, and `keepLines`.
+- Upstream timeouts are 300 seconds total, 10 seconds connect, and 120 seconds read. Upstream 503 and connection-phase failures retry at most 2 times with a 0.5 second delay; once the response starts streaming to the client no retry occurs. The request body limit is 64 MiB.
+
+## Usage
+
+The proxy records model, route reason, input/output tokens, tool names, and latency per request and exposes read-only endpoints:
+
+```bash
+curl -s 'http://127.0.0.1:8613/usage/summary?days=7'
+curl -s 'http://127.0.0.1:8613/usage/tools?days=7'
+curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
+```
+
+`/usage/summary` response example:
+
+```json
+{"input_tokens": 1820, "output_tokens": 460, "cache_read_tokens": 0, "total_requests": 12, "invalid_requests": 0}
+```
+
+- `/usage/summary` returns today's totals; the `days` parameter accepts 1–90 and defaults to 7.
+- `/usage/tools` counts tool calls over `days` (1–90, default 7); older records are reported separately as `legacy_calls`.
+- `/usage/layers` pages through detail records by `level` (`core`, `process`, or `other`; default `core`) with `limit` and `offset`.
+
+Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `tool_output.sqlite`. See [Files and logs](../reference/files-and-logs.md) for locations, retention, and logs.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| 503 `proxy_not_configured` | No provider configured; check `server.proxy.providers` or `MODEL_PROXY_PROVIDERS` |
+| Startup prints `nothing to serve` | `server.proxy.enabled` is not `true` |
+| Startup fails with `MODEL_PROXY_PROVIDERS not set` | Provider list is empty or the environment JSON is invalid |
+| 502 `upstream_error` | Upstream timeout or connection failure; check `url`, network, and upstream health |
+| 401 `unauthorized` | `local` mode rejects a non-empty `Authorization` header; use `jwt` mode for OpenAI-style clients |
+| 413 response | Request body exceeds 64 MiB |
+| Request routed to the default provider | The alias target is not in that provider's `models`, so the alias was ignored |
+| No annotation at the end of a reply | `/raw`, classifier requests, tool-call turns, and single JSON object replies never get one |
+
+## Limits and related docs
+
+- The proxy binds loopback `127.0.0.1` only; do not expose it publicly. Without a provider `apiKey` no auth header is injected; usage accounting relies on parseable usage fields in upstream responses.
+- Multi-tenant auth follows `server.auth.*`. Related docs: [Configuration](../configuration.md), [LLM and prompts](llm-and-prompts.md), [REST API reference](../reference/rest-api.md), [Files and logs](../reference/files-and-logs.md), [Troubleshooting](../troubleshooting.md), [`contracts/proxy.json`](../../../contracts/proxy.json).

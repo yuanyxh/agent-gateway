@@ -26,11 +26,11 @@
 
 ## DOC-04 文档与代码同版本
 
-**规则**：文档与对应代码在同一提交更新；变更记录标注版本与日期。
+**规则**：文档与对应代码在同一提交更新；对外契约版本以 `contract_version` 与 `contracts/*.json` 导出为准。
 
 **禁止**：文档长期落后于实现。
 
-**验证**：代码变更清单与文档变更清单同步。
+**验证**：代码变更清单与文档变更清单同步；`--check-contracts` 通过。
 
 ## DOC-05 标题层级
 
@@ -106,14 +106,30 @@
 
 ## DOC-14 检查进流水线
 
-**规则**：Markdown 结构与排版规则落地为自动检查，纳入本地钩子与 CI，与代码检查同等级；禁止只靠人工记忆执行格式规范。
+**规则**：Markdown 结构与排版规则落地为自动检查（`scripts/check_docs.py` 校验结构、链接、双语对称与契约覆盖），纳入本地钩子与 CI，与代码检查同等级；禁止只靠人工记忆执行格式规范。
 
-**验证**：不合规文档在提交或合并前被拦截。
+**验证**：运行 `PYTHONPATH=src .venv/bin/python scripts/check_docs.py` 退出码为 0；不合规文档在提交或合并前被拦截。
 
 ## DOC-17 配置键与对外契约同步
 
-**规则**：新增、重命名或删除配置键，或变更对外接口、失败分类、提示词与契约导出时，必须在同一次改动内同步文档契约：README 双语、`CLAUDE.md` 中对应接口与失败分类说明，以及受影响的 `contracts/*.json`。凡暴露给 utility 配置面的键，还必须同步 utility 仓的 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog` 与 `Sources/App/Settings/` 表单、中英文 i18n 及 README 双语。
+**规则**：新增、重命名或删除配置键，或变更对外接口、失败分类、提示词与契约导出时，必须在同一次改动内同步文档契约：中英双语文档树 `docs/zh/`、`docs/en/`（配置参考、工具与 REST 参考、对应模块指南）、`README.md` 与 `README.zh.md`（仅总纲与导航）、`CLAUDE.md` 中受影响的常驻约束，以及受影响的 `contracts/*.json`。凡暴露给 utility 配置面的键，还必须同步 utility 仓的 `default-config.yaml`、`ConfigTypes`、`SettingsCatalog` 与 `Sources/App/Settings/` 表单、中英文 i18n 及 README 双语。
 
 **禁止**：只改实现不更新文档契约；只加配置键不接入 utility 设置界面；只改 utility 设置界面不同步默认模板与文档契约。
 
-**验证**：gateway 侧全量测试与 `ruff check`/`ruff format --check` 通过，重新导出 `contracts/*.json` 与仓库一致；utility 侧测试与 `scripts/e2e-settings.sh` 通过。
+**验证**：gateway 侧 `ruff check`、`ruff format --check`、`scripts/check_docs.py` 与全量测试通过，重新导出 `contracts/*.json` 与仓库一致；utility 侧测试与 `scripts/e2e-settings.sh` 通过。
+
+## DOC-18 逻辑改动同步文档
+
+**规则**：任何逻辑改动（命令、路径、配置、接口、行为）必须检查相关文档，并在同一次改动内新增或修改对应文档；DOC-17 的配置键与对外契约同步是本条在契约场景下的最低要求。文档与实现同一次改动提交。
+
+**禁止**：只改代码、配置或行为而不检查文档；把文档更新留到后续提交；在评审中声称“稍后补文档”。
+
+**验证**：改动差异同时包含对应文档变更或核查结论；`scripts/check_docs.py`、`--check-contracts` 与 `--check-config-schema` 通过。
+
+## DOC-19 双语文档同步
+
+**规则**：中英文文档（`docs/zh/`、`docs/en/`、`README.md`、`README.zh.md`）修改任一语言必须同步更新另一语言，保持文件对称、标题层级、示例与相对链接对应；确无对应内容时不得留下断链或单语页面。
+
+**禁止**：只改中文或只改英文文档造成双语漂移；以占位文本或机器直译替代另一语言的可读译文；只改一侧链接或锚点。
+
+**验证**：`scripts/check_docs.py` 的双语对称与链接检查通过；评审对比两侧对应页的结构与示例一致。

@@ -1,0 +1,165 @@
+# Operations
+
+This guide is for people who deploy, operate, back up, and upgrade `agent-gateway`. Every command is ready to copy. Before starting, complete installation as described in [Getting Started](../getting-started.md) and prepare the tenant root and `agent-gateway.yaml`. Script commands assume the repository root; if the CLI is installed, use `agent-gateway` directly. See [Files and Logs](../reference/files-and-logs.md) for file and log locations.
+
+## Start and Stop
+
+```bash
+agent-gateway --check                 # check Python version, config, and ports
+agent-gateway --serve                 # start all enabled roles in the foreground
+agent-gateway --serve --service memory-worker
+agent-gateway --serve --service gateway-edge
+agent-gateway --serve --service proxy
+```
+
+- `--service` accepts `all` (default), `memory-worker`, `scheduler-worker`, `gateway-edge`, and `proxy`. `server.mcp.enabled: true` enables the first three; `server.proxy.enabled: true` enables `proxy`. When all are disabled the command prints `nothing to serve` and exits 1.
+- Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge` → `proxy`, waiting up to 90 seconds for each role. Default ports are 9001 (`server.mcp.port` / `MCP_PORT`) and 8613 (`server.proxy.port` / `MODEL_PROXY_PORT`); a busy port exits 1.
+- Send `SIGTERM`, `SIGINT`, or `SIGHUP` to the launcher to stop; it waits up to 10 seconds, then kills children and clears `runtime/` state files. `--serve` is a foreground launcher without a daemon; production supervision is handled by the host or the supervisor below.
+
+Exit codes: 0 for a normal stop or command success; 1 for port in use, health timeout, no enabled service, proxy without providers, or non-loopback bind without a token; 2 for tenant or argument errors (invalid tenant table, named tenant without an auth mode, starting a single worker with a multi-tenant table).
+
+### Multi-Tenant Startup
+
+```bash
+GATEWAY_TENANTS='[{"tenant_id":"tenant-a","user_id":"user-1","root":"/srv/gateway/tenant-a"}]' \
+  agent-gateway supervisor run --interval 0.5
+agent-gateway tenants validate
+agent-gateway members list --tenant tenant-a
+```
+
+`supervisor run` starts a separate `memory-worker` and `scheduler-worker` per tenant and restarts them with exponential backoff (starting at 0.5 seconds, capped at 30 seconds); starting a worker directly while a multi-tenant table is configured exits 2. Named tenants must configure `server.auth.mode` (`local` or `jwt`). `tenants validate` checks the tenant table, auth mode, and members; `members add|remove --tenant <id> --user <id>` maintains JWT members atomically. See the [Multi-Tenant Guide](multi-tenant.md) for details.
+
+## Health Checks and Observability
+
+```bash
+agent-gateway runtime health --json
+agent-gateway runtime status --json
+curl -sS http://127.0.0.1:9001/health
+curl -sS http://127.0.0.1:9001/api/runtime/status
+curl -sS http://127.0.0.1:9001/metrics
+```
+
+`runtime` subcommands accept `--url`, `--port`, `--tenant-id`, and `--token`. Without `--token` they use the current tenant's `server.mesh.token`; `--tenant-id` adds `X-Tenant-Id` when it differs from the local tenant. The command exits 0 for `status` values `ok` and `partial`, but `partial` has `ready: false`, so check the response fields for readiness.
+
+| Endpoint | Key fields and meaning |
+| --- | --- |
+| `GET /health` | `status`, `ready`, `tenant_id`, `auth_mode`, `components.memory_worker` / `scheduler_worker` / `gateway_edge`; `ready=true` requires both workers to be available |
+| `GET /api/runtime/status` | `status` (`ok` / `partial`), `ready`, `components`, `queue.remaining` / `quarantine` / `oldest_age_s`, `migrations.scope_backfill_remaining` |
+| `GET /metrics` | Prometheus text metrics, filtered by the authenticated tenant |
+| `GET /mesh/health` | Mesh health check returning `ok` and `gateway` |
+| `GET /health` on proxy | Model proxy health check returning only `status: ok` |
+
+Common metrics: `agent_gateway_up`, `agent_gateway_components_ready{component="..."}` (memory and scheduler worker readiness), `agent_gateway_queue_remaining` / `quarantine` / `oldest_age_seconds` (projection queue), `agent_gateway_scope_backfill_remaining`, `agent_gateway_auth_denied_total{reason="..."}`, `agent_gateway_jwks_age_seconds`, and `agent_gateway_rate_limited_total`. Metrics carry no high-cardinality tenant or user labels.
+
+## Backup
+
+| Item | Notes |
+| --- | --- |
+| `agent-gateway.yaml`, `projects.json` | Runtime configuration and project registry holder; credentials live here, so protect the backup |
+| `memory_graph.sqlite` | Memory graph, anchors, facts, and summary projection; include the automatic `memory_graph.pre-*.sqlite` backups beside it |
+| `data/` and state files | `data/memory_sync.sqlite`, `data/scheduler_state.sqlite`, `consolidation_state.json`, `cold_sync.sqlite`, `summarize_last_run`, `token_usage.sqlite`, `tool_output.sqlite`, `retrieval_thresholds.json` |
+| Notes and vectors | `notes/`, model caches (re-downloadable), local Qdrant directory `data/qdrant/` or a memory snapshot; shared Qdrant mode backs up only the current tenant's collections |
+
+The authoritative list of persistent files is `contracts/data.json`. Stop services before backing up so SQLite and local Qdrant are not mid-write.
+
+### Memory Snapshots
+
+Export and restore through REST while the service is running:
+
+```bash
+curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/export \
+  -H 'Content-Type: application/json' \
+  -d '{"target_dir":"/path/to/tenant/snapshots/memory/2026-01-01","batch_size":256}'
+curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/restore \
+  -H 'Content-Type: application/json' \
+  -d '{"source_dir":"/path/to/tenant/snapshots/memory/2026-01-01"}'
+```
+
+- Export accepts optional `max_points`, `time_budget_seconds`, `scope_ids`, and `full_tenant`; the snapshot directory must stay inside the current tenant root. Restore requires an admin or local identity and validates the manifest, embedder identity and dimensions, shard sha256, and point counts. Shared Qdrant mode accepts only the current tenant's collections, and a successful restore triggers projection reconciliation.
+- Local mode writes to staging and swaps atomically, moving the old directory to `.trash`. Common error codes are `snapshot_locked`, `snapshot_incomplete`, `snapshot_embedder_mismatch`, `snapshot_point_mismatch`, and `snapshot_timeout`; a timeout keeps shards and cursor, so rerun export with the same `target_dir` to resume.
+
+Offline export, validation, and restore use the `memorySnapshot` module entry:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot validate \
+  --source-dir /path/to/tenant/snapshots/memory/2026-01-01
+PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot export \
+  --target-dir /path/to/tenant/snapshots/memory/2026-01-01 \
+  --qdrant-path /path/to/tenant/data/qdrant \
+  --hot-path /path/to/tenant/data/qdrant/mem0 \
+  --batch-size 256 --time-budget-seconds 300
+PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot restore \
+  --source-dir /path/to/tenant/snapshots/memory/2026-01-01 \
+  --qdrant-path /path/to/tenant/data/qdrant \
+  --hot-path /path/to/tenant/data/qdrant/mem0
+```
+
+Stop any service that holds the local Qdrant directory before an offline command; otherwise it returns `snapshot_locked`. JSON goes to stdout on success and stderr on failure; exit codes are 0 success, 1 operation error, and 2 argument error.
+
+### Pre-Upgrade Backup
+
+1. Stop all roles and confirm the PIDs in `runtime/*.json` are gone.
+2. Copy `agent-gateway.yaml`, `projects.json`, `memory_graph.sqlite`, `data/`, the state files above, and `notes/`.
+3. Back up the local Qdrant directory, or stop services, export a memory snapshot, and run `validate` on it.
+
+## Data Migration and Upgrade
+
+### Upgrade Steps
+
+1. Stop services and complete the backup above.
+2. Install the new wheel or update the working tree, then run `agent-gateway --check`; first run an isolated check with a temporary `GATEWAY_HOME`, then start production tenants.
+3. Opening an old database runs schema migrations automatically; the current version is 13. Before migrating, a `VACUUM INTO` backup is written as `memory_graph.pre-v13-<stamp>.sqlite` (earlier versions use `pre-v12`, `pre-v11`, and so on). A failed backup aborts the migration.
+4. After startup, check `/health`, `/api/runtime/status`, `/metrics`, and `migration_*` events in logs. Confirm `scope_backfill_remaining` reaches zero and the projection queue is not growing.
+5. If the embedding model changes too, stop writes, run `scripts/memory_centroids.py` to recompute centroids and persist the new identity, call `POST /api/retrieval/rebuild`, and confirm completion with `GET /api/retrieval/rebuild/status`.
+
+### Migration Scripts
+
+```bash
+# v12 scope backfill: inspect first, then page through
+PYTHONPATH=src .venv/bin/python scripts/migrate_memory_scope.py \
+  --db /path/to/tenant/memory_graph.sqlite --dry-run
+PYTHONPATH=src .venv/bin/python scripts/migrate_memory_scope.py \
+  --db /path/to/tenant/memory_graph.sqlite --apply --limit 500 --cursor ""
+# self-anchor consolidation and cold-layer legacy scope backfill
+PYTHONPATH=src .venv/bin/python scripts/migrate_memory_self.py \
+  --db /path/to/tenant/memory_graph.sqlite --dry-run
+PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
+  --tenant-id local --tenant-root /path/to/tenant \
+  --db /path/to/tenant/memory_graph.sqlite --dry-run
+```
+
+All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--apply` they only report. Writes create a backup first (`pre-scope`, `pre-self-migration`, and so on), and an interrupted run resumes from the `next_cursor` in the previous output. `migrate_cold_scope.py` needs `--apply` to write, requires `--tenant-root` for named tenants, and expects services stopped first.
+
+### Rollback
+
+1. Stop all roles of the new version and restore the pre-upgrade configuration, `memory_graph.sqlite`, `data/`, state files, and Qdrant data (or restore from the memory snapshot).
+2. Switch back to the old version and run `agent-gateway --check`; an old version cannot read a migrated database, so rollback must use the pre-upgrade backup.
+3. Check health and logs after startup.
+
+## Maintenance Script Cheat Sheet
+
+Scripts live in `scripts/` and run from the repository root with `PYTHONPATH=src .venv/bin/python scripts/<name>`. Always run read-only or `--dry-run` first and take a backup; stop services before scripts touching local Qdrant. `calibrate_thresholds.py --write` writes `<GATEWAY_HOME>/retrieval_thresholds.json`, so it must share the service's `GATEWAY_HOME`. `memory_network_migrate.py` only reports unless `--apply` is given; prefer moving deletions to the trash or `.trash`. Use `--help` for the full option list.
+
+| Script | Purpose | Common options |
+| --- | --- | --- |
+| `reconcile_memory_projection.py` | Reconcile projection outbox, tombstones, and full scans | `--tenant-id`, `--dry-run`, `--apply`, `--scan`, `--limit`, `--cursor`, `--requeue-quarantine` |
+| `reconcile_memory_facts.py` | Close active fact edges supported only by retired or disputed memories | `--db`, `--dry-run`, `--limit`, `--cursor`, `--offset`, `--backup-dir` |
+| `repair_memory_graph.py` | Clean dangling edges and backfill metadata sources | `--db`, `--dry-run`, `--apply`, `--trash-dir` |
+| `backfill_anchor_summaries.py` | Backfill cached anchor profile summaries | `--db`, `--apply`, `--force`, `--limit`, `--cursor`, `--anchor`, `--status` |
+| `backfill_memory_anchors.py` | Backfill anchors and fact embeddings | `--db`, `--dry-run`, `--limit`, `--batch`, `--user-id`, `--embeddings-only`, `--force` |
+| `backfill_memory_facts.py` | Backfill, classify, extract, and rejudge fact edges | `--db`, `--dry-run`, `--rejudge-anchors`, `--limit`, `--cursor`, `--offset`, `--concurrency`, `--force` |
+| `backfill_fact_embeddings.py` | Persist fact-level embeddings | `--db`, `--apply`, `--force`, `--limit`, `--batch-size` |
+| `memory_centroids.py` | Recompute neuron centroids and persist the embedder identity | `--db`, `--dry-run`, `--batch` |
+| `calibrate_thresholds.py` | Calibrate retrieval relevance floors from an annotated set | `--gold <path>`, `--endpoint`, `--limit`, `--write`, `--out`, `--trace-dir` |
+| `review_entity_merges.py` | Review entity merge candidates | `summary`, `list`, `approve`, `reject`, `reject-blocked`; `--min-score`, `--max-score`, `--include-resolved` |
+| `memory_network_migrate.py` | Migrate the memory graph into the neuron network or reconcile membership | `--db`, `--apply`, `--reconcile` |
+| `memory_network_rollback.py` | Disable, export, import, or drop network tables | `--db`, `--disable`, `--export-network`, `--import-network`; `--drop-network` also needs `--export-network`, `--disable`, and `--confirm` |
+
+## Related Documentation
+
+- [Troubleshooting](../troubleshooting.md)
+- [Files and Logs Reference](../reference/files-and-logs.md)
+- [Configuration Guide](../configuration.md)
+- [Multi-Tenant Guide](multi-tenant.md)
+- [Cross-Repository Contracts](../contracts.md)
+- [Architecture](../architecture.md)

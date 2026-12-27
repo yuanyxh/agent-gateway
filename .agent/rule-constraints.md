@@ -11,6 +11,9 @@
 | TST-04 质量门以命令为准 | verify.test | verify:test | 2026-12-25 |
 | CLAUDE.md#架构边界 | verify.test | verify:test | 2026-12-25 |
 | CLAUDE.md#跨仓契约单一来源 | verify.test | verify:test | 2026-12-25 |
+| DOC-05 / DOC-06 / DOC-07 / DOC-09 文档结构、链接与双语对称 | script:scripts/check_docs.py | hook:.githooks/pre-commit | 2026-12-27 |
+| DOC-14 检查进流水线 | script:scripts/check_docs.py | ci:.github/workflows/ci.yml | 2026-12-27 |
+| DOC-17 配置键与对外契约同步 | script:scripts/check_docs.py | ci:.github/workflows/ci.yml | 2026-12-27 |
 
 ## 纯文本例外
 
