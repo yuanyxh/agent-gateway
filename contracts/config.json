@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 375,
+  "key_count": 378,
   "keys": {
     "llm.apiKey": {
       "path": "llm.apiKey",
@@ -2089,6 +2089,64 @@
       "nullable": false,
       "constraints": {
         "min": 1
+      },
+      "description": ""
+    },
+    "memory.consistency.candidateMax": {
+      "path": "memory.consistency.candidateMax",
+      "type": "integer",
+      "default": 200,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.consistency.batchSize": {
+      "path": "memory.consistency.batchSize",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.consistency.minConfidence": {
+      "path": "memory.consistency.minConfidence",
+      "type": "number",
+      "default": 0.8,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0,
+        "max": 1.0
       },
       "description": ""
     },
@@ -7291,7 +7349,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 217,
+      "count": 220,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7304,6 +7362,9 @@
         "memory.buffer.keep",
         "memory.buffer.maxRows",
         "memory.buffer.ttlMinutes",
+        "memory.consistency.batchSize",
+        "memory.consistency.candidateMax",
+        "memory.consistency.minConfidence",
         "memory.consolidate.clusterSizeCap",
         "memory.consolidate.compressMinMembers",
         "memory.consolidate.contradictionConcurrency",

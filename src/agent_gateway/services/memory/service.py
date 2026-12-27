@@ -1202,6 +1202,7 @@ class MemoryService:
                 ColdMemoryArm(
                     min_score=floors["cold"],
                     include_archived=include_archived,
+                    include_superseded=include_superseded,
                     context=ctx,
                     scope_filter=scope_filter,
                 )
@@ -1254,6 +1255,7 @@ class MemoryService:
                 filters,
                 context=ctx,
                 scope_filter=scope_filter,
+                include_superseded=include_superseded,
             ),
             stages=stages,
             layered=True,

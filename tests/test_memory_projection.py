@@ -84,6 +84,7 @@ class ProjectionMappingTest(unittest.TestCase):
         self.assertEqual(record.status, "superseded")
         self.assertEqual(record.edges[0].from_id, "m2")
         self.assertEqual(record.edges[0].to_id, "m1")
+        self.assertEqual(record.metadata["superseded_by"], "m2")
 
     def test_cold_mapping_uses_stable_node_id(self) -> None:
         payload = _cold_payload("p1", "body", "a.md")
@@ -112,6 +113,32 @@ class ProjectionMappingTest(unittest.TestCase):
 
 
 class ApplyProjectionTest(unittest.TestCase):
+    def test_status_projection_persists_and_clears_superseded_by(self) -> None:
+        store.upsert_node(
+            "m1",
+            layer="hot",
+            status="active",
+            metadata={"status": "active", "fact": "old"},
+            db_path=self.db,
+        )
+        superseded = projection.project_status(
+            self.ctx, "hot", "m1", "superseded", superseded_by="m2", generation=2
+        )
+        projection.apply_record(self.ctx, superseded, db_path=self.db)
+        node = store.get_node("m1", db_path=self.db)
+        assert node is not None
+        self.assertEqual(node["status"], "superseded")
+        self.assertEqual(node["metadata"]["superseded_by"], "m2")
+        self.assertEqual(node["metadata"]["fact"], "old")
+        restored = projection.project_status(
+            self.ctx, "hot", "m1", "active", generation=3
+        )
+        projection.apply_record(self.ctx, restored, db_path=self.db)
+        node = store.get_node("m1", db_path=self.db)
+        assert node is not None
+        self.assertEqual(node["status"], "active")
+        self.assertEqual(node["metadata"]["superseded_by"], "")
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)

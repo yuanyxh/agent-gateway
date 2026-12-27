@@ -207,35 +207,5 @@ class RetentionTest(unittest.TestCase):
         self.assertTrue(retention.is_expired(row, NOW))
 
 
-class ContradictionBandTest(unittest.TestCase):
-    def test_only_rows_inside_the_band_survive(self) -> None:
-        rows = [
-            {"id": "near", "score": 0.9, "metadata": {}},
-            {"id": "band", "score": 0.6, "metadata": {}},
-            {"id": "far", "score": 0.2, "metadata": {}},
-            {"id": "self", "score": 0.6, "metadata": {}},
-        ]
-
-        band = server_memory._contradiction_band(rows, "self")
-
-        self.assertEqual([row["id"] for row in band], ["band"])
-
-    def test_inactive_rows_are_ignored(self) -> None:
-        rows = [
-            {
-                "id": "old",
-                "score": 0.6,
-                "metadata": {lc.STATUS_FIELD: lc.STATUS_SUPERSEDED},
-            }
-        ]
-
-        self.assertEqual(server_memory._contradiction_band(rows, "self"), [])
-
-    def test_row_without_a_score_is_ignored(self) -> None:
-        rows = [{"id": "blank", "metadata": {}}]
-
-        self.assertEqual(server_memory._contradiction_band(rows, "self"), [])
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@
         "fact_embedding_backfill",
         "schedule_run",
         "snapshot",
+        "memory_consistency",
         "auth_denied",
         "invalid_token",
         "jwks_refresh",
@@ -272,6 +273,34 @@
           "payload_count",
           "shard_count"
         ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "memory_consistency": {
+        "format": "marker_json",
+        "marker": "[memory] consistency",
+        "required_fields": [
+          "memory_id",
+          "layer",
+          "candidates",
+          "entity_candidates",
+          "vector_candidates",
+          "batches",
+          "judged",
+          "superseded_hot",
+          "superseded_cold",
+          "contradictions",
+          "skipped_protected",
+          "skipped_low_confidence",
+          "skipped_scope",
+          "rejected_ids",
+          "failed",
+          "truncated",
+          "remaining",
+          "llm_errors",
+          "latency_ms"
+        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },

@@ -1019,18 +1019,36 @@ async def _detect_contradictions_impl(
 
     semaphore = asyncio.Semaphore(tuning.contradiction_concurrency)
 
+    def _payload_fact(payload: dict[str, Any]) -> str:
+        meta = payload.get("metadata")
+        if isinstance(meta, dict):
+            fact = str(meta.get("fact") or "").strip()
+            if fact:
+                return fact
+        fact = str(payload.get("fact") or "").strip()
+        if fact:
+            return fact
+        data = str(payload.get("data") or "")
+        if "\nContext: " in data:
+            return data.rsplit("\nContext: ", 1)[0]
+        return data
+
     async def judge(left: str, right: str) -> dict[str, Any] | None:
         async with semaphore:
-            return await server_memory._check_contradiction(
-                str(rows[left]["payload"].get("data") or ""),
+            relations = await server_memory._check_consistency(
+                _payload_fact(rows[left]["payload"]),
                 [
                     {
-                        "id": right,
-                        "content": str(rows[right]["payload"].get("data") or ""),
+                        "node_id": right,
+                        "content": _payload_fact(rows[right]["payload"]),
                     }
                 ],
                 ctx,
             )
+        for item in relations:
+            if str(item.get("id") or "") == right:
+                return item
+        return None
 
     judged = await asyncio.gather(
         *(judge(left, right) for left, right in pending), return_exceptions=True
@@ -1039,16 +1057,34 @@ async def _detect_contradictions_impl(
         if isinstance(result, BaseException):
             logger.warning(f"[consolidate] contradiction judge failed: {result}")
             continue
-        if not result or result.get("relation") != "contradiction":
+        if not result or result.get("relation") not in (
+            "contradiction",
+            "supersedes",
+        ):
             continue
+        confidence = server_memory._relation_confidence(result.get("confidence"))
+        if confidence < memory_tuning.consistency_min_confidence:
+            continue
+        relation = str(result.get("relation") or "")
         if dry_run:
             review.append(
                 {
                     "left": left,
                     "right": right,
+                    "relation": relation,
                     "reason": str(result.get("reason") or ""),
                 }
             )
+            continue
+        if relation == "supersedes":
+            server_memory._supersede_target_ids(
+                [right],
+                left,
+                datetime.now().isoformat(),
+                db_path=db_path,
+                context=ctx,
+            )
+            logger.info(f"[consolidate] superseded {right} by {left}")
             continue
         first, second = sorted((left, right))
         graph.add_edge(

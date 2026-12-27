@@ -635,6 +635,25 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         low=1,
         owner=OWNER_GATEWAY,
     )
+    int_key(
+        "memory.consistency.candidateMax",
+        200,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consistency.batchSize",
+        20,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.consistency.minConfidence",
+        0.8,
+        low=0.0,
+        high=1.0,
+        owner=OWNER_GATEWAY,
+    )
 
     for path, default in (
         ("memory.strength.halfLifeDays", 30.0),

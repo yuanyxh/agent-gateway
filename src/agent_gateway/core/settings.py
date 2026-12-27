@@ -153,6 +153,9 @@ class MemoryTuning:
     contradiction_similarity_min: float
     contradiction_similarity_max: float
     contradiction_top_k: int
+    consistency_candidate_max: int
+    consistency_batch_size: int
+    consistency_min_confidence: float
     memory_max_content_chars: int | None
     memory_protect_importance: int | None
     memory_max_summaries: int | None
@@ -226,6 +229,15 @@ class MemoryTuning:
             ),
             contradiction_top_k=config.cfg_int(
                 "memory.contradiction.topK", 5, context=context
+            ),
+            consistency_candidate_max=config.cfg_int(
+                "memory.consistency.candidateMax", 200, context=context
+            ),
+            consistency_batch_size=config.cfg_int(
+                "memory.consistency.batchSize", 20, context=context
+            ),
+            consistency_min_confidence=config.cfg_float(
+                "memory.consistency.minConfidence", 0.8, context=context
             ),
             memory_max_content_chars=config.memory_max_content_chars(context),
             memory_protect_importance=config.memory_protect_importance(context),

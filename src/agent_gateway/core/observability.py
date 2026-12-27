@@ -92,6 +92,7 @@ class Event(StrEnum):
     FACT_EMBEDDING_BACKFILL = "fact_embedding_backfill"
     SCHEDULE_RUN = "schedule_run"
     SNAPSHOT = "snapshot"
+    MEMORY_CONSISTENCY = "memory_consistency"
     LLM_CALL_OK = "llm_call_ok"
     LLM_CALL_RETRY = "llm_call_retry"
     LLM_CALL_FAILED = "llm_call_failed"
@@ -407,6 +408,37 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "payload_count",
                 "shard_count",
             ],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="memory_consistency",
+            channel="server",
+            format="marker_json",
+            marker="[memory] consistency",
+            required_fields=[
+                "memory_id",
+                "layer",
+                "candidates",
+                "entity_candidates",
+                "vector_candidates",
+                "batches",
+                "judged",
+                "superseded_hot",
+                "superseded_cold",
+                "contradictions",
+                "skipped_protected",
+                "skipped_low_confidence",
+                "skipped_scope",
+                "rejected_ids",
+                "failed",
+                "truncated",
+                "remaining",
+                "llm_errors",
+                "latency_ms",
+            ],
+            optional_fields=[],
             controlled_fields=[],
         )
     )
@@ -1466,6 +1498,7 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "fact_embedding_backfill",
             "schedule_run",
             "snapshot",
+            "memory_consistency",
             "auth_denied",
             "invalid_token",
             "jwks_refresh",

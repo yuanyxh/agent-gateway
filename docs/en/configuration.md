@@ -149,6 +149,9 @@ Service cards, message routing, peer forwarding, and security boundaries are cov
 | `memory.embedder.idleUnloadSeconds` | `0` | Idle seconds before unloading the embedder; `0` keeps it resident; env `EMBEDDER_IDLE_UNLOAD_SECONDS` |
 | `memory.projects` | `[]` | Project names used to infer the project dimension from paths; env `MEMORY_PROJECTS` |
 | `memory.protectImportance` | Unset (`0` disables) | Memories at or above this importance are protected from automatic archive or overwrite; env `MEMORY_PROTECT_IMPORTANCE` |
+| `memory.consistency.candidateMax` | `200` | Maximum old memory candidates compared in one write consistency check |
+| `memory.consistency.batchSize` | `20` | Candidate batch size sent to the model in one judgment call |
+| `memory.consistency.minConfidence` | `0.8` | Minimum model confidence (0 to 1) to mark superseded or contradiction automatically |
 | `memory.maxContentChars` | Unset (`0` unlimited) | Soft per-memory content limit in characters; env `MEMORY_MAX_CONTENT_CHARS` |
 | `memory.maxSummaries` | Unset (`0` disables) | Active summary folding cap; env `MEMORY_MAX_SUMMARIES` |
 | `memory.maxSummariesPerEpisode` | Unset (`0` disables) | Per-episode summary cap; env `MEMORY_MAX_SUMMARIES_PER_EPISODE` |

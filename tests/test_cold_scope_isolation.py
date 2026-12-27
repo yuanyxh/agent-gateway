@@ -69,38 +69,52 @@ class ColdScopeIsolationTest(unittest.TestCase):
         self.assertTrue(archive._scope_visible(payload_a, self.fa))
         self.assertFalse(archive._scope_visible(payload_b, self.fa))
 
-    def test_cold_contradiction_band_filtered_by_scope(self) -> None:
+    def test_cold_vector_candidates_filtered_by_scope(self) -> None:
         from agent_gateway.services.memory import hot
+        from agent_gateway.services.memory import store as memory_store
 
         row_a = SimpleNamespace(
             id="pa",
-            score=0.5,
+            score=0.6,
             payload={"content": "a", "scope_id": self.alice.scope_id},
         )
         row_b = SimpleNamespace(
             id="pb",
-            score=0.5,
+            score=0.6,
             payload={"content": "b", "scope_id": self.bob.scope_id},
         )
         qdrant = mock.Mock()
         qdrant.query_points.return_value = SimpleNamespace(points=[row_a, row_b])
-        check = mock.AsyncMock(return_value=None)
+        node_a = {
+            "node_id": "cold:a",
+            "layer": "cold",
+            "status": "active",
+            "metadata": {
+                "fact": "a",
+                "point_id": "pa",
+                "scope_id": self.alice.scope_id,
+                "owner_scope_id": self.alice.scope_id,
+                "visibility_scope_id": self.alice.scope_id,
+            },
+        }
         with (
             mock.patch.object(hot, "get_qdrant", return_value=qdrant),
+            mock.patch.object(hot, "get_hot_memory", return_value=None),
             mock.patch.object(
                 hot, "embed_query", return_value=SimpleNamespace(tolist=lambda: [0.1])
             ),
-            mock.patch.object(hot, "_check_contradiction", new=check),
-            mock.patch.object(hot, "_extract_semantics", new=mock.AsyncMock()),
-            mock.patch.object(hot, "_persist_semantics", new=mock.AsyncMock()),
+            mock.patch.object(
+                memory_store,
+                "find_node_by_point_id",
+                side_effect=lambda pid, **kwargs: node_a if pid == "pa" else None,
+            ) as find_node,
         ):
             with bind_identity(self.pa, self.alice, self.fa):
-                asyncio.run(hot.contradiction_check_cold("query", "self-point"))
-        check.assert_awaited_once()
-        call = check.await_args
-        assert call is not None
-        similar = call.args[1]
-        self.assertEqual([item["id"] for item in similar], ["pa"])
+                candidates = hot._vector_candidates("query", "current")
+        self.assertEqual([item["node_id"] for item in candidates], ["cold:a"])
+        query_filter = qdrant.query_points.call_args.kwargs.get("query_filter")
+        self.assertIsNotNone(query_filter)
+        find_node.assert_any_call("pa", scope_filter=self.fa)
 
     def test_cold_forget_denies_other_scope_without_side_effects(self) -> None:
         qdrant = mock.Mock()

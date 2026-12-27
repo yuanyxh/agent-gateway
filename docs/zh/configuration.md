@@ -149,6 +149,9 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `memory.embedder.idleUnloadSeconds` | `0` | 空闲卸载嵌入器的时间（秒），`0` 常驻；env `EMBEDDER_IDLE_UNLOAD_SECONDS` |
 | `memory.projects` | `[]` | 用于从路径推断项目维度的项目名列表；env `MEMORY_PROJECTS` |
 | `memory.protectImportance` | 未设置（`0` 关闭） | 重要度达到该值的记忆受保护，不会被自动归档或覆盖；env `MEMORY_PROTECT_IMPORTANCE` |
+| `memory.consistency.candidateMax` | `200` | 单次写入一致性检查最多比较的旧记忆候选数 |
+| `memory.consistency.batchSize` | `20` | 单次送入模型判定的候选批大小 |
+| `memory.consistency.minConfidence` | `0.8` | 自动标记取代或争议所需的最低模型置信度（0 到 1） |
 | `memory.maxContentChars` | 未设置（`0` 不限） | 单条记忆软长度上限（字符）；env `MEMORY_MAX_CONTENT_CHARS` |
 | `memory.maxSummaries` | 未设置（`0` 不折叠） | 活跃总结折叠上限；env `MEMORY_MAX_SUMMARIES` |
 | `memory.maxSummariesPerEpisode` | 未设置（`0` 不折叠） | 单个 episode 的总结上限；env `MEMORY_MAX_SUMMARIES_PER_EPISODE` |

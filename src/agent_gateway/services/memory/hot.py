@@ -12,6 +12,7 @@ import asyncio
 import contextvars
 import hashlib
 import json
+import math
 import os
 import time
 import uuid
@@ -914,6 +915,239 @@ def _mark_superseded(
     return done, failed
 
 
+def _node_metadata_dict(node: dict[str, Any] | None) -> dict[str, Any]:
+    raw = (node or {}).get("metadata")
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip().startswith("{"):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _cold_target_from_node(node: dict[str, Any], original_id: str) -> dict[str, Any]:
+    meta = _node_metadata_dict(node)
+    point_id = str(meta.get("point_id") or meta.get("legacy_id") or "")
+    if not point_id and not original_id.startswith("cold:"):
+        point_id = original_id
+    return {
+        "node_id": str(node.get("node_id") or ""),
+        "point_id": point_id,
+        "metadata": meta,
+        "original_id": original_id,
+    }
+
+
+def _mark_cold_superseded(
+    targets: list[dict[str, Any]],
+    new_id: str,
+    now_iso: str,
+    *,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
+) -> tuple[list[str], list[str]]:
+    """Retire cold points: Qdrant payload status plus graph projection."""
+    if not targets:
+        return [], []
+    done: list[str] = []
+    failed: list[str] = []
+    done_nodes: list[str] = []
+    qdrant = get_qdrant()
+    if qdrant is None:
+        return [], [str(t.get("original_id") or t["node_id"]) for t in targets]
+    layout = _layout(context)
+    bound_filter = current_scope_filter() or scope_filter_for_context(
+        _resolve_context(context)
+    )
+    ctx = _resolve_context(context)
+    for target in targets:
+        original_id = str(target.get("original_id") or target["node_id"])
+        node_id = str(target["node_id"])
+        meta = target.get("metadata") or {}
+        point_id = str(target.get("point_id") or meta.get("point_id") or "")
+        if not point_id or not metadata_writable(meta, bound_filter):
+            failed.append(original_id)
+            continue
+        processed = int(meta.get(PROCESSED_FIELD, 0) or 0) | PROCESSED_RETIRED_MASK
+        try:
+            intent = write_sync.begin(
+                context,
+                "cold",
+                point_id,
+                "status",
+                payload={
+                    "point_id": point_id,
+                    "node_id": node_id,
+                    "status": STATUS_SUPERSEDED,
+                    "superseded_by": new_id,
+                },
+            )
+        except Exception as e:  # noqa: BLE001 - reject when outbox is unavailable
+            logger.warning(f"[projection] cold supersede intent failed: {e}")
+            failed.append(original_id)
+            continue
+        try:
+            qdrant.set_payload(
+                collection_name=layout.cold_collection,
+                payload={
+                    STATUS_FIELD: STATUS_SUPERSEDED,
+                    SUPERSEDED_BY_FIELD: new_id,
+                    SUPERSEDED_AT_FIELD: now_iso,
+                    PROCESSED_FIELD: processed,
+                },
+                points=[point_id],
+            )
+        except Exception as e:  # noqa: BLE001 - fail visible per target
+            write_sync.fail(intent, e)
+            logger.warning(
+                f"[memory] cold supersede payload failed for {point_id}: {e}"
+            )
+            failed.append(original_id)
+            continue
+        try:
+            updated = memory_store.set_status(
+                node_id, STATUS_SUPERSEDED, db_path=db_path
+            )
+            record = memory_projection.project_status(
+                ctx,
+                "cold",
+                node_id,
+                STATUS_SUPERSEDED,
+                superseded_by=new_id,
+                generation=intent.generation,
+            )
+            applied = memory_projection.apply_record(ctx, record, db_path=db_path)
+            if not updated or not applied:
+                raise RuntimeError("cold supersede graph update rejected")
+        except Exception as e:  # noqa: BLE001 - outbox retries from primary payload
+            write_sync.fail(intent, e)
+            logger.warning(
+                f"[memory] cold supersede projection failed for {node_id}: {e}"
+            )
+            failed.append(original_id)
+            continue
+        write_sync.ack(intent)
+        done.append(original_id)
+        done_nodes.append(node_id)
+    if done_nodes:
+        try:
+            memory_entities.reconcile_superseded_memories(
+                done_nodes, db_path=db_path, now=now_iso, reason="superseded"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[graph] cold superseded reconcile failed: {e}")
+            memory_entities.record_pending_reconcile(
+                done_nodes, reason="superseded", db_path=db_path
+            )
+    return done, failed
+
+
+def _resolve_supersede_canonical(
+    target_ids: list[str],
+    *,
+    db_path: str | None = None,
+) -> list[str]:
+    """Graph node ids for resolvable targets; unresolved ids stay out of edges."""
+    canonical: list[str] = []
+    for sid in target_ids:
+        if not sid:
+            continue
+        row, _ = _read_memory_row(sid)
+        if row is not None:
+            if sid not in canonical:
+                canonical.append(sid)
+            continue
+        node = memory_store.get_node(sid, db_path=db_path)
+        if node is None:
+            node = memory_store.find_node_by_point_id(sid, db_path=db_path)
+        node_id = str((node or {}).get("node_id") or "")
+        if node_id and node_id not in canonical:
+            canonical.append(node_id)
+    return canonical
+
+
+def _supersede_target_ids(
+    target_ids: list[str],
+    new_id: str,
+    now_iso: str,
+    *,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
+) -> tuple[list[str], list[str], list[str]]:
+    """Retire targets across hot, archive and cold; return caller ids and canonical node ids."""
+    if not target_ids:
+        return [], [], []
+    done: list[str] = []
+    failed: list[str] = []
+    canonical_done: list[str] = []
+    hot_ids: list[str] = []
+    cold_targets: list[dict[str, Any]] = []
+    hot_original_of: dict[str, str] = {}
+    seen_hot: set[str] = set()
+    seen_cold: set[str] = set()
+    for sid in target_ids:
+        if not sid:
+            continue
+        row, _ = _read_memory_row(sid)
+        if row is not None:
+            if sid not in seen_hot:
+                seen_hot.add(sid)
+                hot_ids.append(sid)
+                hot_original_of.setdefault(sid, sid)
+            continue
+        node = memory_store.get_node(sid, db_path=db_path)
+        if node is None:
+            node = memory_store.find_node_by_point_id(sid, db_path=db_path)
+        if node is None:
+            failed.append(sid)
+            continue
+        layer = str(node.get("layer") or "")
+        node_id = str(node.get("node_id") or "")
+        if layer == "hot":
+            if node_id and node_id not in seen_hot:
+                seen_hot.add(node_id)
+                hot_ids.append(node_id)
+                hot_original_of.setdefault(node_id, sid)
+        elif layer == "cold":
+            if node_id and node_id not in seen_cold:
+                seen_cold.add(node_id)
+                cold_targets.append(_cold_target_from_node(node, sid))
+        else:
+            failed.append(sid)
+    if hot_ids:
+        hot_done, hot_failed = _mark_superseded(
+            hot_ids, new_id, now_iso, db_path=db_path, context=context
+        )
+        for hid in hot_done:
+            done.append(hot_original_of.get(hid, hid))
+            canonical_done.append(hid)
+        failed.extend(hot_failed)
+        if hot_done:
+            _mark_cold_stale(hot_done, context=context)
+    if cold_targets:
+        cold_original_to_canonical = {
+            str(target.get("original_id") or target["node_id"]): str(target["node_id"])
+            for target in cold_targets
+        }
+        cold_done, cold_failed = _mark_cold_superseded(
+            cold_targets,
+            new_id,
+            now_iso,
+            db_path=db_path,
+            context=context,
+        )
+        for original_id in cold_done:
+            done.append(original_id)
+            canonical_done.append(
+                cold_original_to_canonical.get(original_id, original_id)
+            )
+        failed.extend(cold_failed)
+    return done, failed, canonical_done
+
+
 def _mark_cold_stale(
     memory_ids: list[str],
     *,
@@ -1044,6 +1278,7 @@ def _write_memory(
         # Rewriting the same fact with supersedes pointing at itself must not
         # self-retire the only active copy.
         targets = [sid for sid in supersedes if sid != top["id"]]
+        canonical_targets = _resolve_supersede_canonical(targets, db_path=db_path)
         projection_meta = {
             **meta,
             "episode_id": top.get("episode_id") or "",
@@ -1059,7 +1294,7 @@ def _write_memory(
                     "node_id": top["id"],
                     "content": content,
                     "metadata": projection_meta,
-                    "supersedes": targets,
+                    "supersedes": canonical_targets,
                     "created_at": now_iso,
                 },
             )
@@ -1092,14 +1327,13 @@ def _write_memory(
                         if s["score"] >= tuning.dedupe_notice_similarity
                     ],
                 }
-        superseded, failed = _mark_superseded(
+        superseded, failed, canonical_done = _supersede_target_ids(
             targets, top["id"], now_iso, db_path=db_path, context=context
         )
-        _mark_cold_stale(superseded, context=context)
         projection_warnings: list[str] = []
         try:
             link_kwargs: dict[str, Any] = {
-                "supersedes": tuple(targets),
+                "supersedes": tuple(canonical_done),
                 "created_at": now_iso,
                 "db_path": db_path,
             }
@@ -1127,11 +1361,14 @@ def _write_memory(
             ],
         }
 
+    canonical_supersedes = _resolve_supersede_canonical(supersedes, db_path=db_path)
     metadata = _build_metadata(item, now_iso, context)
     if not metadata[EPISODE_FIELD]:
-        metadata[EPISODE_FIELD] = _inherit_episode_id(supersedes, similar, context)
+        metadata[EPISODE_FIELD] = _inherit_episode_id(
+            canonical_supersedes, similar, context
+        )
     revision = 1
-    for sid in supersedes:
+    for sid in canonical_supersedes:
         try:
             row, _ = _read_memory_row(sid)
             old = row or {}
@@ -1141,7 +1378,7 @@ def _write_memory(
             old = {}
         old_rev = int((old.get("metadata") or {}).get(REVISION_FIELD, 1) or 1)
         revision = max(revision, old_rev + 1)
-    metadata[SUPERSES_FIELD] = supersedes
+    metadata[SUPERSES_FIELD] = canonical_supersedes
     metadata[REVISION_FIELD] = revision
 
     provisional_id = f"pending:{uuid.uuid4().hex}"
@@ -1155,7 +1392,7 @@ def _write_memory(
                 "node_id": provisional_id,
                 "content": content,
                 "metadata": metadata,
-                "supersedes": supersedes,
+                "supersedes": canonical_supersedes,
                 "created_at": now_iso,
             },
         )
@@ -1192,7 +1429,7 @@ def _write_memory(
         "node_id": memory_id,
         "content": content,
         "metadata": metadata,
-        "supersedes": supersedes,
+        "supersedes": canonical_supersedes,
         "created_at": now_iso,
     }
     try:
@@ -1210,15 +1447,13 @@ def _write_memory(
         )
     except Exception as e:  # noqa: BLE001 - scan recovers a lost rekey
         logger.warning(f"[projection] rekey failed for {memory_id}: {e}")
-    superseded, failed = _mark_superseded(
+    superseded, failed, canonical_done = _supersede_target_ids(
         supersedes, memory_id, now_iso, db_path=db_path, context=context
     )
-    if superseded:
-        _mark_cold_stale(superseded, context=context)
     new_projection_warnings: list[str] = []
     try:
         new_link_kwargs: dict[str, Any] = {
-            "supersedes": tuple(superseded),
+            "supersedes": tuple(canonical_done),
             "created_at": now_iso,
             "db_path": db_path,
         }
@@ -1366,27 +1601,6 @@ async def _persist_semantics(
             logger.warning(f"[entities] resolution scheduling failed: {e}")
 
 
-async def _extract_semantics(
-    content: str, memory_id: str, context: TenantContext | None = None
-) -> None:
-    """Run the extraction prompt when no similar band triggered the combined call."""
-    if not config.memory_brain_semantic(context) or not llm_client.is_configured():
-        return
-    try:
-        parsed = await memory_entities.extract_batch(
-            [{"id": memory_id, "text": content}]
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.warning(f"[entities] extraction failed for {memory_id}: {e}")
-        return
-    await _persist_semantics(
-        memory_id,
-        (parsed or {}).get(memory_id),
-        memory_text=content,
-        context=context,
-    )
-
-
 def _cold_node_id(point_id: str) -> str:
     try:
         with memory_store.connect() as connection:
@@ -1402,35 +1616,35 @@ def _cold_node_id(point_id: str) -> str:
     return str(row[0]) if row else ""
 
 
-async def _check_contradiction(
+async def _check_consistency(
     content: str,
-    similar_items: list[dict[str, Any]],
+    candidates: list[dict[str, Any]],
     context: TenantContext | None = None,
-) -> dict[str, Any] | None:
-    if not similar_items or not llm_client.is_configured():
-        return None
-    top_k = _tuning(context).contradiction_top_k
+) -> list[dict[str, Any]]:
+    """Judge every candidate in one call; extraction already ran on its own."""
+    if not candidates or not llm_client.is_configured():
+        return []
     items_text = "\n\n---\n\n".join(
-        [
-            f"[ID: {item.get('id', 'unknown')}] {item.get('content', item.get('memory', ''))}"
-            for item in similar_items[:top_k]
-        ]
+        f"[ID: {item['node_id']}] {item.get('content', '')}" for item in candidates
     )
-    from agent_gateway.services.memory import facts as fact_rules
-
     prompt = prompt_loader.prompt(
         "contradiction",
         items_text=items_text,
         content=content,
-        schema=fact_rules.schema_text(prompt_loader.current_lang()),
     )
     raw = await llm_client.achat(
         prompt,
         temperature=0.1,
         retry=llm_client.BACKGROUND_RETRY,
-        label="Contradiction check failed",
+        label="Consistency check failed",
     )
-    return llm_client.parse_json(raw)
+    parsed = llm_client.parse_json(raw)
+    if not isinstance(parsed, dict):
+        return []
+    relations = parsed.get("relations")
+    if not isinstance(relations, list):
+        return []
+    return [item for item in relations if isinstance(item, dict)]
 
 
 def _mark_hot_disputed(
@@ -1762,37 +1976,465 @@ def _supersede_older(
     older, newer = (
         (other_id, current_id) if created >= other_created else (current_id, other_id)
     )
-    done, _ = _mark_superseded(
+    _supersede_target_ids(
         [older],
         newer,
         datetime.now().isoformat(),
         db_path=db_path,
         context=context,
     )
-    if done:
-        _mark_cold_stale(done, context=context)
 
 
 _MAX_CONTRADICTION_TASKS = 5
 
 
-def _contradiction_band(
-    rows: list[Any], memory_id: str, context: TenantContext | None = None
+def _relation_confidence(raw: Any) -> float:
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value):
+        return 0.0
+    return max(0.0, min(1.0, value))
+
+
+def _raw_fact_text(text: str) -> str:
+    raw = str(text or "")
+    if "\nContext: " in raw:
+        return raw.rsplit("\nContext: ", 1)[0]
+    return raw
+
+
+def _is_protected_meta(meta: dict[str, Any], protect_at: int | None) -> bool:
+    if meta.get("protected"):
+        return True
+    if protect_at is None:
+        return False
+    try:
+        return int(meta.get("importance") or 0) >= int(protect_at)
+    except (TypeError, ValueError):
+        return False
+
+
+def _shared_entity_memory_ids(
+    memory_id: str,
+    limit: int,
+    offset: int = 0,
+    context: TenantContext | None = None,
+) -> tuple[list[str], int]:
+    try:
+        with memory_store.connect() as connection:
+            entity_rows = connection.execute(
+                "SELECT em.entity_id, e.name FROM entity_mentions em "
+                "LEFT JOIN entities e ON e.entity_id=em.entity_id "
+                "WHERE em.memory_id=?",
+                (memory_id,),
+            ).fetchall()
+            bound_filter = current_scope_filter() or scope_filter_for_context(
+                _resolve_context(context)
+            )
+            scope_id = bound_filter.active_scope_id
+            user_id = _user_id(context)
+            self_ids = {memory_anchor_facts.SELF_ENTITY_ID}
+            if scope_id:
+                self_ids.add(memory_anchor_facts.legacy_self_entity_id(scope_id))
+                try:
+                    self_ids.add(memory_anchor_facts.self_entity_id(scope_id, user_id))
+                except Exception:  # noqa: BLE001 - shared scope without user id
+                    pass
+            entity_ids = [
+                str(row[0])
+                for row in entity_rows
+                if row
+                and row[0]
+                and str(row[0]) not in self_ids
+                and not memory_anchor_facts.is_reserved_self_name(str(row[1] or ""))
+                and not memory_anchor_facts.is_internal_self_name(str(row[1] or ""))
+            ]
+            entity_ids = list(dict.fromkeys(entity_ids))
+            if not entity_ids:
+                return [], 0
+            marks = ",".join("?" for _ in entity_ids)
+            total_row = connection.execute(
+                "SELECT COUNT(DISTINCT em.memory_id) "
+                "FROM entity_mentions em "
+                "JOIN memory_nodes n ON n.node_id=em.memory_id "
+                f"WHERE em.entity_id IN ({marks}) AND em.memory_id != ? "
+                "AND n.status = ?",
+                (*entity_ids, memory_id, STATUS_ACTIVE),
+            ).fetchone()
+            total = int(total_row[0] or 0) if total_row else 0
+            rows = connection.execute(
+                "SELECT em.memory_id, COUNT(*) AS shared "
+                "FROM entity_mentions em "
+                "JOIN memory_nodes n ON n.node_id=em.memory_id "
+                f"WHERE em.entity_id IN ({marks}) AND em.memory_id != ? "
+                "AND n.status = ? GROUP BY em.memory_id "
+                "ORDER BY shared DESC, em.memory_id LIMIT ? OFFSET ?",
+                (*entity_ids, memory_id, STATUS_ACTIVE, int(limit), int(offset)),
+            ).fetchall()
+    except Exception as e:  # noqa: BLE001 - candidate expansion is best effort
+        logger.warning(f"[memory] entity candidate query failed: {e}")
+        return [], 0
+    return [str(row[0]) for row in rows if row and row[0]], total
+
+
+def _candidate_from_node(node: dict[str, Any]) -> dict[str, Any]:
+    node_id = str(node.get("node_id") or "")
+    layer = str(node.get("layer") or "hot")
+    meta = _node_metadata_dict(node)
+    content = str(meta.get("fact") or "")
+    if layer == "hot" and not content:
+        row, _ = _read_memory_row(node_id)
+        row = row or {}
+        row_meta = row.get("metadata") or {}
+        if isinstance(row_meta, dict) and row_meta:
+            meta = row_meta
+        content = str(row.get("memory") or row.get("content") or meta.get("fact") or "")
+    point_id = str(meta.get("point_id") or "") if layer == "cold" else ""
+    return {
+        "node_id": node_id,
+        "layer": layer,
+        "point_id": point_id,
+        "content": content,
+        "metadata": meta,
+        "score": 0.0,
+    }
+
+
+def _entity_candidates(
+    memory_id: str,
+    context: TenantContext | None = None,
+    *,
+    limit: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Visible entity-related candidates up to limit, plus unprocessed row upper bound."""
+    limit = max(1, int(limit))
+    bound_filter = current_scope_filter() or scope_filter_for_context(
+        _resolve_context(context)
+    )
+    out: list[dict[str, Any]] = []
+    consumed = 0
+    total = 0
+    while len(out) < limit:
+        ids, total = _shared_entity_memory_ids(memory_id, limit, consumed, context)
+        if not ids:
+            break
+        nodes = memory_store.get_nodes(ids, scope_filter=bound_filter)
+        for nid in ids:
+            consumed += 1
+            node = nodes.get(nid)
+            if not node or nid == memory_id:
+                continue
+            if str(node.get("status") or STATUS_ACTIVE) != STATUS_ACTIVE:
+                continue
+            meta = _node_metadata_dict(node)
+            if not metadata_visible(meta, bound_filter):
+                continue
+            candidate = _candidate_from_node(node)
+            if not candidate["content"]:
+                continue
+            out.append(candidate)
+            if len(out) >= limit:
+                break
+    remaining = max(total - consumed, 0)
+    return out, remaining
+
+
+def _vector_candidates(
+    search_text: str,
+    memory_id: str,
+    context: TenantContext | None = None,
 ) -> list[dict[str, Any]]:
-    """Active neighbours inside the band: closer is a duplicate, farther is unrelated."""
     tuning = _tuning(context)
-    filt = current_scope_filter() or scope_filter_for_context(_resolve_context(context))
-    return [
-        row
-        for row in rows
-        if isinstance(row, dict)
-        and row.get("id") != memory_id
-        and _memory_status(row.get("metadata")) == STATUS_ACTIVE
-        and metadata_visible(row.get("metadata"), filt)
-        and tuning.contradiction_similarity_min
-        <= float(row.get("score") or 0)
-        <= tuning.contradiction_similarity_max
+    bound_filter = current_scope_filter() or scope_filter_for_context(
+        _resolve_context(context)
+    )
+    out: list[dict[str, Any]] = []
+    hot = get_hot_memory()
+    if hot is not None:
+        try:
+            raw = hot.search(
+                search_text,
+                top_k=tuning.contradiction_top_k,
+                threshold=0.0,
+                filters={"user_id": _user_id(context)},
+            )
+            rows = raw if isinstance(raw, list) else raw.get("results", [])
+            for row in rows:
+                if not isinstance(row, dict) or not row.get("id"):
+                    continue
+                rid = str(row["id"])
+                if rid == memory_id:
+                    continue
+                meta = row.get("metadata")
+                if not isinstance(meta, dict):
+                    meta = {}
+                if _memory_status(meta) != STATUS_ACTIVE:
+                    continue
+                if not metadata_visible(meta, bound_filter):
+                    continue
+                score = float(row.get("score") or 0.0)
+                if score < tuning.contradiction_similarity_min:
+                    continue
+                content = str(meta.get("fact") or "").strip() or _raw_fact_text(
+                    str(row.get("memory") or row.get("content") or "")
+                )
+                if not content:
+                    continue
+                out.append(
+                    {
+                        "node_id": rid,
+                        "layer": "hot",
+                        "point_id": "",
+                        "content": content,
+                        "metadata": meta,
+                        "score": score,
+                    }
+                )
+        except Exception as e:  # noqa: BLE001 - one source must not drop the other
+            logger.warning(f"[memory] hot vector candidate search failed: {e}")
+    qdrant = get_qdrant()
+    if qdrant is not None:
+        try:
+            layout = _layout(context)
+            vector = embed_query(search_text, layout)
+            if vector is not None:
+                query_kwargs: dict[str, Any] = {
+                    "collection_name": layout.cold_collection,
+                    "query": vector.tolist(),
+                    "limit": tuning.contradiction_top_k,
+                }
+                try:
+                    query_kwargs["query_filter"] = Filter(
+                        must=[
+                            FieldCondition(
+                                key=SCOPE_FIELD,
+                                match=MatchAny(
+                                    any=list(bound_filter.readable_scope_ids)
+                                ),
+                            )
+                        ]
+                    )
+                except Exception:  # noqa: BLE001 - optional server-side narrowing
+                    pass
+                try:
+                    resp = qdrant.query_points(**query_kwargs)
+                except TypeError:
+                    query_kwargs.pop("query_filter", None)
+                    resp = qdrant.query_points(**query_kwargs)
+                for point in getattr(resp, "points", []) or []:
+                    score = float(getattr(point, "score", 0.0) or 0.0)
+                    if score < tuning.contradiction_similarity_min:
+                        continue
+                    point_id = str(point.id)
+                    payload = dict(getattr(point, "payload", None) or {})
+                    nested_payload = payload.get("metadata")
+                    payload_status = str(
+                        payload.get("status")
+                        or (
+                            nested_payload.get("status")
+                            if isinstance(nested_payload, dict)
+                            else ""
+                        )
+                        or ""
+                    )
+                    if payload_status == STATUS_SUPERSEDED:
+                        continue
+                    node = memory_store.find_node_by_point_id(
+                        point_id, scope_filter=bound_filter
+                    )
+                    if node is None:
+                        nid = str(payload.get("node_id") or "")
+                        node = (
+                            memory_store.get_node(nid, scope_filter=bound_filter)
+                            if nid
+                            else None
+                        )
+                    if not node:
+                        continue
+                    node_id = str(node.get("node_id") or "")
+                    if not node_id or node_id == memory_id:
+                        continue
+                    if str(node.get("status") or STATUS_ACTIVE) != STATUS_ACTIVE:
+                        continue
+                    meta = _node_metadata_dict(node)
+                    if not metadata_visible(meta, bound_filter):
+                        continue
+                    content = str(meta.get("fact") or payload.get("content") or "")
+                    if not content:
+                        continue
+                    out.append(
+                        {
+                            "node_id": node_id,
+                            "layer": "cold",
+                            "point_id": str(meta.get("point_id") or point_id),
+                            "content": content,
+                            "metadata": meta,
+                            "score": score,
+                        }
+                    )
+        except Exception as e:  # noqa: BLE001 - hot candidates remain usable
+            logger.warning(f"[memory] cold vector candidate search failed: {e}")
+    return out
+
+
+def _mark_cold_disputed(
+    point_id: str,
+    disputed_by: str,
+    reason: str,
+    context: TenantContext | None = None,
+) -> bool:
+    if not point_id or get_qdrant() is None:
+        return False
+    try:
+        get_qdrant().set_payload(
+            collection_name=_layout(context).cold_collection,
+            payload={
+                "disputed": True,
+                "disputed_by": disputed_by,
+                "dispute_reason": reason,
+                DISPUTED_AT_FIELD: datetime.now().isoformat(),
+            },
+            points=[point_id],
+        )
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[memory] cold dispute payload failed for {point_id}: {e}")
+        return False
+
+
+def _mark_dispute_pair(
+    new_info: dict[str, Any],
+    target: dict[str, Any],
+    reason: str,
+    context: TenantContext | None = None,
+) -> None:
+    new_id = str(new_info["node_id"])
+    target_id = str(target["node_id"])
+    if str(new_info.get("layer") or "") == "hot":
+        _mark_hot_disputed(new_id, target_id, reason, context)
+    else:
+        _mark_cold_disputed(
+            str(new_info.get("point_id") or ""), target_id, reason, context
+        )
+    if str(target.get("layer") or "") == "hot":
+        _mark_hot_disputed(target_id, new_id, reason, context)
+    else:
+        _mark_cold_disputed(str(target.get("point_id") or ""), new_id, reason, context)
+    if new_info.get("layer") != "hot" or target.get("layer") != "hot":
+        try:
+            memory_link.record_dispute(new_id, target_id, reason, context=context)
+        except Exception as e:  # noqa: BLE001 - dispute edge is best effort
+            logger.warning(
+                f"[memory] dispute edge failed for {new_id}/{target_id}: {e}"
+            )
+
+
+def _retire_candidates(
+    targets: list[dict[str, Any]],
+    new_id: str,
+    now_iso: str,
+    *,
+    context: TenantContext | None = None,
+) -> tuple[int, int, int]:
+    hot_ids = [
+        str(t["node_id"])
+        for t in targets
+        if str(t.get("layer") or "") == "hot" and t.get("node_id")
     ]
+    cold_targets = [
+        {
+            "node_id": str(t["node_id"]),
+            "point_id": str(t.get("point_id") or ""),
+            "metadata": t.get("metadata") or {},
+            "original_id": str(t["node_id"]),
+        }
+        for t in targets
+        if str(t.get("layer") or "") == "cold" and t.get("node_id")
+    ]
+    hot_done = 0
+    cold_done = 0
+    failed = 0
+    if hot_ids:
+        done, fail = _mark_superseded(hot_ids, new_id, now_iso, context=context)
+        hot_done += len(done)
+        failed += len(fail)
+        if done:
+            _mark_cold_stale(done, context=context)
+    if cold_targets:
+        done, fail = _mark_cold_superseded(
+            cold_targets, new_id, now_iso, context=context
+        )
+        cold_done += len(done)
+        failed += len(fail)
+    return hot_done, cold_done, failed
+
+
+def _apply_consistency_relations(
+    new_info: dict[str, Any],
+    batch: list[dict[str, Any]],
+    relations: list[dict[str, Any]],
+    stats: dict[str, Any],
+    now_iso: str,
+    context: TenantContext | None = None,
+) -> None:
+    tuning = _tuning(context)
+    bound_filter = current_scope_filter() or scope_filter_for_context(
+        _resolve_context(context)
+    )
+    by_id = {str(item["node_id"]): item for item in batch}
+    new_id = str(new_info["node_id"])
+    for relation_item in relations:
+        rid = str(relation_item.get("id") or "")
+        target = by_id.get(rid)
+        if target is None:
+            stats["rejected_ids"] += 1
+            continue
+        relation = str(relation_item.get("relation") or "").strip().lower()
+        if relation not in ("supersedes", "contradiction"):
+            continue
+        confidence = _relation_confidence(relation_item.get("confidence"))
+        if confidence < tuning.consistency_min_confidence:
+            stats["skipped_low_confidence"] += 1
+            continue
+        meta = target.get("metadata") or {}
+        if _is_protected_meta(meta, tuning.memory_protect_importance):
+            stats["skipped_protected"] += 1
+            continue
+        if not metadata_writable(meta, bound_filter):
+            stats["skipped_scope"] += 1
+            continue
+        reason = str(relation_item.get("reason") or "")
+        if relation == "supersedes":
+            hot_done, cold_done, failed = _retire_candidates(
+                [target], new_id, now_iso, context=context
+            )
+            stats["superseded_hot"] += hot_done
+            stats["superseded_cold"] += cold_done
+            stats["failed"] += failed
+            logger.info(f"[memory] superseded {target['node_id']} by {new_id}")
+        else:
+            _mark_dispute_pair(new_info, target, reason, context)
+            stats["contradictions"] += 1
+            _supersede_older(new_id, str(target["node_id"]), context=context)
+
+
+def _emit_consistency_event(
+    memory_id: str,
+    layer: str,
+    stats: dict[str, Any],
+    started: float,
+) -> None:
+    payload = {
+        "memory_id": memory_id,
+        "layer": layer,
+        **stats,
+        "latency_ms": round((time.monotonic() - started) * 1000, 1),
+    }
+    logger.info(f"[memory] consistency {json.dumps(payload, ensure_ascii=False)}")
 
 
 async def _contradiction_check_hot(
@@ -1803,42 +2445,149 @@ async def _contradiction_check_hot(
 ) -> None:
     if not get_hot_memory():
         return
-    tuning = _tuning(context)
+    await _consistency_check(
+        memory_id=memory_id,
+        layer="hot",
+        search_text=search_text,
+        content_text=content_text,
+        context=context,
+    )
+
+
+async def _consistency_check(
+    *,
+    memory_id: str,
+    layer: str,
+    search_text: str,
+    content_text: str,
+    context: TenantContext | None = None,
+    point_id: str = "",
+) -> None:
+    started = time.monotonic()
+    stats: dict[str, Any] = {
+        "candidates": 0,
+        "entity_candidates": 0,
+        "vector_candidates": 0,
+        "batches": 0,
+        "judged": 0,
+        "superseded_hot": 0,
+        "superseded_cold": 0,
+        "contradictions": 0,
+        "skipped_protected": 0,
+        "skipped_low_confidence": 0,
+        "skipped_scope": 0,
+        "rejected_ids": 0,
+        "failed": 0,
+        "truncated": False,
+        "remaining": 0,
+        "llm_errors": 0,
+    }
     try:
-        similar_raw = get_hot_memory().search(
-            search_text,
-            top_k=tuning.contradiction_top_k,
-            threshold=0.0,
-            filters={"user_id": _user_id(context)},
+        if not llm_client.is_configured():
+            _emit_consistency_event(memory_id, layer, stats, started)
+            return
+        tuning = _tuning(context)
+        bound_filter = current_scope_filter() or scope_filter_for_context(
+            _resolve_context(context)
         )
-        similar_list = (
-            similar_raw
-            if isinstance(similar_raw, list)
-            else similar_raw.get("results", [])
+        if config.memory_brain_semantic(_resolve_context(context)):
+            try:
+                parsed = await memory_entities.extract_batch(
+                    [{"id": memory_id, "text": content_text}]
+                )
+                await _persist_semantics(
+                    memory_id,
+                    (parsed or {}).get(memory_id),
+                    memory_text=content_text,
+                    context=context,
+                )
+            except Exception as e:  # noqa: BLE001 - extraction failure leaves vector path
+                logger.warning(f"[memory] consistency extraction failed: {e}")
+        entity_list, entity_remaining = await asyncio.to_thread(
+            _entity_candidates,
+            memory_id,
+            context,
+            limit=tuning.consistency_candidate_max,
         )
-        band = _contradiction_band(similar_list, memory_id, context)
-        if not band:
-            await _extract_semantics(content_text, memory_id, context)
-        else:
-            result = await _check_contradiction(content_text, band, context)
-            await _persist_semantics(
-                memory_id, result, memory_text=content_text, context=context
+        vector_list = await asyncio.to_thread(
+            _vector_candidates, search_text or content_text, memory_id, context
+        )
+        stats["entity_candidates"] = len(entity_list)
+        entity_ids = {str(item["node_id"]) for item in entity_list}
+        stats["vector_candidates"] = sum(
+            1 for item in vector_list if str(item["node_id"]) not in entity_ids
+        )
+        merged: dict[str, dict[str, Any]] = {}
+        for item in entity_list + vector_list:
+            nid = str(item["node_id"])
+            if not nid or nid == memory_id:
+                continue
+            existing = merged.get(nid)
+            if existing is None:
+                merged[nid] = item
+            else:
+                existing["score"] = max(
+                    float(existing.get("score") or 0.0),
+                    float(item.get("score") or 0.0),
+                )
+        candidates: list[dict[str, Any]] = []
+        for item in merged.values():
+            meta = item.get("metadata") or {}
+            if not metadata_visible(meta, bound_filter):
+                continue
+            if _is_protected_meta(meta, tuning.memory_protect_importance):
+                stats["skipped_protected"] += 1
+                continue
+            if not metadata_writable(meta, bound_filter):
+                stats["skipped_scope"] += 1
+                continue
+            if not str(item.get("content") or "").strip():
+                continue
+            candidates.append(item)
+        stats["candidates"] = len(candidates)
+        limit = tuning.consistency_candidate_max
+        overflow = max(entity_remaining, 0)
+        if len(candidates) > limit:
+            overflow += len(candidates) - limit
+            candidates = candidates[:limit]
+        if overflow:
+            stats["truncated"] = True
+            stats["remaining"] = overflow
+        if not candidates:
+            return
+        new_point_id = point_id
+        if layer == "cold" and not new_point_id:
+            new_node = await asyncio.to_thread(memory_store.get_node, memory_id)
+            new_meta = _node_metadata_dict(new_node)
+            new_point_id = str(new_meta.get("point_id") or "")
+        new_info = {
+            "node_id": memory_id,
+            "layer": layer,
+            "point_id": new_point_id,
+        }
+        now_iso = datetime.now().isoformat()
+        batch_size = max(1, tuning.consistency_batch_size)
+        for start in range(0, len(candidates), batch_size):
+            batch = candidates[start : start + batch_size]
+            stats["batches"] += 1
+            try:
+                relations = await _check_consistency(content_text, batch, context)
+            except Exception as e:  # noqa: BLE001 - one batch failure keeps others
+                stats["llm_errors"] += 1
+                logger.warning(f"[memory] consistency judge failed: {e}")
+                continue
+            stats["judged"] += len(relations)
+            _apply_consistency_relations(
+                new_info, batch, relations, stats, now_iso, context
             )
-            if result and result.get("relation") == "contradiction":
-                cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
-                allowed = {str(item.get("id")) for item in band}
-                if str(cid) not in allowed:
-                    logger.warning(
-                        f"Contradiction candidate rejected: {memory_id} -> {cid}"
-                    )
-                    return
-                _mark_hot_disputed(memory_id, cid, reason, context)
-                if cid:
-                    _mark_hot_disputed(cid, memory_id, reason, context)
-                    _supersede_older(memory_id, cid, context=context)
-                logger.info(f"Contradiction detected: {memory_id} <-> {cid} ({reason})")
-    except Exception as e:
-        logger.warning(f"Hot contradiction check failed: {e}")
+    except Exception as e:  # noqa: BLE001 - background check must never crash worker
+        stats["llm_errors"] += 1
+        logger.warning(f"[memory] consistency check failed for {memory_id}: {e}")
+    finally:
+        try:
+            _emit_consistency_event(memory_id, layer, stats, started)
+        except Exception as e:  # noqa: BLE001 - logging must not mask the check
+            logger.warning(f"[memory] consistency event log failed: {e}")
 
 
 _contradiction_queue: (
@@ -1890,117 +2639,20 @@ async def contradiction_check_cold(
 ) -> None:
     if not get_qdrant():
         return
-    layout = _layout(context)
-    tuning = _tuning(context)
-    try:
-        vector = embed_query(content, layout)
-        if vector is None:
-            return
-        vec = vector.tolist()
-        filt = current_scope_filter() or scope_filter_for_context(
-            _resolve_context(context)
+    node_id = await asyncio.to_thread(_cold_node_id, point_id)
+    if not node_id:
+        node = await asyncio.to_thread(memory_store.find_node_by_point_id, point_id)
+        node_id = str((node or {}).get("node_id") or "")
+    if not node_id:
+        logger.warning(
+            f"[memory] consistency skipped: cold node not found for {point_id}"
         )
-        query_kwargs: dict[str, Any] = {
-            "collection_name": layout.cold_collection,
-            "query": vec,
-            "limit": tuning.contradiction_top_k,
-        }
-        try:
-            from qdrant_client.models import FieldCondition, Filter, MatchAny
-
-            query_kwargs["query_filter"] = Filter(
-                must=[
-                    FieldCondition(
-                        key=SCOPE_FIELD,
-                        match=MatchAny(any=list(filt.readable_scope_ids)),
-                    )
-                ]
-            )
-        except Exception:  # noqa: BLE001 - optional server-side narrowing
-            pass
-        try:
-            resp = get_qdrant().query_points(**query_kwargs)
-        except TypeError:
-            query_kwargs.pop("query_filter", None)
-            resp = get_qdrant().query_points(**query_kwargs)
-
-        def _cold_meta(row: Any) -> dict[str, Any]:
-            payload = dict(getattr(row, "payload", None) or {})
-            nested = payload.get("metadata")
-            if isinstance(nested, dict):
-                merged = dict(nested)
-                for key, value in payload.items():
-                    merged.setdefault(key, value)
-                return merged
-            return payload
-
-        band = [
-            r
-            for r in resp.points
-            if r.id != point_id
-            and metadata_visible(_cold_meta(r), filt)
-            and tuning.contradiction_similarity_min
-            <= float(r.score or 0)
-            <= tuning.contradiction_similarity_max
-        ]
-        if not band:
-            await _extract_semantics(
-                content,
-                await asyncio.to_thread(_cold_node_id, point_id),
-                context,
-            )
-        else:
-            similar = [
-                {"id": r.id, "content": r.payload.get("content", "")} for r in band
-            ]
-            result = await _check_contradiction(content, similar, context)
-            node_id = await asyncio.to_thread(_cold_node_id, point_id)
-            await _persist_semantics(
-                node_id, result, memory_text=content, context=context
-            )
-            if result and result.get("relation") == "contradiction":
-                cid, reason = result.get("conflicting_id", ""), result.get("reason", "")
-                allowed = {str(r.id) for r in band}
-                if str(cid) not in allowed:
-                    logger.warning(
-                        f"Cold contradiction candidate rejected: {point_id} -> {cid}"
-                    )
-                    return
-                for pid in [point_id, cid]:
-                    if pid:
-                        try:
-                            get_qdrant().set_payload(
-                                collection_name=layout.cold_collection,
-                                payload={
-                                    "disputed": True,
-                                    "disputed_by": cid if pid == point_id else point_id,
-                                    "dispute_reason": reason,
-                                    DISPUTED_AT_FIELD: datetime.now().isoformat(),
-                                },
-                                points=[pid],
-                            )
-                        except Exception:
-                            pass
-                left = memory_store.find_node_by_point_id(str(point_id))
-                right = memory_store.find_node_by_point_id(str(cid))
-                if left and right:
-                    memory_link.record_dispute(
-                        left["node_id"], right["node_id"], reason
-                    )
-                    left_at = str(left.get("created_at") or "")
-                    right_at = str(right.get("created_at") or "")
-                    older = (
-                        right["node_id"]
-                        if left_at and right_at and left_at >= right_at
-                        else left["node_id"]
-                    )
-                    memory_entities.reconcile_superseded_memories(
-                        [older],
-                        reason="contradiction:contested",
-                        now=datetime.now().isoformat(),
-                    )
-                logger.info(
-                    f"Cold contradiction detected: {point_id} <-> {cid} ({reason})"
-                )
-    except Exception as e:
-        logger.warning(f"Cold contradiction check failed: {e}")
+        return
+    await _consistency_check(
+        memory_id=node_id,
+        layer="cold",
+        search_text=content,
+        content_text=content,
+        context=context,
+        point_id=point_id,
+    )

@@ -57,21 +57,19 @@ class PromptContractsTest(unittest.TestCase):
             ):
                 self.assertIn(token, template.text)
 
-    def test_contradiction_matches_fact_extraction_contract(self) -> None:
+    def test_contradiction_prompt_is_batch_relation_contract(self) -> None:
         for lang in ("zh-Hans", "en"):
             template = load_raw("contradiction", lang)
-            self.assertEqual(
-                set(template.placeholders), {"items_text", "content", "schema"}
-            )
-            self.assertIn("relation", template.json_keys)
+            self.assertEqual(set(template.placeholders), {"items_text", "content"})
+            self.assertIn("relations", template.json_keys)
             for token in (
-                "category",
-                "slot",
-                "polarity",
+                "supersedes",
+                "contradiction",
+                "duplicate",
+                "supplement",
+                "unrelated",
                 "confidence",
-                "anchor_worthy",
-                "anchor_reason",
-                "functional",
+                "reason",
             ):
                 self.assertIn(token, template.text)
 

@@ -128,6 +128,7 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "fact_embedding_backfill",
                 "schedule_run",
                 "snapshot",
+                "memory_consistency",
                 "auth_denied",
                 "invalid_token",
                 "jwks_refresh",

@@ -729,9 +729,16 @@ class DryRunTest(unittest.TestCase):
                     mock.AsyncMock(return_value=[(0.6, "n1", "n2")]),
                 ),
                 mock.patch(
-                    "agent_gateway.services.memory.hot._check_contradiction",
+                    "agent_gateway.services.memory.hot._check_consistency",
                     new=mock.AsyncMock(
-                        return_value={"relation": "contradiction", "reason": "x"}
+                        return_value=[
+                            {
+                                "id": "n2",
+                                "relation": "contradiction",
+                                "confidence": 1.0,
+                                "reason": "x",
+                            }
+                        ]
                     ),
                 ),
                 mock.patch.object(graph, "add_edge") as add_edge,
@@ -788,8 +795,8 @@ class ProtectedCandidateTest(_Base):
                 mock.AsyncMock(return_value=[]),
             ) as candidates,
             mock.patch(
-                "agent_gateway.services.memory.hot._check_contradiction",
-                new=mock.AsyncMock(),
+                "agent_gateway.services.memory.hot._check_consistency",
+                new=mock.AsyncMock(return_value=[]),
             ) as judge,
         ):
             asyncio.run(consolidate.detect_contradictions(db_path=self.db, now=NOW))
@@ -815,8 +822,8 @@ class ContradictionSkipTest(_Base):
             ),
             mock.patch.object(consolidate, "_hot_rows", return_value=rows),
             mock.patch(
-                "agent_gateway.services.memory.hot._check_contradiction",
-                new=mock.AsyncMock(),
+                "agent_gateway.services.memory.hot._check_consistency",
+                new=mock.AsyncMock(return_value=[]),
             ) as judge,
         ):
             result = asyncio.run(
@@ -825,6 +832,90 @@ class ContradictionSkipTest(_Base):
 
         judge.assert_not_awaited()
         self.assertEqual(result, {"pairs": 1, "disputes": 0, "ltd": 0})
+
+
+class SupersedeJudgeTest(_Base):
+    def _run(
+        self, verdict: dict[str, Any] | None, *, dry_run: bool = False
+    ) -> tuple[dict[str, Any], mock.Mock, mock.Mock, mock.Mock]:
+        rows = {
+            "n1": {"vector": [1.0, 0.0], "payload": {"data": "fact one"}},
+            "n2": {"vector": [0.7, 0.7], "payload": {"data": "fact two"}},
+        }
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                consolidate,
+                "active_hot",
+                return_value=[{"node_id": "n1"}, {"node_id": "n2"}],
+            ),
+            mock.patch.object(consolidate, "_hot_rows", return_value=rows),
+            mock.patch.object(
+                consolidate,
+                "_candidate_pairs",
+                mock.AsyncMock(return_value=[(0.6, "n1", "n2")]),
+            ),
+            mock.patch(
+                "agent_gateway.services.memory.hot._check_consistency",
+                new=mock.AsyncMock(return_value=[verdict] if verdict else []),
+            ),
+            mock.patch.object(graph, "add_edge") as add_edge,
+            mock.patch(
+                "agent_gateway.services.memory.hot._supersede_target_ids"
+            ) as supersede,
+            mock.patch("agent_gateway.services.memory.hot._supersede_older") as older,
+            mock.patch("agent_gateway.services.memory.strength.apply_ltd"),
+        ):
+            result = asyncio.run(
+                consolidate.detect_contradictions(
+                    db_path=self.db, now=NOW, dry_run=dry_run
+                )
+            )
+        return result, add_edge, supersede, older
+
+    def test_supersedes_retires_right_by_left_without_dispute(self) -> None:
+        result, add_edge, supersede, older = self._run(
+            {
+                "id": "n2",
+                "relation": "supersedes",
+                "confidence": 1.0,
+                "reason": "newer fact replaces older",
+            }
+        )
+        supersede.assert_called_once()
+        args = supersede.call_args.args
+        self.assertEqual(args[:2], (["n2"], "n1"))
+        add_edge.assert_not_called()
+        older.assert_not_called()
+        self.assertEqual(result, {"pairs": 1, "disputes": 0, "ltd": 0})
+
+    def test_low_or_missing_confidence_supersedes_is_ignored(self) -> None:
+        for verdict in (
+            {"id": "n2", "relation": "supersedes", "confidence": 0.5},
+            {"id": "n2", "relation": "supersedes"},
+        ):
+            _, add_edge, supersede, older = self._run(verdict)
+            supersede.assert_not_called()
+            add_edge.assert_not_called()
+            older.assert_not_called()
+
+    def test_contradiction_keeps_dispute_and_older_retire_path(
+        self,
+    ) -> None:
+        result, add_edge, supersede, older = self._run(
+            {
+                "id": "n2",
+                "relation": "contradiction",
+                "confidence": 1.0,
+                "reason": "conflicts",
+            }
+        )
+        add_edge.assert_called_once()
+        args = add_edge.call_args.args
+        self.assertEqual(args[:3], ("n1", "n2", "disputes"))
+        older.assert_called_once()
+        supersede.assert_not_called()
+        self.assertEqual(result, {"pairs": 1, "disputes": 1, "ltd": 2})
 
 
 class WeeklyTest(_Base):

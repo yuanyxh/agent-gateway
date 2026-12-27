@@ -294,3 +294,5 @@
 | 2026-12-18 | `.venv/bin/ruff format --check src tests scripts` | 368 files formatted |
 | 2026-12-18 | `.venv/bin/ruff check src tests scripts` | 通过 |
 | 2026-12-18 | `--export-contracts` | 契约已重导出 |
+
+2026-12-27 写入一致性自动 supersede 完成实现、独立 Review 修复与 VM 隔离端到端实测：配置键/提示词/契约同步；主题候选（实体共享分页 + 自排除 + 热冷向量近邻）、批量 relations 判定、置信度严格解析、热/冷统一取代（冷层 outbox + payload + 图状态/投影/事实对账）、显式冷层 supersedes 规范 id、召回全链路 include_superseded 过滤、`memory_consistency` 观测事件；Review 发现已全部关闭并补回归测试，VM 实测又发现并修复部分状态投影未同步 `superseded_by` 的缺口。验证：gateway 全量 unittest exit 0、ruff format/check、mypy 525 源文件、`--check-contracts`/`--check-config-schema`、check_docs、check_overfitting 0；utility `run-tests.sh`/`swift build`/契约与生成器/文档/overfitting 通过。VM `utility-env` 复制生产只读快照 + 真实模型：100 次真实任务记忆迭代 100/100 成功、100 条事件、59 条旧记忆 superseded、0 llm_errors；冷层 point id 显式取代后 Qdrant payload/outbox/图状态/召回过滤实测通过；日任务 auto-trigger 状态 ok（compressed=23，replay done）。证据落盘 `.agent/plans/2026-12-27-memory-consistency-supersede/evidence/vm-e2e.md`；VM 与宿主临时产物已清理，生产配置/数据/进程未触碰；已获用户授权提交。

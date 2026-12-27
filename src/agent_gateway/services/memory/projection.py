@@ -585,12 +585,19 @@ def project_status(
     if status == STATUS_SUPERSEDED and superseded_by and superseded_by != node_id:
         edge_list.append(ProjectedEdge(superseded_by, node_id, "supersedes"))
     edges = tuple(edge_list)
+    superseded_by_meta = (
+        superseded_by
+        if status == STATUS_SUPERSEDED and superseded_by != node_id
+        else ""
+    )
+    metadata = {"superseded_by": superseded_by_meta}
     digest = _record_digest(
         {
             "partial": True,
             "layer": normalized,
             "node_id": node_id,
             "status": status,
+            "metadata": metadata,
             "edges": _edge_digest(edges),
         }
     )
@@ -604,7 +611,7 @@ def project_status(
         source_file="",
         created_at="",
         type="",
-        metadata={},
+        metadata=metadata,
         edges=edges,
         digest=digest,
         generation=int(generation or 0),
@@ -827,6 +834,7 @@ def _apply_in_transaction(
             return False
         merged = dict(existing_meta)
         merged[STATUS_FIELD] = record.status
+        merged.update(record.metadata)
         merged.update(projection_meta)
         connection.execute(
             "UPDATE memory_nodes SET status=?, metadata=?, updated_at=? WHERE node_id=?",

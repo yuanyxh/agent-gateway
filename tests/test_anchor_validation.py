@@ -66,7 +66,6 @@ class AnchorPromptContractTest(unittest.TestCase):
         expected = {
             "fact_classify": {"facts_text", "schema"},
             "entity_extract": {"memories_text", "schema"},
-            "contradiction": {"items_text", "content", "schema"},
         }
         for lang in ("zh-Hans", "en"):
             for name, placeholders in expected.items():
@@ -77,6 +76,13 @@ class AnchorPromptContractTest(unittest.TestCase):
                 self.assertEqual(set(template.placeholders), placeholders)
                 self.assertIn("anchor_worthy", template.text)
                 self.assertIn("schema", template.text.lower())
+        for lang in ("zh-Hans", "en"):
+            path = PROMPTS / lang / "contradiction.md"
+            template = prompt_template.parse_template(
+                path.read_text(encoding="utf-8"), "contradiction", path
+            )
+            self.assertEqual(set(template.placeholders), {"items_text", "content"})
+            self.assertIn("relations", template.json_keys)
 
 
 class AnchorValidationUnitTest(unittest.TestCase):

@@ -449,6 +449,7 @@ def _build_recall_pipeline(
             ColdMemoryArm(
                 min_score=floors["cold"],
                 include_archived=include_archived,
+                include_superseded=include_superseded,
                 context=resolved,
                 scope_filter=resolved_scope,
             )
@@ -500,6 +501,7 @@ def _build_recall_pipeline(
             query,
             items,
             filters,
+            include_superseded=include_superseded,
             context=resolved,
             scope_filter=resolved_scope,
         ),

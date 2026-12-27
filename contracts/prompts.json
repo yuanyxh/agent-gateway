@@ -380,19 +380,18 @@
       "group": "memory_brain",
       "placeholders": [
         "items_text",
-        "content",
-        "schema"
+        "content"
       ],
       "json_keys": [
-        "relation"
+        "relations"
       ],
       "languages": [
         "zh-Hans",
         "en"
       ],
       "file_sha256": {
-        "zh-Hans": "8c40d0d23b2fe4337248253e361e52e62ed26791f7ed5ea0bdc23a9ab75b9fa9",
-        "en": "dfd83a9c16f7e98985bc75a67d1f63e2349cb6177580690e785047ab6c407b37"
+        "zh-Hans": "1fe38a8086f6b391a1fa80cdde90131ff003416f328d3772175631f22d3925fa",
+        "en": "1baab7b26d9c011c416fcb72a1bf485960d6e8d757e100b0c4abb29fd40bc2f4"
       }
     },
     {
@@ -768,12 +767,12 @@
     {
       "key": "contradiction",
       "language": "en",
-      "sha256": "dfd83a9c16f7e98985bc75a67d1f63e2349cb6177580690e785047ab6c407b37"
+      "sha256": "1baab7b26d9c011c416fcb72a1bf485960d6e8d757e100b0c4abb29fd40bc2f4"
     },
     {
       "key": "contradiction",
       "language": "zh-Hans",
-      "sha256": "8c40d0d23b2fe4337248253e361e52e62ed26791f7ed5ea0bdc23a9ab75b9fa9"
+      "sha256": "1fe38a8086f6b391a1fa80cdde90131ff003416f328d3772175631f22d3925fa"
     },
     {
       "key": "entity_extract",

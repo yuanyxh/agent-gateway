@@ -422,11 +422,13 @@ class ColdMemoryArm:
         self,
         min_score: float,
         include_archived: bool = False,
+        include_superseded: bool = False,
         context: TenantContext | None = None,
         scope_filter: ScopeFilter | None = None,
     ):
         self._min_score = min_score
         self._include_archived = include_archived
+        self._include_superseded = include_superseded
         self._context = context
         self._scope_filter = scope_filter
 
@@ -453,6 +455,10 @@ class ColdMemoryArm:
                 must_not.append(
                     FieldCondition(key="archived", match=MatchValue(value=True))
                 )
+            if not self._include_superseded:
+                must_not.append(
+                    FieldCondition(key="status", match=MatchValue(value="superseded"))
+                )
             must: list[Any] = [
                 FieldCondition(
                     key="scope_id",
@@ -474,6 +480,20 @@ class ColdMemoryArm:
                     continue
                 payload = hit.payload or {}
                 if not _payload_scope_visible(payload, scope_filter, self._context):
+                    stats.setdefault("hidden", 0)
+                    stats["hidden"] += 1
+                    continue
+                nested_meta = payload.get("metadata")
+                cold_status = str(
+                    payload.get("status")
+                    or (
+                        nested_meta.get("status")
+                        if isinstance(nested_meta, dict)
+                        else ""
+                    )
+                    or ""
+                )
+                if cold_status == "superseded" and not self._include_superseded:
                     stats.setdefault("hidden", 0)
                     stats["hidden"] += 1
                     continue
@@ -711,6 +731,7 @@ def expand_episodes(
     filters: dict[str, Any] | None = None,
     context: TenantContext | None = None,
     scope_filter: ScopeFilter | None = None,
+    include_superseded: bool = False,
 ) -> list[RetrievedItem]:
     """Same-episode siblings plus one-hop graph neighbours."""
     if not items:
@@ -730,6 +751,7 @@ def expand_episodes(
             reader_agent,
             context=context,
             scope_filter=resolved_scope,
+            include_superseded=include_superseded,
         )
         if server_state.get_hot_memory()
         else None
@@ -742,6 +764,7 @@ def expand_episodes(
             min_score,
             context=context,
             scope_filter=resolved_scope,
+            include_superseded=include_superseded,
         )
         if server_state.get_qdrant()
         else None
@@ -754,6 +777,7 @@ def expand_episodes(
         reader_agent,
         context=context,
         scope_filter=resolved_scope,
+        include_superseded=include_superseded,
     )
     associated_future = _submit_expand(
         _associative_expand,
@@ -792,6 +816,7 @@ def _expand_edges(
     *,
     context: TenantContext | None = None,
     scope_filter: ScopeFilter | None = None,
+    include_superseded: bool = False,
 ) -> list[RetrievedItem]:
     """One-hop neighbours from the edge table, excluding episode (already walked)."""
     if query_vec is None:
@@ -825,7 +850,13 @@ def _expand_edges(
         list({other for _, other, _ in pairs}), scope_filter=resolved_scope
     )
     nodes = {
-        nid: node for nid, node in nodes.items() if node_visible(node, resolved_scope)
+        nid: node
+        for nid, node in nodes.items()
+        if node_visible(node, resolved_scope)
+        and (
+            include_superseded
+            or str(node.get("status") or STATUS_ACTIVE) == STATUS_ACTIVE
+        )
     }
     hot_points = _hot_points(
         [nid for nid, node in nodes.items() if node["layer"] == "hot"],
@@ -841,6 +872,7 @@ def _expand_edges(
             scope_filter=resolved_scope,
         )
         and metadata_visible(entry.get("metadata"), resolved_scope)
+        and (include_superseded or memory_status(entry) == STATUS_ACTIVE)
     }
     lookup.update(
         {
@@ -849,6 +881,7 @@ def _expand_edges(
                 [node for node in nodes.values() if node["layer"] == "cold"], context
             ).items()
             if _payload_scope_visible(entry, resolved_scope, context)
+            and (include_superseded or _payload_status_cold(entry) != "superseded")
         }
     )
     out: list[RetrievedItem] = []
@@ -1079,6 +1112,7 @@ def _expand_hot(
     *,
     context: TenantContext | None = None,
     scope_filter: ScopeFilter | None = None,
+    include_superseded: bool = False,
 ) -> list[RetrievedItem]:
     if min_score is None:
         min_score = floors_for(_layout(context).embedder_spec.tag, context=context)[
@@ -1099,7 +1133,7 @@ def _expand_hot(
         collection=collection,
         accept=lambda payload: (
             visible_to(payload, reader_agent)
-            and memory_status(payload) == STATUS_ACTIVE
+            and (include_superseded or memory_status(payload) == STATUS_ACTIVE)
         ),
         content_key="data",
         extra_fields=lambda payload, episode_id: {
@@ -1113,6 +1147,15 @@ def _expand_hot(
     )
 
 
+def _payload_status_cold(payload: dict[str, Any]) -> str:
+    nested = payload.get("metadata")
+    return str(
+        payload.get("status")
+        or (nested.get("status") if isinstance(nested, dict) else "")
+        or ""
+    )
+
+
 def _expand_cold(
     items: list[RetrievedItem],
     query_vec: np.ndarray | None,
@@ -1120,6 +1163,7 @@ def _expand_cold(
     *,
     context: TenantContext | None = None,
     scope_filter: ScopeFilter | None = None,
+    include_superseded: bool = False,
 ) -> list[RetrievedItem]:
     layout = _layout(context)
     if min_score is None:
@@ -1132,7 +1176,10 @@ def _expand_cold(
         layer="cold",
         client=_qdrant_client(),
         collection=layout.cold_collection,
-        accept=lambda payload: not payload.get(COLD_STALE_FIELD),
+        accept=lambda payload: (
+            not payload.get(COLD_STALE_FIELD)
+            and (include_superseded or _payload_status_cold(payload) != "superseded")
+        ),
         content_key="content",
         extra_fields=lambda payload, episode_id: {
             "source_file": payload.get("source_file", ""),

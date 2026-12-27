@@ -1,4 +1,4 @@
-"""Extraction and contradiction input must use original content, not context."""
+"""Consistency extraction and judging must use original content, not context."""
 
 import asyncio
 import os
@@ -12,14 +12,10 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 
 from mcp.types import TextContent  # noqa: E402
 
+from agent_gateway.llm import client as llm_client
 from agent_gateway.services.mcp import server_memory
+from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
-from agent_gateway.core.settings import MemoryTuning  # noqa: E402
-from agent_gateway.core.tenant import TenantContext  # noqa: E402
-
-_TUNING = MemoryTuning.from_config(TenantContext.default_local())
-CONTRADICTION_SIMILARITY_MAX = _TUNING.contradiction_similarity_max
-CONTRADICTION_SIMILARITY_MIN = _TUNING.contradiction_similarity_min
 
 
 async def _resolve_contents(
@@ -43,15 +39,24 @@ class FactExtractionInputTest(unittest.TestCase):
     context = "用户位于示例市，有摄影兴趣（星野 A2，偏好户外/旅行）。"
 
     def _run(
-        self, results: list[dict[str, Any]]
-    ) -> tuple[_FakeHot, mock.AsyncMock, mock.AsyncMock]:
-        hot = _FakeHot(results)
-        extract = mock.AsyncMock()
-        check = mock.AsyncMock(return_value=None)
+        self,
+        vector_candidates: list[dict[str, Any]] | None = None,
+        relations: list[dict[str, Any]] | None = None,
+    ) -> tuple[mock.AsyncMock, mock.AsyncMock, mock.AsyncMock, mock.MagicMock]:
+        extract = mock.AsyncMock(return_value={"m1": {"entities": [], "facts": []}})
+        persist = mock.AsyncMock()
+        check = mock.AsyncMock(return_value=relations or [])
+        entity_candidates = mock.MagicMock(return_value=([], 0))
+        vector = mock.MagicMock(return_value=vector_candidates or [])
         with (
-            mock.patch.object(memory_hot, "get_hot_memory", return_value=hot),
-            mock.patch.object(memory_hot, "_extract_semantics", extract),
-            mock.patch.object(memory_hot, "_check_contradiction", check),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(memory_hot, "get_hot_memory", return_value=_FakeHot([])),
+            mock.patch.object(memory_hot, "get_qdrant", return_value=None),
+            mock.patch.object(memory_entities, "extract_batch", new=extract),
+            mock.patch.object(memory_hot, "_persist_semantics", new=persist),
+            mock.patch.object(memory_hot, "_entity_candidates", new=entity_candidates),
+            mock.patch.object(memory_hot, "_vector_candidates", new=vector),
+            mock.patch.object(memory_hot, "_check_consistency", new=check),
         ):
             asyncio.run(
                 memory_hot._contradiction_check_hot(
@@ -60,30 +65,43 @@ class FactExtractionInputTest(unittest.TestCase):
                     self.content,
                 )
             )
-        return hot, extract, check
+        return extract, persist, check, vector
 
-    def test_empty_band_extracts_from_content_only(self) -> None:
-        hot, extract, check = self._run([])
-        extract.assert_awaited_once_with(self.content, "m1", None)
+    def test_extraction_uses_content_only(self) -> None:
+        extract, persist, check, vector = self._run()
+        extract.assert_awaited_once_with([{"id": "m1", "text": self.content}])
+        persist.assert_awaited_once()
         check.assert_not_awaited()
-        self.assertEqual(hot.search_calls, [f"{self.content}\nContext: {self.context}"])
-        self.assertNotIn("Context:", extract.call_args[0][0])
+        self.assertEqual(
+            vector.call_args.args[0], f"{self.content}\nContext: {self.context}"
+        )
 
-    def test_band_checks_contradiction_with_content_only(self) -> None:
-        score = (CONTRADICTION_SIMILARITY_MIN + CONTRADICTION_SIMILARITY_MAX) / 2
-        results = [
+    def test_judge_uses_content_only_and_skips_self(self) -> None:
+        candidates = [
             {
-                "id": "m0",
+                "node_id": "m0",
+                "layer": "hot",
+                "point_id": "",
                 "content": "旧记忆",
-                "score": score,
                 "metadata": {"status": "active"},
-            }
+                "score": 0.6,
+            },
+            {
+                "node_id": "m1",
+                "layer": "hot",
+                "point_id": "",
+                "content": "self",
+                "metadata": {"status": "active"},
+                "score": 1.0,
+            },
         ]
-        _, extract, check = self._run(results)
+        _, _, check, _ = self._run(vector_candidates=candidates)
         check.assert_awaited_once()
-        self.assertEqual(check.call_args[0][0], self.content)
-        self.assertNotIn("Context:", check.call_args[0][0])
-        extract.assert_not_awaited()
+        call = check.await_args
+        assert call is not None
+        self.assertEqual(call.args[0], self.content)
+        self.assertNotIn("Context:", call.args[0])
+        self.assertEqual([item["node_id"] for item in call.args[1]], ["m0"])
 
     def test_remember_handler_passes_original_content(self) -> None:
         item = {
