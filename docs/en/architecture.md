@@ -32,7 +32,7 @@ Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge`; `tok
 
 ## Data Flow and Storage
 
-- **Qdrant is the memory primary store**: the hot layer holds raw memory entries, the cold layer holds organized knowledge and summaries, and the archive layer is a `<hot>_archive` collection in the same store. The default is the local directory `data/qdrant/`, or a remote `QDRANT_URL`. Metadata updates write `set_payload` directly to avoid re-embedding.
+- **Qdrant is the memory primary store**: the hot layer holds raw memory entries, the cold layer holds organized knowledge and summaries, and the archive layer is a `<hot>_archive` collection in the same store. The default is the local directory `data/qdrant/`, or a remote `QDRANT_URL`. Metadata updates modify the stored payload directly to avoid re-embedding.
 - **`memory_graph.sqlite` is the graph projection**: entities, facts, anchors, summaries, and the neuron network. Write intents enter the `data/memory_sync.sqlite` outbox and are projected by background tasks or reconciliation scripts; SQLite backups use `VACUUM INTO`.
 - **Notes and summaries**: the `notes/` directory is the input and output location for note retrieval and daily summaries; summary errors append to `pipeline_error_log.jsonl`.
 - **Usage and quality**: `token_usage.sqlite` and `tool_output.sqlite` record model proxy usage and tool output; quality and trace data are isolated per tenant.
@@ -40,15 +40,15 @@ Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge`; `tok
 ## Dependency Direction and Configuration
 
 - Dependency direction is `core/ ← services/* ← services/mcp/`: `core` must not import `services`, and domain services must not import `services.mcp`. `cli/` only builds contracts and provides command entry points; domain services must not import `cli`. AST tests guard these rules.
-- Type boundaries go through `JsonValue`, `BoundaryError`, and `require_*`/`optional_object` in `core/types.py`; configuration, REST/MCP, snapshot, and mesh/proxy inputs must not keep unexplained `cast(Any)` or `type: ignore`.
-- The single configuration entry is the `core/config.py` accessor layer with priority env → tenant YAML → default and a `context` parameter; `config_loader` reloads by file fingerprint. Module-level configuration, tenant, or path snapshots and configuration values as default arguments are forbidden (AST guard).
+- Type boundaries use the boundary types and validation helpers in `core/types.py`; configuration, REST/MCP, snapshot, and mesh/proxy inputs must not keep unexplained type casts or type ignores.
+- The single configuration entry is the `core/config.py` accessor layer with priority env → tenant YAML → default and a `context` parameter; The configuration loader reloads by file fingerprint. Module-level configuration, tenant, or path snapshots and configuration values as default arguments are forbidden (AST guard).
 - All configuration keys are statically registered in `core/config_schema.py`, and retrieval, search, and quality defaults live in `core/config_defaults.py`. Model specs are in `core/models.py`, the embedder in `core/embedder.py`, and persistent files and migration tables in `core/storage.py`.
 
 ## Multi-Tenant and Auth Boundaries
 
-- `core/tenant.py` defines frozen `TenantContext` / `RequestContext` and resolvers; roots are normalized with path escapes rejected and stable error code `tenant_invalid`. Named tenants load configuration from `<root>/agent-gateway.yaml`; process-level env overrides apply only to the local tenant.
-- Authentication in `core/auth.py` follows each tenant's `server.auth.mode`: `local` allows loopback only and rejects non-empty `Authorization`; `jwt` verifies signatures and claims, isolates the JWKS cache by tenant and issuer, and fails closed when `server.auth.members` is missing. Error codes are `unauthorized` and `invalid_token`.
-- `core/principal.py` defines `Principal`, `ScopeRef` (`tenant:<tid>`, `tenant_public:<tid>`, `personal:<slug>`), and writable scopes; `core/access.py` enforces write permissions and returns 403 `scope_forbidden` on violation. Admin and high-cost endpoints are rate limited by `core/rate_limit.py` (429 `rate_limited` with `Retry-After`).
+- `core/tenant.py` defines frozen `TenantContext` / `RequestContext` and resolvers; roots are normalized with path escapes rejected and invalid tenant configuration rejected consistently. Named tenants load configuration from `<root>/agent-gateway.yaml`; process-level env overrides apply only to the local tenant.
+- Authentication in `core/auth.py` follows each tenant's `server.auth.mode`: `local` allows loopback only and rejects non-empty `Authorization`; `jwt` verifies signatures and claims, isolates the JWKS cache by tenant and issuer, and fails closed when `server.auth.members` is missing. Unauthenticated or invalid-token requests are rejected.
+- `core/principal.py` defines identities and scope references (tenant, public tenant, and personal scopes) plus writable scopes; `core/access.py` enforces write permissions and returns 403 on violation. Admin and high-cost endpoints are rate limited by `core/rate_limit.py` (429 with `Retry-After`).
 - `server.mesh.token` is only for gateway-to-gateway Mesh requests; once configured, a wrong token never falls back to loopback, and non-loopback bind with Mesh requires a token. `TenantProcessSupervisor` launches per-tenant workers with state under each tenant root.
 - Metrics and traces are filtered or sharded by authenticated tenant; high-cardinality tenant or user labels are forbidden.
 
@@ -63,7 +63,7 @@ Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge`; `tok
 
 - **LLM transport**: never sends `role=system`; system prompts and content are folded into a single user message. Only transient failures retry, with at most 2 total attempts, single attempt by default, explicitly enabled for background tasks, and never stacked with caller retry loops; read timeout comes from `llm.timeout`. Failure kinds, retry constants, and folding templates come from `core/llm_contract.py` and are exported to the host via `contracts/prompts.json`.
 - **Prompts**: packaged in `src/agent_gateway/prompts/<lang>/`, with a required `group` in front-matter. Long-lived processes read through `prompt_loader.prompt()` to inherit cache invalidation; call `POST /api/prompts/reload` after saving overrides.
-- **Quality scoring**: input must be the original body text, never display fields such as titles or snippets. The `rules` engine short-circuits on original structure; LLM responses must include form, category, gates, verbatim evidence, and deduction fields, retrying as `invalid_response` on validation failure; scores are computed programmatically and truncation enters the cache key as a `truncated` signal.
+- **Quality scoring**: input must be the original body text, never display fields such as titles or snippets. The `rules` engine short-circuits on original structure; LLM responses must provide the structured scoring evidence, including verbatim quotes for gates and types, dimension scores, and deduction notes, retrying invalid responses on validation failure; scores are computed programmatically and truncation enters the cache key as a `truncated` signal.
 - **Mesh**: file-directory registry with no database, no delivery guarantees or retries, and gateway-as-proxy with liveness probing before forwarding; reverse registration accepts only cards from authenticated peers.
 - **Retrieval**: every ranking signal has its own switch; query synonyms come only from user configuration; no fitted thresholds without evaluation evidence may be added.
 

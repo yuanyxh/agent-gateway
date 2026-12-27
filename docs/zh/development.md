@@ -24,7 +24,7 @@ git config core.hooksPath .githooks
 | 类型检查 | `.venv/bin/mypy` |
 | 单元测试 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` |
 | 反过拟合检查 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` |
-| 文档检查 | `PYTHONPATH=src .venv/bin/python scripts/check_docs.py` |
+| 文档检查 | `PYTHONPATH=src .venv/bin/python scripts/check_docs.py`（结构、链接、双语对称、契约覆盖与 DOC-20 内部标识符白名单） |
 | 契约校验 | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts` |
 | 配置 schema 校验 | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema` |
 | 契约导出 | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --export-contracts` |
@@ -50,7 +50,7 @@ env -u GATEWAY_CONFIG GATEWAY_HOME="$TMP" GATEWAY_CACHE="$TMP/cache" QDRANT_PATH
 
 ## 持续集成
 
-`.github/workflows/ci.yml` 在 `push` 与 `pull_request` 上运行，步骤为：检出代码并安装 Python 3.12 → 升级 pip、安装 ruff → `pip install -e ".[dev,proxy,memory,server]"` → `ruff format --check` 与 `ruff check` → `mypy` → `scripts/check_overfitting.py` 与 `scripts/check_docs.py` → 全量 `unittest discover` → `python -m build`。
+`.github/workflows/ci.yml` 在推送与拉取请求时运行，步骤为：检出代码并安装 Python 3.12 → 升级 pip、安装 ruff → `pip install -e ".[dev,proxy,memory,server]"` → `ruff format --check` 与 `ruff check` → `mypy` → `scripts/check_overfitting.py` 与 `scripts/check_docs.py` → 全量 `unittest discover` → `python -m build`。
 
 GitHub Actions 可能由维护者关闭，此时以本地质量门命令为准。CI 当前不包含 `--check-contracts` 与 `--check-config-schema`，提交前请在本地完整执行。
 
@@ -95,6 +95,7 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests/graph -t .
 - **提示词规范**：提示词位于包内 `src/agent_gateway/prompts/<lang>/`，front-matter 声明 `group`；修改或增删提示词后重导 `contracts/prompts.json` 并同步宿主副本。
 - **凭据与隐私**：密钥只从 `agent-gateway.yaml` 或受控环境变量读取，不进入源码、日志与提交；真实私人信息不得入库；删除文件优先移入废纸篓。
 - **文档规范**：每页仅一个 H1、标题不跳级、围栏代码块标语言、链接有效、目录对称、中文排版规范；相关变更同步 README、`docs/{zh,en}`、`CLAUDE.md` 与契约。
+- **面向人文档的内部字段检查（DOC-20）**：`scripts/check_docs.py` 扫描 `README.md`、`README.zh.md`、`docs/zh/` 与 `docs/en/` 中的小写下划线标识符。允许列表只从公开契约推导：`contracts/tools.json` 的工具名与输入参数、`contracts/prompts.json` 的提示词键/分组/占位符与 front-matter 公开键、`contracts/config.json` 的配置键、环境变量与字段别名；`reference/mcp-tools.md` 与 `reference/rest-api.md` 额外允许 `contracts/api.json`、`contracts/tools.json` 与 `contracts/conventions.json` 中的公开接口字段、错误码与状态值。文件名与路径按形状跳过。另外检查非参考页中“响应包含/响应返回/状态返回”等表述后连续列出多个反引号字段名的响应或状态字段清单，命中即报告 `DOC-20`；发现违规时输出 `path:line` 与 `DOC-20` 提示并返回非零退出码；实现细节写入 Agent 文档或代码注释。
 
 ## 贡献流程与检查清单
 

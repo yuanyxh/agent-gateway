@@ -5,7 +5,7 @@
 ## Who Reads Contracts and Why
 
 - Consumers (hosts, servers, and external integrations) read only `contracts/*.json` and never scan `src/` to infer config keys, routes, tools, or data files; source refactors must not break consumers.
-- `agent-gateway` exports and commits contract files, and consumers negotiate using top-level `contract_version: 1`. Reject unknown versions and ask the user to upgrade instead of guessing fields.
+- `agent-gateway` exports and commits contract files, and consumers negotiate using the top-level version (currently 1). Reject unknown versions and ask the user to upgrade instead of guessing fields.
 - `contracts/` contains generated files; never edit them by hand. Every change goes through single sources plus export commands, and `--check-contracts` verifies byte-for-byte equality.
 - `manifest.json` lists the 17 contract files with names, filenames, and versions in a fixed order; the manifest itself is generated and verified too.
 
@@ -31,7 +31,7 @@
 | 16 | `mesh` | `mesh.json` | Mesh cards, messages, routes, error codes, and status mappings |
 | 17 | `observability` | `observability.json` | Observability channels, event fields, privacy constraints, traces, and error vocabulary |
 
-Every contract file carries top-level `contract_version: 1` and stays under 256 KB (262144 bytes); JSON uses UTF-8, 2-space indentation, and a trailing newline. `observability.json` covers the `server`, `llm_client`, `token_proxy`, `quality`, `graph`, `summarize_error`, `retrieval_trace`, and `swift_debug_llm` channels, and other contracts derive their log fields from it.
+Every contract file carries top-level version 1 and stays under 256 KB (262144 bytes); JSON uses UTF-8, 2-space indentation, and a trailing newline. `observability.json` centralizes logging and observability conventions for all services, and other contracts derive their log fields from it.
 
 ## Export and Verification
 
@@ -104,11 +104,11 @@ Exit code 0 means pass; non-zero indicates link, structure, or coverage problems
 
 ## Consumer Conventions
 
-- Read only `contracts/*.json` and negotiate on top-level `contract_version`; do not scan source at runtime to infer contracts.
+- Read only `contracts/*.json` and negotiate on the top-level version; do not scan source at runtime to infer contracts.
 - Compare the order and versions in `contracts/manifest.json` before updating; when verification reports differences, let this repository re-export instead of patching generated files.
 - Contracts use UTF-8, 2-space indentation, and a trailing newline; error codes must have a namespace and HTTP status mapping in `conventions.json`.
 - Host archiving, config writing, and prompt copies use `contracts/data.json`, `contracts/config.json`, and `contracts/prompts.json` as their only inputs; after gateway contracts change, consumers rerun their own contract checks and tests.
-- Reject unknown `contract_version` values and prompt for an upgrade.
+- Reject unknown top-level versions and prompt for an upgrade.
 
 ## Related Documentation
 

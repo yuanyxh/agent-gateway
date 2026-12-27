@@ -1,12 +1,12 @@
 # 记忆锚点与画像
 
-记忆锚点把有长期证据的实体或自我描述沉淀为可查询的画像；画像中的强锚点事实会在召回时注入 `anchors` 字段。开始前请确认记忆系统可用（见[记忆系统](memory.md)），示例均为合成数据。
+记忆锚点把有长期证据的实体或自我描述沉淀为可查询的画像；画像中的强锚点事实会在召回时随结果注入。开始前请确认记忆系统可用（见[记忆系统](memory.md)），示例均为合成数据。
 
 ## 什么是锚点
 
 - 锚点是带名称、别名与强锚点事实的实体，例如长期人物、偏好对象、长期项目或自我描述。
 - 系统为每个用户维护一个隐式自我锚点：任意语言的第一人称自指都会归一为规范名 `self`，原语种表达保存为别名；默认不在 `anchor_list` 中显示。
-- 只有经过判定与复核的强锚点事实进入画像、`anchor_list` 与召回注入；未判定事实计入 `unjudged_count`，不展示但保留给普通召回与矛盾处理。
+- 只有经过判定与复核的强锚点事实进入画像、`anchor_list` 与召回注入；未判定事实不计入展示，但保留给普通召回与矛盾处理。
 - 锚点可按实体 id、规范名或别名解析，精确别名匹配优先；开启模糊匹配后，同嵌入模型的向量可参与近似匹配。
 
 ## 查看锚点
@@ -23,10 +23,10 @@
 {"anchor": "Sample Project", "refresh": false}
 ```
 
-- `refresh` 为真时异步刷新摘要并立即返回当前缓存；响应中的 `summary_refresh_requested` 表示是否已入队。
-- `related_profiles` 返回相关锚点画像，最多 3 跳且仅经活跃锚点；被截断时查看 `related_profiles_truncated` 与 `related_profiles_remaining`。
-- `summary` 包含分段摘要、`stale`、`status` 与 `generating` 等状态字段；找不到锚点时返回 `anchor_not_found`。
-- `recall` 命中锚点时，响应 `anchors` 附带受字符预算约束的画像与 `anchors_relevance` 观测字段，相关性计算完全在本地完成，不调用 LLM。
+- `refresh` 为真时异步刷新摘要并立即返回当前缓存，并在响应中说明刷新是否已入队。
+- 相关锚点画像最多扩展 3 跳且仅经活跃锚点；结果被截断时会提示是否还有更多相关内容。
+- 摘要结果包含分段内容与是否过期、是否生成中的状态；找不到锚点时返回明确提示。
+- `recall` 命中锚点时，响应附带受字符预算约束的画像与相关性信息，相关性计算完全在本地完成，不调用 LLM。
 
 ## 锚点如何形成
 
@@ -38,7 +38,7 @@
 
 隐式锚点与受保护锚点不会因上限被降级。已判定为否的事实不参与晋升。
 
-`anchor_worthy` 判断的是“来源是否直接陈述主体自身、可跨情境保持的画像属性”，与类别或关键词无关：
+锚点判定（是否值得成为锚点）判断的是“来源是否直接陈述主体自身、可跨情境保持的画像属性”，与类别或关键词无关：
 
 - 应为直接、稳定、关于主体的陈述。示例：`用户长期居住在上海。`
 - 不应是一次性情境、任务要求或外部环境记录。示例：`这次发布前需要先备份数据库。`
@@ -55,13 +55,13 @@
 curl -sS http://127.0.0.1:9001/api/memory/anchor-summaries
 ```
 
-响应包含 `queue`（`size`、`max`、`dropped`、`enqueued`、`completed`、`failed`、`deduped`、`skipped`）、`inflight` 与 `db` 统计。手动预热或重建摘要：
+接口返回刷新队列与缓存的只读统计，包括排队、执行中、已完成、失败、去重跳过与丢弃数量以及缓存数据库占用情况。手动预热或重建摘要：
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/backfill_anchor_summaries.py \
-  --db <tenant_root>/memory_graph.sqlite --status
+  --db <租户根目录>/memory_graph.sqlite --status
 PYTHONPATH=src .venv/bin/python scripts/backfill_anchor_summaries.py \
-  --db <tenant_root>/memory_graph.sqlite --apply --limit 20
+  --db <租户根目录>/memory_graph.sqlite --apply --limit 20
 ```
 
 该脚本默认只读演练，`--apply` 会先生成备份；另支持 `--force`、`--cursor` 与 `--anchor`。
@@ -103,7 +103,7 @@ PYTHONPATH=src .venv/bin/python scripts/backfill_anchor_summaries.py \
 - 未判定事实不展示在画像、`anchor_list` 与召回注入中，但参与普通召回与事实冲突处理。
 - 自动重判按轮次与退避运行；历史数据量大时可等待多轮或使用手动脚本。
 - 更换嵌入模型后事实向量会按新模型懒回填，神经网质心需按[记忆图](memory-graph.md)重算。
-- 摘要只是缓存，失败不影响锚点查询与召回；刷新队列满时会丢弃新任务并计入 `dropped`。
+- 摘要只是缓存，失败不影响锚点查询与召回；刷新队列满时会丢弃新任务。
 
 ## 相关文档
 

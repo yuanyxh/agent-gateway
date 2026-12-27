@@ -39,17 +39,17 @@ curl -sS http://127.0.0.1:9001/api/runtime/status
 curl -sS http://127.0.0.1:9001/metrics
 ```
 
-`runtime` 子命令支持 `--url`、`--port`、`--tenant-id`、`--token`；未传令牌时读取当前租户的 `server.mesh.token`，`--tenant-id` 与本地租户不同时附加 `X-Tenant-Id`。响应 `status` 为 `ok` 或 `partial` 时命令返回 0，但 `partial` 的 `ready` 为 `false`，判断就绪请看响应字段。
+`runtime` 子命令支持 `--url`、`--port`、`--tenant-id`、`--token`；未传令牌时读取当前租户的 `server.mesh.token`，`--tenant-id` 与本地租户不同时附加 `X-Tenant-Id`。服务可用或部分可用时命令返回 0，但部分可用不代表已就绪，请以响应中的就绪标记为准。
 
-| 端点 | 关键字段与含义 |
+| 端点 | 说明 |
 | --- | --- |
-| `GET /health` | `status`、`ready`、`tenant_id`、`auth_mode`、`components.memory_worker` / `scheduler_worker` / `gateway_edge`；`ready=true` 要求两个 worker 均可用 |
-| `GET /api/runtime/status` | `status`（`ok` / `partial`）、`ready`、`components`、`queue.remaining` / `quarantine` / `oldest_age_s`、`migrations.scope_backfill_remaining` |
+| `GET /health` | 整体状态、就绪标记、租户与认证模式以及各组件可用性；两个 worker 都可用才算就绪 |
+| `GET /api/runtime/status` | 整体状态、就绪标记、组件状态、投影队列剩余与隔离数量及最早积压时长、scope 回填剩余量 |
 | `GET /metrics` | Prometheus 文本指标，按当前认证租户过滤 |
-| `GET /mesh/health` | Mesh 健康检查，返回 `ok` 与 `gateway` |
-| `proxy` 的 `GET /health` | 模型代理健康检查，仅返回 `status: ok` |
+| `GET /mesh/health` | Mesh 健康检查，返回运行状态与网关标识 |
+| `proxy` 的 `GET /health` | 模型代理健康检查，仅返回服务正常 |
 
-常用指标：`agent_gateway_up`、`agent_gateway_components_ready{component="..."}`（memory / scheduler worker 就绪）、`agent_gateway_queue_remaining` / `quarantine` / `oldest_age_seconds`（投影队列）、`agent_gateway_scope_backfill_remaining`、`agent_gateway_auth_denied_total{reason="..."}`、`agent_gateway_jwks_age_seconds`、`agent_gateway_rate_limited_total`。指标不包含租户、用户等高基数标签。
+常用指标覆盖组件存活与就绪（记忆与调度 worker）、投影队列剩余数量、隔离数量与最早积压年龄、scope 回填剩余量、鉴权拒绝次数、JWKS 年龄与限流次数。指标不包含租户、用户等高基数标签。
 
 ## 备份
 
@@ -57,7 +57,7 @@ curl -sS http://127.0.0.1:9001/metrics
 | --- | --- |
 | `agent-gateway.yaml`、`projects.json` | 运行时配置与项目登记表；凭据只存在配置里，备份需妥善保管 |
 | `memory_graph.sqlite` | 记忆图、锚点、事实与摘要投影；连同目录下的 `memory_graph.pre-*.sqlite` 自动备份 |
-| `data/` 与状态文件 | `data/memory_sync.sqlite`、`data/scheduler_state.sqlite`、`consolidation_state.json`、`cold_sync.sqlite`、`summarize_last_run`、`token_usage.sqlite`、`tool_output.sqlite`、`retrieval_thresholds.json` |
+| `data/` 与状态文件 | `data/memory_sync.sqlite`、`data/scheduler_state.sqlite`、`consolidation_state.json`、`cold_sync.sqlite`、`<GATEWAY_HOME>/summarize_last_run`、`token_usage.sqlite`、`tool_output.sqlite`、`retrieval_thresholds.json` |
 | 笔记与记忆向量 | `notes/` 目录、模型缓存（可重新下载）、本地 Qdrant 目录 `data/qdrant/` 或记忆快照；共享 Qdrant 模式只备份当前租户 collection |
 
 完整持久化清单以 `contracts/data.json` 为准。备份前建议先停服务，避免 SQLite 与本地 Qdrant 处于写入中。
@@ -66,17 +66,10 @@ curl -sS http://127.0.0.1:9001/metrics
 
 服务运行中通过 REST 导出与恢复：
 
-```bash
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/export \
-  -H 'Content-Type: application/json' \
-  -d '{"target_dir":"/path/to/tenant/snapshots/memory/2026-01-01","batch_size":256}'
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/restore \
-  -H 'Content-Type: application/json' \
-  -d '{"source_dir":"/path/to/tenant/snapshots/memory/2026-01-01"}'
-```
+服务运行中可通过 `POST /api/memory/snapshot/export` 导出、`POST /api/memory/snapshot/restore` 恢复，请求体字段见 [REST API 参考](../reference/rest-api.md)。
 
-- 导出可选 `max_points`、`time_budget_seconds`、`scope_ids`、`full_tenant`；快照目录必须位于当前租户根目录内。恢复需要 admin 或 local 身份，校验 manifest、嵌入模型身份与维度、分片 sha256 与点数；共享 Qdrant 模式只接受当前租户 collection，恢复后自动触发投影对账。
-- 本地模式先写 staging 再原子替换，旧目录移入 `.trash`。常见错误码：`snapshot_locked`、`snapshot_incomplete`、`snapshot_embedder_mismatch`、`snapshot_point_mismatch`、`snapshot_timeout`；超时保留分片与游标，对同一 `target_dir` 重新导出可续跑。
+- 导出可限制最大点数、时间预算、指定 scope 或整个租户；快照目录必须位于当前租户根目录内。恢复需要 admin 或 local 身份，会校验清单、嵌入模型身份与维度、分片校验和与点数；共享 Qdrant 模式只接受当前租户 collection，恢复后自动触发投影对账。
+- 本地模式先写临时目录再原子替换，旧目录移入 `.trash`。常见失败包括快照被占用、快照不完整、嵌入模型不一致、点数不一致或超时；超时会保留分片与进度，对同一目标目录重新导出可续跑。
 
 离线导出、校验与恢复使用 `memorySnapshot` 模块入口：
 
@@ -94,7 +87,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot restor
   --hot-path /path/to/tenant/data/qdrant/mem0
 ```
 
-离线访问本地 Qdrant 前请停止占用该目录的服务，否则返回 `snapshot_locked`。成功输出 JSON 到标准输出，失败输出到标准错误；退出码 0 成功、1 操作错误、2 参数错误。
+离线访问本地 Qdrant 前请停止占用该目录的服务，否则会因快照被占用而失败。成功输出 JSON 到标准输出，失败输出到标准错误；退出码 0 成功、1 操作错误、2 参数错误。
 
 ### 升级前备份
 
@@ -108,8 +101,8 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot restor
 
 1. 停止服务并按上一节完成备份。
 2. 安装新版本 wheel 或更新工作区代码，运行 `agent-gateway --check`；先以临时 `GATEWAY_HOME` 跑一次隔离自检，再启动生产租户。
-3. 服务打开旧库时自动按版本执行 schema 迁移，当前版本为 13；迁移前用 `VACUUM INTO` 生成 `memory_graph.pre-v13-<stamp>.sqlite`（更早版本为 `pre-v12`、`pre-v11` 等），备份失败会中止迁移。
-4. 启动后检查 `/health`、`/api/runtime/status`、`/metrics` 与日志中的 `migration_*` 事件，确认 `scope_backfill_remaining` 归零、投影队列无持续增长。
+3. 服务打开旧库时会自动执行数据库升级，升级前自动生成带时间戳的数据库备份，备份失败会中止升级；升级幂等，失败会回滚。
+4. 启动后检查 `/health`、`/api/runtime/status`、`/metrics` 与日志，确认回填计数归零、投影队列无持续增长。
 5. 若同时更换嵌入模型，先停止写入，运行 `scripts/memory_centroids.py` 重算质心并写回新身份，再调用 `POST /api/retrieval/rebuild` 并用 `GET /api/retrieval/rebuild/status` 确认完成。
 
 ### 迁移脚本
@@ -128,7 +121,13 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
 ```
 
-三个脚本均支持 `--dry-run`、`--limit` 与 `--cursor`；未传 `--apply` 时只报告，写入前自动生成备份（`pre-scope`、`pre-self-migration` 等），中断后用上次输出中的 `next_cursor` 续跑。`migrate_cold_scope.py` 写入需要 `--apply`，命名租户必须提供 `--tenant-root`，写入前先停服务。
+三个脚本均支持 `--dry-run`、`--limit` 与 `--cursor`；未传 `--apply` 时只报告，写入前自动生成备份，中断后用上次输出中的游标续跑。`migrate_cold_scope.py` 写入需要 `--apply`，命名租户必须提供 `--tenant-root`，写入前先停服务。
+
+### 历史清理与空间回收
+
+- 用量历史：`agent-gateway usage cleanup --dry-run` 只统计不改库；去掉 `--dry-run` 后按当前上限裁剪请求预览与用户输入，并默认压缩租户用量数据库；`--no-vacuum` 可跳过压缩，`--tenant <id>` 指定命名租户。重复执行幂等，输出清理统计 JSON。
+- 记忆图：手动运行每周巩固任务（非预览模式）会清理没有任何引用的实体并回收空间；可按[记忆系统](memory.md)的手动整理方式触发，先以预览模式确认。
+- 同步库：已完成的投影扫描记录、明细与同步记录超过 5 天后由投影收尾流程自动删除，并在删除后压缩当前租户库。
 
 ### 回滚
 

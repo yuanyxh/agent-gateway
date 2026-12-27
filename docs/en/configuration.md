@@ -8,10 +8,10 @@ This guide covers config file locations, precedence, the main configuration sect
 | --- | --- | --- |
 | Local tenant config | `$GATEWAY_HOME/agent-gateway.yaml` | `GATEWAY_HOME` defaults to `~/.config/agent-gateway`; set `GATEWAY_CONFIG` to point at another file |
 | Cache and logs | `$GATEWAY_CACHE/` | `GATEWAY_CACHE` defaults to `~/.cache/agent-gateway`; the embedding model cache is under `fastembed/` |
-| Named tenant config | `<tenant_root>/agent-gateway.yaml` | Uses the root from the tenant table or `GATEWAY_TENANT_ROOT` and resolves per tenant |
-| Project declaration | `<project_root>/.agent-gateway/config.json` | Read-only v2 config with `version: 2` and only `graph.*`, `project`, `ownership`, `memory` |
+| Named tenant config | `<tenant root>/agent-gateway.yaml` | Uses the root from the tenant table or `GATEWAY_TENANT_ROOT` and resolves per tenant |
+| Project declaration | `<project root>/.agent-gateway/config.json` | Read-only v2 config with `version: 2` and only `graph.*`, `project`, `ownership`, `memory` |
 
-- The project declaration is a read-only source: credential-like keys (token, secret, password, authorization, api_key, and similar) are rejected, unknown fields are kept, and changes take effect on the next read. Project runtime state lives under `<tenant_root>/projects/<hash>/`, not in the project directory; see [Project graph](guides/project-graph.md) for registration and path checks.
+- The project declaration is a read-only source: credential-like keys (token, secret, password, authorization, api_key, and similar) are rejected, unknown fields are kept, and changes take effect on the next read. Project runtime state lives under `<tenant root>/projects/<hash>/`, not in the project directory; see [Project graph](guides/project-graph.md) for registration and path checks.
 - Tenant tables, named tenant environment variables, auth modes, and membership are covered in [Multi-tenant and auth](guides/multi-tenant.md).
 
 ## Precedence and loading
@@ -22,7 +22,7 @@ Configuration resolves in this order, with higher entries overriding lower ones:
 2. `agent-gateway.yaml`
 3. Built-in defaults
 
-- YAML keys use camelCase (for example `server.mcp.port`, `memory.qdrantPath`). Environment variables override single keys; JSON environment values use snake_case fields (such as `MODEL_PROXY_PROVIDERS`), and list variables accept CSV or JSON.
+- YAML keys use camelCase (for example `server.mcp.port`, `memory.qdrantPath`). Environment variables override single keys; JSON environment values use lowercase underscore field names (such as `MODEL_PROXY_PROVIDERS`), and list variables accept CSV or JSON.
 - Empty strings, arrays, objects, or missing values usually fall back to defaults or derived paths: `memory.qdrantPath` derives `<GATEWAY_HOME>/data/qdrant`, `notes.dir` derives `<GATEWAY_HOME>/notes`, and `memory.embedder.cacheDir` derives `<GATEWAY_CACHE>/fastembed`.
 - File changes take effect on the next read. Values injected into child processes through environment variables are fixed at process start; restart the affected service after changing them. Named tenants must declare `server.auth.mode` in their own config, or requests are rejected closed.
 - `server.proxy.clientAccel` and `server.proxy.clientText` accept both `replaceDefaults` and `replace_defaults`, mapped to the same switch.
@@ -99,7 +99,7 @@ Fields of each `server.proxy.providers` item:
 
 - `clientAccel` fields: `enabled` (default `true`), `replaceDefaults` (default `false`), and `clients` (extra client fingerprints with `name`, `userAgentContains`, `headerPresent`). `clientText` fields: `continuationPrefixes`, `summaryPrefixes`, `injectedTags`, and `replaceDefaults`; when `true`, only configured values are used without built-in lists.
 - `outputFilter` fields: `enabled` (default `true`), `maxBytes` (default `0`, using the built-in limit), `formatCompress` (default `true`), `foldRepeatedLines` (default `false`), `bypassTools`, `shellTools`, and `rules`.
-- JSON environment variables use snake_case fields (such as `api_format`, `api_key`); client rewrite settings accept both `replaceDefaults` and `replace_defaults`.
+- JSON environment variables use lowercase underscore fields (such as `api_format`, `api_key`); client rewrite settings accept both `replaceDefaults` and `replace_defaults`.
 
 Routing, protocol conversion, content rewrites, and usage endpoints are covered in [Model proxy](guides/token-proxy.md).
 
@@ -234,8 +234,8 @@ In the default order, CJK queries prefer `sogou`, `google`, `so360`, and `baidu`
 | `quality.llm.circuitThreshold` | `5` | Consecutive failures before the circuit opens; related key `circuitCooldown` sets cooldown seconds; env `QUALITY_LLM_CIRCUIT_THRESHOLD`, `QUALITY_LLM_CIRCUIT_COOLDOWN` |
 | `quality.rules.minChars` | `200` | Minimum text length after stripping whitespace; env `QUALITY_RULES_MIN_CHARS` |
 | `quality.rules.minProseChars` | `400` | Minimum prose characters |
-| `quality.rules.minProseRatio` | `0.3` | Prose ratio floor; below it triggers the `little_prose` hard gate |
-| `quality.rules.referenceRatio` | `0.45` | Triggers `reference_like` when reference ratio reaches it and prose ratio is below `referenceProseCeiling` |
+| `quality.rules.minProseRatio` | `0.3` | Prose ratio floor; below it the text is judged to have too little prose and short-circuits |
+| `quality.rules.referenceRatio` | `0.45` | Treated as a reference page when the reference ratio reaches it and prose ratio is below `referenceProseCeiling` |
 | `quality.rules.nonArticleCap` | `45` | Score cap for non-`article` forms |
 | `quality.rules.gateDeficientCap` | `55` | Score cap when fewer than 3 gates are verified |
 | `quality.rules.*` | see config template | Remaining rule parameters: `referenceProseCeiling`, `linkHeavyRatio`, `lowVarietyMinLines`, `lowVarietyRatio`, and others in the config contract |
@@ -253,7 +253,7 @@ Scoring input must be the original body text, and scores are computed programmat
 | `retrieval.pipeline.perArmLimit` | `10` | Per-arm result limit entering the pipeline |
 | `retrieval.pipeline.termVariants` | `3` | Variants expanded per query term |
 | `retrieval.pipeline.boost.enabled` | `true` | Enables field-hit boosting (step and limits in the contract) |
-| `retrieval.pipeline.rerankRescue.enabled` | `true` | Keeps lexical hits rejected by reranking (`rerank_rescued`) |
+| `retrieval.pipeline.rerankRescue.enabled` | `true` | Keeps lexical hits rejected by reranking |
 | `retrieval.lexical.enabled` | `true` | Enables the lexical recall fallback |
 | `retrieval.recall.floorFallback.enabled` | `true` | Enables the relevance-floor fallback for recall |
 | `retrieval.recall.hotLiteralCoverage` | `0.5` | Hot-layer literal coverage threshold (other recall keys in the contract) |
@@ -269,7 +269,7 @@ Retrieval tracing and several switches also honor environment variables (such as
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `read.unsupportedHosts` | `[]` | Rejected host names; matches return `unsupported_site`; env `READ_UNSUPPORTED_HOSTS` |
+| `read.unsupportedHosts` | `[]` | Rejected host names; matches report an unsupported site; env `READ_UNSUPPORTED_HOSTS` |
 | `read.urlRewrites` | `[]` | URL rewrite rules |
 | `read.shellMarkers` | Built-in list | Login shell markers; see the config contract |
 | `read.shortLoginMarkers` | Built-in list | Short login page markers; see the config contract |

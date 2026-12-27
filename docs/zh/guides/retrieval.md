@@ -13,7 +13,7 @@
 | 笔记 | 配置的笔记目录 | 词面覆盖与语义补位 |
 | 关联扩散 | 神经元与突触 | 从种子记忆沿突触多跳扩展关联上下文 |
 
-本地重排默认启用；重排模型不可用或异常时自动降级为融合排序，不影响检索。词面兜底被重排判负时仍可保留并标记 `rerank_rescued`，此时整次状态为 `weak_match`。
+本地重排默认启用；重排模型不可用或异常时自动降级为融合排序，不影响检索。词面兜底被重排判负时仍可保留为补位命中，此时整次结果视为弱命中而非语义确认。
 
 ## recall 参数与行为
 
@@ -29,9 +29,9 @@
 
 响应要点：
 
-- `status` 取值：`ok` 表示存在语义确认命中且无补位标记；`weak_match` 表示仅词面、关联或补位命中；`candidates_only` 与 `no_match`、`empty` 表示没有确认命中，响应会给出 `candidates` 或原因。
-- `truncated`、`truncated_by`、`remaining` 与 `dropped` 说明结果是否被字符预算、条数或相关性裁剪以及剩余数量。
-- `anchors` 注入匹配锚点的有界画像与 `anchors_relevance` 观测字段，见[记忆锚点](memory-anchors.md)。
+- 召回结果区分语义确认命中、仅词面或关联补位命中、仅候选与无结果；仅词面或补位命中不应视为语义确认。
+- 结果被字符预算、条数或相关性裁剪时，会告知剩余数量与裁剪原因。
+- 命中锚点时注入受字符预算约束的画像，锚点相关性在本地计算，见[记忆锚点](memory-anchors.md)。
 - 过滤维度（`project`、`ticket`、`language`）移除不匹配项；加权维度（`subsystem`、`task`、`task_type`、`role`、`session_id`）只调整排序位置。
 
 ## 调优入口
@@ -82,7 +82,7 @@ memory:
 curl -sS 'http://127.0.0.1:9001/api/retrieval/stats?limit=20'
 ```
 
-响应包含 `stats`（`samples`、`by_status`、`by_tool`、`latency_p50`、`latency_p95`、`write_errors`）与已去除敏感字段的 `recent` 数组。
+响应返回近期检索统计（样本数、按状态与工具分布、延迟分位与写入错误计数）以及已去除敏感字段的近期样本。
 
 诊断单个查询在当前存储上的嵌入与召回情况：
 
@@ -90,7 +90,7 @@ curl -sS 'http://127.0.0.1:9001/api/retrieval/stats?limit=20'
 curl -sS -X POST http://127.0.0.1:9001/api/retrieval/diagnose -H 'Content-Type: application/json' -d '{"query":"sample staging backup"}'
 ```
 
-响应包含 `hot_ready`、`collection`、`points`、`embed_len`、`store_search`、`keyword`、`mem0_search` 与 `rows`。`floors_path` 给出服务实际读取的标定文件位置，`floors` 为当前生效的相关性门槛。
+响应说明热层是否就绪、集合与文档数量、嵌入维度、各检索通道命中与结果行，并给出服务实际读取的标定文件位置与当前生效的相关性门槛。
 
 ### 更换嵌入模型后的重建
 
@@ -101,7 +101,7 @@ curl -sS -X POST http://127.0.0.1:9001/api/retrieval/rebuild -H 'Content-Type: a
 curl -sS http://127.0.0.1:9001/api/retrieval/rebuild/status
 ```
 
-`target` 取 `hot`、`cold` 或 `all`（默认），可选 `model` 覆盖默认模型；状态返回 `running`、`target`、`model`、`done`、`total`、`stage` 与 `error`。共享 Qdrant 模式下只重建当前租户集合。若启用了记忆神经网，还需按[记忆图](memory-graph.md)重算质心。
+`target` 取 `hot`、`cold` 或 `all`（默认），可选 `model` 覆盖默认模型；状态查询返回重建是否进行中、目标范围、当前阶段、已完成与总数量以及错误说明。共享 Qdrant 模式下只重建当前租户集合。若启用了记忆神经网，还需按[记忆图](memory-graph.md)重算质心。
 
 ### 相关性标定
 
@@ -120,12 +120,12 @@ PYTHONPATH=src .venv/bin/python scripts/calibrate_thresholds.py \
   --gold gold.jsonl --endpoint http://127.0.0.1:9001/mcp --write
 ```
 
-脚本另支持 `--limit`、`--tag`、`--out` 与 `--trace-dir`；不加 `--write` 时只输出测量结果。请使用与网关相同的 `GATEWAY_HOME`，否则写入的文件不会被服务读取；用诊断接口的 `floors_path` 确认位置。
+脚本另支持 `--limit`、`--tag`、`--out` 与 `--trace-dir`；不加 `--write` 时只输出测量结果。请使用与网关相同的 `GATEWAY_HOME`，否则写入的文件不会被服务读取；通过诊断接口确认服务实际读取的标定文件位置。
 
 ## 限制与注意事项
 
 - 没有内置同义词表；跨语言查询请用 `keywords` 或 `query` 直接表达。
-- 词面兜底只做补位，纯词面命中的状态为 `weak_match`，不应视为语义确认。
+- 词面兜底只做补位，纯词面命中只算补位，不应视为语义确认。
 - 重排失败会自动降级为融合排序；结果质量波动时可用诊断接口确认各通路是否正常。
 - 重建、标定与诊断接口需要管理员或本地身份，并可能受限流；共享 Qdrant 模式只影响当前租户。
 - 检索 trace 含查询文本，仅内部使用，对外只暴露去除受控字段后的统计与摘要；调整 `retrieval.*` 调优键应基于评测或标注集。

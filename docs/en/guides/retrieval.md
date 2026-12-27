@@ -13,7 +13,7 @@ Behind `recall` is a hybrid retrieval pipeline that works out of the box: it fus
 | Notes | Configured notes directory | Lexical coverage and semantic fallback |
 | Associative spreading | Neurons and synapses | Multi-hop expansion from seed memories along synapses |
 
-Local reranking is on by default. When the reranker is unavailable or fails, retrieval falls back to fused ranking without failing. A lexical hit rejected by the reranker can still be kept with `rerank_rescued`, in which case the overall status becomes `weak_match`.
+Local reranking is on by default. When the reranker is unavailable or fails, retrieval falls back to fused ranking without failing. A lexical hit rejected by the reranker can still be kept as a fallback hit, in which case the overall result counts as a weak hit rather than a semantic confirmation.
 
 ## recall parameters and behavior
 
@@ -29,9 +29,9 @@ Local reranking is on by default. When the reranker is unavailable or fails, ret
 
 Response notes:
 
-- `status` is `ok` when there is a confirmed semantic hit with no fallback flags; `weak_match` when hits are only lexical, associative, or fallbacks; `candidates_only`, `no_match`, and `empty` mean there is no confirmed hit and the response provides `candidates` or a reason.
-- `truncated`, `truncated_by`, `remaining`, and `dropped` describe whether results were cut by character budget, count, or relevance and how much remains.
-- `anchors` carries bounded profiles for matched anchors plus `anchors_relevance` observations; see [Memory anchors](memory-anchors.md).
+- Recall results distinguish confirmed semantic hits, lexical or associative fallback hits only, candidates only, and no results; lexical or fallback hits only are not semantic confirmations.
+- When results are cut by character budget, count, or relevance, the response reports how much remains and why.
+- When anchors match, bounded profiles are injected and anchor relevance is computed locally; see [Memory anchors](memory-anchors.md).
 - Filter dimensions (`project`, `ticket`, `language`) remove non-matching entries; boost dimensions (`subsystem`, `task`, `task_type`, `role`, `session_id`) only adjust ranking.
 
 ## Tuning entry points
@@ -82,7 +82,7 @@ Inspect recent retrieval statistics and redacted trace summaries:
 curl -sS 'http://127.0.0.1:9001/api/retrieval/stats?limit=20'
 ```
 
-The response contains `stats` (`samples`, `by_status`, `by_tool`, `latency_p50`, `latency_p95`, `write_errors`) and a `recent` array with sensitive fields removed.
+The response returns recent retrieval statistics (sample count, distribution by status and tool, latency percentiles, and write-error count) plus recent samples with sensitive fields removed.
 
 Diagnose embedding and recall for one query against the current store:
 
@@ -90,7 +90,7 @@ Diagnose embedding and recall for one query against the current store:
 curl -sS -X POST http://127.0.0.1:9001/api/retrieval/diagnose -H 'Content-Type: application/json' -d '{"query":"sample staging backup"}'
 ```
 
-The response contains `hot_ready`, `collection`, `points`, `embed_len`, `store_search`, `keyword`, `mem0_search`, and `rows`. `floors_path` shows the calibration file the service actually reads, and `floors` lists the active relevance floors.
+The response reports whether the hot layer is ready, collection and document counts, embedding dimensions, per-channel hits and result rows, plus the calibration file the service actually reads and the active relevance floors.
 
 ### Rebuilding after changing the embedding model
 
@@ -101,7 +101,7 @@ curl -sS -X POST http://127.0.0.1:9001/api/retrieval/rebuild -H 'Content-Type: a
 curl -sS http://127.0.0.1:9001/api/retrieval/rebuild/status
 ```
 
-`target` is `hot`, `cold`, or `all` (default); optional `model` overrides the configured model. Status returns `running`, `target`, `model`, `done`, `total`, `stage`, and `error`. In shared Qdrant mode only the current tenant's collections are rebuilt. If the memory neural network is enabled, also recompute centroids as described in [Memory graph](memory-graph.md).
+`target` is `hot`, `cold`, or `all` (default); optional `model` overrides the configured model. The status endpoint reports whether the rebuild is running, its target scope, current stage, completed and total counts, and an error message when present. In shared Qdrant mode only the current tenant's collections are rebuilt. If the memory neural network is enabled, also recompute centroids as described in [Memory graph](memory-graph.md).
 
 ### Relevance calibration
 
@@ -120,12 +120,12 @@ PYTHONPATH=src .venv/bin/python scripts/calibrate_thresholds.py \
   --gold gold.jsonl --endpoint http://127.0.0.1:9001/mcp --write
 ```
 
-The script also supports `--limit`, `--tag`, `--out`, and `--trace-dir`. Without `--write` it only reports measurements. Run it with the same `GATEWAY_HOME` as the gateway so the service reads the written file; confirm the location via `floors_path` from the diagnose endpoint.
+The script also supports `--limit`, `--tag`, `--out`, and `--trace-dir`. Without `--write` it only reports measurements. Run it with the same `GATEWAY_HOME` as the gateway so the service reads the written file; confirm the location through the diagnose endpoint.
 
 ## Limitations and notes
 
 - There is no built-in synonym table. Express cross-language queries directly through `keywords` or `query`.
-- Lexical fallback only fills gaps; pure lexical hits have status `weak_match` and should not be treated as semantic confirmation.
+- Lexical fallback only fills gaps; pure lexical hits are fallbacks only and should not be treated as semantic confirmation.
 - Reranker failures automatically fall back to fused ranking. Use the diagnose endpoint to check individual paths when result quality fluctuates.
 - Rebuild, calibration, and diagnose endpoints require admin or local identity and may be rate-limited; shared Qdrant mode only affects the current tenant.
 - Retrieval traces contain query text and are internal only; external APIs expose only statistics and summaries with controlled fields removed. Base changes to `retrieval.*` tuning keys on evaluation sets rather than hardcoded values without evidence.

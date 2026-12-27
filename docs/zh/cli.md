@@ -15,6 +15,7 @@
 | `graph index\|status` | 建立或查看项目图 |
 | `projects register\|list` | 登记与列出项目 |
 | `memories promote` | 将记忆晋升到另一个 scope |
+| `usage cleanup` | 按当前上限清理用量历史并回收空间 |
 | `tenants validate` | 校验租户表、租户配置与成员 |
 | `members list\|add\|remove` | 维护租户 JWT 成员列表 |
 | `supervisor run` | 按租户监督记忆与调度 worker |
@@ -86,7 +87,7 @@ agent-gateway runtime status --url http://127.0.0.1:9001 --json
 | `--tenant-id <id>` | 空 | 携带 `X-Tenant-Id` 请求头 |
 | `--token <token>` | `server.mesh.token` | 携带 `Authorization: Bearer` 令牌 |
 
-`health` 请求 `GET /health`，`status` 请求 `GET /api/runtime/status`。响应状态为 `ok` 或 `partial` 时返回 `0`，其余（`empty`、`error`、`unreachable`）返回 `1`。状态字段说明见 [REST API 参考](reference/rest-api.md)。
+`health` 请求 `GET /health`，`status` 请求 `GET /api/runtime/status`。服务可用或部分可用时返回 `0`，其余失败场景返回 `1`。详细状态说明见 [REST API 参考](reference/rest-api.md)。
 
 ## 项目图：`graph`
 
@@ -97,7 +98,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 
 - `--root <目录>`：项目根目录，必填；项目需已登记且在租户允许路径内。
 - `index` 与 `status` 均支持 `--json` 输出原始 JSON，否则输出 `[agent-gateway] graph <action>: {...}`。
-- 结果 `ok` 为真返回 `0`，否则返回 `1`。
+- 执行成功返回 `0`，否则返回 `1`。
 
 ## 项目管理：`projects`
 
@@ -122,7 +123,17 @@ agent-gateway memories promote \
 
 - `--source-scope` 与 `--target-scope` 必填；`--memory-id` 可重复传入；`--reason` 可选。
 - 以本地管理员身份执行，要求源 scope 可读、目标 scope 可写。
-- 成功输出包含 `promoted`、`sources`、`skipped`、`audit_ids`、`edges` 与 `count` 的 JSON；失败返回 `2`。
+- 成功输出晋升结果摘要（包含晋升、跳过与审计信息）；失败返回 `2`。
+
+## 用量历史清理：`usage cleanup`
+
+```bash
+agent-gateway usage cleanup --dry-run
+agent-gateway usage cleanup --tenant sample-team --no-vacuum
+```
+
+- 默认清理当前租户的用量历史：清空非核心轮次保存的用户输入，把输入预览裁剪到 1000 字符、核心用户输入裁剪到 2000 字符（超限追加 `…`），随后回收数据库空间；`--no-vacuum` 跳过空间回收。
+- `--dry-run` 只统计不改写也不 `VACUUM`；重复执行幂等，成功输出清理统计 JSON，未知租户或失败返回 `2`。
 
 ## 多租户校验：`tenants validate`
 
@@ -130,7 +141,7 @@ agent-gateway memories promote \
 agent-gateway tenants validate
 ```
 
-校验严格租户表、各租户 root、认证配置与 JWT 模式成员列表，输出 `{"tenants": [{"tenant_id": "...", "root": "...", "members": 2}]}`；非法时返回 `2`。
+校验严格租户表、各租户 root、认证配置与 JWT 模式成员列表，输出各租户标识、根目录与成员数量；非法时返回 `2`。
 
 ## 成员管理：`members`
 
@@ -141,7 +152,7 @@ agent-gateway members remove --tenant sample-team --user alice
 ```
 
 - `--tenant <id>` 必填；`add` 与 `remove` 还需要 `--user <id>`。
-- `list` 输出 `{"tenant_id": "...", "members": [...]}`；`add` 与 `remove` 原子更新租户配置的 `server.auth.members`，更新前写出 `agent-gateway.yaml.bak`，写入权限为 `0600`，成功后输出 `members_updated` 事件 JSON。
+- `list` 列出当前租户的成员；`add` 与 `remove` 原子更新租户配置的 `server.auth.members`，更新前写出 `agent-gateway.yaml.bak`，写入权限为 `0600`，成功后输出一条成功消息。
 - 未知租户或写入失败返回 `2`。
 
 ## 租户监督：`supervisor run`
@@ -151,15 +162,15 @@ GATEWAY_TENANTS='[{"tenant_id":"sample-team","user_id":"sample-user","root":"/sr
   agent-gateway supervisor run --interval 0.5
 ```
 
-按严格租户表为每个租户拉起并监督 `memory-worker` 与 `scheduler-worker`，进程异常退出时按指数退避重启，状态写入 `<tenant_root>/runtime/<role>.json`。`--interval` 是监督循环轮询间隔秒数，默认 `0.5`；租户表非法返回 `2`。
+按严格租户表为每个租户拉起并监督 `memory-worker` 与 `scheduler-worker`，进程异常退出时按指数退避重启，状态写入 `<租户根目录>/runtime/<role>.json`。`--interval` 是监督循环轮询间隔秒数，默认 `0.5`；租户表非法返回 `2`。
 
 ## 退出码汇总
 
 | 退出码 | 含义 |
 | --- | --- |
-| 0 | 成功；`runtime` 在状态为 `ok` 或 `partial` 时也返回 0 |
+| 0 | 成功；`runtime` 在服务可用或部分可用时也返回 0 |
 | 1 | 自检失败、契约或配置 schema 不同步、端口占用、就绪超时、`graph` 结果 `ok=false`、`runtime` 目标不可用 |
-| 2 | 参数或租户无效、缺少子命令、`projects`、`memories`、`tenants`、`members` 执行失败 |
+| 2 | 参数或租户无效、缺少子命令、`projects`、`memories`、`usage`、`tenants`、`members` 执行失败 |
 
 ## 相关文档
 

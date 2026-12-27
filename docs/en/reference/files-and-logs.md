@@ -17,27 +17,34 @@ The local tenant root is `GATEWAY_HOME`; each named tenant root comes from the `
 | Path | Contents |
 | --- | --- |
 | `agent-gateway.yaml` | Tenant configuration; env only overrides, with priority env → YAML → default |
-| `<project_root>/.agent-gateway/config.json` | Project declaration configuration; only `version: 2` is accepted |
+| `<project root>/.agent-gateway/config.json` | Project declaration configuration; only `version: 2` is accepted |
 | `projects.json`, `projects.lock` | Registered project table and file lock |
 | `prompts/<feature>.md` | User prompt overrides, language-independent |
-| `notes/` | Notes directory, default `<tenant_root>/notes`, overridable with `NOTES_DIR` / `notes.dir` |
+| `notes/` | Notes directory, default `<tenant root>/notes`, overridable with `NOTES_DIR` / `notes.dir` |
 | `data/qdrant/` | Local Qdrant directory, overridable with `memory.qdrantPath` / `QDRANT_PATH`; set `QDRANT_URL` for shared Qdrant |
 | `memory_graph.sqlite` | Memory graph, entities, facts, anchors, summaries, and neuron network projection |
 | `consolidation_state.json` | Consolidation task progress |
-| `data/memory_sync.sqlite` | Memory write-intent outbox and projection scan state |
+| `data/memory_sync.sqlite` | Memory write sync and projection scan state; completed scans, scan details, and completed sync records are retained 5 days by default |
 | `data/scheduler_state.sqlite` | Scheduler worker persisted task state |
 | `cold_sync.sqlite` | Cold-layer sync state |
-| `summarize_last_run`, `summarize.lock` | Summary throttle timestamp and single-instance lock |
-| `token_usage.sqlite` | Model proxy usage records |
-| `tool_output.sqlite` | Model proxy tool output records |
+| `<GATEWAY_HOME>/summarize_last_run`, `summarize.lock` | Summary throttle timestamp and single-instance lock |
+| `token_usage.sqlite` | Model proxy usage records; 90-day retention; historical previews are trimmed to current limits |
+| `tool_output.sqlite` | Model proxy tool output records; 5-day retention; keeps the unfiltered raw output text |
 | `retrieval_thresholds.json` | Calibrated retrieval relevance floors |
 | `mesh/` | Service cards and inboxes |
-| `runtime/<service>.json` | Live service state (`pid`, `port`, `startedAt`, and similar) |
+| `runtime/<service>.json` | Live service state |
 | `run/<role>.sock` | Unix sockets and run locks between workers and the edge |
 | `snapshots/memory/` | Default memory snapshot directory |
-| `projects/<first 16 hex chars of sha256(realpath(project_root))>/` | Per-project `graph.sqlite`, `graph.log`, and refresh lock |
+| `projects/<first 16 hex chars of the project root realpath hash>/` | Per-project `graph.sqlite`, `graph.log`, and refresh lock |
 
 The authoritative list of persistent files, owners, and archive flags is `contracts/data.json`. Do not edit live SQLite files or sockets by hand or pack them directly; see [Operations](../guides/operations.md) for backup steps.
+
+## Maintenance and cleanup
+
+- `data/memory_sync.sqlite`: history pruning after projection scans removes completed scans, scan details, and completed sync records older than 5 days. When rows are deleted, it attempts to compact the current tenant database; a lock conflict skips that pass and logs it.
+- `token_usage.sqlite`: new writes cap request previews at 1000 characters and user input at 2000 characters (truncated with an appended `…`), and only normally completed core turns store user input. Historical rows are cleaned idempotently by `agent-gateway usage cleanup [--tenant <id>] [--dry-run] [--no-vacuum]` using the same rules, and the database is compacted by default (on its own connection; lock conflicts are skipped without raising). It prints cleanup statistics as JSON.
+- `tool_output.sqlite`: keeps the unfiltered raw tool output (no client-tag or injected-rule stripping, preserving fidelity for shape analysis); there is currently no filtering path.
+- `memory_graph.sqlite`: weekly maintenance (not in preview mode) deletes unreferenced entities and reclaims space in the current graph database; entities referenced by merge records are never deleted. Opening an old graph performs the data upgrade automatically and writes a backup first.
 
 ## Caches and Logs
 
@@ -47,12 +54,12 @@ The authoritative list of persistent files, owners, and archive flags is `contra
 | File | Source |
 | --- | --- |
 | `server-<role>-<tenant>.log` | Main logs of the gateway edge, workers, and proxy |
-| `llm_client-<role>-<tenant>.log` | Structured JSON logs for Python LLM calls (`llm_call_ok`, `llm_call_retry`, `llm_call_failed`) |
+| `llm_client-<role>-<tenant>.log` | Structured JSON logs for Python LLM calls |
 | `token_proxy-<role>-<tenant>.log` | Model proxy requests, routing, and usage |
-| `quality-<role>-<tenant>.log` | Content quality scoring and `invalid_response` warnings |
+| `quality-<role>-<tenant>.log` | Content quality scoring logs |
 | `graph.log` | Project graph indexer log; in the project state directory when a project root is registered, otherwise in `GATEWAY_CACHE` |
 | `summarize.log` | Daily summary task log |
-| `<notes_dir>/pipeline_error_log.jsonl` | Summary pipeline errors (appended, not rotated) |
+| `<notes dir>/pipeline_error_log.jsonl` | Summary pipeline errors (appended, not rotated) |
 
 Logs rotate by size using `logging.maxSize` (default 10 MB) and `logging.backupCount` (default 3), overridable with `GATEWAY_LOG_MAX_SIZE` and `GATEWAY_LOG_BACKUP_COUNT`.
 

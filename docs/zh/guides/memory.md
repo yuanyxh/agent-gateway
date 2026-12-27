@@ -41,20 +41,15 @@
 ```
 
 - `keywords` 是主查询，`query` 是一句话语义补充，两路结果合并后去重排序。
-- 默认只返回 `active` 记忆；`include_superseded` 与 `include_archived` 为真时包含被替代版本与已归档记忆，已删除记忆永不返回。
-- `truncated` 与 `remaining` 表示结果是否被预算或条数裁剪以及剩余条数；`truncated_by` 给出原因。结果状态与排序见[检索指南](retrieval.md)。
+- 默认只返回当前有效记忆；`include_superseded` 与 `include_archived` 为真时包含被替代版本与已归档记忆，已删除记忆永不返回。
+- 结果超出预算或条数时会被裁剪，并告知剩余条数与裁剪原因。结果状态与排序见[检索指南](retrieval.md)。
 - `catch_up` 支持 `since_days`（默认 3）、`limit`（默认 50）、`offset`、`max_chars` 与 `include_superseded`，例如 `{"since_days": 7, "limit": 20}`；`memory_get` 传 `{"node_id": "<memory-id>"}`；`forget` 传 `{"memory_id": "<memory-id>", "layer": "hot"}`（冷层用 `point_id`）；`set_memory_processed` 传 `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`。
 
 ## 生命周期与状态
 
-| 状态 | 含义 | 召回可见性 |
-| --- | --- | --- |
-| `active` | 当前有效记忆 | 默认返回 |
-| `superseded` | 被新版本替代 | 仅 `include_superseded` 为真时返回 |
-| `archived` | 已归档 | 仅 `include_archived` 为真时返回 |
-| `deleted` | 已删除 | 永不返回 |
+记忆生命周期分为当前有效、被新版本替代、已归档与已删除四种。召回默认只返回当前有效记忆，可选包含被替代或已归档版本，已删除记忆永不返回。
 
-状态可通过 REST 批量更新；`forget` 对热层即标记 `deleted`，对冷层按 `point_id` 删除：
+生命周期状态可通过 REST 批量更新；`forget` 对热层即标记为已删除，对冷层按 `point_id` 删除：
 
 ```bash
 curl -sS -X POST http://127.0.0.1:9001/api/memories/status \
@@ -62,7 +57,7 @@ curl -sS -X POST http://127.0.0.1:9001/api/memories/status \
   -d '{"memory_ids":["8f1c2a7e-4b1d-4e2f-9c3a-6d5b7e8f9a01"],"status":"archived"}'
 ```
 
-响应返回 `updated`、`failed`、`retired` 与 `failed_ids`。被替代或删除的记忆会同步更新记忆图与锚点事实，见[记忆图](memory-graph.md)与[记忆锚点](memory-anchors.md)。
+响应给出更新、失败与退休数量，并列出未成功的记忆 ID。被替代或删除的记忆会同步更新记忆图与锚点事实，见[记忆图](memory-graph.md)与[记忆锚点](memory-anchors.md)。
 
 ## 整理与归档
 
@@ -71,10 +66,10 @@ curl -sS -X POST http://127.0.0.1:9001/api/memories/status \
 ```bash
 curl -sS -X POST http://127.0.0.1:9001/api/consolidation/run \
   -H 'Content-Type: application/json' \
-  -d '{"job":"daily","dry_run":true}'
+  -d '{"job":"daily"}'
 ```
 
-`job` 取 `daily`（默认）或 `weekly`；`dry_run` 只预览不落库；未配置 LLM 时模型步骤会被跳过。
+`job` 取 `daily`（默认）或 `weekly`；可传入预览参数只检查不落库（字段见 REST API 参考）；未配置 LLM 时模型步骤会被跳过。
 
 超过保留天数的热层记忆由定时任务迁入归档层，策略固定为复制、校验、删除，无配置开关。查看状态或手动执行：
 
@@ -99,17 +94,14 @@ curl -sS -X POST http://127.0.0.1:9001/api/memories/archive \
 
 快照把热层与冷层向量数据导出为带校验与游标的分片目录，可在迁移或升级前备份、恢复：
 
-```bash
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/export -H 'Content-Type: application/json' -d '{"target_dir":"snapshots/memory/2026-01-15"}'
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/restore -H 'Content-Type: application/json' -d '{"source_dir":"snapshots/memory/2026-01-15"}'
-```
+通过 `/api/memory/snapshot/export` 与 `/api/memory/snapshot/restore` 触发导出与恢复，快照目录需位于租户根目录内；请求参数见 REST API 参考。
 
 离线环境可使用 `memorySnapshot` 入口，无需启动服务：
 
 ```bash
-python -m agent_gateway.services.memory.snapshot export snapshots/memory/2026-01-15
-python -m agent_gateway.services.memory.snapshot validate snapshots/memory/2026-01-15
-python -m agent_gateway.services.memory.snapshot restore snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot export --target-dir snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot validate --source-dir snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot restore --source-dir snapshots/memory/2026-01-15
 ```
 
 校验会检查嵌入模型身份、维度与点数，失败不会覆盖现有数据。完整流程与错误处理见[运维指南](operations.md)。

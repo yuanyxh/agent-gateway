@@ -15,45 +15,20 @@ curl -sS -X POST http://127.0.0.1:9001/api/quality/score \
   }'
 ```
 
-```json
-{
-  "ok": true, "score": 72.5,
-  "dimensions": [{"name": "depth", "score": 74, "weight": 0.25}],
-  "reasons": ["Concrete implementation details"],
-  "deduction": "Originality is weaker than the evidence section.",
-  "signals": ["gate_incomplete"], "category": "text", "kind": "article", "form": "article",
-  "gates": {"analysis": true, "mechanism": true, "evidence": true, "value": false},
-  "types": ["tutorial"], "engine": "llm", "degraded": false, "truncated": false,
-  "cached": false, "error_code": "", "chars": 104, "elapsed_ms": 412,
-  "trace_id": "rt_20260101_000001_ab12cd"
-}
-```
+成功时返回 0 到 100 的最终分数、各维度得分与权重、理由与扣分说明、提示信号、内容形态与分类、门槛与类型核验结果、所用引擎与降级/缓存/截断标记、原始字符数、耗时与追踪 ID（响应头同时带 `X-Trace-Id`）。失败时通常仍返回 HTTP 200，并给出可读错误原因。
 
-请求字段：`text` 必填且必须是原始正文（不要先剥离代码块、链接或段落）；可选 `title`、`source`、`profile`（缺省 `default`）、`reason_language`、`max_chars`（500 到 60000，缺省使用画像值）、`timeout` 与 `filter_types`（请求自定义类型标签列表）。
+请求中必须提供原始正文（不要先剥离代码块、链接或段落）；标题、来源、画像、理由语言、字符上限、超时与自定义类型标签均可选，公开字段见 [REST API 参考](../reference/rest-api.md)。
 
-批量评分：`POST /api/quality/score_batch`，请求字段 `items`（每项可含 `id`、`text`、`title`、`source`、`truncated`）、`profile`、`reason_language`、`max_chars`、`timeout`（10 到 900 秒，缺省 180）、`concurrency`（1 到 16）与共享的 `filter_types`。限制：最多 50 条、截断后总字符数不超过 600000，超限整批拒绝。响应包含 `results` 与 `stats`（`total`、`ok`、`failed`、`cached`、`degraded`、`elapsed_ms`）。
-
-统计：`GET /api/quality/stats?days=7`（1 到 90 天），返回 `total`、`ok`、`failed`、`cached`、`degraded`、`avg_score`、`score_buckets`、`latency_ms`、`error_codes`、`by_profile` 与 `dimensions`。统计只覆盖当前租户与可读 scope。
-
-| 字段 | 说明 |
-| --- | --- |
-| `ok` / `error_code` | 是否成功与失败错误码；失败也通常返回 HTTP 200 |
-| `score` / `dimensions` | 0 到 100 的最终分数与各维度得分、权重数组 |
-| `reasons` / `deduction` | 理由列表与必填扣分说明 |
-| `signals` | 信号列表，如 `too_short`、`link_heavy`、`truncated`、`gate_incomplete` |
-| `category` / `kind` / `form` | `text`/`media`/`document`/`other`，`article`/`digest` 与内容形态 |
-| `gates` / `types` | 四项门槛结果与已核验的类型标签 |
-| `engine` / `degraded` / `cached` / `truncated` | 产出最终分数的引擎与状态标记 |
-| `chars` / `elapsed_ms` / `trace_id` | 原始字符数、耗时与追踪 ID（响应头同时带 `X-Trace-Id`） |
+批量评分：`POST /api/quality/score_batch` 最多接受 50 条，截断后总字符数不超过 600000，超限整批拒绝；可设置单批超时与并发数。统计接口 `GET /api/quality/stats?days=7`（1 到 90 天）返回当前租户与可读范围的总数、成功/失败/缓存/降级计数、平均分与分数区间、耗时、失败类别、按画像与维度的统计。
 
 ## 评分规则概览
 
-- `rules` 引擎先检查短文本（`too_short`）、参考页（`reference_like`）与正文过少（`little_prose`）三类硬门槛，命中任一项直接返回 0 分并短路，不调用 LLM；`link_heavy` 与 `low_line_variety` 作为提示信号传给 LLM。
-- `llm` 引擎通过指定提示词（缺省 `quality_score`）按画像维度打分，模型必须返回 `kind`、`category`、`form`、`gates`、`evidence`、`type_checks`、`type_hits`、`dimensions`、`reasons` 与 `deduction`。门槛与类型命中必须附正文逐字引文并通过核验，否则该门槛不成立或按 `invalid_response` 重试。
-- 分数由程序按维度加权计算，不采用模型直接给出的总分：非 `article` 形态受 `nonArticleCap` 封顶并记录 `non_article_form`；通过核验的门槛少于 3 项时受 `gateDeficientCap` 封顶；少于 4 项附带 `gate_incomplete` 信号。
-- `kind` 缺省按 `article`，未知 `category`/`form` 回退 `other`；`filter_types` 完全由请求定义，命中标签需有正文引文才出现在 `types`。
-- 输入超过 `max_chars` 会被截断并标记 `truncated`，截断标记进入信号与缓存键，模型也被要求不得因截断扣分；需要完整评估时提高上限或拆分文本。
-- 管线顺序由 `quality.pipeline` 决定（缺省 `["rules", "llm"]`），画像可用 `engines` 覆盖；引擎失败或短路时停止后续引擎，最终分数取最后一个成功引擎的结果。缓存键包含画像、提示词指纹、模型、维度、引擎、`truncated`、理由语言、标题、来源、`filter_types` 与正文。
+- `rules` 引擎先检查短文本、参考页与正文过少三类硬门槛，命中任一项直接返回 0 分并短路，不调用 LLM；链接过多与行重复会作为提示信号传给 LLM。
+- `llm` 引擎通过指定提示词（缺省 `quality_score`）按画像维度打分，模型必须给出各维度得分、理由与扣分说明，并为门槛与类型命中提供逐字引文。门槛与类型命中必须附正文逐字引文并通过核验，否则该门槛不成立或按响应非法重试。
+- 分数由程序按维度加权计算，不采用模型直接给出的总分：非 `article` 形态受 `nonArticleCap` 封顶；通过核验的门槛少于 3 项时受 `gateDeficientCap` 封顶；少于 4 项会额外给出提示信号。
+- 内容形态缺省按 `article`，未知分类与形态回退 `other`；自定义类型标签完全由请求定义，命中标签需有正文引文才计为有效。
+- 输入超过字符上限会被截断并标记截断，截断标记进入信号与缓存键，模型也被要求不得因截断扣分；需要完整评估时提高上限或拆分文本。
+- 管线顺序由 `quality.pipeline` 决定（缺省 `["rules", "llm"]`），画像可用 `engines` 覆盖；引擎失败或短路时停止后续引擎，最终分数取最后一个成功引擎的结果。缓存键包含画像、提示词指纹、模型、维度、引擎、截断标记、理由语言、标题、来源、类型标签与正文。
 
 ## 配置
 
@@ -110,27 +85,15 @@ quality:
 
 画像名与维度名使用小写字母、数字与下划线且以字母开头；权重为非负数且总和大于 0；无效画像会被跳过并记录告警，不影响 `default`。
 
-需要自定义引擎时，实现 `ScorerEngine` 协议（`name` 属性与 `evaluate(inp, profile, cfg, *, timeout)` 方法，返回 `EngineResult`），再调用 `register_engine("自定义名", factory)` 登记；把引擎名加入 `quality.pipeline` 或画像的 `engines` 即可启用。
+需要自定义引擎时，按代码中的评分引擎协议实现并登记，再把引擎名加入 `quality.pipeline` 或画像的 `engines` 即可启用。
 
-## 限制与错误码
+## 限制与注意事项
 
-- 评分失败通常返回 HTTP 200 与 `ok: false`、`error_code`；触发限流返回 429 `rate_limited` 与 `Retry-After`。
-- `llm` 引擎按 `quality.llm.maxAttempts` 重试；每个画像独立熔断器，连续失败达到 `circuitThreshold` 后打开 `circuitCooldown` 秒，期间返回 `circuit_open`。
-- `invalid_response` 告警日志记录 `reason`（`json_not_object`、`missing_json_keys`、`invalid_fields`、`evidence_unverified`）与尝试次数，不记录正文或模型原始响应。
-- `GET /health` 的 `quality` 字段包含 `enabled`、`profiles`、`llm_configured`、`cache_enabled`、`store_ok` 与 `circuit_open`。
-
-| 错误码 | 含义 |
-| --- | --- |
-| `disabled` | `quality.enabled` 为 false |
-| `empty_text` / `empty_items` | 单条正文为空 / 批量 `items` 为空或不是数组 |
-| `unknown_profile` | 请求的画像不存在 |
-| `too_many_items` / `too_many_chars` | 批量条目超过上限 / 截断后总字符数超过上限 |
-| `no_engine` | 管线中没有可用引擎 |
-| `llm_unavailable` / `llm_timeout` | LLM 未配置或上游不可用 / 调用超时 |
-| `truncated_response` | LLM 输出被截断 |
-| `invalid_response` | 响应结构或引文校验不通过且重试耗尽 |
-| `circuit_open` | 该画像的 LLM 熔断器处于打开状态 |
-| `deadline_exceeded` / `internal_error` | 总截止时间耗尽 / 内部异常 |
+- 评分失败通常仍返回 HTTP 200 并说明原因；触发限流返回 429 与重试等待时间。
+- `llm` 引擎按最大尝试次数重试；每个画像独立熔断，连续失败达到阈值后暂停一段时间再恢复。
+- 响应非法告警只记录原因与尝试次数，不记录正文或模型原始响应。
+- 健康检查会报告评分启用状态、画像数量、LLM 配置、缓存、存储与熔断状态。
+- 常见失败包括评分未启用、正文或批量条目为空、画像不存在、批量超出条数或字符上限、没有可用引擎、LLM 未配置或超时、输出被截断、响应校验失败、熔断中、超时耗尽与内部异常；响应中的可读错误会说明具体原因。
 
 ## 相关文档
 

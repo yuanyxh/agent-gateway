@@ -24,7 +24,7 @@ git config core.hooksPath .githooks
 | Type check | `.venv/bin/mypy` |
 | Unit tests | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` |
 | Anti-overfitting check | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` |
-| Docs check | `PYTHONPATH=src .venv/bin/python scripts/check_docs.py` |
+| Docs check | `PYTHONPATH=src .venv/bin/python scripts/check_docs.py` (structure, links, bilingual symmetry, contract coverage, and DOC-20 internal identifier allowlist) |
 | Contract check | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts` |
 | Config schema check | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema` |
 | Contract export | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --export-contracts` |
@@ -50,7 +50,7 @@ After enabling `git config core.hooksPath .githooks`, commits run:
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on `push` and `pull_request`: checkout and Python 3.12 → upgrade pip and install ruff → `pip install -e ".[dev,proxy,memory,server]"` → `ruff format --check` and `ruff check` → `mypy` → `scripts/check_overfitting.py` and `scripts/check_docs.py` → full `unittest discover` → `python -m build`.
+`.github/workflows/ci.yml` runs on pushes and pull requests: checkout and Python 3.12 → upgrade pip and install ruff → `pip install -e ".[dev,proxy,memory,server]"` → `ruff format --check` and `ruff check` → `mypy` → `scripts/check_overfitting.py` and `scripts/check_docs.py` → full `unittest discover` → `python -m build`.
 
 GitHub Actions may be disabled by the maintainer; local quality gates are the source of truth. CI does not currently run `--check-contracts` or `--check-config-schema`, so run them locally before committing.
 
@@ -95,6 +95,7 @@ See the change synchronization table in [Cross-Repository Contracts](contracts.m
 - **Prompt rules**: prompts live in `src/agent_gateway/prompts/<lang>/` with a `group` in front-matter; after edits or additions, re-export `contracts/prompts.json` and sync host copies.
 - **Credentials and privacy**: keys come only from `agent-gateway.yaml` or controlled env vars and never enter source, logs, or commits; real private data must not be committed; prefer moving deletions to the trash.
 - **Documentation rules**: one H1 per page, no skipped heading levels, language-tagged code fences, valid links, directory symmetry, and typography rules; sync README, `docs/{zh,en}`, `CLAUDE.md`, and contracts with relevant changes.
+- **Internal-field check for human docs (DOC-20)**: `scripts/check_docs.py` scans `README.md`, `README.zh.md`, `docs/zh/`, and `docs/en/` for lowercase identifiers with underscores. The allowlist is derived only from public contracts: tool names and input parameters in `contracts/tools.json`; prompt keys, groups, placeholders, and public front-matter keys in `contracts/prompts.json`; config keys, environment variables, and field aliases in `contracts/config.json`. `reference/mcp-tools.md` and `reference/rest-api.md` additionally allow public interface fields, error codes, and status values from `contracts/api.json`, `contracts/tools.json`, and `contracts/conventions.json`. Filenames and paths are skipped by shape. It also rejects non-reference pages whose response or status text (such as "response contains/returns" or "status returns") lists multiple backticked field names in a row, reporting `DOC-20`; any violation reports `path:line` with a `DOC-20` hint and a non-zero exit code. Implementation details belong in Agent docs or code comments.
 
 ## Contribution Workflow and Checklist
 

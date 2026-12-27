@@ -39,17 +39,17 @@ curl -sS http://127.0.0.1:9001/api/runtime/status
 curl -sS http://127.0.0.1:9001/metrics
 ```
 
-`runtime` subcommands accept `--url`, `--port`, `--tenant-id`, and `--token`. Without `--token` they use the current tenant's `server.mesh.token`; `--tenant-id` adds `X-Tenant-Id` when it differs from the local tenant. The command exits 0 for `status` values `ok` and `partial`, but `partial` has `ready: false`, so check the response fields for readiness.
+`runtime` subcommands accept `--url`, `--port`, `--tenant-id`, and `--token`. Without `--token` they use the current tenant's `server.mesh.token`; `--tenant-id` adds `X-Tenant-Id` when it differs from the local tenant. The command exits 0 when the service is available or partially available, but partial availability does not mean ready; trust the readiness flag in the response.
 
-| Endpoint | Key fields and meaning |
+| Endpoint | Description |
 | --- | --- |
-| `GET /health` | `status`, `ready`, `tenant_id`, `auth_mode`, `components.memory_worker` / `scheduler_worker` / `gateway_edge`; `ready=true` requires both workers to be available |
-| `GET /api/runtime/status` | `status` (`ok` / `partial`), `ready`, `components`, `queue.remaining` / `quarantine` / `oldest_age_s`, `migrations.scope_backfill_remaining` |
+| `GET /health` | Overall status, readiness flag, tenant and auth mode, and component availability; both workers must be available for readiness |
+| `GET /api/runtime/status` | Overall status, readiness, components, projection queue remaining and quarantined counts with oldest backlog age, and remaining scope backfill |
 | `GET /metrics` | Prometheus text metrics, filtered by the authenticated tenant |
-| `GET /mesh/health` | Mesh health check returning `ok` and `gateway` |
-| `GET /health` on proxy | Model proxy health check returning only `status: ok` |
+| `GET /mesh/health` | Mesh health check returning status and gateway id |
+| `GET /health` on proxy | Model proxy health check; reports only that the service is healthy |
 
-Common metrics: `agent_gateway_up`, `agent_gateway_components_ready{component="..."}` (memory and scheduler worker readiness), `agent_gateway_queue_remaining` / `quarantine` / `oldest_age_seconds` (projection queue), `agent_gateway_scope_backfill_remaining`, `agent_gateway_auth_denied_total{reason="..."}`, `agent_gateway_jwks_age_seconds`, and `agent_gateway_rate_limited_total`. Metrics carry no high-cardinality tenant or user labels.
+Common metrics cover component liveness and readiness (memory and scheduler workers), projection queue remaining count, quarantined count and oldest age, remaining scope backfill, authentication denials, JWKS age, and rate limiting. Metrics carry no high-cardinality tenant or user labels.
 
 ## Backup
 
@@ -57,7 +57,7 @@ Common metrics: `agent_gateway_up`, `agent_gateway_components_ready{component=".
 | --- | --- |
 | `agent-gateway.yaml`, `projects.json` | Runtime configuration and project registry holder; credentials live here, so protect the backup |
 | `memory_graph.sqlite` | Memory graph, anchors, facts, and summary projection; include the automatic `memory_graph.pre-*.sqlite` backups beside it |
-| `data/` and state files | `data/memory_sync.sqlite`, `data/scheduler_state.sqlite`, `consolidation_state.json`, `cold_sync.sqlite`, `summarize_last_run`, `token_usage.sqlite`, `tool_output.sqlite`, `retrieval_thresholds.json` |
+| `data/` and state files | `data/memory_sync.sqlite`, `data/scheduler_state.sqlite`, `consolidation_state.json`, `cold_sync.sqlite`, `<GATEWAY_HOME>/summarize_last_run`, `token_usage.sqlite`, `tool_output.sqlite`, `retrieval_thresholds.json` |
 | Notes and vectors | `notes/`, model caches (re-downloadable), local Qdrant directory `data/qdrant/` or a memory snapshot; shared Qdrant mode backs up only the current tenant's collections |
 
 The authoritative list of persistent files is `contracts/data.json`. Stop services before backing up so SQLite and local Qdrant are not mid-write.
@@ -66,17 +66,10 @@ The authoritative list of persistent files is `contracts/data.json`. Stop servic
 
 Export and restore through REST while the service is running:
 
-```bash
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/export \
-  -H 'Content-Type: application/json' \
-  -d '{"target_dir":"/path/to/tenant/snapshots/memory/2026-01-01","batch_size":256}'
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/restore \
-  -H 'Content-Type: application/json' \
-  -d '{"source_dir":"/path/to/tenant/snapshots/memory/2026-01-01"}'
-```
+While the service is running, use `POST /api/memory/snapshot/export` to export and `POST /api/memory/snapshot/restore` to restore; request-body fields are listed in the [REST API reference](../reference/rest-api.md).
 
-- Export accepts optional `max_points`, `time_budget_seconds`, `scope_ids`, and `full_tenant`; the snapshot directory must stay inside the current tenant root. Restore requires an admin or local identity and validates the manifest, embedder identity and dimensions, shard sha256, and point counts. Shared Qdrant mode accepts only the current tenant's collections, and a successful restore triggers projection reconciliation.
-- Local mode writes to staging and swaps atomically, moving the old directory to `.trash`. Common error codes are `snapshot_locked`, `snapshot_incomplete`, `snapshot_embedder_mismatch`, `snapshot_point_mismatch`, and `snapshot_timeout`; a timeout keeps shards and cursor, so rerun export with the same `target_dir` to resume.
+- Export can limit the maximum points, time budget, specific scopes, or the whole tenant; the snapshot directory must stay inside the current tenant root. Restore requires an admin or local identity and validates the manifest, embedder identity and dimensions, shard checksums, and point counts. Shared Qdrant mode accepts only the current tenant's collections, and a successful restore triggers projection reconciliation.
+- Local mode writes to a staging directory and swaps atomically, moving the old directory to `.trash`. Common failures include the snapshot being locked, an incomplete snapshot, an embedder mismatch, a point-count mismatch, or timeout; a timeout keeps shards and progress, so rerun export with the same target directory to resume.
 
 Offline export, validation, and restore use the `memorySnapshot` module entry:
 
@@ -94,7 +87,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot restor
   --hot-path /path/to/tenant/data/qdrant/mem0
 ```
 
-Stop any service that holds the local Qdrant directory before an offline command; otherwise it returns `snapshot_locked`. JSON goes to stdout on success and stderr on failure; exit codes are 0 success, 1 operation error, and 2 argument error.
+Stop any service that holds the local Qdrant directory before an offline command; otherwise it fails because the snapshot is locked. JSON goes to stdout on success and stderr on failure; exit codes are 0 success, 1 operation error, and 2 argument error.
 
 ### Pre-Upgrade Backup
 
@@ -108,8 +101,8 @@ Stop any service that holds the local Qdrant directory before an offline command
 
 1. Stop services and complete the backup above.
 2. Install the new wheel or update the working tree, then run `agent-gateway --check`; first run an isolated check with a temporary `GATEWAY_HOME`, then start production tenants.
-3. Opening an old database runs schema migrations automatically; the current version is 13. Before migrating, a `VACUUM INTO` backup is written as `memory_graph.pre-v13-<stamp>.sqlite` (earlier versions use `pre-v12`, `pre-v11`, and so on). A failed backup aborts the migration.
-4. After startup, check `/health`, `/api/runtime/status`, `/metrics`, and `migration_*` events in logs. Confirm `scope_backfill_remaining` reaches zero and the projection queue is not growing.
+3. Opening an old database runs the database upgrade automatically and writes a timestamped database backup first; a failed backup aborts the upgrade. The upgrade is idempotent and rolls back on failure.
+4. After startup, check `/health`, `/api/runtime/status`, `/metrics`, and logs. Confirm the backfill count reaches zero and the projection queue is not growing.
 5. If the embedding model changes too, stop writes, run `scripts/memory_centroids.py` to recompute centroids and persist the new identity, call `POST /api/retrieval/rebuild`, and confirm completion with `GET /api/retrieval/rebuild/status`.
 
 ### Migration Scripts
@@ -128,7 +121,13 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
 ```
 
-All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--apply` they only report. Writes create a backup first (`pre-scope`, `pre-self-migration`, and so on), and an interrupted run resumes from the `next_cursor` in the previous output. `migrate_cold_scope.py` needs `--apply` to write, requires `--tenant-root` for named tenants, and expects services stopped first.
+All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--apply` they only report. Writes create a backup first, and an interrupted run resumes from the cursor in the previous output. `migrate_cold_scope.py` needs `--apply` to write, requires `--tenant-root` for named tenants, and expects services stopped first.
+
+### History cleanup and space reclamation
+
+- Usage history: `agent-gateway usage cleanup --dry-run` only reports; without `--dry-run` it trims request previews and user input to current limits, then compacts the tenant usage database by default. Use `--no-vacuum` to skip compaction and `--tenant <id>` for a named tenant. Repeated runs are idempotent and print cleanup stats as JSON.
+- Memory graph: manually running the weekly consolidation job (not in preview mode) removes entities with no remaining references and reclaims space; trigger it manually as described in [Memory](memory.md), previewing first.
+- Sync database: completed projection scan records, details, and sync records older than 5 days are removed automatically by the projection finalization flow, which then compacts the current tenant database.
 
 ### Rollback
 

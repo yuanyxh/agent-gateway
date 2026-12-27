@@ -21,7 +21,7 @@ Alongside the vector store, the memory service keeps a relational graph in SQLit
 
 - `edge` accepts `supersedes` (default, version chain), `episode` (same event), `derived_from` (cold knowledge sources, following the full source chain), `disputes`, `relates`, `mentions`, `fact` (fact edges), `synapse` (neighboring neuron synapses), and `associative` (multi-hop propagation).
 - `direction` is `up`, `down`, or `both` (default). `limit` defaults to 50 and caps at 500.
-- The response contains `found`, `root`, `nodes`, `edges`, `missing`, and `truncated`; `associative` also returns `activated`, `visited`, and `no_neighbor`.
+- The response returns traversed nodes and edges and states whether nodes are missing or results were truncated; associative expansion also reports activation and visit information.
 
 ## Associative expansion: memory_expand
 
@@ -31,8 +31,8 @@ Use `memory_expand` when you already have a memory id and want to spread quickly
 {"node_id": "8f1c2a7e-4b1d-4e2f-9c3a-6d5b7e8f9a01", "hops": 2, "limit": 20, "budget": 500}
 ```
 
-- `hops` defaults to 2 and caps at 10; `limit` defaults to 20; `budget` is the maximum neurons visited per call (default 500), and truncation sets `budget_exhausted`.
-- The response contains `node_id`, `neuron_id`, `found`, `neurons` (with `activation` and `path`), and `visited`. When the node is not in the graph, `found` is false.
+- `hops` defaults to 2 and caps at 10; `limit` defaults to 20; `budget` is the maximum neurons visited per call (default 500), and exceeding it truncates results and reports that the budget is exhausted.
+- The response returns visited neurons, activation, paths, and visit status; when the node is not in the graph, it clearly reports not found.
 - Relation to `recall`: `recall` automatically folds related memories into candidates or weak hits through the associative arm. `memory_expand` is for manually exploring a memory's neighborhood after recall; associative results never bypass the semantic relevance gate.
 
 ## How the neural network works
@@ -44,7 +44,7 @@ Memories are grouped into neurons by `episode_id`, and neurons are linked by wei
 | Edge building | The daily job finds similar neighbor neurons, combines sparse similarity with optional LLM review to create synapses, and keeps deterministic candidates when no LLM is configured |
 | Recall spreading | Recall spreads from seed memories along weighted synapses for a few hops and adds related memories through attractor activation; results still respect tier and relevance constraints |
 | Replay and decay | Nightly replay reinforces important paths and may add low-weight inferred edges; inferred edges not accepted before expiry are archived and stop participating in recall |
-| Tier maintenance | The weekly job sorts nodes into active, warm, archive, and trash tiers by strength, physically removes expired tiers, unbinds weak links, and trims high-degree nodes |
+| Tier maintenance | The weekly job sorts nodes into active, warm, archive, and trash tiers by strength, physically removes expired tiers, unbinds weak links, and trims high-degree nodes; it also deletes unreferenced entities and runs `VACUUM` |
 
 Main switches and parameters (see [Configuration](../configuration.md) for all keys):
 
@@ -67,6 +67,8 @@ Main switches and parameters (see [Configuration](../configuration.md) for all k
 
 When the neural network is disabled, `memory_graph` relationship queries still work, associative spreading and network jobs stop, and `recall` returns only semantic and lexical results.
 
+Weekly maintenance (outside preview mode) also removes isolated entities no longer referenced by any mention, anchor, alias, or merge record; entities referenced by merge records are always kept, and database space is reclaimed after cleanup. Upgrades automatically carry scope information from old anchors and aliases into the new fields and remove the old fields; no manual step is needed.
+
 ## Common maintenance operations
 
 ### Recompute centroids after changing the embedding model
@@ -78,16 +80,16 @@ Neuron centroids must live in the current embedding model space; building synaps
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/memory_centroids.py \
-  --db <tenant_root>/memory_graph.sqlite --dry-run --batch 64
+  --db <tenant root>/memory_graph.sqlite --dry-run --batch 64
 PYTHONPATH=src .venv/bin/python scripts/memory_centroids.py \
-  --db <tenant_root>/memory_graph.sqlite --batch 64
+  --db <tenant root>/memory_graph.sqlite --batch 64
 ```
 
 3. If sparse encodings were backfilled before, regenerate them as needed, then resume scheduled consolidation:
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/memory_brain_backfill.py \
-  --db <tenant_root>/memory_graph.sqlite --sparse --force
+  --db <tenant root>/memory_graph.sqlite --sparse --force
 ```
 
 ### Network migration and rollback
@@ -97,15 +99,15 @@ PYTHONPATH=src .venv/bin/python scripts/memory_brain_backfill.py \
 
 ### Reviewing inferred edges and entity merges
 
-- `scripts/memory_brain_review.py --db <path> --list` lists low-weight inferred synapses from replay; `--accept <synapse_id>` accepts, `--reject <synapse_id>` rejects, and `--expire-days N` expires old entries.
-- `scripts/review_entity_merges.py --db <path> list --limit 50` shows low-confidence entity merge candidates; approve or reject with `approve <merge_id>` / `reject <merge_id>`. Both create a backup before changes.
+- `scripts/memory_brain_review.py --db <path> --list` lists low-weight inferred synapses from replay; `--accept <synapse ID>` accepts, `--reject <synapse ID>` rejects, and `--expire-days N` expires old entries.
+- `scripts/review_entity_merges.py --db <path> list --limit 50` shows low-confidence entity merge candidates; approve or reject with `approve <merge ID>` / `reject <merge ID>`. Both create a backup before changes.
 
 ## Limitations and notes
 
 - Neuron centroids must belong to the current embedding model. After switching models, recompute centroids first, then backfill sparse codes and rebuild the vector index as needed; switching back to an older model requires the same steps again.
 - Network building and replay depend on LLM configuration; without one, only deterministic steps run and replay is skipped.
 - Inferred edges expire into the archive if not reviewed; accept them manually or let replay reinforce them again to keep them.
-- `memory_expand` only reads the in-memory graph and truncates when the budget runs out (`budget_exhausted`); it does not guarantee full coverage.
+- `memory_expand` only reads the in-memory graph and truncates when the budget runs out; it does not guarantee full coverage.
 - Graph queries are filtered by the current scope and permissions and never return nodes or neurons across scopes.
 
 ## Related documentation

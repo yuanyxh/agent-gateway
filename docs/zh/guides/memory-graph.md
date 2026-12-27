@@ -21,7 +21,7 @@
 
 - `edge` 可选 `supersedes`（默认，版本链）、`episode`（同一事件）、`derived_from`（冷层知识来源，会遍历完整来源链）、`disputes`（争议）、`relates`、`mentions`、`fact`（事实边）、`synapse`（神经元邻接突触）与 `associative`（多跳关联扩展）。
 - `direction` 取 `up`、`down` 或 `both`（默认）；`limit` 默认 50、最大 500。
-- 响应包含 `found`、`root`、`nodes`、`edges`、`missing` 与 `truncated`；`associative` 额外返回 `activated`、`visited` 与 `no_neighbor`。
+- 响应返回遍历到的节点与边，并说明是否存在缺失节点或结果被截断；关联扩展还会给出激活与访问情况。
 
 ## 关联扩展：memory_expand
 
@@ -31,8 +31,8 @@
 {"node_id": "8f1c2a7e-4b1d-4e2f-9c3a-6d5b7e8f9a01", "hops": 2, "limit": 20, "budget": 500}
 ```
 
-- `hops` 默认 2、最大 10；`limit` 默认 20；`budget` 为单次最多访问的神经元数，默认 500，超出时截断并返回 `budget_exhausted`。
-- 响应包含 `node_id`、`neuron_id`、`found`、`neurons`（含 `activation` 与 `path`）与 `visited`；节点不在图中时 `found` 为 false。
+- `hops` 默认 2、最大 10；`limit` 默认 20；`budget` 为单次最多访问的神经元数，默认 500，超出时截断并说明预算已耗尽。
+- 响应返回访问到的神经元、激活与路径以及是否访问过；节点不在图中时明确说明未找到。
 - 与 `recall` 的关系：`recall` 自动经关联臂把相关记忆并入候选或弱命中，`memory_expand` 适合在召回之后手动展开某条记忆的邻域；关联结果不会绕过语义相关性门槛。
 
 ## 神经网如何工作
@@ -44,7 +44,7 @@
 | 建边 | 每日整理为神经元寻找相似邻居，结合稀疏相似度与可选 LLM 审阅生成突触；未配置 LLM 时保留确定性候选 |
 | 召回扩散 | 召回命中种子后沿加权突触多跳传播，并用吸引子激活补充相关记忆；结果仍受等级与相关性约束 |
 | 重放与衰减 | 夜间重放强化高重要性路径，可写入低权重推断边；长期未接受的推断边到期后归档，不再参与召回 |
-| 分层清理 | 每周整理按强度把节点分为活跃、温、归档、回收四层，到期物理清理，并解绑弱连接、裁剪高连接度节点 |
+| 分层清理 | 每周整理按强度把节点分为活跃、温、归档、回收四层，到期物理清理，并解绑弱连接、裁剪高连接度节点；同时删除无任何引用的实体并 `VACUUM` |
 
 主要开关与参数（完整键见[配置参考](../configuration.md)）：
 
@@ -67,6 +67,8 @@
 
 关闭神经网后，`memory_graph` 的图关系查询仍可用，关联扩散与神经网相关任务不再运行，`recall` 只返回语义与词面结果。
 
+每周整理（非预览模式）还会清理不再被任何记忆提及、锚点、别名或归并记录引用的孤立实体；被归并记录引用的实体始终保留，清理后会回收数据库空间。升级时会自动把旧锚点与别名中的范围信息迁入新字段并移除旧字段，无需手工操作。
+
 ## 常用运维操作
 
 ### 更换嵌入模型后重算质心
@@ -78,16 +80,16 @@
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/memory_centroids.py \
-  --db <tenant_root>/memory_graph.sqlite --dry-run --batch 64
+  --db <租户根目录>/memory_graph.sqlite --dry-run --batch 64
 PYTHONPATH=src .venv/bin/python scripts/memory_centroids.py \
-  --db <tenant_root>/memory_graph.sqlite --batch 64
+  --db <租户根目录>/memory_graph.sqlite --batch 64
 ```
 
 3. 如曾回填稀疏印迹，可按需重新生成，然后恢复定时整理：
 
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/memory_brain_backfill.py \
-  --db <tenant_root>/memory_graph.sqlite --sparse --force
+  --db <租户根目录>/memory_graph.sqlite --sparse --force
 ```
 
 ### 网络迁移与回滚
@@ -97,15 +99,15 @@ PYTHONPATH=src .venv/bin/python scripts/memory_brain_backfill.py \
 
 ### 审核推断边与实体合并
 
-- `scripts/memory_brain_review.py --db <path> --list` 列出重放推断的低权重突触，`--accept <synapse_id>` 接受、`--reject <synapse_id>` 拒绝、`--expire-days N` 清理到期项。
-- `scripts/review_entity_merges.py --db <path> list --limit 50` 查看低置信度实体归并候选，`approve <merge_id>`／`reject <merge_id>` 审批，操作前会生成备份。
+- `scripts/memory_brain_review.py --db <path> --list` 列出重放推断的低权重突触，`--accept <突触 ID>` 接受、`--reject <突触 ID>` 拒绝、`--expire-days N` 清理到期项。
+- `scripts/review_entity_merges.py --db <path> list --limit 50` 查看低置信度实体归并候选，`approve <合并记录 ID>`／`reject <合并记录 ID>` 审批，操作前会生成备份。
 
 ## 限制与注意事项
 
 - 神经元质心必须属于当前嵌入模型；换模型后先重算质心，再按需回填稀疏编码与重建向量索引；切回旧模型时同样需要重复这些步骤。
 - 神经网构建与重放依赖 LLM 配置；未配置时只保留确定性步骤，重放跳过。
 - 推断边长期未审阅会被归档，不参与召回；需要保留时人工接受或等待重放再次强化。
-- `memory_expand` 仅读内存图，预算耗尽时截断并标记 `budget_exhausted`，不保证覆盖全图。
+- `memory_expand` 仅读内存图，预算耗尽时会截断，不保证覆盖全图。
 - 图查询受当前范围与权限过滤，不跨范围返回节点或神经元。
 
 ## 相关文档

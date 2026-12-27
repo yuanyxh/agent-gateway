@@ -41,20 +41,15 @@ Example `recall` arguments:
 ```
 
 - `keywords` is the main query and `query` adds a one-sentence semantic query; both are merged, deduplicated, and ranked.
-- Only `active` memories are returned by default. `include_superseded` and `include_archived` add superseded history and archived entries respectively; deleted memories are never returned.
-- `truncated` and `remaining` tell whether results were cut by budget or count and how many remain; `truncated_by` gives the reason. See [Retrieval](retrieval.md) for statuses and ranking.
+- Only current memories are returned by default. `include_superseded` and `include_archived` add superseded history and archived entries respectively; deleted memories are never returned.
+- Results cut by budget or count report how many remain and why they were trimmed. See [Retrieval](retrieval.md) for statuses and ranking.
 - `catch_up` takes `since_days` (default 3), `limit` (default 50), `offset`, `max_chars`, and `include_superseded`, for example `{"since_days": 7, "limit": 20}`; `memory_get` takes `{"node_id": "<memory-id>"}`; `forget` takes `{"memory_id": "<memory-id>", "layer": "hot"}` (or `point_id` for cold); `set_memory_processed` takes `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`.
 
 ## Lifecycle and status
 
-| Status | Meaning | Recall visibility |
-| --- | --- | --- |
-| `active` | Current memory | Returned by default |
-| `superseded` | Replaced by a newer revision | Only with `include_superseded` |
-| `archived` | Archived | Only with `include_archived` |
-| `deleted` | Deleted | Never returned |
+Memories are current, superseded by a newer revision, archived, or deleted. Recall returns only current memories by default, can include superseded or archived revisions when requested, and never returns deleted memories.
 
-Update status in bulk over REST. For hot memories `forget` marks `deleted`; for cold memories it deletes by `point_id`:
+Update lifecycle status in bulk over REST. For hot memories `forget` marks them deleted; for cold memories it deletes by `point_id`:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:9001/api/memories/status \
@@ -62,7 +57,7 @@ curl -sS -X POST http://127.0.0.1:9001/api/memories/status \
   -d '{"memory_ids":["8f1c2a7e-4b1d-4e2f-9c3a-6d5b7e8f9a01"],"status":"archived"}'
 ```
 
-The response contains `updated`, `failed`, `retired`, and `failed_ids`. Superseded or deleted memories update the memory graph and anchor facts as well; see [Memory graph](memory-graph.md) and [Memory anchors](memory-anchors.md).
+The response reports updated, failed, and retired counts and lists failed memory IDs. Superseded or deleted memories update the memory graph and anchor facts as well; see [Memory graph](memory-graph.md) and [Memory anchors](memory-anchors.md).
 
 ## Consolidation and archive
 
@@ -71,10 +66,10 @@ The daily job merges and compresses duplicate memories and summaries; the weekly
 ```bash
 curl -sS -X POST http://127.0.0.1:9001/api/consolidation/run \
   -H 'Content-Type: application/json' \
-  -d '{"job":"daily","dry_run":true}'
+  -d '{"job":"daily"}'
 ```
 
-`job` is `daily` (default) or `weekly`. `dry_run` previews without writing. Model-dependent steps are skipped when no LLM is configured.
+`job` is `daily` (default) or `weekly`. A preview option checks without writing (field names in the REST API reference). Model-dependent steps are skipped when no LLM is configured.
 
 Hot memories older than the retention window move to the archive tier by a scheduled job using a fixed copy, verify, delete sequence with no configuration switch. Inspect or trigger it manually:
 
@@ -99,17 +94,14 @@ Set bits with `set_memory_processed` or `POST /api/memories/processed` with a bo
 
 A snapshot exports hot and cold vector data into a sharded directory with checksums and resumable cursors, useful before migrations or upgrades:
 
-```bash
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/export -H 'Content-Type: application/json' -d '{"target_dir":"snapshots/memory/2026-01-15"}'
-curl -sS -X POST http://127.0.0.1:9001/api/memory/snapshot/restore -H 'Content-Type: application/json' -d '{"source_dir":"snapshots/memory/2026-01-15"}'
-```
+Trigger export and restore through `/api/memory/snapshot/export` and `/api/memory/snapshot/restore`; the snapshot directory must stay inside the tenant root. See the REST API reference for request parameters.
 
 For offline use, the `memorySnapshot` entry works without a running service:
 
 ```bash
-python -m agent_gateway.services.memory.snapshot export snapshots/memory/2026-01-15
-python -m agent_gateway.services.memory.snapshot validate snapshots/memory/2026-01-15
-python -m agent_gateway.services.memory.snapshot restore snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot export --target-dir snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot validate --source-dir snapshots/memory/2026-01-15
+python -m agent_gateway.services.memory.snapshot restore --source-dir snapshots/memory/2026-01-15
 ```
 
 Validation checks embedder identity, dimensions, and point counts; a failed check does not overwrite existing data. See [Operations](operations.md) for the full procedure and error handling.

@@ -32,7 +32,7 @@ agent-gateway --serve --service proxy
 - 未配置任何 provider 时退出码 1；租户或鉴权配置非法时退出码 2。
 - 固定绑定 `127.0.0.1`；端口取 `server.proxy.port`（默认 `8613`），本地租户可用 `MODEL_PROXY_PORT` 覆盖。
 
-3. 验证存活：`curl -s http://127.0.0.1:8613/health` 返回 `{"status": "ok"}`。
+3. 验证存活：`curl -s http://127.0.0.1:8613/health` 返回正常状态。
 
 ## 客户端接入
 
@@ -62,7 +62,6 @@ curl -s http://127.0.0.1:8613/v1/messages \
   -H 'anthropic-version: 2023-06-01' \
   -d '{
     "model": "your-model",
-    "max_tokens": 64,
     "messages": [{"role": "user", "content": "Say hello in one sentence."}]
   }'
 ```
@@ -75,9 +74,9 @@ curl -s http://127.0.0.1:8613/v1/messages \
 
 | 优先级 | 条件 | 选中的 provider | 上游模型 | 路由原因 |
 | --- | --- | --- | --- | --- |
-| 1 | 命中某个 provider 的 `models` | 该 provider | 保持请求值 | `model_match` |
-| 2 | 命中某个 provider 的 `aliases` | 该 provider | 改写为别名目标 | `alias_match` |
-| 3 | 都未命中 | `providers[0]` | 该 provider 的 `models[0]` | `default_provider` |
+| 1 | 命中某个 provider 的 `models` | 该 provider | 保持请求值 | 命中模型列表 |
+| 2 | 命中某个 provider 的 `aliases` | 该 provider | 改写为别名目标 | 命中别名 |
+| 3 | 都未命中 | `providers[0]` | 该 provider 的 `models[0]` | 默认使用首个 provider |
 
 - `aliases` 的目标必须属于同一 provider 的 `models`，否则该别名会被忽略。
 - 配置了 `apiKey` 时按协议替换鉴权头（OpenAI 用 `Authorization: Bearer`，Anthropic 用 `x-api-key`）；为空时透传客户端自带的密钥头。
@@ -92,7 +91,7 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | 工具输出去重 | 同一会话中内容字节完全相同的工具结果，第二次起替换为短提示并指向首次调用，保留第一份；由 `toolOutputDedup` 控制 |
 | Shell 输出瘦身 | 仅作用于 shell 类工具输出：超长内容保留头尾并插入截断标记、无损压缩 JSON、折叠重复行、按命令规则裁剪；由 `outputFilter` 控制 |
 | 响应注记 | 在最终文本回复末尾追加一行改写摘要与模型名；上下文 token 超过 `contextWarnTokens` 时提示新开会话；下一轮请求自动剥离该行 |
-| 客户端分类器请求 | 识别分类器类请求后跳过内容改写，把模型覆盖为 `classifierModel`，关闭思考并把过小的 `max_tokens` 提升到 `256`；异常时重试一次；由 `clientAccel` 控制 |
+| 客户端分类器请求 | 识别分类器类请求后跳过内容改写，把模型覆盖为 `classifierModel`，关闭思考并把过小的输出上限提升到 `256`；异常时重试一次；由 `clientAccel` 控制 |
 | 客户端文本识别 | `clientText` 声明续写前缀、摘要前缀与注入标签，用于用量解析 |
 
 响应注记不会追加在工具调用轮、错误响应、`/raw`、分类器请求以及本身就是单个 JSON 对象的回复上。`clientAccel` 与 `clientText` 的 `replaceDefaults`（环境变量中为 `replace_defaults`）默认为 `false`，把自定义条目追加到内置列表；设为 `true` 时替换内置列表。
@@ -126,15 +125,11 @@ curl -s 'http://127.0.0.1:8613/usage/tools?days=7'
 curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
-`/usage/summary` 响应示例：
-
-```json
-{"input_tokens": 1820, "output_tokens": 460, "cache_read_tokens": 0, "total_requests": 12, "invalid_requests": 0}
-```
-
-- `/usage/summary` 返回当日汇总，`days` 参数按契约接受 1–90，默认 7。
-- `/usage/tools` 按 `days`（1–90，默认 7）统计工具调用次数，旧记录单独计入 `legacy_calls`。
+- `/usage/summary` 返回所选区间的输入、输出与缓存读取 token 汇总及请求计数，`days` 参数接受 1–90，默认 7。
+- `/usage/tools` 按 `days`（1–90，默认 7）统计工具调用次数，旧记录单独统计。
 - `/usage/layers` 按 `level`（`core`、`process`、`other`，默认 `core`）分页返回明细，支持 `limit` 与 `offset`。
+- 用量记录中的输入预览总长上限 1000 字符、核心轮次用户输入总长上限 2000 字符（单条消息仍按 200/500 字符截取，超限以 `…` 结尾）；只有核心完成轮次保存用户输入，其余轮次留空。历史记录可用 `agent-gateway usage cleanup` 幂等裁剪并回收空间。
+- 工具输出日志保留未过滤的原始工具输出（不做客户端标签或注入规则剥离）；目前没有过滤步骤，因此不会额外保存一份过滤前原文。
 
 用量数据库位于租户根目录的 `token_usage.sqlite`，工具输出记录位于 `tool_output.sqlite`；位置、保留期与日志见[文件与日志](../reference/files-and-logs.md)。
 
@@ -142,11 +137,11 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| 返回 503 `proxy_not_configured` | 未配置任何 provider，检查 `server.proxy.providers` 或 `MODEL_PROXY_PROVIDERS` |
+| 返回 503，提示代理未配置 | 未配置任何 provider，检查 `server.proxy.providers` 或 `MODEL_PROXY_PROVIDERS` |
 | 启动输出 `nothing to serve` | `server.proxy.enabled` 未设为 `true` |
 | 启动提示 `MODEL_PROXY_PROVIDERS not set` | provider 列表为空或环境变量 JSON 非法 |
-| 返回 502 `upstream_error` | 上游超时或连接失败；检查 `url`、网络与上游状态 |
-| 返回 401 `unauthorized` | `local` 模式拒绝非空 `Authorization` 请求头；OpenAI 风格客户端改用 `jwt` 模式 |
+| 返回 502，提示上游错误 | 上游超时或连接失败；检查 `url`、网络与上游状态 |
+| 返回 401 认证失败 | `local` 模式拒绝非空 `Authorization` 请求头；OpenAI 风格客户端改用 `jwt` 模式 |
 | 返回 413 | 请求体超过 64 MiB |
 | 请求落到默认 provider | `aliases` 目标不在该 provider 的 `models` 中，别名被忽略 |
 | 响应末尾没有注记 | `/raw`、分类器请求、工具调用轮或单个 JSON 对象回复不追加注记 |

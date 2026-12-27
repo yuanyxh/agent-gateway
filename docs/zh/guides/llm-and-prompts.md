@@ -23,8 +23,8 @@ llm:
   timeout: 120
 ```
 
-- `llm.baseURL` 去掉末尾 `/` 后拼接 `/chat/completions`，固定按 OpenAI 兼容协议调用；`baseURL` 或 `model` 为空时调用返回 `unconfigured`。
-- `llm.apiKey` 为空时不注入鉴权头，上游通常会返回 401 并归类为 `http_auth`；命名租户读取各自根目录下的 `agent-gateway.yaml`。
+- `llm.baseURL` 去掉末尾 `/` 后拼接 `/chat/completions`，固定按 OpenAI 兼容协议调用；`baseURL` 或 `model` 为空时调用明确提示未配置。
+- `llm.apiKey` 为空时不注入鉴权头，上游通常会返回 401，网关会报告鉴权失败；命名租户读取各自根目录下的 `agent-gateway.yaml`。
 
 ## 调用模型：`POST /api/llm/chat`
 
@@ -36,30 +36,11 @@ curl -s http://127.0.0.1:9001/api/llm/chat \
   -d '{
     "prompt": "Say hello in one sentence.",
     "system": "You are a concise assistant.",
-    "max_tokens": 128,
     "label": "quickstart"
   }'
 ```
 
-成功响应为 `{"ok": true, "text": "..."}`；失败时 HTTP 状态仍为 200，返回错误与失败分类：
-
-```json
-{
-  "ok": false,
-  "error": "llm_unavailable",
-  "kind": "unconfigured"
-}
-```
-
-请求字段：
-
-| 字段 | 默认值 | 说明 |
-| --- | --- | --- |
-| `prompt` | 必填 | 用户正文 |
-| `system` | `""` | 系统提示词，发送前与正文合并 |
-| `max_tokens` | `1024` | 最大输出 token；另支持 `temperature`、`timeout`、`extra_body`、`label` |
-| `disable_thinking` | `false` | 关闭思考；OpenAI 协议同时发送 `reasoning_effort: none` |
-| `background` | `false` | 为 `true` 时启用后台重试策略 |
+成功时返回生成的文本；失败时 HTTP 状态仍为 200，并给出可读错误信息与失败原因。请求体包含用户正文与可选的系统提示词，还可设置输出长度上限、思考开关、超时与后台重试等选项；公开字段见 [REST API 参考](../reference/rest-api.md)。
 
 系统提示词折叠：调用始终只发送一条 `role: user` 消息，不会发送 `role: system`。`system` 非空时与正文合并为单条消息：
 
@@ -78,15 +59,7 @@ curl -s http://127.0.0.1:9001/api/llm/chat \
 - 默认只尝试一次；`"background": true` 或后台任务启用重试时总尝试上限为 2 次，仅覆盖瞬时故障（超时、连接/协议错误、429、5xx），间隔约从 0.5 秒起指数退避。
 - 读取超时取 `llm.timeout`，连接阶段超时上限为 2 秒；不要在调用方外层叠加自己的重试循环。接口超限返回 HTTP 429 与 `Retry-After`。
 
-常见失败分类（`kind`，完整列表见 `contracts/prompts.json` 的 `llm` 段）：
-
-| 分类 | 含义 |
-| --- | --- |
-| `unconfigured` | 缺少接口地址或模型名 |
-| `http_auth` / `http_quota` / `http_rate_limit` | 上游返回 401/403、402、429 |
-| `http_server` | 上游返回 5xx |
-| `timeout_read` / `connection` | 超时或连接错误 |
-| `invalid_response` / `empty` / `truncated` | 响应非法、内容为空或被长度限制截断 |
+常见失败包括未配置接口地址或模型、上游鉴权或额度失败、请求过频、上游服务异常、超时或连接错误，以及响应非法、内容为空或被长度限制截断；网关会以可读方式说明原因。
 
 ## 提示词
 
@@ -134,7 +107,7 @@ curl -s -X POST http://127.0.0.1:9001/api/prompts/reload
 ## 注意事项
 
 - 模型调用不提供流式响应，`/api/llm/chat` 为一次性请求与响应。
-- `apiKey` 只从配置或环境变量读取，不要写入源码、文档或日志。调用日志只记录 `label`、失败分类、状态码、耗时与重试元数据，不记录提示词、上游响应或密钥。
+- `apiKey` 只从配置或环境变量读取，不要写入源码、文档或日志。调用日志只记录调用标签、失败分类、状态码、耗时与重试元数据，不记录提示词、上游响应或密钥。
 - 提示词正文会发送到上游模型，不要放入真实私人信息。
 - 提示词覆盖文件与语言无关；切换 `GATEWAY_LANG` 只影响内置提示词选择。
 - 多租户部署中，重载接口只清除调用方所属租户的缓存。

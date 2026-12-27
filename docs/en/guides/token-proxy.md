@@ -32,7 +32,7 @@ agent-gateway --serve --service proxy
 - It exits with code 1 when no provider is configured and with code 2 when tenant or auth configuration is invalid.
 - It always binds `127.0.0.1`. The port comes from `server.proxy.port` (default `8613`); local tenants can override it with `MODEL_PROXY_PORT`.
 
-3. Check health: `curl -s http://127.0.0.1:8613/health` returns `{"status": "ok"}`.
+3. Check health: `curl -s http://127.0.0.1:8613/health` reports healthy status.
 
 ## Connect a client
 
@@ -62,7 +62,6 @@ curl -s http://127.0.0.1:8613/v1/messages \
   -H 'anthropic-version: 2023-06-01' \
   -d '{
     "model": "your-model",
-    "max_tokens": 64,
     "messages": [{"role": "user", "content": "Say hello in one sentence."}]
   }'
 ```
@@ -75,9 +74,9 @@ The proxy routes by `model` in the request body:
 
 | Priority | Condition | Selected provider | Upstream model | Route reason |
 | --- | --- | --- | --- | --- |
-| 1 | Matches a provider's `models` | That provider | Requested value unchanged | `model_match` |
-| 2 | Matches a provider's `aliases` | That provider | Rewritten to the alias target | `alias_match` |
-| 3 | No match | `providers[0]` | Its `models[0]` | `default_provider` |
+| 1 | Matches a provider's `models` | That provider | Requested value unchanged | Model list match |
+| 2 | Matches a provider's `aliases` | That provider | Rewritten to the alias target | Alias match |
+| 3 | No match | `providers[0]` | Its `models[0]` | Default first provider |
 
 - An alias target must belong to the same provider's `models`, otherwise the alias is ignored.
 - When a provider has `apiKey`, the proxy replaces the auth header by protocol (OpenAI `Authorization: Bearer`, Anthropic `x-api-key`); when empty, the client's own auth header passes through.
@@ -92,7 +91,7 @@ The proxy routes by `model` in the request body:
 | Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
 | Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
 | Response annotation | Appends one line with the model and rewrite summary to the final text reply; when context tokens exceed `contextWarnTokens`, it suggests a new session; the line is stripped from the next request |
-| Client classifier requests | Recognized classifier-style requests skip content rewrites, override the model with `classifierModel`, disable thinking, and raise very small `max_tokens` to `256`; malformed replies are retried once; controlled by `clientAccel` |
+| Client classifier requests | Recognized classifier-style requests skip content rewrites, override the model with `classifierModel`, disable thinking, and raise a very small output limit to `256`; malformed replies are retried once; controlled by `clientAccel` |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
 
 Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientAccel` and `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists.
@@ -126,15 +125,11 @@ curl -s 'http://127.0.0.1:8613/usage/tools?days=7'
 curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
-`/usage/summary` response example:
-
-```json
-{"input_tokens": 1820, "output_tokens": 460, "cache_read_tokens": 0, "total_requests": 12, "invalid_requests": 0}
-```
-
-- `/usage/summary` returns today's totals; the `days` parameter accepts 1–90 and defaults to 7.
-- `/usage/tools` counts tool calls over `days` (1–90, default 7); older records are reported separately as `legacy_calls`.
+- `/usage/summary` returns input, output, and cache-read token totals plus request counts for the selected range; the `days` parameter accepts 1–90 and defaults to 7.
+- `/usage/tools` counts tool calls over `days` (1–90, default 7); older records are counted separately.
 - `/usage/layers` pages through detail records by `level` (`core`, `process`, or `other`; default `core`) with `limit` and `offset`.
+- Usage records cap the input preview at 1000 characters and core-turn user input at 2000 characters in total (per-message caps stay 200/500; over-limit values end with `…`). Only completed core turns store user input; other turns leave it empty. Historical rows are trimmed idempotently by `agent-gateway usage cleanup`, which also reclaims space.
+- The tool output log keeps the unfiltered raw tool output (no client-tag or injected-rule stripping); there is currently no filtering step, so no separate pre-filter copy is stored.
 
 Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `tool_output.sqlite`. See [Files and logs](../reference/files-and-logs.md) for locations, retention, and logs.
 
@@ -142,11 +137,11 @@ Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `
 
 | Symptom | Cause and fix |
 | --- | --- |
-| 503 `proxy_not_configured` | No provider configured; check `server.proxy.providers` or `MODEL_PROXY_PROVIDERS` |
+| 503, proxy not configured | No provider configured; check `server.proxy.providers` or `MODEL_PROXY_PROVIDERS` |
 | Startup prints `nothing to serve` | `server.proxy.enabled` is not `true` |
 | Startup fails with `MODEL_PROXY_PROVIDERS not set` | Provider list is empty or the environment JSON is invalid |
-| 502 `upstream_error` | Upstream timeout or connection failure; check `url`, network, and upstream health |
-| 401 `unauthorized` | `local` mode rejects a non-empty `Authorization` header; use `jwt` mode for OpenAI-style clients |
+| 502, upstream error | Upstream timeout or connection failure; check `url`, network, and upstream health |
+| 401 authentication failure | `local` mode rejects a non-empty `Authorization` header; use `jwt` mode for OpenAI-style clients |
 | 413 response | Request body exceeds 64 MiB |
 | Request routed to the default provider | The alias target is not in that provider's `models`, so the alias was ignored |
 | No annotation at the end of a reply | `/raw`, classifier requests, tool-call turns, and single JSON object replies never get one |

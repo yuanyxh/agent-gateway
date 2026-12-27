@@ -8,10 +8,10 @@
 | --- | --- | --- |
 | 本地租户配置 | `$GATEWAY_HOME/agent-gateway.yaml` | `GATEWAY_HOME` 默认 `~/.config/agent-gateway`；`GATEWAY_CONFIG` 可指向其他文件 |
 | 缓存与日志 | `$GATEWAY_CACHE/` | `GATEWAY_CACHE` 默认 `~/.cache/agent-gateway`；嵌入模型缓存在其下 `fastembed/` |
-| 命名租户配置 | `<tenant_root>/agent-gateway.yaml` | 由租户表或 `GATEWAY_TENANT_ROOT` 指定 root，按租户独立解析 |
-| 项目声明配置 | `<project_root>/.agent-gateway/config.json` | 只读 v2 配置，仅含 `version: 2` 与 `graph.*`、`project`、`ownership`、`memory` |
+| 命名租户配置 | `<租户根目录>/agent-gateway.yaml` | 由租户表或 `GATEWAY_TENANT_ROOT` 指定 root，按租户独立解析 |
+| 项目声明配置 | `<项目根目录>/.agent-gateway/config.json` | 只读 v2 配置，仅含 `version: 2` 与 `graph.*`、`project`、`ownership`、`memory` |
 
-- 项目声明配置是只读来源：凭据类键（token、secret、password、authorization、api_key 等）会被拒绝，未知字段保留，文件变化后下次读取生效。项目运行状态位于 `<tenant_root>/projects/<hash>/`，不写入项目目录；注册与路径校验见[项目图](guides/project-graph.md)。
+- 项目声明配置是只读来源：凭据类键（token、secret、password、authorization、api_key 等）会被拒绝，未知字段保留，文件变化后下次读取生效。项目运行状态位于 `<租户根目录>/projects/<hash>/`，不写入项目目录；注册与路径校验见[项目图](guides/project-graph.md)。
 - 多租户的租户表、命名租户环境变量、认证模式与成员管理见[多租户与鉴权](guides/multi-tenant.md)。
 
 ## 优先级与加载规则
@@ -22,7 +22,7 @@
 2. `agent-gateway.yaml`
 3. 内置默认值
 
-- YAML 键使用 camelCase（如 `server.mcp.port`、`memory.qdrantPath`）；环境变量为每个键提供单项覆盖，JSON 形式的环境变量使用 snake_case 字段名（如 `MODEL_PROXY_PROVIDERS`），列表环境变量使用 CSV 或 JSON。
+- YAML 键使用 camelCase（如 `server.mcp.port`、`memory.qdrantPath`）；环境变量为每个键提供单项覆盖，JSON 形式的环境变量使用小写下划线字段名（如 `MODEL_PROXY_PROVIDERS`），列表环境变量使用 CSV 或 JSON。
 - 空字符串、空数组、空对象或缺失值通常回退到默认值或派生路径：`memory.qdrantPath` 为 `<GATEWAY_HOME>/data/qdrant`，`notes.dir` 为 `<GATEWAY_HOME>/notes`，`memory.embedder.cacheDir` 为 `<GATEWAY_CACHE>/fastembed`。
 - 配置文件变更后下次读取自动生效；通过环境变量注入给子进程的配置在进程启动时固定，修改后需要重启对应服务。命名租户必须在自身配置中显式声明 `server.auth.mode`，缺失时按失败关闭拒绝请求。
 - `server.proxy.clientAccel` 与 `server.proxy.clientText` 同时接受 `replaceDefaults` 与 `replace_defaults`，两者映射到同一开关。
@@ -99,7 +99,7 @@ agent-gateway --check-contracts
 
 - `clientAccel` 字段：`enabled`（默认 `true`）、`replaceDefaults`（默认 `false`）、`clients`（追加客户端指纹，含 `name`、`userAgentContains`、`headerPresent`）。`clientText` 字段：`continuationPrefixes`、`summaryPrefixes`、`injectedTags` 与 `replaceDefaults`；为 `true` 时只用配置值，不加载内置列表。
 - `outputFilter` 字段：`enabled`（默认 `true`）、`maxBytes`（默认 `0`，使用内置上限）、`formatCompress`（默认 `true`）、`foldRepeatedLines`（默认 `false`）、`bypassTools`、`shellTools`、`rules`。
-- 环境变量形式的 JSON 使用 snake_case 字段（如 `api_format`、`api_key`），客户端改写同时接受 `replaceDefaults` 与 `replace_defaults`。
+- 环境变量形式的 JSON 使用小写下划线字段（如 `api_format`、`api_key`），客户端改写同时接受 `replaceDefaults` 与 `replace_defaults`。
 
 路由、协议转换、内容治理与用量接口见 [模型代理](guides/token-proxy.md)。
 
@@ -234,8 +234,8 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `quality.llm.circuitThreshold` | `5` | 连续失败达到该次数后熔断；同类键 `circuitCooldown` 控制冷却秒数；env `QUALITY_LLM_CIRCUIT_THRESHOLD`、`QUALITY_LLM_CIRCUIT_COOLDOWN` |
 | `quality.rules.minChars` | `200` | 去空白后的最短正文长度；env `QUALITY_RULES_MIN_CHARS` |
 | `quality.rules.minProseChars` | `400` | 最少正文有效字符 |
-| `quality.rules.minProseRatio` | `0.3` | 正文占比下限，低于该值触发 `little_prose` 硬门槛 |
-| `quality.rules.referenceRatio` | `0.45` | 参考资料占比达到该值且正文占比低于 `referenceProseCeiling` 时触发 `reference_like` |
+| `quality.rules.minProseRatio` | `0.3` | 正文占比下限，低于该值判定正文过少并直接短路 |
+| `quality.rules.referenceRatio` | `0.45` | 参考资料占比达到该值且正文占比低于 `referenceProseCeiling` 时判定为参考页 |
 | `quality.rules.nonArticleCap` | `45` | 非 `article` 形态的封顶分 |
 | `quality.rules.gateDeficientCap` | `55` | 已验证门槛不足 3 项时的封顶分 |
 | `quality.rules.*` | 见配置模板 | 其余规则参数：`referenceProseCeiling`、`linkHeavyRatio`、`lowVarietyMinLines`、`lowVarietyRatio` 等见配置契约 |
@@ -253,7 +253,7 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `retrieval.pipeline.perArmLimit` | `10` | 每路召回进入管线的条数上限 |
 | `retrieval.pipeline.termVariants` | `3` | 单一查询词扩展的变体数 |
 | `retrieval.pipeline.boost.enabled` | `true` | 启用字段命中加权（步长等见配置契约） |
-| `retrieval.pipeline.rerankRescue.enabled` | `true` | 重排判负时保留词面命中（`rerank_rescued`） |
+| `retrieval.pipeline.rerankRescue.enabled` | `true` | 重排判负时保留词面命中 |
 | `retrieval.lexical.enabled` | `true` | 启用词面召回兜底 |
 | `retrieval.recall.floorFallback.enabled` | `true` | 启用召回相关性下限兜底 |
 | `retrieval.recall.hotLiteralCoverage` | `0.5` | 热层字面覆盖率阈值（其余 recall 参数见配置契约） |
@@ -269,7 +269,7 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `read.unsupportedHosts` | `[]` | 拒绝读取的站点主机名，命中返回 `unsupported_site`；env `READ_UNSUPPORTED_HOSTS` |
+| `read.unsupportedHosts` | `[]` | 拒绝读取的站点主机名，命中时按不支持的站点报错；env `READ_UNSUPPORTED_HOSTS` |
 | `read.urlRewrites` | `[]` | URL 重写规则列表 |
 | `read.shellMarkers` | 内置列表 | 登录壳页面标记，见配置契约 |
 | `read.shortLoginMarkers` | 内置列表 | 短登录页标记，见配置契约 |

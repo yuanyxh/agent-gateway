@@ -5,7 +5,7 @@
 ## 谁读契约与为什么
 
 - 消费方（宿主、服务端与外部集成）只读取 `contracts/*.json`，不扫描 `src/` 推断配置键、路由、工具或数据文件；源码重构不应破坏消费方。
-- `agent-gateway` 负责导出并提交契约文件，消费方按顶层 `contract_version: 1` 协商；遇到未知版本应拒绝加载并提示升级，而不是猜测字段含义。
+- `agent-gateway` 负责导出并提交契约文件，消费方按每个契约顶层的版本号（当前为 1）协商；遇到未知版本应拒绝加载并提示升级，而不是猜测字段含义。
 - `contracts/` 是生成产物，禁止手工编辑；所有变更走源码单一来源加导出命令，并由 `--check-contracts` 做逐字节校验。
 - `manifest.json` 按固定顺序列出 17 个契约文件的名称、文件名与版本；manifest 本身也参与生成与校验。
 
@@ -31,7 +31,7 @@
 | 16 | `mesh` | `mesh.json` | Mesh 卡片、消息、路由、错误码与状态映射 |
 | 17 | `observability` | `observability.json` | 观测渠道、事件字段、隐私约束、trace 与错误词表 |
 
-每个契约文件顶层带 `contract_version: 1`，单个文件不超过 256 KB（262144 字节）；JSON 使用 UTF-8、2 空格缩进与末尾换行。`observability.json` 覆盖 `server`、`llm_client`、`token_proxy`、`quality`、`graph`、`summarize_error`、`retrieval_trace` 与 `swift_debug_llm` 渠道，其余契约的日志字段由它派生。
+每个契约文件顶层带版本号 1，单个文件不超过 256 KB（262144 字节）；JSON 使用 UTF-8、2 空格缩进与末尾换行。`observability.json` 汇总各服务的日志与观测约定，其余契约中的日志字段由它派生。
 
 ## 导出与校验
 
@@ -104,11 +104,11 @@ PYTHONPATH=src .venv/bin/python scripts/check_docs.py
 
 ## 消费方约定
 
-- 只读取 `contracts/*.json` 并按顶层 `contract_version` 协商；不要在运行时扫描源码推断契约内容。
+- 只读取 `contracts/*.json` 并按顶层版本号协商；不要在运行时扫描源码推断契约内容。
 - 更新前比对 `contracts/manifest.json` 的顺序与版本；发现校验差异时由本仓重导，不允许手工修补生成文件。
 - 契约使用 UTF-8、2 空格缩进与末尾换行；错误码必须能在 `conventions.json` 中找到命名空间与 HTTP 状态映射。
 - 宿主归档、配置写入与提示词副本分别以 `contracts/data.json`、`contracts/config.json` 与 `contracts/prompts.json` 为唯一输入；本仓契约更新后，消费方重新运行自身契约校验与测试。
-- 遇到未知 `contract_version` 时拒绝加载并提示升级。
+- 遇到未知顶层版本号时拒绝加载并提示升级。
 
 ## 相关文档
 

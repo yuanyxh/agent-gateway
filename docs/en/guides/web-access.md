@@ -31,7 +31,7 @@ curl -s http://127.0.0.1:9001/api/read \
   -d '{"url": "https://example.com/article", "max_chars": 4000}'
 ```
 
-A successful response includes `markdown`, `title`, `truncated`, `tier` (winning tier: `local`, `defuddle`, `jina`, or `render`), `attempts` (per-tier records), `chars`, and optional `warnings`. A failure includes `ok: false`, `error_code`, `message`, `attempts`, `failure_kind`, and optional `hint`.
+Success returns the converted Markdown and title, says whether the result was truncated, identifies the winning tier (`local`, `defuddle`, `jina`, or `render`) with per-tier attempts, and includes optional warnings; failure returns a readable error, the failure reason, per-tier attempts, and an optional hint.
 
 ### Tiered fallback
 
@@ -42,7 +42,7 @@ Tiers run in order and the first tier with normal content wins:
 3. Render tier (only with `render=true`): run the host renderer command from `GATEWAY_RENDER_PROVIDER`, then apply the same extraction.
 
 - If local returns a short page, keep it as a fallback and continue; if later tiers do not improve it, return the local short page with a warning. A proxy short page continues only when `render` is enabled; otherwise it returns with a warning.
-- When no tier yields readable content, return `all_tiers_failed` with the dominant failure kind.
+- When no tier yields readable content, report that all tiers failed with the dominant failure reason.
 
 Renderer configuration example:
 
@@ -50,7 +50,7 @@ Renderer configuration example:
 export GATEWAY_RENDER_PROVIDER='{"command": ["/usr/local/bin/your-renderer", "--url", "{url}", "--timeout", "{timeout}"], "timeout": 30}'
 ```
 
-The renderer must print `{"ok": true, "html": "<html>...</html>", "final_url": "..."}` on the last stdout line; `timeout` has a floor of 5 seconds. When the variable is unset or the command is missing, the attempt is recorded as `renderer_unavailable` and earlier results are used; reading itself does not fail.
+The renderer must print a JSON object with a success flag, HTML, and optional final URL on the last stdout line (see the renderer command notes in the Configuration guide); `timeout` has a floor of 5 seconds. When the variable is unset or the command is missing, the attempt records that rendering was unavailable and earlier results are used; reading itself does not fail.
 
 ### Paywall and block classification
 
@@ -58,14 +58,14 @@ Converted pages are classified in order: empty content → `empty`; paywall mark
 
 - On HTTP 401, 402, or 403 the proxy inspects the decompressed response body; when paywall markers hit or the status is 402, the local tier stops immediately with `paywall` and skips proxy and render tiers.
 - Paywall detection checks the first 20000 characters: pages shorter than 1500 characters trigger on any strong or weak marker hit; otherwise it requires at least 2 strong markers, or at least 1 strong and 2 weak markers.
-- Plain 401, 403, and 429 responses without paywall markers keep their error codes and may still try the proxy tier with `use_proxy=true`; if everything fails the `failure_kind` is `blocked`.
-- 404 and 410 mean the URL is invalid and stop at the local tier; login-shell failures are `login_shell`, empty content is `empty_content`, and renderer failures are `renderer_unavailable`, `render_timeout`, or `render_failed`.
+- Plain 401, 403, and 429 responses without paywall markers are reported with their status and may still try the proxy tier with `use_proxy=true`; if everything fails it is classified as blocked.
+- 404 and 410 mean the URL is invalid and stop at the local tier; login shells, empty content, and renderer failures are classified and explained in the result.
 
 ### URL rules and marker config
 
-- Only absolute `http`/`https` URLs with a host are accepted; other input returns `invalid_url`.
-- A `.pdf` path or a response body starting with `%PDF-` returns `unsupported_format`; the built-in reader does not support PDF.
-- `read.unsupportedHosts` (`READ_UNSUPPORTED_HOSTS`, JSON array) rejects listed hosts and their subdomains with `unsupported_site`.
+- Only absolute `http`/`https` URLs with a host are accepted; other input is rejected.
+- A `.pdf` path or a response body starting with `%PDF-` reports an unsupported format; the built-in reader does not support PDF.
+- `read.unsupportedHosts` (`READ_UNSUPPORTED_HOSTS`, JSON array) rejects listed hosts and their subdomains and reports an unsupported site.
 - `read.urlRewrites` is an ordered list of regex replacements, each with `pattern` and `replacement`; invalid patterns log a warning and are skipped.
 
 ```yaml
@@ -114,7 +114,7 @@ Configured marker lists replace the defaults; `paywallStrongMarkers`, `paywallWe
 
 Search flow: queries containing CJK characters use `search.order.cjk`, others use `search.order.latin`; an explicit `engines` argument overrides the order. Engines in cooldown and unknown engines are skipped. The cascade stops once enough candidates are collected, or fans out with `parallel` and `concurrency` until `timeoutSeconds` when enabled. Results are deduplicated, redirect URLs resolved, relevance-ranked, and truncated to `limit`; with `fetch_top` above 0, top pages are fetched, very short pages are skipped, and total page text is capped at 16000 characters.
 
-Returned fields include `query`, `results` (each with `id`, `title`, `url`, `snippet`, `engine`, `score`, optional `date`), `pages` (`id`, `url`, `title`, `markdown`, `chars`), and `elapsed_ms`; fetch failures appear in `page_errors`, and empty results include `error` and `engine_report`.
+Returns the query, search results (title, URL, snippet, engine, score, and optional date), fetched pages (title, URL, Markdown, and character count), and total elapsed time; fetch failures and reasons for empty results are reported separately.
 
 ### Search engine configuration
 

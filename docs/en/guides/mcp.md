@@ -47,7 +47,7 @@ curl -sS http://127.0.0.1:9001/mcp \
 
 ```text
 event: message
-data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"success\": true, \"memory_id\": \"a50d6987-781b-4e3b-a08a-36475fc1528d\", \"layer\": \"hot\", \"deduped\": false}"}]}}
+data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{...}"}]}}
 ```
 
 ## Tool Categories
@@ -95,11 +95,11 @@ A `recall` argument block that combines keywords with a natural-language query:
 
 Response notes:
 
-- `remember` returns `success`, `memory_id`, `layer`, and `deduped`; query tools usually carry `ok`, while `recall` returns `status`, `results`, `candidates`, `related`, `anchors`, and `count`.
-- `status` may be `ok`, `weak_match`, `candidates_only`, `empty`, or `no_match`; `weak_match` means lexical or related hits only, and `candidates_only` means unconfirmed candidates.
-- Failures carry `error` or `error_code`, for example `{"ok": false, "error_code": "anchor_not_found"}`; Mesh tools always return `ok`, `error_code`, and `detail`.
-- `max_chars` and `budget` bound the response; when exceeded, `truncated` is `true` with `remaining` (or `next_cursor`) and `truncated_by`. Follow the hint to raise the budget or narrow the query.
-- Use `trace_id` to correlate with server logs; project graph tools also return `status` and `trace_id`.
+- `remember` returns the memory id, layer, and whether the write was deduplicated; query tools return retrieval status and result groups, distinguishing confirmed semantic hits, lexical or related hits only, unconfirmed candidates, and no results.
+- Recall result status distinguishes confirmed semantic hits, lexical or related hits only, unconfirmed candidates only, and no results; lexical or related hits only are not confirmed semantic matches.
+- Failures include a readable error message; common failures include a missing anchor, invalid arguments, or a disabled service.
+- `max_chars` and `budget` bound the response; when exceeded, results are trimmed with a hint about how many remain and why. Follow the hint to raise the budget or narrow the query.
+- The trace identifier in the response correlates with server logs; project graph tools also provide tracing information.
 
 ## Tool Defaults
 

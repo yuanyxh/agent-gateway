@@ -86,10 +86,10 @@ curl -s http://127.0.0.1:9001/health
 ```
 
 ```json
-{"status": "ok", "service": "demo-mcp", "ready": true, "tenant_id": "local", "components": {"memory_worker": {"status": "ok"}, "scheduler_worker": {"status": "ok"}, "gateway_edge": {"status": "ok"}}}
+{"status": "ok", "service": "demo-mcp", "ready": true, "tenant_id": "local"}
 ```
 
-`ready: true` 表示记忆与调度 worker 均可用；也可以用 `agent-gateway runtime health --json` 检查同一接口。
+健康检查显示就绪表示记忆与调度 worker 均可用；也可以用 `agent-gateway runtime health --json` 检查同一接口。
 
 ## 连接 MCP 客户端
 
@@ -118,7 +118,7 @@ curl -sS http://127.0.0.1:9001/mcp \
 {"success": true, "memory_id": "a50d6987-781b-4e3b-a08a-36475fc1528d", "layer": "hot", "deduped": false}
 ```
 
-写入后可用 `recall` 检索，参数为 `["sample-app", "pagination"]` 等关键词；等 `/health` 返回 `ready: true` 后再调用工具。全部工具见 [MCP 工具参考](reference/mcp-tools.md)。
+写入后可用 `recall` 检索，参数为 `["sample-app", "pagination"]` 等关键词；等健康检查显示服务就绪后再调用工具。全部工具见 [MCP 工具参考](reference/mcp-tools.md)。
 
 ## 启用模型代理与 LLM（可选）
 

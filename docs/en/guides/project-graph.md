@@ -13,7 +13,7 @@ agent-gateway projects register --project-id sample-app --root /tmp/sample-app
 agent-gateway projects list
 ```
 
-Registration prints JSON: `{"project_id": "sample-app", "root": "/tmp/sample-app", "tenant_id": "local"}`. The registry lives in `projects.json` in the tenant root; registering the same `project_id` again replaces its root. You can also declare read-only entries through the `projects` list in the tenant's `agent-gateway.yaml`. Requests for unregistered projects, relative paths, paths containing `..`, symlink escapes, or a mismatched named-tenant owner are rejected with `project_path_denied`.
+Registration prints the registered project details. The registry lives in `projects.json` in the tenant root; registering the same `project_id` again replaces its root. You can also declare read-only entries through the `projects` list in the tenant's `agent-gateway.yaml`. Requests for unregistered projects, relative paths, paths containing `..`, symlink escapes, or a mismatched named-tenant owner are rejected.
 
 ### Build the index
 
@@ -22,7 +22,7 @@ agent-gateway graph index --root /tmp/sample-app --json
 agent-gateway graph status --root /tmp/sample-app --json
 ```
 
-`graph index` prints `ok`, `stats` (`nodes`, `edges`, `stale`, `files`, `symbols`, `unresolved`, and so on), `db_path`, `elapsed_ms`, `failed_files`, and `partial_parse_files`. `graph status` reports `up_to_date`, `stats`, and build metadata; when the database does not exist `up_to_date` is `false`. The command exits with code 0 on success and 1 otherwise.
+`graph index` prints the build result and counts for files, symbols, and edges; `graph status` reports whether the index is current plus build metadata, and reports a missing index when the database does not exist. The command exits with code 0 on success and 1 otherwise.
 
 ### Project declaration config
 
@@ -58,7 +58,7 @@ Create `.agent-gateway/config.json` in the project root to scope indexing, restr
 
 ### State directory
 
-The graph database, logs, and locks live under the tenant root, by default at `<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/`, containing `graph.sqlite`, `graph.log` (JSON Lines), and `refresh.lock`. The legacy location `<project_root>/.agent-gateway/graph.sqlite` is neither read nor migrated; rebuild the graph after upgrading. The `.agent-gateway/` directory in a project root only holds the declaration config `config.json`. See [Files and logs](../reference/files-and-logs.md) for more file details.
+The graph database, logs, and locks live under the tenant root, by default at `<tenant root>/projects/<first 16 chars of project root hash>/`, containing `graph.sqlite`, `graph.log` (JSON Lines), and `refresh.lock`. The legacy location `<project root>/.agent-gateway/graph.sqlite` is neither read nor migrated; rebuild the graph after upgrading. The `.agent-gateway/` directory in a project root only holds the declaration config `config.json`. See [Files and logs](../reference/files-and-logs.md) for more file details.
 
 ## Supported languages
 
@@ -73,7 +73,7 @@ The graph database, logs, and locks live under the tenant root, by default at `<
 | `.vue` | `vue` |
 | `.m`, `.h` | `objc` |
 
-Indexing performs static symbol parsing only and never executes code. Hidden directories (names starting with `.`) and dependency or build directories such as `node_modules`, `dist`, `build`, `target`, `vendor`, `out`, and `__pycache__` are skipped. Files larger than 1 MiB are skipped and logged as `skipped_large`.
+Indexing performs static symbol parsing only and never executes code. Hidden directories (names starting with `.`) and common package-manager dependency, build, and cache directories are skipped. Files larger than 1 MiB are skipped and logged.
 
 ## Query examples
 
@@ -96,7 +96,7 @@ Locate a symbol or file definition with one-hop caller context:
 ```
 
 - Omitting `query` and `file_path` returns a graph overview (files, symbols, edges, language distribution, build time); omitting `query` but passing `file_path` lists files matching that path.
-- Returns `status` (`ok`, `no_match`, or `error`) and `results`; each item includes `name`, `kind`, `file`, `startLine`, `endLine`, `callerCount`, and `topCallers`.
+- Returns a match status and result list; each item gives the symbol name, kind, file location, line range, caller count, and main callers.
 
 ### `project_impact`
 
@@ -119,7 +119,7 @@ Find callers and callees of a symbol, method, or file to assess change impact:
 - `target` accepts a symbol name, `Class.method`, a file path, or `file:<path>`; `direction` is `callers` (default, incoming edges), `callees` (outgoing edges), or `both`; `depth` is the maximum hop count, default 2.
 - Set `includeStale` to `true` to include edges marked stale after their source file changed.
 
-Returns `status`, `target`, `direction`, `groups` (each with `resolver`, `confidence`, `weak`, and `items` containing `file`, `symbol`, `line`, `kind`, and `hop`), `total`, `truncated`, `stale`, `coverage`, and `builtAt`. Truncated results include a hint, and same-name candidates appear in `alternatives`. MCP queries schedule one background refresh for registered projects (starting after about 30 seconds) without blocking; for immediate results after editing files, run `agent-gateway graph index --root <path>`.
+Returns impact groups, totals, truncation and stale flags, coverage, and build time; groups are ranked by resolver confidence, truncated results include a hint, and same-name candidates are listed alongside. MCP queries schedule one background refresh for registered projects (starting after about 30 seconds) without blocking; for immediate results after editing files, run `agent-gateway graph index --root <path>`.
 
 ## Configuration
 
@@ -129,13 +129,13 @@ Returns `status`, `target`, `direction`, `groups` (each with `resolver`, `confid
 | `graph.languages` | `[]` | none | Global language whitelist used when project `graph.languages` is empty; empty uses all built-in parsers |
 | `projects` | `[]` | none | Tenant-level project entries merged into the project whitelist |
 
-`graph.stateDir` and `GATEWAY_PROJECT_DIR` reject absolute paths, `..` escapes, and symlink escapes with `project_path_denied`.
+`graph.stateDir` and `GATEWAY_PROJECT_DIR` reject absolute paths, `..` escapes, and symlink escapes.
 
 ## Cautions
 
-- Unregistered paths, relative paths, out-of-bounds paths, and named-tenant ownership mismatches are rejected with `project_path_denied`. `path` may be any absolute subpath of a registered root, but it resolves to the registered root.
-- The graph covers only statically resolvable symbols and references; dynamic references, reflection, and multi-hop re-exports are not covered. Results annotate confidence through `resolver`, `confidence`, and `coverage`.
-- Files with syntax errors may be parsed only partially and are counted in `partial_parse_files`; parse failures do not abort the whole build.
+- Unregistered paths, relative paths, out-of-bounds paths, and named-tenant ownership mismatches are rejected. `path` may be any absolute subpath of a registered root, but it resolves to the registered root.
+- The graph covers only statically resolvable symbols and references; dynamic references, reflection, and multi-hop re-exports are not covered. Results indicate confidence through their resolver and coverage annotations.
+- Files with syntax errors may be parsed only partially and are reflected in the statistics; parse failures do not abort the whole build.
 - Project config files with a version other than 2, corrupt JSON, or credential-like fields are ignored or cleaned; check the logs after setup.
 - The language extension mapping is defined in [`contracts/graph.json`](../../../contracts/graph.json).
 

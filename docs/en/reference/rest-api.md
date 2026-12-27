@@ -11,6 +11,13 @@ This page lists the HTTP interfaces of agent-gateway: `gateway-edge` (default `h
 - Paged routes return `limit`, `offset`, `count`, `total`, `has_more`, `next_offset`, `next_cursor`, and `remaining`; character budget or scan truncation returns `truncated` and `truncated_by`.
 - Timestamps use UTC RFC3339 milliseconds. Requests may send `X-Trace-Id`; quality scoring and proxy responses also return the trace ID in the `X-Trace-Id` header.
 
+## Authentication and Tenant Claims
+
+- Single-tenant or local tenants use `GATEWAY_TENANT_ID`, `GATEWAY_TENANT_ROOT`, and `GATEWAY_USER_ID` for the tenant id, root, and user; multi-tenant mode uses a `GATEWAY_TENANTS` JSON array whose items have `tenant_id`, `user_id`, and `root`.
+- `local` mode accepts loopback requests only and no `Authorization` header; `jwt` mode requires `Authorization: Bearer <token>` and verifies signature, issuer, audience, expiry, and clock skew.
+- Public JWT claims: `tenant_id` (tenant; claim name configurable via `server.auth.jwt.tenantClaim`), `sub` (user; configurable via `server.auth.jwt.userClaim`), `agent_id` (optional; configurable via `server.auth.jwt.agentClaim`), `scope_ids` (readable scopes; array or comma/whitespace-separated string; configurable via `server.auth.jwt.scopeClaim`), `writable_scope_ids` (writable scopes; defaults to the personal scope only and must be a readable subset; an empty array means read-only), `active_scope_id` (must be readable), and `roles` (`admin` grants administrator rights).
+- When the `x-tenant-id` header is present it must match the token tenant claim; authentication failure, invalid token, permission denial, and rate limiting return 401, 401, 403, and 429 respectively.
+
 ## Route Index
 
 ### MCP, Health, and Observability
@@ -110,7 +117,7 @@ curl -sS -X POST http://127.0.0.1:9001/api/quality/score -H 'Content-Type: appli
 ```
 
 ```json
-{"id": "", "ok": true, "score": 82, "dimensions": [], "reasons": ["Clear structure"], "deduction": "", "signals": [], "category": "text", "kind": "article", "form": "article", "gates": {"analysis": true, "mechanism": true, "evidence": true, "value": true}, "types": [], "engine": "rules", "degraded": false, "truncated": false, "cached": false, "error_code": "", "chars": 1200, "elapsed_ms": 35, "trace_id": "rt_20261221_090000_ab12cd"}
+{"id": "", "ok": true, "score": 82, "dimensions": [], "reasons": ["Clear structure"], "deduction": "", "signals": [], "category": "text", "kind": "article", "form": "article", "gates": {"analysis": true, "mechanism": true, "evidence": true, "value": true}, "types": [], "engine": "rules", "degraded": false, "truncated": false, "cached": false, "error_code": "", "chars": 1200, "elapsed_ms": 35, "trace_id": "rt_<date>_<seq>_<rand>"}
 ```
 
 ### LLM chat: `POST /api/llm/chat`
@@ -143,7 +150,7 @@ The response includes `job`, `now`, and job results: `{"job": "daily", "now": "2
 curl -sS -X POST http://127.0.0.1:9001/api/retrieval/diagnose -H 'Content-Type: application/json' -d '{"query": "cursor pagination"}'
 ```
 
-The response includes `query`, `hot_ready`, `collection`, `points`, `embed_len`, `store_search`, `keyword`, `mem0_search`, `rows`, `floors_path`, and `floors`, for example `{"query": "cursor pagination", "hot_ready": true, "collection": "mem0", "points": 120, "embed_len": 384, "store_search": {"hits": 10, "scores": [0.9, 0.8], "scores_truncated": true}, "keyword": {"enabled": true, "hits": 3}, "mem0_search": 10, "rows": [{"score": 0.9, "semantic": 0.8, "archived": false, "status": "active"}], "floors_path": "/path/to/floors.json", "floors": {}}`.
+The response includes `query`, `hot_ready`, `collection`, `points`, `embed_len`, `store_search`, `keyword`, `mem0_search`, `rows`, `floors_path`, and `floors`, for example `{"query": "cursor pagination", "hot_ready": true, "collection": "mem0", "points": 120, "embed_len": 384, "store_search": {"hits": 10, "scores": [0.9, 0.8]}, "keyword": {"enabled": true, "hits": 3}, "mem0_search": 10, "rows": [{"score": 0.9, "semantic": 0.8, "archived": false, "status": "active"}], "floors_path": "/path/to/floors.json", "floors": {}}`.
 
 ### Snapshot export and restore
 

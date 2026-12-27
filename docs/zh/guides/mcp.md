@@ -47,7 +47,7 @@ curl -sS http://127.0.0.1:9001/mcp \
 
 ```text
 event: message
-data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"success\": true, \"memory_id\": \"a50d6987-781b-4e3b-a08a-36475fc1528d\", \"layer\": \"hot\", \"deduped\": false}"}]}}
+data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{...}"}]}}
 ```
 
 ## 工具分类
@@ -95,11 +95,11 @@ data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"suc
 
 响应要点：
 
-- `remember` 返回 `success`、`memory_id`、`layer` 与 `deduped`；查询类工具通常带 `ok`，`recall` 返回 `status`、`results`、`candidates`、`related`、`anchors` 与 `count`。
-- `status` 可能是 `ok`、`weak_match`、`candidates_only`、`empty` 或 `no_match`；`weak_match` 只表示词面或相关命中，`candidates_only` 是未确认候选。
-- 失败响应带 `error` 或 `error_code`，例如 `{"ok": false, "error_code": "anchor_not_found"}`；Mesh 工具固定返回 `ok`、`error_code` 与 `detail`。
-- `max_chars` 与 `budget` 是返回预算；超限时 `truncated` 为 `true`，并给出 `remaining`（或 `next_cursor`）与 `truncated_by`，按提示提高预算或收窄查询。
-- `trace_id` 可用于关联服务端日志；项目图工具同样返回 `status` 与 `trace_id`。
+- `remember` 返回记忆标识、所在层以及是否与已有记忆去重；查询类工具返回检索状态与结果分组，召回结果会区分语义确认命中、词面或相关命中、未确认候选与无结果。
+- 召回结果状态会区分语义确认命中、仅词面或相关命中、仅未确认候选以及无结果；仅词面或相关命中不应视为语义确认。
+- 失败响应给出可读错误信息；常见失败包括找不到指定锚点、参数非法或服务未启用。
+- `max_chars` 与 `budget` 是返回预算；超限时结果会被裁剪，并提示剩余数量与原因，按提示提高预算或收窄查询。
+- 响应中的追踪标识可用于关联服务端日志；项目图工具同样提供追踪信息。
 
 ## 工具默认值覆盖
 

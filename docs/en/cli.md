@@ -15,6 +15,7 @@
 | `graph index\|status` | Builds or reads the project graph |
 | `projects register\|list` | Registers and lists projects |
 | `memories promote` | Promotes memories to another scope |
+| `usage cleanup` | Trims usage history to current limits and reclaims space |
 | `tenants validate` | Validates the tenant table, tenant configs, and members |
 | `members list\|add\|remove` | Maintains a tenant's JWT member list |
 | `supervisor run` | Supervises per-tenant memory and scheduler workers |
@@ -86,7 +87,7 @@ agent-gateway runtime status --url http://127.0.0.1:9001 --json
 | `--tenant-id <id>` | Empty | Sends the `X-Tenant-Id` header |
 | `--token <token>` | `server.mesh.token` | Sends an `Authorization: Bearer` token |
 
-`health` requests `GET /health`, and `status` requests `GET /api/runtime/status`. Returns `0` when the response status is `ok` or `partial`; otherwise (`empty`, `error`, `unreachable`) returns `1`. See the [REST API reference](reference/rest-api.md) for status fields.
+`health` requests `GET /health`, and `status` requests `GET /api/runtime/status`. Returns `0` when the service is available or partially available, and `1` for other failure cases. See the [REST API reference](reference/rest-api.md) for detailed status semantics.
 
 ## Project graph: `graph`
 
@@ -97,7 +98,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 
 - `--root <dir>`: project root, required; the project must be registered and inside the tenant's allowed paths.
 - Both `index` and `status` accept `--json` for raw JSON; otherwise they print `[agent-gateway] graph <action>: {...}`.
-- Returns `0` when the result has `ok` true, otherwise `1`.
+- Returns `0` on success, otherwise `1`.
 
 ## Projects: `projects`
 
@@ -122,7 +123,17 @@ agent-gateway memories promote \
 
 - `--source-scope` and `--target-scope` are required; `--memory-id` may be repeated; `--reason` is optional.
 - Runs as a local admin identity and requires the source scope to be readable and the target scope writable.
-- On success prints JSON with `promoted`, `sources`, `skipped`, `audit_ids`, `edges`, and `count`; returns `2` on failure.
+- On success prints a promotion summary (including promoted, skipped, and audit information); returns `2` on failure.
+
+## Usage history cleanup: `usage cleanup`
+
+```bash
+agent-gateway usage cleanup --dry-run
+agent-gateway usage cleanup --tenant sample-team --no-vacuum
+```
+
+- By default it cleans the current tenant's usage history: clears saved user input for non-core turns, trims the input preview to 1000 characters and core user input to 2000 characters (ending with `…` when truncated), then reclaims database space; `--no-vacuum` skips space reclamation.
+- `--dry-run` only reports without modifying rows or vacuuming. Repeated runs are idempotent, success prints cleanup stats JSON, and an unknown tenant or failure returns `2`.
 
 ## Tenant validation: `tenants validate`
 
@@ -130,7 +141,7 @@ agent-gateway memories promote \
 agent-gateway tenants validate
 ```
 
-Validates the strict tenant table, each tenant root, auth config, and JWT member lists, printing `{"tenants": [{"tenant_id": "...", "root": "...", "members": 2}]}`; returns `2` when invalid.
+Validates the strict tenant table, each tenant root, auth config, and JWT member lists, printing each tenant id, root, and member count; returns `2` when invalid.
 
 ## Membership: `members`
 
@@ -141,7 +152,7 @@ agent-gateway members remove --tenant sample-team --user alice
 ```
 
 - `--tenant <id>` is required; `add` and `remove` also require `--user <id>`.
-- `list` prints `{"tenant_id": "...", "members": [...]}`. `add` and `remove` atomically update `server.auth.members` in the tenant config, write `agent-gateway.yaml.bak` first, use mode `0600`, and print a `members_updated` event JSON on success.
+- `list` prints the current tenant's members. `add` and `remove` atomically update `server.auth.members` in the tenant config, write `agent-gateway.yaml.bak` first, use mode `0600`, and print a success message.
 - Returns `2` for an unknown tenant or write failure.
 
 ## Tenant supervision: `supervisor run`
@@ -151,15 +162,15 @@ GATEWAY_TENANTS='[{"tenant_id":"sample-team","user_id":"sample-user","root":"/sr
   agent-gateway supervisor run --interval 0.5
 ```
 
-Starts and supervises `memory-worker` and `scheduler-worker` for every tenant in the strict tenant table, restarting with exponential backoff on crashes and writing state to `<tenant_root>/runtime/<role>.json`. `--interval` is the supervision loop polling interval in seconds and defaults to `0.5`; an invalid tenant table returns `2`.
+Starts and supervises `memory-worker` and `scheduler-worker` for every tenant in the strict tenant table, restarting with exponential backoff on crashes and writing state to `<tenant root>/runtime/<role>.json`. `--interval` is the supervision loop polling interval in seconds and defaults to `0.5`; an invalid tenant table returns `2`.
 
 ## Exit code summary
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Success; `runtime` also returns 0 when status is `ok` or `partial` |
+| 0 | Success; `runtime` also returns 0 when the service is available or partially available |
 | 1 | Check failure, out-of-sync contracts or config schema, occupied port, readiness timeout, `graph` result `ok=false`, or unreachable `runtime` target |
-| 2 | Invalid arguments or tenant, missing subcommand, or failed `projects`, `memories`, `tenants`, or `members` command |
+| 2 | Invalid arguments or tenant, missing subcommand, or failed `projects`, `memories`, `usage`, `tenants`, or `members` command |
 
 ## Related
 

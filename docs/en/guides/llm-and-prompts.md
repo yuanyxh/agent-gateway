@@ -23,8 +23,8 @@ llm:
   timeout: 120
 ```
 
-- `llm.baseURL` has trailing `/` trimmed and `/chat/completions` appended; calls always use the OpenAI-compatible protocol. If `baseURL` or `model` is empty, calls fail with `unconfigured`.
-- If `llm.apiKey` is empty, no auth header is injected and the upstream usually returns 401, classified as `http_auth`. Named tenants read `agent-gateway.yaml` from their own tenant root.
+- `llm.baseURL` has trailing `/` trimmed and `/chat/completions` appended; calls always use the OpenAI-compatible protocol. If `baseURL` or `model` is empty, calls fail with a clear not-configured message.
+- If `llm.apiKey` is empty, no auth header is injected and the upstream usually returns 401, which the gateway reports as an authentication failure. Named tenants read `agent-gateway.yaml` from their own tenant root.
 
 ## Call the model: `POST /api/llm/chat`
 
@@ -36,30 +36,11 @@ curl -s http://127.0.0.1:9001/api/llm/chat \
   -d '{
     "prompt": "Say hello in one sentence.",
     "system": "You are a concise assistant.",
-    "max_tokens": 128,
     "label": "quickstart"
   }'
 ```
 
-A successful response is `{"ok": true, "text": "..."}`. Failures still return HTTP 200 with an error and failure kind:
-
-```json
-{
-  "ok": false,
-  "error": "llm_unavailable",
-  "kind": "unconfigured"
-}
-```
-
-Request fields:
-
-| Field | Default | Description |
-| --- | --- | --- |
-| `prompt` | required | User content |
-| `system` | `""` | System prompt, folded into the user message before sending |
-| `max_tokens` | `1024` | Maximum output tokens; also supports `temperature`, `timeout`, `extra_body`, `label` |
-| `disable_thinking` | `false` | Disables thinking; also sends `reasoning_effort: none` for OpenAI |
-| `background` | `false` | Enables the background retry policy when `true` |
+A successful response returns the generated text. Failures still return HTTP 200 with a readable error and failure reason. The request carries the user prompt and an optional system prompt, plus options such as output length limit, thinking toggle, timeout, and background retry; see the [REST API reference](../reference/rest-api.md) for public fields.
 
 System prompt folding: every call sends a single `role: user` message and never sends `role: system`. When `system` is non-empty, it is folded with the prompt into one message:
 
@@ -78,15 +59,7 @@ Background retry and timeouts:
 - Calls attempt once by default. With `"background": true` or a background retry policy, total attempts are capped at 2 and only transient failures are retried (timeouts, connection/protocol errors, 429, 5xx), with exponential backoff starting around 0.5 seconds.
 - The read timeout comes from `llm.timeout`; the connect phase is capped at 2 seconds. Do not add another retry loop around the call. Exceeding the rate limit returns HTTP 429 with `Retry-After`.
 
-Common failure kinds (`kind`; full list in the `llm` section of `contracts/prompts.json`):
-
-| Kind | Meaning |
-| --- | --- |
-| `unconfigured` | Missing endpoint or model |
-| `http_auth` / `http_quota` / `http_rate_limit` | Upstream returned 401/403, 402, or 429 |
-| `http_server` | Upstream returned 5xx |
-| `timeout_read` / `connection` | Timeout or connection error |
-| `invalid_response` / `empty` / `truncated` | Invalid response, empty content, or length truncation |
+Common failures include a missing endpoint or model, upstream authentication or quota failure, rate limiting, upstream service errors, timeouts or connection errors, and invalid, empty, or truncated responses; the gateway explains the reason in readable form.
 
 ## Prompts
 
@@ -134,7 +107,7 @@ The prompt catalog and fingerprints are defined in [`contracts/prompts.json`](..
 ## Cautions
 
 - Model calls are not streaming; `/api/llm/chat` is a single request-response call.
-- Read `apiKey` only from config or environment variables; never commit it or write it to logs. Call logs record only `label`, failure kind, status code, duration, and retry metadata, not prompts, upstream responses, or keys.
+- Read `apiKey` only from config or environment variables; never commit it or write it to logs. Call logs record only the call label, failure kind, status code, duration, and retry metadata, not prompts, upstream responses, or keys.
 - Prompt bodies are sent to the upstream model; do not include real private information.
 - Override files are language-independent; switching `GATEWAY_LANG` only affects built-in prompt selection.
 - In multi-tenant deployments, reload clears only the caller tenant's cache.

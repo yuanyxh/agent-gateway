@@ -13,7 +13,7 @@ agent-gateway projects register --project-id sample-app --root /tmp/sample-app
 agent-gateway projects list
 ```
 
-登记结果输出为 JSON：`{"project_id": "sample-app", "root": "/tmp/sample-app", "tenant_id": "local"}`。登记表保存在租户根目录的 `projects.json`，同名 `project_id` 再次登记会覆盖根目录；也可以在租户的 `agent-gateway.yaml` 中用 `projects` 列表声明只读条目。未登记、相对路径、包含 `..`、符号链接越界以及命名租户归属不匹配的请求都会返回 `project_path_denied`。
+登记成功后会输出已登记项目的信息。登记表保存在租户根目录的 `projects.json`，同名 `project_id` 再次登记会覆盖根目录；也可以在租户的 `agent-gateway.yaml` 中用 `projects` 列表声明只读条目。未登记、相对路径、包含 `..`、符号链接越界以及命名租户归属不匹配的请求都会被拒绝。
 
 ### 建立索引
 
@@ -22,7 +22,7 @@ agent-gateway graph index --root /tmp/sample-app --json
 agent-gateway graph status --root /tmp/sample-app --json
 ```
 
-`graph index` 输出包含 `ok`、`stats`（`nodes`、`edges`、`stale`、`files`、`symbols`、`unresolved` 等）、`db_path`、`elapsed_ms`、`failed_files` 与 `partial_parse_files`。`graph status` 返回 `up_to_date`、`stats` 与构建时间等元数据；数据库不存在时 `up_to_date` 为 `false`。命令成功时退出码为 0，否则为 1。
+`graph index` 输出建图结果与文件、符号、边等统计；`graph status` 报告索引是否最新以及构建时间等元数据，数据库不存在时报告未建立索引。命令成功时退出码为 0，否则为 1。
 
 ### 项目声明配置
 
@@ -58,7 +58,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 
 ### 状态目录
 
-图数据库、日志与锁保存在租户根目录下，默认位于 `<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/`，包含 `graph.sqlite`、`graph.log`（JSON Lines）与 `refresh.lock`。旧位置 `<project_root>/.agent-gateway/graph.sqlite` 不会被读取或迁移，升级后需要重新建图；项目目录内的 `.agent-gateway/` 只放声明配置 `config.json`。更多文件说明见[文件与日志](../reference/files-and-logs.md)。
+图数据库、日志与锁保存在租户根目录下，默认位于 `<租户根目录>/projects/<项目根目录哈希前 16 位>/`，包含 `graph.sqlite`、`graph.log`（JSON Lines）与 `refresh.lock`。旧位置 `<项目根目录>/.agent-gateway/graph.sqlite` 不会被读取或迁移，升级后需要重新建图；项目目录内的 `.agent-gateway/` 只放声明配置 `config.json`。更多文件说明见[文件与日志](../reference/files-and-logs.md)。
 
 ## 支持语言
 
@@ -73,7 +73,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 | `.vue` | `vue` |
 | `.m`、`.h` | `objc` |
 
-索引只做静态符号解析，不执行代码。隐藏目录（名称以 `.` 开头）以及 `node_modules`、`dist`、`build`、`target`、`vendor`、`out`、`__pycache__` 等依赖与构建目录会被跳过；单个文件超过 1 MiB 时跳过并记录 `skipped_large`。
+索引只做静态符号解析，不执行代码。隐藏目录（名称以 `.` 开头）以及常见包管理器依赖、构建与缓存目录会被跳过；单个文件超过 1 MiB 时跳过并记录日志。
 
 ## 查询示例
 
@@ -96,7 +96,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 ```
 
 - 省略 `query` 且未传 `file_path` 时返回项目图概览（文件、符号、边、语言分布与构建时间）；省略 `query` 但提供 `file_path` 时列出匹配该路径的文件。
-- 返回 `status`（`ok`、`no_match` 或 `error`）与 `results`，每条结果含 `name`、`kind`、`file`、`startLine`、`endLine`、`callerCount` 与 `topCallers`。
+- 返回匹配状态与结果列表，每条结果给出符号名、种类、文件位置、行列范围、调用方数量与主要调用方。
 
 ### `project_impact`
 
@@ -119,7 +119,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 - `target` 支持符号名、`Class.method`、文件路径或 `file:<路径>`；`direction` 取 `callers`（默认，入边）、`callees`（出边）或 `both`；`depth` 为最大跳数，默认 2。
 - `includeStale` 为 `true` 时包含文件变更后标记为 stale 的旧边。
 
-返回 `status`、`target`、`direction`、`groups`（每组含 `resolver`、`confidence`、`weak` 与 `items`，元素含 `file`、`symbol`、`line`、`kind`、`hop`）、`total`、`truncated`、`stale`、`coverage` 与 `builtAt`；被截断时附带建议，同名候选在 `alternatives` 中给出。MCP 查询会为已登记项目调度一次后台刷新（约 30 秒后启动），不阻塞等待扫描；需要立即获得最新结果时手动执行 `agent-gateway graph index --root <path>`。
+返回影响分析分组、总计、截断与陈旧标记以及覆盖率与构建时间；结果按解析可信度分组，被截断时附带建议，同名候选会一并给出。MCP 查询会为已登记项目调度一次后台刷新（约 30 秒后启动），不阻塞等待扫描；需要立即获得最新结果时手动执行 `agent-gateway graph index --root <path>`。
 
 ## 配置
 
@@ -129,13 +129,13 @@ agent-gateway graph status --root /tmp/sample-app --json
 | `graph.languages` | `[]` | 无 | 全局语言白名单；项目配置 `graph.languages` 为空时的回退值，空列表使用全部内置解析器 |
 | `projects` | `[]` | 无 | 租户级项目条目列表，合并进项目白名单 |
 
-`graph.stateDir` 与 `GATEWAY_PROJECT_DIR` 不接受绝对路径、`..` 逃逸或符号链接逃逸，违规时返回 `project_path_denied`。
+`graph.stateDir` 与 `GATEWAY_PROJECT_DIR` 不接受绝对路径、`..` 逃逸或符号链接逃逸，违规时拒绝请求。
 
 ## 注意事项
 
-- 未登记路径、相对路径、越界路径与命名租户归属不匹配都会以 `project_path_denied` 拒绝；`path` 可以是登记根目录下的任意绝对子路径，但解析后统一归属登记根目录。
+- 未登记路径、相对路径、越界路径与命名租户归属不匹配都会被拒绝；`path` 可以是登记根目录下的任意绝对子路径，但解析后统一归属登记根目录。
 - 图只覆盖静态可解析的符号与引用；动态引用、反射与多级再导出不在覆盖范围内，结果通过 `resolver`、`confidence` 与 `coverage` 标注可信度。
-- 语法错误较多的文件可能只部分解析，数量计入 `partial_parse_files`；解析失败不会中断整库构建。
+- 语法错误较多的文件可能只部分解析，并在统计中体现；解析失败不会中断整库构建。
 - 项目配置文件版本不是 2、JSON 损坏或包含凭据类字段时会被忽略或清理，运行前检查日志确认配置已生效。
 - 语言的扩展名映射见 [`contracts/graph.json`](../../../contracts/graph.json)。
 

@@ -32,7 +32,7 @@ flowchart TD
 
 ## 数据流与存储
 
-- **Qdrant 是记忆主存储**：热层保存原始记忆条目，冷层保存整理后的知识与摘要，归档层是与热层同存储的 `<hot>_archive` collection；默认使用本地目录 `data/qdrant/`，也可配置远程 `QDRANT_URL`。元数据更新直接写 `set_payload`，避免触发重嵌入。
+- **Qdrant 是记忆主存储**：热层保存原始记忆条目，冷层保存整理后的知识与摘要，归档层是与热层同存储的 `<hot>_archive` collection；默认使用本地目录 `data/qdrant/`，也可配置远程 `QDRANT_URL`。元数据更新直接修改存储中的 payload，避免触发重嵌入。
 - **`memory_graph.sqlite` 是图投影**：实体、事实、锚点、摘要与神经元网络。写入意图进入 `data/memory_sync.sqlite` outbox，由后台任务或对账脚本投影；SQLite 备份统一使用 `VACUUM INTO`。
 - **笔记与摘要**：`notes/` 目录是笔记检索与摘要产出的输入输出位置，摘要错误追加写入 `pipeline_error_log.jsonl`。
 - **用量与质量**：`token_usage.sqlite`、`tool_output.sqlite` 记录模型代理用量与工具输出；质量与 trace 数据按租户隔离存储。
@@ -40,15 +40,15 @@ flowchart TD
 ## 依赖方向与配置
 
 - 依赖方向为 `core/ ← services/* ← services/mcp/`：`core` 不得导入 `services`，领域服务不得导入 `services.mcp`；`cli/` 只构建契约与提供命令入口，领域服务不得反向导入 `cli`。这些规则由 AST 测试守卫。
-- 类型边界统一走 `core/types.py` 的 `JsonValue`、`BoundaryError` 与 `require_*`/`optional_object`；配置、REST/MCP、快照与 mesh/proxy 入参不得保留未解释的 `cast(Any)` 或 `type: ignore`。
-- 配置读取唯一入口是 `core/config.py` 的 accessor，解析顺序为 env → 租户 YAML → 默认值，并支持 `context`；`config_loader` 按文件指纹热重载。禁止模块级配置、租户或路径快照，禁止把配置值写成默认参数（AST 守卫）。
+- 类型边界统一走 `core/types.py` 的边界类型与校验辅助；配置、REST/MCP、快照与 mesh/proxy 入参不得保留未解释的类型强转或类型忽略。
+- 配置读取唯一入口是 `core/config.py` 的 accessor，解析顺序为 env → 租户 YAML → 默认值，并支持 `context`；配置加载器按文件指纹热重载。禁止模块级配置、租户或路径快照，禁止把配置值写成默认参数（AST 守卫）。
 - 配置键全部静态登记在 `core/config_schema.py`，检索、搜索与质量默认值集中在 `core/config_defaults.py`；模型规格在 `core/models.py`，嵌入器在 `core/embedder.py`，持久化文件与迁移表在 `core/storage.py`。
 
 ## 多租户与鉴权边界
 
-- `core/tenant.py` 定义 frozen 的 `TenantContext` / `RequestContext` 与解析器，根目录归一化并拒绝路径逃逸，稳定错误码 `tenant_invalid`。命名租户从 `<root>/agent-gateway.yaml` 读取配置；进程级 env 覆盖只对 local 租户生效。
-- 认证在 `core/auth.py` 按租户 `server.auth.mode` 处理：`local` 仅回环且拒绝非空 `Authorization`；`jwt` 验签并解析 claims，JWKS 缓存按租户与 issuer 隔离，`server.auth.members` 缺失按失败关闭处理。错误码 `unauthorized`、`invalid_token`。
-- `core/principal.py` 定义 `Principal`、`ScopeRef`（`tenant:<tid>`、`tenant_public:<tid>`、`personal:<slug>`）与可写 scope；`core/access.py` 校验写权限，越权返回 403 `scope_forbidden`。管理接口与高消耗接口经 `core/rate_limit.py` 限流（429 `rate_limited` + `Retry-After`）。
+- `core/tenant.py` 定义 frozen 的 `TenantContext` / `RequestContext` 与解析器，根目录归一化并拒绝路径逃逸，租户配置非法时稳定拒绝请求。命名租户从 `<root>/agent-gateway.yaml` 读取配置；进程级 env 覆盖只对 local 租户生效。
+- 认证在 `core/auth.py` 按租户 `server.auth.mode` 处理：`local` 仅回环且拒绝非空 `Authorization`；`jwt` 验签并解析 claims，JWKS 缓存按租户与 issuer 隔离，`server.auth.members` 缺失按失败关闭处理。未认证或令牌无效时拒绝请求。
+- `core/principal.py` 定义身份与范围引用（租户、租户公开与个人范围）及可写范围；`core/access.py` 校验写权限，越权返回 403。管理接口与高消耗接口经 `core/rate_limit.py` 限流（429 与 `Retry-After`）。
 - `server.mesh.token` 只用于 gateway 之间的 Mesh 请求；配置后错误 token 不回退 loopback，非回环 bind 且启用 Mesh 时必须配置令牌。多租户部署由 `TenantProcessSupervisor` 按租户拉起 worker，状态写入各租户根目录。
 - 指标与 trace 按当前认证租户过滤或分片，禁止租户、用户等高基数标签。
 
@@ -63,7 +63,7 @@ flowchart TD
 
 - **LLM 传输**：不回传 `role=system`，系统提示词与正文折叠为单条 user 消息；仅瞬时故障可重试，总尝试上限 2，默认单次，后台任务显式开启，禁止与调用方重试环叠加；读取超时按 `llm.timeout` 解析。失败分类、重试常量与折叠模板单一来源为 `core/llm_contract.py`，经 `contracts/prompts.json` 导出给宿主。
 - **提示词**：位于包内 `src/agent_gateway/prompts/<lang>/`，front-matter 必须声明 `group`；长驻进程统一经 `prompt_loader.prompt()` 读取以受缓存失效覆盖，覆盖文件保存后调用 `POST /api/prompts/reload`。
-- **质量评分**：输入必须是原始正文，禁止使用标题、摘要等展示字段；`rules` 引擎按原始结构硬门槛短路；LLM 响应必须带形态、类别、门槛、逐字引文与扣分等字段，校验失败按 `invalid_response` 重试；分数由程序计算，截断以 `truncated` 信号参与缓存键。
+- **质量评分**：输入必须是原始正文，禁止使用标题、摘要等展示字段；`rules` 引擎按原始结构硬门槛短路；LLM 必须按约定结构给出评分依据（含门槛与类型的逐字引文、各维度得分与扣分说明），校验失败按响应非法重试；分数由程序计算，截断以 `truncated` 信号参与缓存键。
 - **Mesh**：文件目录注册表（无数据库）、不保投递不重试、网关即代理转发前探测存活；反向注册只接受已鉴权 peer 的特定卡片。
 - **检索**：每个排序信号有独立开关；查询同义词只来自用户配置；禁止新增无评测来源的固化阈值。
 

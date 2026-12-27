@@ -29,7 +29,7 @@ server:
 | --- | --- | --- |
 | `server.mesh.enabled` | `true` | Whether Mesh routes and tools are enabled |
 | `server.mesh.gatewayId` | empty | Gateway identifier; defaults to `gw-<hostname>` (named tenants include a hash prefix) and must be unique per tenant in multi-tenant mode |
-| `server.mesh.dataDir` | empty | Service card and inbox directory; defaults to `<tenant_root>/mesh` |
+| `server.mesh.dataDir` | empty | Service card and inbox directory; defaults to `<tenant root>/mesh` |
 | `server.mesh.token` | empty | Shared Bearer token between gateways; required when `bind` is non-loopback |
 | `server.mesh.heartbeatTtlSeconds` | `120` | Heartbeat validity configuration in seconds |
 | `server.mesh.peers` | `[]` | Peer gateway list; each entry has `name`, `baseUrl`, and `token` |
@@ -45,21 +45,21 @@ curl -sS -X POST http://127.0.0.1:9001/mesh/register \
   -d '{"card":{"id":"demo-agent","name":"demo-agent","kind":"agent","transport":"directory","endpoint":"demo-agent","startable":true}}'
 ```
 
-`endpoint` is a relative subdirectory under the inbox root and defaults to the service id. The response returns the full card with `owner_gateway` filled in as the current gateway.
+`endpoint` is a relative subdirectory under the inbox root and defaults to the service id. The response returns the full card with the owning gateway filled in as the current gateway.
 
 2. Send a message and read the inbox:
 
 ```bash
 curl -sS -X POST http://127.0.0.1:9001/mesh/send \
   -H 'Content-Type: application/json' \
-  -d '{"message":{"sender":"planner","recipient":"demo-agent","kind":"task","payload":{"task_id":"t-001"}}}'
+  -d '{"message":{"sender":"planner","recipient":"demo-agent","kind":"task","payload":{"subject":"t-001"}}}'
 ```
 
 ```json
 {"name": "service_inbox", "arguments": {"service_id": "demo-agent", "limit": 20}}
 ```
 
-Messages to a local directory target are written as inbox files and set the target status to `pending` (`starting` for a start message). If the target is offline and the message is not a start request, the call returns `target_offline` with a `startable` hint in the response.
+Messages to a local directory target are written as inbox files and set the target status to `pending` (`starting` for a start message). If the target is offline and the message is not a start request, the call is rejected with a hint about whether the target can be started.
 
 3. Inspect services, heartbeat, and probe:
 
@@ -67,11 +67,11 @@ Messages to a local directory target are written as inbox files and set the targ
 curl -sS http://127.0.0.1:9001/mesh/services
 ```
 
-Heartbeat and probing are also available as MCP tools: `service_heartbeat` (`{"service_id":"demo-agent","status":"ready"}`) and `service_probe` (`{"service_id":"demo-agent"}`). For cross-gateway forwarding, calling `/mesh/send` on gateway B for a service on gateway A makes the gateway look up the target on peers and forward; the response carries `forwarded: true`. Gateway-to-gateway calls time out after 3 seconds and return `peer_unreachable` when unreachable.
+Heartbeat and probing are also available as MCP tools: `service_heartbeat` (`{"service_id":"demo-agent","status":"ready"}`) and `service_probe` (`{"service_id":"demo-agent"}`). For cross-gateway forwarding, calling `/mesh/send` on gateway B for a service on gateway A makes the gateway look up the target on peers and forward; the response marks it as forwarded. Gateway-to-gateway calls time out after 3 seconds and return an error when unreachable.
 
 ## Tools, messages, and status
 
-When Mesh is enabled, 8 MCP tools are registered and their results are JSON strings; when Mesh is disabled they return `{"ok": false, "error_code": "mesh_disabled"}`.
+When Mesh is enabled, 8 MCP tools are registered and their results are JSON strings; when Mesh is disabled, tool calls fail with a message that Mesh is not enabled.
 
 | Tool | Purpose |
 | --- | --- |
@@ -84,22 +84,13 @@ When Mesh is enabled, 8 MCP tools are registered and their results are JSON stri
 | `service_inbox` | Read a local directory inbox; returns the latest 20 messages by default |
 | `service_start` | Send a control start message to a `startable` service |
 
-Message `kind` values: `notify`, `task`, `reply`, `control`. `service_start` sends a `control` message with `sender="gateway"` and `payload={"action":"start"}`; it does not start a process directly and returns `already_running` when the target is alive with a status other than `offline`.
+Message `kind` values: `notify`, `task`, `reply`, `control`. `service_start` sends a start control message as the gateway; it does not start a process directly and reports that the target is already running when it is alive with a status other than `offline`.
 
-Service `status` values: `offline`, `starting`, `ready`, `pending`, `busy`, `blocked`. Expired cards remain readable and show `offline`; liveness is `now - heartbeat_at <= ttl_seconds`. Message `payload` is a JSON object and must not exceed 65536 bytes when serialized.
+Services are offline, starting, ready, pending, busy, or blocked. Expired cards remain readable and show as offline; liveness means the time since the latest heartbeat is within the heartbeat TTL. Message `payload` is a JSON object and must not exceed 65536 bytes when serialized.
 
 ## Service cards and routes
 
-| Field | Description |
-| --- | --- |
-| `id` / `name` | Unique service id (matching `^[A-Za-z0-9._-]{1,64}$`) and display name; both required |
-| `kind` | `workspace`, `agent`, `gateway`, or `custom`; defaults to `agent` |
-| `transport` | `directory` or `http`; defaults to `directory` |
-| `endpoint` | Delivery address: an inbox subdirectory for directory cards, or a same-origin URL for a configured peer for http cards |
-| `capabilities` | Capability tag array |
-| `status` | One of the six statuses; defaults to `ready` |
-| `startable` | Whether `service_start` may start it; defaults to `false` |
-| `ttl_seconds` | Heartbeat validity in seconds; defaults to `120` |
+A service card must provide a unique id (matching `^[A-Za-z0-9._-]{1,64}$`) and a display name. It may declare the service kind (`workspace`, `agent`, `gateway`, or `custom`; defaults to `agent`), transport (`directory` for an inbox subdirectory or `http` for a same-origin address on a configured peer; defaults to `directory`), delivery endpoint, capability tags, initial status (default `ready`), whether `service_start` may start it (default `false`), and heartbeat TTL in seconds (default `120`).
 
 Routes:
 
@@ -114,29 +105,23 @@ Routes:
 | `GET /mesh/health` | Gateway identity check returning `{"ok": true, "gateway": "<gatewayId>"}` |
 | `GET /.well-known/agent-card.json` | Service card of the current gateway (`kind=gateway`, `transport=http`, `capabilities=["mesh"]`) |
 
-There is no separate HTTP route for reading an inbox; use the MCP tool `service_inbox`. The registry caps at 500 cards; when full it first prunes expired or unreadable cards and returns `registry_full` if no slot frees up.
+There is no separate HTTP route for reading an inbox; use the MCP tool `service_inbox`. The registry caps at 500 cards; when full it first prunes expired or unreadable cards and rejects registration if no slot frees up.
 
 ## Security and limits
 
 - `/mesh/*` and `/.well-known/agent-card.json` share a request guard: when `Authorization` is present it must match `Bearer <server.mesh.token>`; when absent only loopback origins are allowed; with `advertiseUrl` configured, `Host` and `Origin` must match the allowlists.
-- `/mesh/register` and `/mesh/deregister` accept local origins only; remote requests return 401 `unauthorized` before parsing the body.
-- Remote sends may carry `sender_card`; only `workspace` or `agent` cards are absorbed, `ttl_seconds` is capped at 300, and an existing card with the same id is never overwritten.
+- `/mesh/register` and `/mesh/deregister` accept local origins only; remote requests return 401 before parsing the body.
+- Remote sends may carry a sender card; only `workspace` or `agent` cards are accepted, their TTL is capped at 300 seconds, and an existing card with the same id is never overwritten.
 - A directory card's `endpoint` must stay inside the inbox root; an http card must share an origin with a configured peer's `baseUrl`.
 - `server.mesh.token` is used only for gateway-to-gateway Mesh calls and does not replace tenant authentication for REST or MCP (see [Multi-tenancy and authentication](multi-tenant.md)).
 - Delivery, ordering, and persistence are not guaranteed; there is no automatic retry or dead-letter queue. Deregistering or capacity pruning moves cards to `services/.trash/`. Inbox files are not cleaned automatically.
 
-Common error codes:
+Common failure cases:
 
-| Error code | HTTP status | Meaning |
-| --- | --- | --- |
-| `invalid_card` / `invalid_message` | 400 | Invalid card, message, or heartbeat fields |
-| `unauthorized` | 401 | Guard rejection or non-local register/deregister |
-| `target_unknown` | 404 | Service does not exist or cannot be found |
-| `target_offline` | 409 | Target is offline or not startable |
-| `registry_full` | 409 | Card limit reached with no prunable cards |
-| `payload_too_large` | 413 | Message payload exceeds 65536 bytes |
-| `invalid_host` / `invalid_origin` | 421 / 403 | Host or Origin is not in the allowlist |
-| `peer_unreachable` | 502 | Peer unreachable or health probe failed; local write failure returns 500 `delivery_failed` |
+- Invalid card, message, or heartbeat fields return 400; authentication failure or non-local registration returns 401.
+- A missing or unresolvable service returns 404; an offline or non-startable target, or a full registry, returns 409.
+- A message over 65536 bytes returns 413; a Host or Origin outside the allowlist returns 421 or 403.
+- An unreachable peer or failed health probe returns 502; a local write failure returns 500. Responses include a readable reason.
 
 ## Related
 

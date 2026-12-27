@@ -86,10 +86,10 @@ curl -s http://127.0.0.1:9001/health
 ```
 
 ```json
-{"status": "ok", "service": "demo-mcp", "ready": true, "tenant_id": "local", "components": {"memory_worker": {"status": "ok"}, "scheduler_worker": {"status": "ok"}, "gateway_edge": {"status": "ok"}}}
+{"status": "ok", "service": "demo-mcp", "ready": true, "tenant_id": "local"}
 ```
 
-`ready: true` means both the memory and scheduler workers are available. You can query the same endpoint with `agent-gateway runtime health --json`.
+A ready health check means both the memory and scheduler workers are available. You can query the same endpoint with `agent-gateway runtime health --json`.
 
 ## Connect an MCP client
 
@@ -118,7 +118,7 @@ The tool result is JSON text in `result.content[0].text`:
 {"success": true, "memory_id": "a50d6987-781b-4e3b-a08a-36475fc1528d", "layer": "hot", "deduped": false}
 ```
 
-After writing, search with `recall` using keywords such as `["sample-app", "pagination"]`; wait until `/health` reports `ready: true` before calling tools. See the [MCP tools reference](reference/mcp-tools.md) for every tool.
+After writing, search with `recall` using keywords such as `["sample-app", "pagination"]`; wait until the health check reports ready before calling tools. See the [MCP tools reference](reference/mcp-tools.md) for every tool.
 
 ## Enable the model proxy and LLM (optional)
 

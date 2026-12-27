@@ -31,7 +31,7 @@ curl -s http://127.0.0.1:9001/api/read \
   -d '{"url": "https://example.com/article", "max_chars": 4000}'
 ```
 
-成功响应包含 `markdown`、`title`、`truncated`、`tier`（命中层级：`local`、`defuddle`、`jina` 或 `render`）、`attempts`（各层尝试记录）、`chars` 与可选的 `warnings`；失败响应包含 `ok: false`、`error_code`、`message`、`attempts`、`failure_kind` 与可选的 `hint`。
+成功时返回转换后的 Markdown 与标题，并说明结果是否截断、由哪一层读取（`local`、`defuddle`、`jina` 或 `render`）、各层尝试情况与可选警告；失败时给出可读错误、失败原因、各层尝试与可选建议。
 
 ### 分级回退
 
@@ -42,7 +42,7 @@ curl -s http://127.0.0.1:9001/api/read \
 3. 渲染层（仅 `render=true`）：调用 `GATEWAY_RENDER_PROVIDER` 注入的宿主渲染命令获取动态页面，再走同一套正文提取。
 
 - 本地层得到短页时先暂存并继续尝试；后续仍未得到正常内容则返回本地短页并附警告。代理层短页仅在开启 `render` 时继续，否则直接返回并附警告。
-- 没有任何层级产出可读内容时返回 `all_tiers_failed`，`failure_kind` 取最具决定性的失败原因。
+- 所有层级都未产出可读内容时报告全部层级失败，并说明最具决定性的失败原因。
 
 渲染器配置示例：
 
@@ -50,7 +50,7 @@ curl -s http://127.0.0.1:9001/api/read \
 export GATEWAY_RENDER_PROVIDER='{"command": ["/usr/local/bin/your-renderer", "--url", "{url}", "--timeout", "{timeout}"], "timeout": 30}'
 ```
 
-渲染命令必须在标准输出最后一行返回 `{"ok": true, "html": "<html>...</html>", "final_url": "..."}`；`timeout` 最小为 5 秒。未配置或命令不存在时记为 `renderer_unavailable` 并回退已有结果，不会让读取本身失败。
+渲染命令必须在标准输出最后一行返回包含成功标记、HTML 与最终 URL（可选）的 JSON（字段约定见配置指南中的渲染命令说明）；`timeout` 最小为 5 秒。未配置或命令不存在时记录渲染不可用并回退已有结果，不会让读取本身失败。
 
 ### 付费墙与拦截分类
 
@@ -58,14 +58,14 @@ export GATEWAY_RENDER_PROVIDER='{"command": ["/usr/local/bin/your-renderer", "--
 
 - HTTP 401、402、403 检查解压后的响应体，命中付费墙标记或状态码为 402 时本地层直接以 `paywall` 终止，不再尝试代理或渲染层。
 - 付费墙判定取正文前 20000 字符：正文短于 1500 字符时任一强/弱标记命中即判定；否则需要强标记至少 2 个，或强标记至少 1 个且弱标记至少 2 个。
-- 未命中付费墙标记的普通 401、403、429 记为对应错误码，仍可在 `use_proxy=true` 时尝试代理层；全部失败时 `failure_kind` 为 `blocked`。
-- 404 与 410 表示 URL 无效，本地层直接终止；登录壳归为 `login_shell`，空内容归为 `empty_content`，渲染失败归为 `renderer_unavailable` / `render_timeout` / `render_failed`。
+- 未命中付费墙标记的普通 401、403、429 会按对应状态报告，仍可在 `use_proxy=true` 时尝试代理层；全部失败时归类为被拦截。
+- 404 与 410 表示 URL 无效，本地层直接终止；登录壳、空内容与渲染失败会分别归类并在结果中说明。
 
 ### URL 规则与标记配置
 
-- 只接受带主机的绝对 `http`/`https` URL，否则返回 `invalid_url`。
-- 路径以 `.pdf` 结尾或响应体以 `%PDF-` 开头时返回 `unsupported_format`，内置读取器不支持 PDF。
-- `read.unsupportedHosts`（环境变量 `READ_UNSUPPORTED_HOSTS`，JSON 数组）拒绝指定主机及其子域名，命中返回 `unsupported_site`。
+- 只接受带主机的绝对 `http`/`https` URL，否则拒绝请求。
+- 路径以 `.pdf` 结尾或响应体以 `%PDF-` 开头时报告格式不支持，内置读取器不支持 PDF。
+- `read.unsupportedHosts`（环境变量 `READ_UNSUPPORTED_HOSTS`，JSON 数组）拒绝指定主机及其子域名，命中时提示不支持的站点。
 - `read.urlRewrites` 是按顺序执行的正则替换列表，每项含 `pattern` 与 `replacement`；非法正则记录告警并跳过。
 
 ```yaml
@@ -114,7 +114,7 @@ read:
 
 搜索流程：包含 CJK 字符的查询使用 `search.order.cjk`，其他查询使用 `search.order.latin`；显式传入 `engines` 时以传入顺序为准。冷却期与未知引擎会被跳过；候选数达到目标后停止级联，或 `search.runtime.parallel` 开启时按 `concurrency` 并发请求并在 `timeoutSeconds` 截止。结果经过跳转链接还原、去重、相关性排序后截取到 `limit`；`fetch_top` 大于 0 时抓取前几个结果页，过短页面跳过，总正文预算为 16000 字符。
 
-返回字段包括 `query`、`results`（每项含 `id`、`title`、`url`、`snippet`、`engine`、`score`，可选 `date`）、`pages`（`id`、`url`、`title`、`markdown`、`chars`）、`elapsed_ms`；抓取失败记在 `page_errors`，无结果时返回 `error` 与 `engine_report`。
+返回查询、搜索结果（标题、URL、摘要、引擎、分数与可选日期）、抓取页面（标题、URL、Markdown、字符数）与总耗时；抓取失败与无结果时的原因会单独说明。
 
 ### 搜索引擎配置
 
