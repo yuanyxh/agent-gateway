@@ -943,18 +943,19 @@
     ],
     "anthropic_version": "2023-06-01",
     "default_target": {
-      "endpoint": "<SUMMARY_API_URL>/chat/completions",
+      "endpoint": "http://127.0.0.1:<proxy_port>/raw/v1/chat/completions",
       "model": "<SUMMARY_MODEL>",
-      "api_key": "<AI_API_KEY>",
-      "api_format": "openai"
+      "api_format": "openai",
+      "routing": "local model proxy exact model/alias match; unknown model rejected"
     },
     "headers": {
       "openai": {
-        "authorization": "Bearer <api_key>",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "internal_route": "X-Gateway-Internal-Route",
+        "internal_route_value": "strict",
+        "internal_token": "X-Gateway-Internal-Token"
       },
       "anthropic": {
-        "x-api-key": "<api_key>",
         "anthropic-version": "2023-06-01",
         "content-type": "application/json"
       }

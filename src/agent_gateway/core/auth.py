@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -21,6 +23,10 @@ from agent_gateway.core.conventions import (
     ERROR_INVALID_TOKEN,
     ERROR_UNAUTHORIZED,
     format_utc_timestamp,
+)
+from agent_gateway.core.llm_contract import (
+    INTERNAL_TOKEN_ENV,
+    INTERNAL_TOKEN_HEADER,
 )
 from agent_gateway.core.observability import Event
 from agent_gateway.core.principal import (
@@ -290,6 +296,15 @@ def _client_host(handler: Any) -> str:
 
 def is_loopback_handler(handler: Any) -> bool:
     return _client_host(handler) in LOOPBACK_HOSTS
+
+
+def internal_token_authorized(handler: Any) -> bool:
+    """True only when the runtime secret matches the host-injected token."""
+    expected = (os.environ.get(INTERNAL_TOKEN_ENV) or "").strip()
+    if not expected:
+        return False
+    provided = _header(handler, INTERNAL_TOKEN_HEADER.lower())
+    return bool(provided) and hmac.compare_digest(provided, expected)
 
 
 def _bearer_token(handler: Any) -> str:

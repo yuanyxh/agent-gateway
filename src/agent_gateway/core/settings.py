@@ -251,19 +251,17 @@ class MemoryTuning:
 @dataclass(frozen=True)
 class SummarySettings:
     model: str
-    api_url: str
+    base_url: str
     temperature: float
-    api_key: str
 
     @classmethod
     def from_config(cls, context: TenantContext) -> SummarySettings:
         return cls(
             model=config.summary_model(context),
-            api_url=config.summary_api_url(context),
+            base_url=config.llm_proxy_base_url(context),
             temperature=config.cfg_float(
                 "memory.summary.llmTemperature", 0.1, context=context
             ),
-            api_key=config.ai_api_key(context),
         )
 
 

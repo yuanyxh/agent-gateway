@@ -29,26 +29,8 @@
       ]
     }
   },
-  "key_count": 379,
+  "key_count": 377,
   "keys": {
-    "llm.apiKey": {
-      "path": "llm.apiKey",
-      "type": "string",
-      "default": "",
-      "env": "AI_API_KEY",
-      "env_serialization": "text",
-      "yaml_fallback": true,
-      "owner": "shared",
-      "writable_by": [
-        "host",
-        "gateway"
-      ],
-      "shared": true,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": "env-mapped configuration with YAML fallback"
-    },
     "llm.timeout": {
       "path": "llm.timeout",
       "type": "number",
@@ -92,24 +74,6 @@
       "type": "string",
       "default": "",
       "env": "SUMMARY_MODEL",
-      "env_serialization": "text",
-      "yaml_fallback": true,
-      "owner": "shared",
-      "writable_by": [
-        "host",
-        "gateway"
-      ],
-      "shared": true,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": "env-mapped configuration with YAML fallback"
-    },
-    "llm.baseURL": {
-      "path": "llm.baseURL",
-      "type": "string",
-      "default": "",
-      "env": "SUMMARY_API_URL",
       "env_serialization": "text",
       "yaml_fallback": true,
       "owner": "shared",
@@ -7626,11 +7590,9 @@
       ]
     },
     "shared": {
-      "count": 134,
+      "count": 132,
       "keys": [
         "language",
-        "llm.apiKey",
-        "llm.baseURL",
         "llm.model",
         "llm.timeout",
         "logging.backupCount",

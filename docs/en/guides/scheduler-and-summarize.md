@@ -49,13 +49,13 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 Prerequisites:
 
-- `AI_API_KEY` (or `llm.apiKey` in YAML); the LLM endpoint and model come from `llm.baseURL`/`llm.model` (environment variables `SUMMARY_API_URL`/`SUMMARY_MODEL`).
+- `llm.model` (environment variable `SUMMARY_MODEL`); LLM calls are routed through the local model proxy, so enable `server.proxy` and configure a provider matching that model.
 - `MEMORY_SERVER_URL` points to a reachable gateway REST endpoint such as `http://127.0.0.1:9001`.
 - `NOTES_DIR` or `notes.dir` selects the notes directory (default `<GATEWAY_HOME>/notes`); it should be a git repository, otherwise commit errors are written to the error log.
 
 Pipeline:
 
-1. Acquire the single-instance lock `<GATEWAY_HOME>/summarize.lock` and skip if busy; check the AI key (log `CONFIG` and skip if missing); skip if less than 6 hours have passed since the last full success.
+1. Acquire the single-instance lock `<GATEWAY_HOME>/summarize.lock` and skip if busy; check the LLM model (log `CONFIG` and skip if missing); skip if less than 6 hours have passed since the last full success.
 2. Retry pending cold-layer syncs and report dead letters, then page through `/api/memories/recent` (lookback `summary.memoryDays` days, `summary.memoryLimit` per page).
 3. Filter out processed, non-`active`, non-public memories, those matching `notes.excludeTags`, and those failing quality checks.
 4. Aggregate into groups (multiple merge rounds), then per group generate keywords, search existing notes, decide merge or new, and generate content.
@@ -95,7 +95,6 @@ Manual run example:
 ```bash
 export GATEWAY_HOME="$HOME/.agent-gateway"
 export MEMORY_SERVER_URL="http://127.0.0.1:9001"
-export AI_API_KEY="your-api-key"
 export NOTES_DIR="$HOME/.agent-gateway/notes"
 python -c "import sys; from agent_gateway.services.summarize.summarize import main; sys.exit(main())"
 ```
@@ -103,7 +102,7 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 | Symptom | Action |
 | --- | --- |
 | Outputs `A summarize instance is already running` | Another instance holds the lock; wait or check the running process |
-| Outputs `AI_API_KEY not set` | Configure `AI_API_KEY` or `llm.apiKey` |
+| Outputs `LLM model not configured` | Configure `llm.model` or `SUMMARY_MODEL` |
 | Does not run again within 6 hours | The throttle window is fixed; delete `<GATEWAY_HOME>/summarize_last_run` to rerun immediately |
 | Reports memory fetch failure | Check `MEMORY_SERVER_URL` and whether the gateway and memory worker are ready |
 | Reports no new or no usable memories, or all groups fail or are too short | Check lookback days, processed flags, excluded tags, quality filtering, and LLM configuration |

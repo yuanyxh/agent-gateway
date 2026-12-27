@@ -505,7 +505,7 @@ def runtime_contract() -> dict[str, Any]:
                     "config_key": "server.proxy.port",
                     "launcher_base_port": 8613,
                     "env": "MODEL_PROXY_PORT",
-                    "module_default": 8080,
+                    "module_default": 8613,
                 },
                 "bind": {"default": "127.0.0.1"},
                 "health_path": "/health",

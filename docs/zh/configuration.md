@@ -49,15 +49,13 @@ agent-gateway --check-contracts
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `llm.apiKey` | `""` | 模型 API 密钥；env `AI_API_KEY` |
-| `llm.baseURL` | `""` | OpenAI 兼容接口前缀，客户端自动追加 `/chat/completions`；env `SUMMARY_API_URL` |
 | `llm.model` | `""` | 默认模型名；env `SUMMARY_MODEL` |
 | `llm.timeout` | `120` | 单次模型调用超时（秒），非正数按 120 处理；env `AI_LLM_TIMEOUT` |
 | `language` | `""` | 输出与提示词语言（`zh-Hans` 或 `en`）；env `GATEWAY_LANG` |
 | `logging.maxSize` | `10485760` | 单个日志文件轮转大小（字节）；env `GATEWAY_LOG_MAX_SIZE` |
 | `logging.backupCount` | `3` | 每个日志保留的轮转备份数量；env `GATEWAY_LOG_BACKUP_COUNT` |
 
-模型调用、失败分类与提示词见 [LLM 与提示词](guides/llm-and-prompts.md)。
+内置 LLM 调用只配置模型名，经本地模型代理按模型名路由；需启用 `server.proxy`，并在 `server.proxy.providers` 的 `models` 或 `aliases` 中配置该模型。提供方地址与密钥只配置在 `server.proxy.providers`；模型未命中时请求失败，不回退到其他提供方。模型调用、失败分类与提示词见 [LLM 与提示词](guides/llm-and-prompts.md)。
 
 ## MCP 服务
 

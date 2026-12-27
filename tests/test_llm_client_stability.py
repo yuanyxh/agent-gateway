@@ -24,7 +24,6 @@ def _target(api_format: str = client.API_OPENAI) -> client.LLMTarget:
     return client.LLMTarget(
         endpoint="https://api.example.com/v1/chat/completions",
         model="m",
-        api_key="k",
         api_format=api_format,
     )
 

@@ -80,7 +80,7 @@ This page lists the HTTP interfaces of agent-gateway: `gateway-edge` (default `h
 | GET | `/usage/layers` | Per-request usage records; accepts `level`, `limit`, `offset` |
 | * | `/v1/{path:.*}` | Native Anthropic/OpenAI compatible forwarding |
 | * | `/open/{path:.*}` | Legacy alias with the same rewrites as `/v1` |
-| * | `/raw/{path:.*}` | Transparent forwarding without content rewrites |
+| * | `/raw/{path:.*}` | Transparent forwarding; skips content rewrites while routing, protocol conversion, and usage logging still apply |
 
 ## Endpoint Examples
 

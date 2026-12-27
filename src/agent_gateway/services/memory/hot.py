@@ -304,8 +304,11 @@ def build_mem0_config(
             "provider": "openai",
             "config": {
                 "model": summary.model,
-                "openai_base_url": summary.api_url,
-                "api_key": summary.api_key,
+                "openai_base_url": summary.base_url,
+                # mem0 builds an OpenAI SDK client eagerly and rejects an empty
+                # key. Memory writes use infer=False, so this LLM client is not
+                # called; the placeholder only satisfies construction.
+                "api_key": "local-model-proxy",
                 "temperature": summary.temperature,
             },
         },

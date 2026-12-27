@@ -83,7 +83,7 @@ tail -n 100 "$GATEWAY_CACHE"/llm_client-memory-worker-local.log
 | `QDRANT_PATH`, `QDRANT_URL`, `QDRANT_API_KEY` | Local Qdrant path or remote Qdrant URL and key |
 | `EMBEDDER_MODEL` | Embedding model identifier |
 | `FASTEMBED_CACHE_PATH` | Embedding model cache directory |
-| `AI_API_KEY`, `SUMMARY_MODEL`, `SUMMARY_API_URL` | LLM key, model name, and base URL (mapped to `llm.*`) |
+| `SUMMARY_MODEL` | LLM model name (mapped to `llm.model`) |
 | `GATEWAY_RENDER_PROVIDER` | External command configuration for the `read_url` render tier (JSON) |
 | `READ_UNSUPPORTED_HOSTS` | Hosts rejected by `read_url` |
 | `RETRIEVAL_TRACE` | Enable retrieval tracing |

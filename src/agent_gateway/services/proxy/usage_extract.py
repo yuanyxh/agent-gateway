@@ -9,7 +9,10 @@ from typing import Any
 
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.proxy.proxy_normalize import _result_text as result_text
-from agent_gateway.services.proxy.proxy_protocol import strip_injected_rules
+from agent_gateway.services.proxy.proxy_protocol import (
+    FINISH_REASON_MAP,
+    strip_injected_rules,
+)
 
 
 from agent_gateway.services.proxy.usage_constants import (
@@ -228,6 +231,12 @@ def extract_response_context(usage_data: dict[str, Any]) -> dict[str, Any]:
         or (usage_data.get("delta") or {}).get("stop_reason")
         or ""
     )
+    if not stop_reason:
+        choices = usage_data.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            finish = choices[0].get("finish_reason")
+            if isinstance(finish, str) and finish:
+                stop_reason = FINISH_REASON_MAP.get(finish, finish)
     # Only error and empty responses count as invalid; max_tokens/end_turn/stop_sequence are all normal
     response_valid = 0 if stop_reason == "error" else 1
 

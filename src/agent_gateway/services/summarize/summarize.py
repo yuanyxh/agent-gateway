@@ -82,9 +82,9 @@ def main() -> None:
         print("⚠️ A summarize instance is already running, skipping this run")
         return
 
-    if not sum_llm.configured_api_key():
-        write_error_log("AI_API_KEY not set", code="CONFIG")
-        print("❌ AI_API_KEY not set")
+    if not sum_llm.is_llm_configured():
+        write_error_log("LLM model not configured (ai.model)", code="CONFIG")
+        print("❌ LLM model not configured (ai.model)")
         return
 
     if not _throttle_ai_run():

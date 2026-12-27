@@ -5,6 +5,7 @@ from __future__ import annotations
 from agent_gateway.core.observability import Event
 import json
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,6 +22,12 @@ from agent_gateway.services.proxy.usage_constants import (
 )
 
 _TAG_RE_CACHE: dict[tuple[str, ...], re.Pattern[str]] = {}
+
+#: Re-entry guard: `_ask_model` sends an LLM request through the proxy, whose own
+#: usage recording may walk back into this resolver. The model-backed lookup must
+#: never call itself recursively.
+_ASK_IN_PROGRESS = False
+_ASK_LOCK = threading.Lock()
 
 
 def _tag_re(context: TenantContext | None = None) -> re.Pattern[str]:
@@ -96,22 +103,31 @@ class UsageFieldResolver:
         self, sample_response: dict[str, Any]
     ) -> dict[str, Any] | None:
         """Call the main model to identify the usage field path."""
-        if not llm_client.is_configured():
-            return None
+        global _ASK_IN_PROGRESS
+        with _ASK_LOCK:
+            if _ASK_IN_PROGRESS:
+                return None
+            _ASK_IN_PROGRESS = True
+        try:
+            if not llm_client.is_configured():
+                return None
 
-        prompt = prompt_loader.prompt(
-            "usage_resolver",
-            response_sample=json.dumps(sample_response, indent=2)[:2000],
-        )
+            prompt = prompt_loader.prompt(
+                "usage_resolver",
+                response_sample=json.dumps(sample_response, indent=2)[:2000],
+            )
 
-        raw = await llm_client.achat(
-            prompt,
-            temperature=0,
-            max_tokens=300,
-            timeout=15,
-            label="usage_resolver_ask_failed",
-        )
-        return llm_client.parse_json(raw)
+            raw = await llm_client.achat(
+                prompt,
+                temperature=0,
+                max_tokens=300,
+                timeout=15,
+                label="usage_resolver_ask_failed",
+            )
+            return llm_client.parse_json(raw)
+        finally:
+            with _ASK_LOCK:
+                _ASK_IN_PROGRESS = False
 
     def _get_by_path(self, obj: dict[str, Any], path: str) -> Any:
         """Get a value by dot-separated path."""
@@ -141,22 +157,7 @@ class UsageFieldResolver:
         paths = self._cache.get(key) or self._load_from_db(provider, model, context)
 
         if not paths:
-            usage_data = response_body.get("usage", {})
-            if isinstance(usage_data, dict):
-                if "input_tokens" in usage_data:
-                    paths = {
-                        "input_path": "usage.input_tokens",
-                        "output_path": "usage.output_tokens",
-                        "cache_read_path": "usage.cache_read_input_tokens",
-                        "cache_write_path": "usage.cache_creation_input_tokens",
-                    }
-                elif "prompt_tokens" in usage_data:
-                    paths = {
-                        "input_path": "usage.prompt_tokens",
-                        "output_path": "usage.completion_tokens",
-                        "cache_read_path": "usage.prompt_tokens_details.cached_tokens",
-                        "cache_write_path": "",
-                    }
+            paths = self._standard_paths(response_body)
             if paths:
                 self._cache[key] = paths
                 self._save_to_db(provider, model, paths, context)
@@ -181,7 +182,62 @@ class UsageFieldResolver:
                 return self._zero_usage()
 
         # Extract values using the cached paths
-        usage: dict[str, int] = {
+        usage = self._extract_with_paths(response_body, paths)
+
+        # If all extracted values are 0, the paths may be stale; refresh once.
+        if all(v == 0 for v in usage.values()):
+            refreshed_paths = await self._ask_model(response_body)
+            if refreshed_paths and refreshed_paths != paths:
+                self._cache[key] = refreshed_paths
+                self._save_to_db(provider, model, refreshed_paths, context)
+                usage = self._extract_with_paths(response_body, refreshed_paths)
+                logger.info(
+                    json.dumps(
+                        {
+                            "msg": Event.USAGE_RESOLVER_REFRESHED,
+                            "model": model,
+                            "new_paths": refreshed_paths,
+                        }
+                    )
+                )
+
+        # Standard response shapes are authoritative and may change when the same
+        # model name is routed through a provider with a different protocol.
+        if all(v == 0 for v in usage.values()):
+            detected = self._standard_paths(response_body)
+            if detected is not None:
+                usage = self._extract_with_paths(response_body, detected)
+                if any(v > 0 for v in usage.values()):
+                    self._cache[key] = detected
+                    self._save_to_db(provider, model, detected, context)
+
+        return usage
+
+    @staticmethod
+    def _standard_paths(response_body: dict[str, Any]) -> dict[str, Any] | None:
+        usage_data = response_body.get("usage", {})
+        if not isinstance(usage_data, dict):
+            return None
+        if "input_tokens" in usage_data:
+            return {
+                "input_path": "usage.input_tokens",
+                "output_path": "usage.output_tokens",
+                "cache_read_path": "usage.cache_read_input_tokens",
+                "cache_write_path": "usage.cache_creation_input_tokens",
+            }
+        if "prompt_tokens" in usage_data:
+            return {
+                "input_path": "usage.prompt_tokens",
+                "output_path": "usage.completion_tokens",
+                "cache_read_path": "usage.prompt_tokens_details.cached_tokens",
+                "cache_write_path": "",
+            }
+        return None
+
+    def _extract_with_paths(
+        self, response_body: dict[str, Any], paths: dict[str, Any]
+    ) -> dict[str, int]:
+        return {
             "input_tokens": self._safe_int(
                 self._get_by_path(response_body, paths.get("input_path", ""))
             ),
@@ -195,46 +251,6 @@ class UsageFieldResolver:
                 self._get_by_path(response_body, paths.get("cache_write_path", ""))
             ),
         }
-
-        # If all extracted values are 0, the paths may be stale; refresh once
-        if all(v == 0 for v in usage.values()):
-            refreshed_paths = await self._ask_model(response_body)
-            if refreshed_paths and refreshed_paths != paths:
-                self._cache[key] = refreshed_paths
-                self._save_to_db(provider, model, refreshed_paths, context)
-                usage = {
-                    "input_tokens": self._safe_int(
-                        self._get_by_path(
-                            response_body, refreshed_paths.get("input_path", "")
-                        )
-                    ),
-                    "output_tokens": self._safe_int(
-                        self._get_by_path(
-                            response_body, refreshed_paths.get("output_path", "")
-                        )
-                    ),
-                    "cache_read_tokens": self._safe_int(
-                        self._get_by_path(
-                            response_body, refreshed_paths.get("cache_read_path", "")
-                        )
-                    ),
-                    "cache_write_tokens": self._safe_int(
-                        self._get_by_path(
-                            response_body, refreshed_paths.get("cache_write_path", "")
-                        )
-                    ),
-                }
-                logger.info(
-                    json.dumps(
-                        {
-                            "msg": Event.USAGE_RESOLVER_REFRESHED,
-                            "model": model,
-                            "new_paths": refreshed_paths,
-                        }
-                    )
-                )
-
-        return usage
 
     @staticmethod
     def _safe_int(val: Any) -> int:

@@ -272,6 +272,52 @@ server:
             with self.assertRaises((TenantError, ValueError)):
                 token_proxy.create_app(None)
 
+    async def test_internal_token_authenticates_named_tenant_loopback(self) -> None:
+        for ctx in (self.ctx_a, self.ctx_b):
+            usage_db.init_db(ctx)
+            usage_db.init_tool_output_db(ctx)
+        proxy = TestClient(
+            TestServer(
+                token_proxy.create_app(self.ctx_a, contexts=[self.ctx_a, self.ctx_b])
+            )
+        )
+        await proxy.start_server()
+        try:
+            no_env = await proxy.get(
+                "/usage/summary",
+                headers={
+                    "X-Gateway-Internal-Token": "secret",
+                    "x-tenant-id": "tenant-a",
+                },
+            )
+            self.assertEqual(no_env.status, 401)
+            with mock.patch.dict(
+                os.environ, {"GATEWAY_INTERNAL_TOKEN": "secret"}, clear=False
+            ):
+                ok = await proxy.get(
+                    "/usage/summary",
+                    headers={
+                        "X-Gateway-Internal-Token": "secret",
+                        "x-tenant-id": "tenant-a",
+                    },
+                )
+                self.assertEqual(ok.status, 200)
+                wrong = await proxy.get(
+                    "/usage/summary",
+                    headers={
+                        "X-Gateway-Internal-Token": "wrong",
+                        "x-tenant-id": "tenant-a",
+                    },
+                )
+                self.assertEqual(wrong.status, 401)
+                missing_tenant = await proxy.get(
+                    "/usage/summary",
+                    headers={"X-Gateway-Internal-Token": "secret"},
+                )
+                self.assertEqual(missing_tenant.status, 401)
+        finally:
+            await proxy.close()
+
     async def test_concurrent_tenant_requests_isolate_usage(self) -> None:
         upstream_a, upstream_b = _Upstream(), _Upstream()
         for upstream in (upstream_a, upstream_b):

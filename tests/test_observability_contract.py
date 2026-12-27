@@ -806,7 +806,6 @@ class LLMClientCaptureTest(unittest.TestCase):
         return client.LLMTarget(
             endpoint="https://api.example.invalid/v1/chat/completions",
             model="m",
-            api_key="k",
             api_format=client.API_OPENAI,
         )
 
@@ -869,7 +868,7 @@ class LLMClientCaptureTest(unittest.TestCase):
                     self.assertRegex(payload["timestamp"], TIMESTAMP_PATTERN)
 
         unconfigured = client.LLMTarget(
-            endpoint="", model="", api_key="", api_format=client.API_OPENAI
+            endpoint="", model="", api_format=client.API_OPENAI
         )
         with mock.patch.object(client.logger, "log") as log:
             self.assertIsNone(
@@ -1254,7 +1253,7 @@ class FileSinkTest(unittest.TestCase):
                 "from agent_gateway.llm import client\n"
                 "trace = schedule_status.start('archive')\n"
                 "schedule_status.finish('archive', 'ok', trace_id=trace, result={'ok': True})\n"
-                "target = client.LLMTarget(endpoint='', model='', api_key='', api_format='openai')\n"
+                "target = client.LLMTarget(endpoint='', model='', api_format='openai')\n"
                 "client.chat('synthetic', target=target, label='unit_file')\n"
             )
             result = subprocess.run(

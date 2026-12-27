@@ -49,15 +49,13 @@ agent-gateway --check-contracts
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `llm.apiKey` | `""` | Model API key; env `AI_API_KEY` |
-| `llm.baseURL` | `""` | OpenAI-compatible base URL; the client appends `/chat/completions`; env `SUMMARY_API_URL` |
 | `llm.model` | `""` | Default model name; env `SUMMARY_MODEL` |
 | `llm.timeout` | `120` | Per-call timeout in seconds; non-positive values use 120; env `AI_LLM_TIMEOUT` |
 | `language` | `""` | Output and prompt language (`zh-Hans` or `en`); env `GATEWAY_LANG` |
 | `logging.maxSize` | `10485760` | Log rotation size in bytes; env `GATEWAY_LOG_MAX_SIZE` |
 | `logging.backupCount` | `3` | Rotated backups kept per log; env `GATEWAY_LOG_BACKUP_COUNT` |
 
-Model calls, failure classes, and prompts are covered in [LLM and prompts](guides/llm-and-prompts.md).
+Built-in LLM calls configure only a model name and are routed by that name through the local model proxy; enable `server.proxy` and add the model to a `server.proxy.providers` entry's `models` or `aliases`. Provider addresses and keys belong only in `server.proxy.providers`; an unmatched model fails instead of falling back to another provider. Model calls, failure classes, and prompts are covered in [LLM and prompts](guides/llm-and-prompts.md).
 
 ## MCP service
 

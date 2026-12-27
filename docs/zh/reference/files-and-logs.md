@@ -83,7 +83,7 @@ tail -n 100 "$GATEWAY_CACHE"/llm_client-memory-worker-local.log
 | `QDRANT_PATH`、`QDRANT_URL`、`QDRANT_API_KEY` | 本地 Qdrant 路径或远程 Qdrant 地址与密钥 |
 | `EMBEDDER_MODEL` | 嵌入模型标识 |
 | `FASTEMBED_CACHE_PATH` | 嵌入模型缓存目录 |
-| `AI_API_KEY`、`SUMMARY_MODEL`、`SUMMARY_API_URL` | LLM 密钥、模型名与接口地址（对应 `llm.*`） |
+| `SUMMARY_MODEL` | LLM 模型名（对应 `llm.model`） |
 | `GATEWAY_RENDER_PROVIDER` | `read_url` 渲染 tier 的外部命令配置（JSON） |
 | `READ_UNSUPPORTED_HOSTS` | `read_url` 拒绝的站点列表 |
 | `RETRIEVAL_TRACE` | 开启检索追踪与 trace 记录 |

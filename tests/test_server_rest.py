@@ -111,7 +111,6 @@ class ServerRestTest(unittest.TestCase):
         target = llm_client.LLMTarget(
             endpoint="https://api.example.com/v1/chat/completions",
             model="m",
-            api_key="k",
         )
         cases = [
             (

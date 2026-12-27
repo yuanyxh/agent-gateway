@@ -39,15 +39,16 @@ import httpx
 
 from agent_gateway.core import llm_contract
 from agent_gateway.core.config import (
-    ai_api_key,
+    internal_auth_token,
+    llm_proxy_base_url,
     llm_timeout,
-    summary_api_url,
     summary_model,
 )
 from agent_gateway.core.conventions import format_utc_timestamp
 from agent_gateway.core.llm_contract import FailureKind as FailureKind
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
+from agent_gateway.core.tenant import current_tenant_context
 from agent_gateway.core.types import JsonValue, require_object
 
 # Dedicated log file (~/.cache/agent-gateway/llm_client.log): the single cross-process
@@ -181,55 +182,48 @@ class LLMCallResult:
 
 @dataclass(frozen=True)
 class LLMTarget:
-    """The target of one LLM call (endpoint/model/key/protocol).
+    """The target of one internal LLM call (proxy endpoint/model/protocol).
 
-    The reason the target can be specified explicitly: the classifier hits
-    **a particular provider from the providers table**, not the main model in
-    the `llm` section of the gateway config. When no target is specified,
-    `default_target()` (the main model) is used.
+    The target can be specified explicitly (for example a caller constructing
+    its own endpoint); when omitted, `default_target()` resolves the configured
+    model name and the local model-proxy transparent endpoint.
     """
 
     endpoint: str
     model: str
-    api_key: str = ""
     api_format: str = API_OPENAI
+    tenant_id: str = ""
 
     @property
     def ready(self) -> bool:
-        """Endpoint and model both present = request can be issued.
-
-        **An empty api_key is legal**: a provider config with an empty `apiKey`
-        means "pass through the client key", and this target must still be able
-        to issue a request (without an auth header). Folding it into the
-        can-issue-check would directly break classification for every
-        "passthrough key" provider.
-        """
+        """Endpoint and model both present = request can be issued."""
         return bool(self.endpoint and self.model)
 
     @property
     def configured(self) -> bool:
-        """Full criterion for the main-model path (including key).
+        """Main-model path criterion: model name resolves to a proxy endpoint.
 
-        The main model is a call the proxy issues itself, with no client key to
-        pass through; a missing key is necessarily a 401, so callers use this to
-        skip early the "construct a prompt only to fail" path.
+        Authentication belongs to the provider table inside the model proxy, so
+        the caller only needs a model name and the local proxy endpoint.
         """
-        return self.ready and bool(self.api_key)
+        return self.ready
 
 
-def _legacy_target(context: Any = None) -> LLMTarget:
-    base = summary_api_url(context).strip()
+def _default_target(context: Any = None) -> LLMTarget:
+    ctx = context if context is not None else current_tenant_context()
+    model = summary_model(ctx).strip()
+    base = llm_proxy_base_url(ctx)
     return LLMTarget(
-        endpoint=f"{base.rstrip('/')}/chat/completions" if base else "",
-        model=summary_model(context),
-        api_key=ai_api_key(context),
+        endpoint=f"{base.rstrip('/')}/chat/completions",
+        model=model,
         api_format=API_OPENAI,
+        tenant_id=ctx.tenant_id if ctx is not None else "",
     )
 
 
 def resolve_llm_target(context: Any = None) -> LLMTarget:
-    """Resolve the LLM target from `llm.baseURL`/`llm.model`/`llm.apiKey`."""
-    return _legacy_target(context)
+    """Resolve the LLM target from `llm.model` and the local model proxy."""
+    return _default_target(context)
 
 
 def _resolve_call_target() -> LLMTarget:
@@ -260,13 +254,17 @@ def model_identity() -> str:
 
 
 def _headers(target: LLMTarget) -> dict[str, str]:
-    headers = {"content-type": "application/json"}
+    headers = {
+        "content-type": "application/json",
+        llm_contract.INTERNAL_ROUTE_HEADER.lower(): llm_contract.INTERNAL_ROUTE_STRICT,
+    }
+    token = internal_auth_token()
+    if token:
+        headers[llm_contract.INTERNAL_TOKEN_HEADER.lower()] = token
+    if target.tenant_id:
+        headers["x-tenant-id"] = target.tenant_id
     if target.api_format == API_ANTHROPIC:
         headers["anthropic-version"] = ANTHROPIC_VERSION
-        if target.api_key:
-            headers["x-api-key"] = target.api_key
-    elif target.api_key:
-        headers["authorization"] = f"Bearer {target.api_key}"
     return headers
 
 

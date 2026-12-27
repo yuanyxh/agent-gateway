@@ -9,7 +9,7 @@
     "port_config_key": "server.proxy.port",
     "port_env": "MODEL_PROXY_PORT",
     "port_env_runtime": true,
-    "module_default_port": 8080,
+    "module_default_port": 8613,
     "max_request_body_bytes": 67108864
   },
   "routes": [

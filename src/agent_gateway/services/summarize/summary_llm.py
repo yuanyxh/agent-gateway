@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from agent_gateway.llm import client as llm_client
-from agent_gateway.core.config import ai_api_key, llm_timeout, notes_dir
+from agent_gateway.core.config import llm_timeout, notes_dir
 from agent_gateway.core.observability import SUMMARIZE_ERROR_CODES
 from agent_gateway.core.log_utils import (
     setup_logging,
@@ -23,8 +23,8 @@ SUMMARY_LLM_TEMPERATURE = 0.1
 SUMMARY_API_TIMEOUT = 10
 
 
-def configured_api_key() -> str:
-    return ai_api_key()
+def is_llm_configured() -> bool:
+    return llm_client.is_configured()
 
 
 def notes_path() -> Path:

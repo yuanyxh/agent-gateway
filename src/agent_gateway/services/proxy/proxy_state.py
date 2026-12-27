@@ -6,6 +6,7 @@ from typing import Any
 
 from aiohttp import web
 from agent_gateway.core.observability import Event
+from agent_gateway.core import llm_contract
 from agent_gateway.services.proxy.proxy_protocol import (
     _detect_api_format,
     _inject_system_prompt,
@@ -19,6 +20,7 @@ from agent_gateway.services.proxy.proxy_request_profiles import (
     resolve_request_policy,
 )
 from agent_gateway.services.proxy.proxy_config import (
+    GATEWAY_ERROR_KEY,
     ProxyConfig,
     _api_format_from_path,
     _logged_first_body,
@@ -79,6 +81,29 @@ async def handle_proxy(request: web.Request) -> web.StreamResponse:
     if request.method == "GET" and path == "v1/models":
         return await _handle_models(request)
     state = await _prepare_request(request, path, raw=raw, cfg=cfg)
+    strict = (
+        request.headers.get(llm_contract.INTERNAL_ROUTE_HEADER, "")
+        == llm_contract.INTERNAL_ROUTE_STRICT
+    )
+    if strict and state.route_reason == "default_provider":
+        message = (
+            f"Model '{state.requested_model}' is not matched by any configured "
+            "model proxy provider"
+        )
+        request[GATEWAY_ERROR_KEY] = {
+            "error_type": "ModelNotRouted",
+            "error_message": message,
+        }
+        return web.json_response(
+            {
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": "model_not_routed",
+                    "message": message,
+                }
+            },
+            status=400,
+        )
     _apply_rewrites(state)
     return await _forward(state)
 

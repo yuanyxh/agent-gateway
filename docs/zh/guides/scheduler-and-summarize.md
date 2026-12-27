@@ -49,13 +49,13 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 前置条件：
 
-- `AI_API_KEY`（或 YAML `llm.apiKey`）；LLM 地址与模型通过 `llm.baseURL`/`llm.model`（环境变量 `SUMMARY_API_URL`/`SUMMARY_MODEL`）配置。
+- `llm.model`（环境变量 `SUMMARY_MODEL`）；模型调用经本地模型代理路由，需启用 `server.proxy` 并配置能匹配该模型的提供方。
 - `MEMORY_SERVER_URL` 指向可访问的网关 REST 地址，例如 `http://127.0.0.1:9001`。
 - `NOTES_DIR` 或 `notes.dir` 指定笔记目录，缺省 `<GATEWAY_HOME>/notes`；目录应为 git 仓库，否则提交错误会写入错误日志。
 
 执行流程：
 
-1. 获取单实例锁 `<GATEWAY_HOME>/summarize.lock`，被占用时跳过；校验 AI 密钥（缺失记 `CONFIG` 并跳过）；距上次完整成功不足 6 小时时跳过。
+1. 获取单实例锁 `<GATEWAY_HOME>/summarize.lock`，被占用时跳过；校验 LLM 模型（缺失记 `CONFIG` 并跳过）；距上次完整成功不足 6 小时时跳过。
 2. 重试待补偿的冷层同步并统计死信，然后分页拉取 `/api/memories/recent`（回看 `summary.memoryDays` 天，每次 `summary.memoryLimit` 条）。
 3. 过滤已处理、非 `active`、非公开、命中 `notes.excludeTags` 与未通过质量判定的记忆。
 4. 聚合为分组（多轮归并），逐组生成关键词、检索已有文章、判断合并或新建并生成内容。
@@ -95,7 +95,6 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 ```bash
 export GATEWAY_HOME="$HOME/.agent-gateway"
 export MEMORY_SERVER_URL="http://127.0.0.1:9001"
-export AI_API_KEY="your-api-key"
 export NOTES_DIR="$HOME/.agent-gateway/notes"
 python -c "import sys; from agent_gateway.services.summarize.summarize import main; sys.exit(main())"
 ```
@@ -103,7 +102,7 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 | 现象 | 处理 |
 | --- | --- |
 | 输出 `A summarize instance is already running` | 已有实例持有锁，等待或确认进程状态 |
-| 输出 `AI_API_KEY not set` | 配置 `AI_API_KEY` 或 `llm.apiKey` |
+| 输出 `LLM model not configured` | 配置 `llm.model` 或 `SUMMARY_MODEL` |
 | 6 小时内没有再次执行 | 固定节流窗口，需要立即重跑时删除 `<GATEWAY_HOME>/summarize_last_run` |
 | 提示拉取记忆失败 | 检查 `MEMORY_SERVER_URL` 与网关、记忆 worker 是否就绪 |
 | 提示无新记忆或无可用记忆，或所有分组失败、内容过短 | 检查回看天数、processed 标记、排除标签、质量过滤与 LLM 配置 |

@@ -13,9 +13,7 @@ from agent_gateway.llm import client
 
 
 def _target(endpoint: str, api_format: str = client.API_OPENAI) -> client.LLMTarget:
-    return client.LLMTarget(
-        endpoint=endpoint, model="m", api_key="k", api_format=api_format
-    )
+    return client.LLMTarget(endpoint=endpoint, model="m", api_format=api_format)
 
 
 class ThinkingBodyTest(unittest.TestCase):

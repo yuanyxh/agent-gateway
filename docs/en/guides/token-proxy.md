@@ -42,7 +42,7 @@ The proxy exposes three entry prefixes:
 | --- | --- |
 | `/v1/*` | Protocol-native entry, such as `/v1/messages` and `/v1/chat/completions` |
 | `/open/*` | Compatibility entry; `/open/` is stripped and handled as `/v1` |
-| `/raw/*` | Transparent entry; skips content rewrites and protocol conversion, but routing and usage logs still apply |
+| `/raw/*` | Transparent entry; skips content rewrites while routing, protocol conversion, and usage logs still apply |
 
 Point the client base URL at the proxy:
 

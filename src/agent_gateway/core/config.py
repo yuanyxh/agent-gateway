@@ -6,7 +6,7 @@ eliminating "the same variable read in 2-3 files, defaults hardcoded
 and scattered" duplication.
 
 Usage (flat same-directory import, reusing the log_utils pattern):
-    from agent_gateway.core.config import ai_api_key, summary_model, summary_api_url, notes_dir, data_dir
+    from agent_gateway.core.config import summary_model, notes_dir, data_dir
 
 Notes:
 - This module is a pure function layer depending only on the os standard
@@ -17,11 +17,9 @@ Notes:
   caller decides whether to wrap them in Path (e.g. summarize.py wraps with
   Path(...)).
 - Config-surface env keys resolve with env -> YAML -> default priority here;
-  API keys (AI_API_KEY) and runtime host/port envs remain direct reads.
-- SUMMARY_MODEL / SUMMARY_API_URL defaults differ per script: server/summarize
-  use the real defaults, token_proxy uses an empty string as a
-  "unconfigured = disable LLM calls" guard (see token_proxy _ask_model), so the
-  accessors accept a default argument and behave exactly as before the split.
+  runtime host/port envs and the internal proxy token remain explicit reads.
+- The LLM is addressed only by model name; routing, upstream URL and API key
+  live in the model-proxy provider table.
 """
 
 from __future__ import annotations
@@ -33,6 +31,7 @@ from collections.abc import Callable
 from typing import overload
 
 from agent_gateway.core import config_loader, paths
+from agent_gateway.core.llm_contract import INTERNAL_TOKEN_ENV
 from agent_gateway.core.numbers import coerce_float, coerce_int
 from agent_gateway.core.tenant import (
     LOCAL_TENANT_ID,
@@ -43,17 +42,14 @@ from agent_gateway.core.types import JsonValue
 
 # Empty string = injected by the Swift layer via env var; when not injected, the related feature is disabled
 _DEFAULT_SUMMARY_MODEL = ""
-_DEFAULT_SUMMARY_API_URL = ""
 _DEFAULT_NOTES_DIR = ""
 _DEFAULT_DATA_DIR = ""
 
 #: env name -> (gateway YAML dotted path, serialization); fallback when env is empty.
 _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
-    "AI_API_KEY": ("llm.apiKey", "text"),
     "AI_LLM_TIMEOUT": ("llm.timeout", "text"),
     "GATEWAY_LANG": ("language", "text"),
     "SUMMARY_MODEL": ("llm.model", "text"),
-    "SUMMARY_API_URL": ("llm.baseURL", "text"),
     "NOTES_DIR": ("notes.dir", "text"),
     "SUMMARY_EXCLUDE_TAGS": ("notes.excludeTags", "csv"),
     "GATEWAY_LOG_MAX_SIZE": ("logging.maxSize", "text"),
@@ -334,9 +330,31 @@ def yaml_value(
     return value
 
 
-def ai_api_key(context: TenantContext | None = None) -> str:
-    """Generic AI API key (shared by text generation and vector embedding, decoupled from provider)."""
-    return get("AI_API_KEY", "", context=context)
+def model_proxy_port(context: TenantContext | None = None, default: int = 8613) -> int:
+    """Local model-proxy port: MODEL_PROXY_PORT (local tenant) -> server.proxy.port -> default."""
+    if _env_allowed(context):
+        raw = (os.environ.get("MODEL_PROXY_PORT") or "").strip()
+        if raw:
+            try:
+                port = int(raw)
+            except ValueError:
+                port = 0
+            if port > 0:
+                return port
+    configured = yaml_value("server.proxy.port", default, context=context)
+    return (
+        int(configured) if isinstance(configured, int) and configured > 0 else default
+    )
+
+
+def llm_proxy_base_url(context: TenantContext | None = None) -> str:
+    """Base URL of the local proxy's transparent OpenAI-compatible entry."""
+    return f"http://127.0.0.1:{model_proxy_port(context)}/raw/v1"
+
+
+def internal_auth_token(context: TenantContext | None = None) -> str:
+    """Runtime token injected by the host for trusted internal proxy calls."""
+    return (os.environ.get(INTERNAL_TOKEN_ENV) or "").strip()
 
 
 def llm_timeout(default: float = 120.0, context: TenantContext | None = None) -> float:
@@ -361,13 +379,6 @@ def summary_model(
     default: str = _DEFAULT_SUMMARY_MODEL,
 ) -> str:
     return get("SUMMARY_MODEL", default, context=context)
-
-
-def summary_api_url(
-    context: TenantContext | None = None,
-    default: str = _DEFAULT_SUMMARY_API_URL,
-) -> str:
-    return get("SUMMARY_API_URL", default, context=context)
 
 
 def notes_dir(context: TenantContext | None = None) -> str:

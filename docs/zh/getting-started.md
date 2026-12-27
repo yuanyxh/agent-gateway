@@ -49,7 +49,7 @@ server:
 
 - `server.mcp.enabled: true` 启动 `memory-worker`、`scheduler-worker` 与 `gateway-edge`；MCP/REST 默认端口为 `9001`，模型代理默认端口为 `8613`。
 - `memory.qdrantPath` 与 `notes.dir` 留空时分别派生为 `<GATEWAY_HOME>/data/qdrant` 与 `<GATEWAY_HOME>/notes`；首次启动会把嵌入模型下载到缓存目录。
-- API 密钥等敏感值不要写入受版本控制的文件，改用环境变量（如 `AI_API_KEY`）覆盖。
+- API 密钥等敏感值不要写入受版本控制的文件，改用环境变量（如 `MODEL_PROXY_PROVIDERS`）覆盖。
 
 ## 检查环境
 
@@ -122,11 +122,10 @@ curl -sS http://127.0.0.1:9001/mcp \
 
 ## 启用模型代理与 LLM（可选）
 
-记忆总结、锚点摘要与质量评分等能力需要 LLM；通过 `AI_API_KEY`、`SUMMARY_API_URL`、`SUMMARY_MODEL` 与 `AI_LLM_TIMEOUT` 覆盖，或写入配置。让模型流量经过本地代理时启用 `server.proxy` 并至少配置一个 provider：
+记忆总结、锚点摘要与质量评分等能力需要 LLM；模型名与超时通过 `SUMMARY_MODEL`、`AI_LLM_TIMEOUT` 覆盖，或写入 `llm.model`、`llm.timeout`。模型调用经本地模型代理路由，需启用 `server.proxy` 并至少配置一个 provider，且 `llm.model` 必须命中其 `models` 或 `aliases`：
 
 ```yaml
 llm:
-  baseURL: 'https://api.example.com/v1'
   model: 'your-model'
   timeout: 120
 server:
@@ -141,7 +140,7 @@ server:
         models: [your-model]
 ```
 
-只用 `AI_API_KEY` 提供密钥，不要写进文件；把客户端模型基地址指向 `http://127.0.0.1:8613`。详见 [LLM 与提示词](guides/llm-and-prompts.md) 与 [模型代理](guides/token-proxy.md)。
+提供方密钥只配置在 `server.proxy.providers`（或对应环境变量 JSON），不要写进受版本控制的文件；外部客户端的模型 Base URL 指向 `http://127.0.0.1:8613`。详见 [LLM 与提示词](guides/llm-and-prompts.md) 与 [模型代理](guides/token-proxy.md)。
 
 ## 相关文档
 

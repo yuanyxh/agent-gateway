@@ -4,27 +4,32 @@ agent-gateway 用一个统一的模型配置调用上游大模型，用于摘要
 
 ## 配置模型
 
-模型目标由 `llm.*` 决定，优先级为环境变量 > `agent-gateway.yaml` > 内置默认值：
+模型名称与超时由 `llm.*` 决定，优先级为环境变量 > `agent-gateway.yaml` > 内置默认值：
 
 | 配置键 | 默认值 | 环境变量 | 说明 |
 | --- | --- | --- | --- |
-| `llm.baseURL` | 空 | `SUMMARY_API_URL` | OpenAI 兼容接口的基础地址 |
-| `llm.model` | 空 | `SUMMARY_MODEL` | 默认模型名 |
-| `llm.apiKey` | 空 | `AI_API_KEY` | 上游 API Key |
+| `llm.model` | 空 | `SUMMARY_MODEL` | 默认模型名；按模型名经本地模型代理路由 |
 | `llm.timeout` | 120 | `AI_LLM_TIMEOUT` | 单次读取超时（秒），非正数按 120 处理 |
 
-在 `$GATEWAY_HOME/agent-gateway.yaml`（独立运行时默认 `~/.config/agent-gateway/agent-gateway.yaml`）中写入：
+在 `$GATEWAY_HOME/agent-gateway.yaml`（独立运行时默认 `~/.config/agent-gateway/agent-gateway.yaml`）中写入模型名，并在模型代理的提供方配置地址与密钥：
 
 ```yaml
 llm:
-  baseURL: https://llm.example.com/v1
   model: your-model
-  apiKey: replace-with-your-key
   timeout: 120
+server:
+  proxy:
+    enabled: true
+    providers:
+      - name: example
+        url: https://llm.example.com/v1
+        apiFormat: openai
+        apiKey: replace-with-your-key
+        models: [your-model]
 ```
 
-- `llm.baseURL` 去掉末尾 `/` 后拼接 `/chat/completions`，固定按 OpenAI 兼容协议调用；`baseURL` 或 `model` 为空时调用明确提示未配置。
-- `llm.apiKey` 为空时不注入鉴权头，上游通常会返回 401，网关会报告鉴权失败；命名租户读取各自根目录下的 `agent-gateway.yaml`。
+- 模型调用经本地模型代理的 `/raw/v1/chat/completions` 发出，按 `llm.model` 匹配提供方的 `models` 或 `aliases`，使用提供方配置的地址与密钥；需启用 `server.proxy`。
+- `llm.model` 为空时调用明确提示未配置；模型未命中任何提供方时返回 400 错误，不会回退到其他提供方。命名租户读取各自根目录下的 `agent-gateway.yaml`。
 
 ## 调用模型：`POST /api/llm/chat`
 
@@ -59,7 +64,7 @@ curl -s http://127.0.0.1:9001/api/llm/chat \
 - 默认只尝试一次；`"background": true` 或后台任务启用重试时总尝试上限为 2 次，仅覆盖瞬时故障（超时、连接/协议错误、429、5xx），间隔约从 0.5 秒起指数退避。
 - 读取超时取 `llm.timeout`，连接阶段超时上限为 2 秒；不要在调用方外层叠加自己的重试循环。接口超限返回 HTTP 429 与 `Retry-After`。
 
-常见失败包括未配置接口地址或模型、上游鉴权或额度失败、请求过频、上游服务异常、超时或连接错误，以及响应非法、内容为空或被长度限制截断；网关会以可读方式说明原因。
+常见失败包括未配置模型、模型未路由、上游鉴权或额度失败、请求过频、上游服务异常、超时或连接错误，以及响应非法、内容为空或被长度限制截断；网关会以可读方式说明原因。
 
 ## 提示词
 
@@ -107,7 +112,7 @@ curl -s -X POST http://127.0.0.1:9001/api/prompts/reload
 ## 注意事项
 
 - 模型调用不提供流式响应，`/api/llm/chat` 为一次性请求与响应。
-- `apiKey` 只从配置或环境变量读取，不要写入源码、文档或日志。调用日志只记录调用标签、失败分类、状态码、耗时与重试元数据，不记录提示词、上游响应或密钥。
+- 提供方 `apiKey` 只从提供方配置或环境变量读取，不要写入源码、文档或日志。调用日志只记录调用标签、失败分类、状态码、耗时与重试元数据，不记录提示词、上游响应或密钥。
 - 提示词正文会发送到上游模型，不要放入真实私人信息。
 - 提示词覆盖文件与语言无关；切换 `GATEWAY_LANG` 只影响内置提示词选择。
 - 多租户部署中，重载接口只清除调用方所属租户的缓存。

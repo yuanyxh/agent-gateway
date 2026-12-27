@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest import mock
 
 from agent_gateway.core import config_loader
 from agent_gateway.core.tenant import TenantContext
@@ -23,21 +25,37 @@ class DefaultTargetTest(unittest.TestCase):
         (self.root / "agent-gateway.yaml").write_text(
             """
 llm:
-  baseURL: https://legacy.example/v1
   model: legacy-model
-  apiKey: legacy-key
+server:
+  proxy:
+    port: 9333
 """,
             encoding="utf-8",
         )
         config_loader.reset_cache()
         self.addCleanup(config_loader.reset_cache)
 
-    def test_default_target_uses_llm_section(self) -> None:
+    def test_default_target_uses_model_and_local_proxy(self) -> None:
         target = client.resolve_llm_target(self.ctx)
-        self.assertEqual(target.endpoint, "https://legacy.example/v1/chat/completions")
+        self.assertEqual(
+            target.endpoint, "http://127.0.0.1:9333/raw/v1/chat/completions"
+        )
         self.assertEqual(target.model, "legacy-model")
-        self.assertEqual(target.api_key, "legacy-key")
+        self.assertEqual(target.tenant_id, "acme")
         self.assertEqual(target.api_format, "openai")
+        self.assertFalse(hasattr(target, "api_key"))
+        self.assertTrue(target.configured)
+
+    def test_headers_mark_internal_strict_route_and_token(self) -> None:
+        target = client.resolve_llm_target(self.ctx)
+        with mock.patch.dict(
+            os.environ, {"GATEWAY_INTERNAL_TOKEN": "secret-token"}, clear=False
+        ):
+            headers = client._headers(target)
+        self.assertEqual(headers["x-gateway-internal-route"], "strict")
+        self.assertEqual(headers["x-gateway-internal-token"], "secret-token")
+        self.assertEqual(headers["x-tenant-id"], "acme")
+        self.assertNotIn("authorization", headers)
 
 
 class ModelAliasRoutingTest(unittest.TestCase):

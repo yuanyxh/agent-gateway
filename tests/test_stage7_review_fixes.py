@@ -308,9 +308,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             extracts = Path(tmp) / "Extracts"
             with (
-                mock.patch.object(
-                    sum_llm, "configured_api_key", return_value="test-key"
-                ),
+                mock.patch.object(sum_llm, "is_llm_configured", return_value=True),
                 mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
                 mock.patch.object(
                     summarize_main, "_acquire_single_instance", return_value=True

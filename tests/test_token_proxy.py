@@ -239,6 +239,97 @@ class RoutingRecordTests(ProxyTestBase):
         self.assertEqual(row, ("fake", "default_provider", "requested=unlisted-model"))
 
 
+class StrictRoutingTests(ProxyTestBase):
+    provider_format = "openai"
+
+    async def test_internal_strict_route_rejects_unmatched_model(self) -> None:
+        resp = await self.proxy.post(
+            "/raw/v1/chat/completions",
+            headers={"X-Gateway-Internal-Route": "strict"},
+            json={
+                "model": "unlisted-model",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 400)
+        data = await resp.json()
+        self.assertEqual(data["error"]["code"], "model_not_routed")
+        self.assertEqual(self.upstream.requests, [])
+
+    async def test_strict_route_accepts_alias_match(self) -> None:
+        upstream_url = f"http://127.0.0.1:{self.upstream_server.port}"
+        providers: list[dict[str, Any]] = [
+            {
+                "name": "fake",
+                "url": upstream_url,
+                "api_format": "openai",
+                "api_key": "",
+                "models": ["real-model"],
+                "aliases": {"my-alias": "real-model"},
+            }
+        ]
+        self._proxy_config = replace(
+            self._proxy_config,
+            providers=tuple(providers),
+            providers_json=json.dumps(providers),
+        )
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-alias",
+                "model": "real-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/raw/v1/chat/completions",
+            headers={"X-Gateway-Internal-Route": "strict"},
+            json={
+                "model": "my-alias",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.upstream.requests[0]["body"]["model"], "real-model")
+
+    async def test_internal_headers_are_not_forwarded_upstream(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-headers",
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/raw/v1/chat/completions",
+            headers={
+                "X-Gateway-Internal-Route": "strict",
+                "X-Gateway-Internal-Token": "secret",
+            },
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        forwarded = {k.lower() for k in self.upstream.requests[0]["headers"].keys()}
+        self.assertNotIn("x-gateway-internal-route", forwarded)
+        self.assertNotIn("x-gateway-internal-token", forwarded)
+
+
 class AliasRoutingTests(ProxyTestBase):
     provider_format = "openai"
 
@@ -1536,6 +1627,248 @@ class BalanceAlertTests(unittest.TestCase):
                 proxy_rewrite._note_balance_exhausted(self.state, 402, body)
                 proxy_rewrite._note_balance_exhausted(self.state, 402, body)
         self.assertEqual(log.call_count, 2)
+
+
+class ConversionUsageAccountingTests(ProxyTestBase):
+    provider_format = "openai"
+
+    OPENAI_SSE = (
+        'data: {"id":"c1","model":"test-model","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}\n\n'
+        'data: {"id":"c1","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+        'data: {"id":"c1","model":"test-model","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":10,"total_tokens":110,"prompt_tokens_details":{"cached_tokens":60}}}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    async def test_converted_nonstream_keeps_raw_cache_usage(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-cache",
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 10,
+                    "total_tokens": 110,
+                    "prompt_tokens_details": {"cached_tokens": 60},
+                },
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        data = await resp.json()
+        self.assertEqual(data["usage"]["input_tokens"], 40)
+        self.assertEqual(data["usage"]["cache_read_input_tokens"], 60)
+        self.assertEqual(data["usage"]["output_tokens"], 10)
+        self.assertGreaterEqual(await self._wait_for_usage(1), 1)
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            row = conn.execute(
+                "SELECT input_tokens, output_tokens, cache_read_tokens, "
+                "cache_write_tokens, stop_reason FROM api_usage ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row, (100, 10, 60, 0, "end_turn"))
+
+    async def test_converted_stream_keeps_raw_cache_usage(self) -> None:
+        self.upstream.enqueue_sse(self.OPENAI_SSE)
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 16,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        text = await resp.text()
+        self.assertIn("cache_read_input_tokens", text)
+        self.assertGreaterEqual(await self._wait_for_usage(1), 1)
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            row = conn.execute(
+                "SELECT input_tokens, output_tokens, cache_read_tokens, "
+                "cache_write_tokens, stop_reason FROM api_usage ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row, (100, 10, 60, 0, "end_turn"))
+
+
+class ReverseConversionUsageAccountingTests(ProxyTestBase):
+    provider_format = "anthropic"
+
+    ANTHROPIC_SSE = (
+        'event: message_start\ndata: {"type":"message_start","message":{"model":"test-model","usage":{"input_tokens":40,"cache_read_input_tokens":60,"cache_creation_input_tokens":5,"output_tokens":0}}}\n\n'
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}\n\n'
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":10}}\n\n'
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    )
+
+    async def test_converted_nonstream_keeps_raw_cache_usage(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "msg_cache",
+                "type": "message",
+                "role": "assistant",
+                "model": "test-model",
+                "content": [{"type": "text", "text": "hi"}],
+                "stop_reason": "end_turn",
+                "usage": {
+                    "input_tokens": 40,
+                    "output_tokens": 10,
+                    "cache_read_input_tokens": 60,
+                    "cache_creation_input_tokens": 5,
+                },
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        data = await resp.json()
+        self.assertEqual(data["usage"]["prompt_tokens"], 105)
+        self.assertEqual(data["usage"]["completion_tokens"], 10)
+        self.assertEqual(data["usage"]["prompt_tokens_details"]["cached_tokens"], 60)
+        self.assertGreaterEqual(await self._wait_for_usage(1), 1)
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            row = conn.execute(
+                "SELECT input_tokens, output_tokens, cache_read_tokens, "
+                "cache_write_tokens, stop_reason FROM api_usage ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row, (40, 10, 60, 5, "end_turn"))
+
+    async def test_converted_stream_keeps_raw_cache_usage(self) -> None:
+        self.upstream.enqueue_sse(self.ANTHROPIC_SSE)
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "stream": True,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        text = await resp.text()
+        self.assertIn('"cached_tokens": 60', text)
+        self.assertIn('"prompt_tokens": 105', text)
+        self.assertGreaterEqual(await self._wait_for_usage(1), 1)
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            row = conn.execute(
+                "SELECT input_tokens, output_tokens, cache_read_tokens, "
+                "cache_write_tokens, stop_reason FROM api_usage ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row, (40, 10, 60, 5, "end_turn"))
+
+
+class ProtocolConversionFieldTests(unittest.TestCase):
+    def test_openai_thinking_maps_to_anthropic_and_defaults_max_tokens(self) -> None:
+        converted = proxy_protocol.ProtocolConverter.request_openai_to_anthropic(
+            {
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "thinking": {"type": "enabled"},
+                "reasoning_effort": "low",
+            }
+        )
+        self.assertEqual(converted["max_tokens"], 4096)
+        self.assertEqual(
+            converted["thinking"], {"type": "enabled", "budget_tokens": 1024}
+        )
+        self.assertNotIn("reasoning_effort", converted)
+
+    def test_openai_disabled_thinking_maps_to_anthropic(self) -> None:
+        converted = proxy_protocol.ProtocolConverter.request_openai_to_anthropic(
+            {
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 128,
+                "thinking": {"type": "disabled"},
+                "reasoning_effort": "none",
+            }
+        )
+        self.assertEqual(converted["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", converted)
+        self.assertEqual(converted["max_tokens"], 128)
+
+    def test_anthropic_thinking_maps_to_openai(self) -> None:
+        enabled = proxy_protocol.ProtocolConverter.request_anthropic_to_openai(
+            {
+                "model": "m",
+                "max_tokens": 2048,
+                "messages": [{"role": "user", "content": "hi"}],
+                "thinking": {"type": "enabled", "budget_tokens": 1024},
+            }
+        )
+        self.assertEqual(enabled["thinking"], {"type": "enabled"})
+        self.assertEqual(enabled["reasoning_effort"], "low")
+        disabled = proxy_protocol.ProtocolConverter.request_anthropic_to_openai(
+            {
+                "model": "m",
+                "max_tokens": 2048,
+                "messages": [{"role": "user", "content": "hi"}],
+                "thinking": {"type": "disabled"},
+            }
+        )
+        self.assertEqual(disabled["thinking"], {"type": "disabled"})
+        self.assertEqual(disabled["reasoning_effort"], "none")
+
+    def test_sse_usage_merges_anthropic_start_and_delta(self) -> None:
+        merged = proxy_protocol._extract_usage_from_sse(
+            ReverseConversionUsageAccountingTests.ANTHROPIC_SSE.encode(),
+            api_format="anthropic",
+        )
+        assert merged is not None
+        self.assertEqual(merged["usage"]["input_tokens"], 40)
+        self.assertEqual(merged["usage"]["cache_read_input_tokens"], 60)
+        self.assertEqual(merged["usage"]["cache_creation_input_tokens"], 5)
+        self.assertEqual(merged["usage"]["output_tokens"], 10)
+
+    def test_openai_finish_reason_gives_end_turn_stop_reason(self) -> None:
+        from agent_gateway.services.proxy.usage_extract import extract_response_context
+
+        ctx = extract_response_context(
+            {"choices": [{"finish_reason": "stop"}], "usage": {}}
+        )
+        self.assertEqual(ctx["stop_reason"], "end_turn")
+
+
+class UsageResolverRecursionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ask_model_does_not_reenter_itself(self) -> None:
+        from agent_gateway.core import prompt_loader
+        from agent_gateway.llm import client as llm_client
+        from agent_gateway.services.proxy import usage_resolver
+
+        usage_resolver._ASK_IN_PROGRESS = False
+        self.addCleanup(setattr, usage_resolver, "_ASK_IN_PROGRESS", False)
+        resolver = usage_resolver.UsageFieldResolver()
+        calls = 0
+
+        async def fake_achat(*_args: Any, **_kwargs: Any) -> str:
+            nonlocal calls
+            calls += 1
+            nested = await resolver._ask_model({"model": "m", "usage": {}})
+            self.assertIsNone(nested)
+            return "{}"
+
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", side_effect=fake_achat),
+            mock.patch.object(prompt_loader, "prompt", return_value="classify"),
+        ):
+            self.assertEqual(await resolver._ask_model({"usage": {}}), {})
+        self.assertEqual(calls, 1)
+        self.assertFalse(usage_resolver._ASK_IN_PROGRESS)
 
 
 if __name__ == "__main__":

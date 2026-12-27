@@ -615,9 +615,7 @@ class SummarizeStage4Tests(unittest.TestCase):
 
         def run_main(response: _Response) -> None:
             with (
-                mock.patch.object(
-                    sum_llm, "configured_api_key", return_value="test-key"
-                ),
+                mock.patch.object(sum_llm, "is_llm_configured", return_value=True),
                 mock.patch.object(
                     summarize_main, "_acquire_single_instance", return_value=True
                 ),

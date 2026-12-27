@@ -9,11 +9,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CONFIG_ACCESSORS = {
-    "ai_api_key",
     "llm_timeout",
     "ui_language",
     "summary_model",
-    "summary_api_url",
+    "model_proxy_port",
+    "llm_proxy_base_url",
+    "internal_auth_token",
     "notes_dir",
     "data_dir",
     "summary_exclude_tags",

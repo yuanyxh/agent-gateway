@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -15,7 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from agent_gateway.cli import env_builder
-from agent_gateway.core import config_loader, daemon, ports
+from agent_gateway.core import config, config_loader, daemon, ports
+from agent_gateway.core.llm_contract import INTERNAL_TOKEN_ENV
 from agent_gateway.core.tenant import (
     TenantContext,
     TenantError,
@@ -94,7 +96,12 @@ def _resolve_port(service: str, context: TenantContext) -> int:
 
 
 def _environment(
-    service: str, port: int | None, context: TenantContext | None = None
+    service: str,
+    port: int | None,
+    context: TenantContext | None = None,
+    *,
+    proxy_port: int | None = None,
+    internal_token: str = "",
 ) -> dict[str, str]:
     env = dict(os.environ)
     if service == daemon.SERVICE_GATEWAY_EDGE:
@@ -103,6 +110,10 @@ def _environment(
         env.update(env_builder.proxy_environment(port or 8613, context))
     else:
         env.update(env_builder.worker_environment(context))
+    if service != daemon.SERVICE_PROXY:
+        env["MODEL_PROXY_PORT"] = str(proxy_port or config.model_proxy_port(context))
+    if internal_token:
+        env[INTERNAL_TOKEN_ENV] = internal_token
     env.setdefault("PYTHONUNBUFFERED", "1")
     env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     return env
@@ -175,25 +186,40 @@ def serve(services: list[str], context: TenantContext | None = None) -> int:
     daemon.install_stop_handlers(stop)
     children: dict[str, subprocess.Popen[bytes]] = {}
     ports: dict[str, int] = {}
+    internal_token = os.environ.get(INTERNAL_TOKEN_ENV) or secrets.token_urlsafe(32)
     try:
         ordered = [name for name in SERVICE_MODULES if name in services]
+        resolved_ports: dict[str, int] = {}
         for service in ordered:
-            port: int | None = None
             if service in SERVICE_PORTS:
                 port = _resolve_port(service, context)
                 if not ports_available(port):
                     print(f"[agent-gateway] {service}: port {port} is already in use")
                     return 1
+                resolved_ports[service] = port
+        proxy_port = resolved_ports.get(daemon.SERVICE_PROXY)
+        for service in ordered:
+            service_port = resolved_ports.get(service)
             bootstrap = f"from {SERVICE_MODULES[service]} import main; main()"
             proc = subprocess.Popen(
                 [sys.executable, "-c", bootstrap],
-                env=_environment(service, port, context),
+                env=_environment(
+                    service,
+                    service_port,
+                    context,
+                    proxy_port=proxy_port,
+                    internal_token=internal_token,
+                ),
             )
             children[service] = proc
-            if port is not None:
-                ports[service] = port
-                daemon.write_state_for(service, context, port=port, pid=proc.pid)
-                print(f"[agent-gateway] {service} starting on {port} (pid {proc.pid})")
+            if service_port is not None:
+                ports[service] = service_port
+                daemon.write_state_for(
+                    service, context, port=service_port, pid=proc.pid
+                )
+                print(
+                    f"[agent-gateway] {service} starting on {service_port} (pid {proc.pid})"
+                )
             else:
                 print(f"[agent-gateway] {service} starting (pid {proc.pid})")
 

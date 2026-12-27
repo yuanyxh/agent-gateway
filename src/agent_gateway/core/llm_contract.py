@@ -84,6 +84,14 @@ SYSTEM_PROMPT_FOLD_FORMAT = (
 )
 _FOLD_PLACEHOLDER_RE = re.compile(r"\{(system|content)\}")
 
+#: Internal LLM calls go through the local token proxy. The token authenticates
+#: trusted child processes for named-tenant deployments; the route header asks
+#: the proxy to reject an unmatched model instead of silently using providers[0].
+INTERNAL_TOKEN_ENV = "GATEWAY_INTERNAL_TOKEN"
+INTERNAL_TOKEN_HEADER = "X-Gateway-Internal-Token"
+INTERNAL_ROUTE_HEADER = "X-Gateway-Internal-Route"
+INTERNAL_ROUTE_STRICT = "strict"
+
 
 def failure_kind_for_status(status: int) -> FailureKind:
     if status in HTTP_STATUS_AUTH:

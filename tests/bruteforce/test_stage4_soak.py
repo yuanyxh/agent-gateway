@@ -32,8 +32,7 @@ class Stage4SoakTest(unittest.TestCase):
             root = self.base / tenant
             root.mkdir()
             (root / "agent-gateway.yaml").write_text(
-                f"llm:\n  baseURL: https://{tenant}.example/v1\n"
-                f"  model: {tenant}-legacy\n  apiKey: key\n",
+                f"llm:\n  model: {tenant}-legacy\n",
                 encoding="utf-8",
             )
             self.ctxs[tenant] = TenantContext(tenant, user, str(root))

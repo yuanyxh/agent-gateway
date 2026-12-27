@@ -42,7 +42,7 @@ agent-gateway --serve --service proxy
 | --- | --- |
 | `/v1/*` | 协议原生入口，例如 `/v1/messages`、`/v1/chat/completions` |
 | `/open/*` | 兼容入口，剥离 `/open/` 后按 `/v1` 处理，适合旧客户端配置 |
-| `/raw/*` | 透明入口，跳过内容改写与协议转换，路由与用量记录照常 |
+| `/raw/*` | 透明入口，跳过内容改写，路由、协议转换与用量记录照常 |
 
 将客户端 Base URL 指向代理：
 

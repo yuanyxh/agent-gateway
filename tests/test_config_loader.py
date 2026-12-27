@@ -112,17 +112,23 @@ class ConfigFallbackTest(unittest.TestCase):
         self.assertEqual(config.memory_neuron_review_concurrency(), 6)
 
     def test_env_wins_over_yaml(self) -> None:
-        self._write("llm:\n  apiKey: from-yaml\n")
-        os.environ["AI_API_KEY"] = "from-env"
+        self._write("llm:\n  model: from-yaml\nserver:\n  proxy:\n    port: 9000\n")
+        os.environ["SUMMARY_MODEL"] = "from-env"
+        os.environ["MODEL_PROXY_PORT"] = "9123"
         try:
-            self.assertEqual(config.ai_api_key(), "from-env")
+            self.assertEqual(config.summary_model(), "from-env")
+            self.assertEqual(config.model_proxy_port(), 9123)
         finally:
-            os.environ.pop("AI_API_KEY")
+            os.environ.pop("SUMMARY_MODEL")
+            os.environ.pop("MODEL_PROXY_PORT")
 
     def test_text_fallback(self) -> None:
-        self._write("llm:\n  apiKey: from-yaml\n  model: m1\n")
-        self.assertEqual(config.ai_api_key(), "from-yaml")
+        self._write("llm:\n  model: m1\nserver:\n  proxy:\n    port: 9000\n")
         self.assertEqual(config.summary_model(), "m1")
+        self.assertEqual(config.model_proxy_port(), 9000)
+        self.assertEqual(config.llm_proxy_base_url(), "http://127.0.0.1:9000/raw/v1")
+        self.assertFalse(hasattr(config, "ai_api_key"))
+        self.assertFalse(hasattr(config, "summary_api_url"))
 
     def test_numeric_fallback_keeps_convention(self) -> None:
         self._write("llm:\n  timeout: 45\n")

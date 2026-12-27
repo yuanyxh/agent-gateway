@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,7 +13,6 @@ from agent_gateway.core.observability import Event
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import (
-    LOCAL_TENANT_ID,
     TenantContext,
     current_tenant_context,
 )
@@ -45,18 +43,7 @@ class ProxyConfig:
         else:
             bound = current_tenant_context()
             ctx = bound if bound is not None else TenantContext.default_local()
-        env_port = (
-            os.environ.get("MODEL_PROXY_PORT")
-            if ctx.tenant_id == LOCAL_TENANT_ID
-            else None
-        )
-        if env_port:
-            try:
-                port = int(env_port)
-            except ValueError:
-                port = int(config.yaml_value("server.proxy.port", 8080, context=ctx))
-        else:
-            port = int(config.yaml_value("server.proxy.port", 8080, context=ctx))
+        port = config.model_proxy_port(ctx)
         providers_json = config.proxy_providers_text(ctx)
         return cls(
             port=port,

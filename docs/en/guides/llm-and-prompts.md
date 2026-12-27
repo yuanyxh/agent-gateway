@@ -4,27 +4,32 @@ agent-gateway calls upstream models through one shared configuration used by sum
 
 ## Configure a model
 
-Model targets use the `llm.*` keys, with priority environment variables > `agent-gateway.yaml` > built-in defaults:
+The model name and timeout use the `llm.*` keys, with priority environment variables > `agent-gateway.yaml` > built-in defaults:
 
 | Config key | Default | Environment variable | Description |
 | --- | --- | --- | --- |
-| `llm.baseURL` | empty | `SUMMARY_API_URL` | Base URL of the OpenAI-compatible API |
-| `llm.model` | empty | `SUMMARY_MODEL` | Default model name |
-| `llm.apiKey` | empty | `AI_API_KEY` | Upstream API key |
+| `llm.model` | empty | `SUMMARY_MODEL` | Default model name routed by the local model proxy |
 | `llm.timeout` | 120 | `AI_LLM_TIMEOUT` | Read timeout in seconds; missing or non-positive values use 120 |
 
-Add the settings to `$GATEWAY_HOME/agent-gateway.yaml` (standalone default: `~/.config/agent-gateway/agent-gateway.yaml`):
+Add the model name to `$GATEWAY_HOME/agent-gateway.yaml` (standalone default: `~/.config/agent-gateway/agent-gateway.yaml`) and configure the provider address and key under the model proxy:
 
 ```yaml
 llm:
-  baseURL: https://llm.example.com/v1
   model: your-model
-  apiKey: replace-with-your-key
   timeout: 120
+server:
+  proxy:
+    enabled: true
+    providers:
+      - name: example
+        url: https://llm.example.com/v1
+        apiFormat: openai
+        apiKey: replace-with-your-key
+        models: [your-model]
 ```
 
-- `llm.baseURL` has trailing `/` trimmed and `/chat/completions` appended; calls always use the OpenAI-compatible protocol. If `baseURL` or `model` is empty, calls fail with a clear not-configured message.
-- If `llm.apiKey` is empty, no auth header is injected and the upstream usually returns 401, which the gateway reports as an authentication failure. Named tenants read `agent-gateway.yaml` from their own tenant root.
+- LLM calls go through the local model proxy at `/raw/v1/chat/completions`, matching `llm.model` against provider `models` or `aliases` and using the provider's configured address and key; `server.proxy` must be enabled.
+- An empty `llm.model` fails with a clear not-configured message; a model not matched by any provider returns a 400 error instead of falling back to another provider. Named tenants read `agent-gateway.yaml` from their own tenant root.
 
 ## Call the model: `POST /api/llm/chat`
 
@@ -59,7 +64,7 @@ Background retry and timeouts:
 - Calls attempt once by default. With `"background": true` or a background retry policy, total attempts are capped at 2 and only transient failures are retried (timeouts, connection/protocol errors, 429, 5xx), with exponential backoff starting around 0.5 seconds.
 - The read timeout comes from `llm.timeout`; the connect phase is capped at 2 seconds. Do not add another retry loop around the call. Exceeding the rate limit returns HTTP 429 with `Retry-After`.
 
-Common failures include a missing endpoint or model, upstream authentication or quota failure, rate limiting, upstream service errors, timeouts or connection errors, and invalid, empty, or truncated responses; the gateway explains the reason in readable form.
+Common failures include a missing model, an unrouted model, upstream authentication or quota failure, rate limiting, upstream service errors, timeouts or connection errors, and invalid, empty, or truncated responses; the gateway explains the reason in readable form.
 
 ## Prompts
 
@@ -107,7 +112,7 @@ The prompt catalog and fingerprints are defined in [`contracts/prompts.json`](..
 ## Cautions
 
 - Model calls are not streaming; `/api/llm/chat` is a single request-response call.
-- Read `apiKey` only from config or environment variables; never commit it or write it to logs. Call logs record only the call label, failure kind, status code, duration, and retry metadata, not prompts, upstream responses, or keys.
+- Read provider `apiKey` only from provider config or environment variables; never commit it or write it to logs. Call logs record only the call label, failure kind, status code, duration, and retry metadata, not prompts, upstream responses, or keys.
 - Prompt bodies are sent to the upstream model; do not include real private information.
 - Override files are language-independent; switching `GATEWAY_LANG` only affects built-in prompt selection.
 - In multi-tenant deployments, reload clears only the caller tenant's cache.

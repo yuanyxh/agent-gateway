@@ -72,7 +72,7 @@ def summarize_contract() -> dict[str, Any]:
                 },
                 "early_return_conditions": [
                     "single-instance lock busy",
-                    "AI_API_KEY missing",
+                    "LLM model not configured (ai.model)",
                     "throttle window active",
                     "fetch_memories failed",
                     "no new memories in lookback window",
@@ -250,7 +250,7 @@ def summarize_contract() -> dict[str, Any]:
                 "refine_stats_format": "json",
                 "status_messages": [
                     "A summarize instance is already running, skipping this run",
-                    "AI_API_KEY not set",
+                    "LLM model not configured (ai.model)",
                     "No new memories in the lookback window, skipping summary",
                     "No processable new memories (all processed or failing quality), skipping summary",
                     "Memory aggregation failed, skipping this summary",

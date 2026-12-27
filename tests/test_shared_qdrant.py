@@ -62,7 +62,9 @@ class SharedQdrantLayoutTest(unittest.TestCase):
         self.assertNotEqual(first.hot_collection, second.hot_collection)
         self.assertIn("knowledge_base", first.cold_collection)
         self.assertIn("mem0", first.hot_collection)
-        cfg = build_mem0_config(first, mock.Mock(model="m", api_url="u", api_key="k"))
+        cfg = build_mem0_config(first, mock.Mock(model="m", base_url="u"))
+        self.assertEqual(cfg["llm"]["config"]["openai_base_url"], "u")
+        self.assertEqual(cfg["llm"]["config"]["api_key"], "local-model-proxy")
         store = cfg["vector_store"]["config"]
         self.assertEqual(store["url"], "http://127.0.0.1:6333")
         self.assertEqual(store["api_key"], "key-a")

@@ -130,6 +130,132 @@ STOP_REASON_MAP_REVERSE: dict[str, str] = {
 
 FALLBACK_FINISH_REASON = "stop"
 
+#: Anthropic Messages requires max_tokens. OpenAI requests may omit it (for example
+#: translation requests sent through the internal LLM client); use a bounded default
+#: when converting so an Anthropic-format provider can accept the request.
+DEFAULT_ANTHROPIC_MAX_TOKENS = 4096
+
+#: Approximate Anthropic thinking budget for OpenAI `reasoning_effort` levels.
+_EFFORT_BUDGETS: dict[str, int] = {
+    "minimal": 512,
+    "low": 1024,
+    "medium": 4096,
+    "high": 8192,
+}
+
+
+def _anthropic_thinking_from_openai(
+    body: dict[str, Any], max_tokens: int
+) -> dict[str, Any] | None:
+    """Translate OpenAI thinking/reasoning fields to an Anthropic thinking block."""
+    raw = body.get("thinking")
+    thinking = dict(raw) if isinstance(raw, dict) else None
+    effort_raw = body.get("reasoning_effort")
+    effort = effort_raw.strip().lower() if isinstance(effort_raw, str) else ""
+    if thinking is None:
+        if not effort:
+            return None
+        if effort == "none":
+            return {"type": "disabled"}
+        thinking = {"type": "enabled"}
+    ttype = str(thinking.get("type") or "").strip().lower()
+    if ttype == "disabled" or effort == "none":
+        thinking["type"] = "disabled"
+        thinking.pop("budget_tokens", None)
+        return thinking
+    if ttype == "enabled" or effort:
+        thinking["type"] = "enabled"
+        budget = thinking.get("budget_tokens")
+        if not isinstance(budget, int) or budget <= 0:
+            budget = _EFFORT_BUDGETS.get(effort, 2048)
+        # Anthropic requires budget_tokens < max_tokens. Keep the caller's cap
+        # whenever possible instead of silently raising max_tokens.
+        ceiling = max(1, max_tokens - 1)
+        if budget > ceiling:
+            budget = ceiling
+        thinking["budget_tokens"] = budget
+        return thinking
+    return thinking
+
+
+def _openai_reasoning_from_anthropic(
+    thinking: Any,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Map an Anthropic thinking block to OpenAI thinking/reasoning fields."""
+    if not isinstance(thinking, dict):
+        return None, None
+    ttype = str(thinking.get("type") or "").strip().lower()
+    if ttype == "disabled":
+        return {"type": "disabled"}, "none"
+    if ttype == "enabled":
+        budget = thinking.get("budget_tokens")
+        if isinstance(budget, int) and budget <= 1024:
+            effort = "low"
+        elif isinstance(budget, int) and budget <= 4096:
+            effort = "medium"
+        elif isinstance(budget, int):
+            effort = "high"
+        else:
+            effort = "medium"
+        return {"type": "enabled"}, effort
+    return None, None
+
+
+def _anthropic_usage_from_openai(usage: Any) -> dict[str, Any]:
+    """Convert an OpenAI usage block to Anthropic usage semantics.
+
+    Anthropic's input_tokens excludes cached input; OpenAI's prompt_tokens includes
+    cached input, so subtract cached tokens when present.
+    """
+    u = usage if isinstance(usage, dict) else {}
+    prompt = int(u.get("prompt_tokens") or 0)
+    completion = int(u.get("completion_tokens") or 0)
+    details = u.get("prompt_tokens_details")
+    cached = 0
+    if isinstance(details, dict):
+        try:
+            cached = int(details.get("cached_tokens") or 0)
+        except (TypeError, ValueError):
+            cached = 0
+    if not cached:
+        try:
+            cached = int(u.get("prompt_cache_hit_tokens") or 0)
+        except (TypeError, ValueError):
+            cached = 0
+    out: dict[str, Any] = {
+        "input_tokens": max(prompt - cached, 0),
+        "output_tokens": completion,
+    }
+    if cached:
+        out["cache_read_input_tokens"] = cached
+    details_write = 0
+    if isinstance(details, dict):
+        try:
+            details_write = int(details.get("cache_creation_tokens") or 0)
+        except (TypeError, ValueError):
+            details_write = 0
+    if details_write:
+        out["cache_creation_input_tokens"] = details_write
+    return out
+
+
+def _openai_usage_from_anthropic(usage: Any) -> dict[str, Any]:
+    """Convert an Anthropic usage block to OpenAI usage semantics."""
+    u = usage if isinstance(usage, dict) else {}
+    input_tokens = int(u.get("input_tokens") or 0)
+    output_tokens = int(u.get("output_tokens") or 0)
+    cache_read = int(u.get("cache_read_input_tokens") or 0)
+    cache_write = int(u.get("cache_creation_input_tokens") or 0)
+    prompt = input_tokens + cache_read + cache_write
+    out: dict[str, Any] = {
+        "prompt_tokens": prompt,
+        "completion_tokens": output_tokens,
+        "total_tokens": prompt + output_tokens,
+    }
+    if cache_read:
+        out["prompt_tokens_details"] = {"cached_tokens": cache_read}
+    return out
+
 
 def _tool_choice_anthropic_to_openai(choice: object) -> Any:
     """Anthropic tool_choice → OpenAI tool_choice.
@@ -179,6 +305,11 @@ class ProtocolConverter:
             out["stop"] = body["stop_sequences"]
         if body.get("tool_choice") is not None:
             out["tool_choice"] = _tool_choice_anthropic_to_openai(body["tool_choice"])
+        thinking, effort = _openai_reasoning_from_anthropic(body.get("thinking"))
+        if thinking is not None:
+            out["thinking"] = thinking
+        if effort is not None:
+            out["reasoning_effort"] = effort
 
         system_text = _system_to_text(body.get("system"))
         messages: list[dict[str, Any]] = []
@@ -280,8 +411,11 @@ class ProtocolConverter:
             "model": body.get("model", ""),
             "stream": body.get("stream", False),
         }
-        if body.get("max_tokens"):
-            out["max_tokens"] = body["max_tokens"]
+        max_tokens = body.get("max_tokens") or DEFAULT_ANTHROPIC_MAX_TOKENS
+        out["max_tokens"] = int(max_tokens)
+        thinking = _anthropic_thinking_from_openai(body, int(max_tokens))
+        if thinking is not None:
+            out["thinking"] = thinking
         if body.get("temperature") is not None:
             out["temperature"] = body["temperature"]
         if body.get("top_p") is not None:
@@ -391,7 +525,6 @@ class ProtocolConverter:
                     "input": inp,
                 }
             )
-        usage = resp.get("usage", {})
         return {
             "id": resp.get("id", "msg_proxy"),
             "type": "message",
@@ -402,10 +535,7 @@ class ProtocolConverter:
                 choice.get("finish_reason"), FALLBACK_STOP_REASON
             ),
             "stop_sequence": None,
-            "usage": {
-                "input_tokens": usage.get("prompt_tokens", 0),
-                "output_tokens": usage.get("completion_tokens", 0),
-            },
+            "usage": _anthropic_usage_from_openai(resp.get("usage")),
         }
 
     @staticmethod
@@ -435,9 +565,7 @@ class ProtocolConverter:
         message: dict[str, Any] = {"role": "assistant", "content": "".join(texts)}
         if tool_calls:
             message["tool_calls"] = tool_calls
-        usage = resp.get("usage") or {}
-        prompt = usage.get("input_tokens", 0)
-        completion = usage.get("output_tokens", 0)
+        openai_usage = _openai_usage_from_anthropic(resp.get("usage"))
         raw_stop_reason = resp.get("stop_reason")
         finish_reason = (
             STOP_REASON_MAP_REVERSE.get(raw_stop_reason, FALLBACK_FINISH_REASON)
@@ -456,11 +584,7 @@ class ProtocolConverter:
                     "finish_reason": finish_reason,
                 }
             ],
-            "usage": {
-                "prompt_tokens": prompt,
-                "completion_tokens": completion,
-                "total_tokens": prompt + completion,
-            },
+            "usage": openai_usage,
         }
 
 
@@ -481,6 +605,7 @@ class OpenAIToAnthropicStream:
         self.sent_start = False
         self.stop_reason: str | None = None
         self.usage: dict[str, Any] = {}
+        self.raw_usage: dict[str, Any] = {}
         self.model = ""
 
     def feed(self, chunk: dict[str, Any]) -> list[str]:
@@ -588,14 +713,23 @@ class OpenAIToAnthropicStream:
             if finish:
                 self.stop_reason = FINISH_REASON_MAP.get(finish, FALLBACK_STOP_REASON)
 
-        if chunk.get("usage"):
-            u = chunk["usage"]
-            self.usage = {
-                "input_tokens": u.get("prompt_tokens", 0),
-                "output_tokens": u.get("completion_tokens", 0),
-            }
+        if isinstance(chunk.get("usage"), dict):
+            for key, value in chunk["usage"].items():
+                if value is not None:
+                    self.raw_usage[key] = value
+            self.usage = _anthropic_usage_from_openai(self.raw_usage)
 
         return events
+
+    def record_body(self) -> dict[str, Any] | None:
+        """Raw upstream usage kept for cost accounting (provider field semantics)."""
+        if not self.raw_usage:
+            return None
+        return {
+            "model": self.model,
+            "stop_reason": self.stop_reason or FALLBACK_STOP_REASON,
+            "usage": dict(self.raw_usage),
+        }
 
     def finish(self) -> list[str]:
         events: list[str] = []
@@ -619,10 +753,9 @@ class OpenAIToAnthropicStream:
                         "stop_reason": self.stop_reason or FALLBACK_STOP_REASON,
                         "stop_sequence": None,
                     },
-                    "usage": {
-                        "input_tokens": self.usage.get("input_tokens", 0),
-                        "output_tokens": self.usage.get("output_tokens", 0),
-                    },
+                    "usage": dict(self.usage)
+                    if self.usage
+                    else {"input_tokens": 0, "output_tokens": 0},
                 },
             )
         )
@@ -645,9 +778,28 @@ class AnthropicToOpenAIStream:
         self.model = ""
         self.sent_role = False
         self.finish_reason: str | None = None
-        self.usage: dict[str, int] = {}
+        self.stop_reason: str | None = None
+        self.usage: dict[str, Any] = {}
+        self.raw_usage: dict[str, Any] = {}
         self.tool_index: dict[int, int] = {}
         self.next_tool = 0
+
+    def _merge_usage(self, usage: Any) -> None:
+        if not isinstance(usage, dict):
+            return
+        for key, value in usage.items():
+            if value is None:
+                continue
+            existing = self.raw_usage.get(key)
+            if (
+                isinstance(value, (int, float))
+                and value == 0
+                and isinstance(existing, (int, float))
+                and existing > 0
+            ):
+                continue
+            self.raw_usage[key] = value
+        self.usage = _openai_usage_from_anthropic(self.raw_usage)
 
     def _chunk(self, delta: dict[str, Any], finish_reason: str | None) -> str:
         payload = {
@@ -665,9 +817,7 @@ class AnthropicToOpenAIStream:
         if etype == "message_start":
             message = event.get("message") or {}
             self.model = message.get("model", "")
-            usage = message.get("usage") or {}
-            if "input_tokens" in usage:
-                self.usage["input_tokens"] = usage.get("input_tokens", 0)
+            self._merge_usage(message.get("usage") or {})
             out.append(self._chunk({"role": "assistant"}, None))
             self.sent_role = True
         elif etype == "content_block_start":
@@ -720,15 +870,24 @@ class AnthropicToOpenAIStream:
                     )
         elif etype == "message_delta":
             stop_reason = (event.get("delta") or {}).get("stop_reason")
+            self.stop_reason = stop_reason if isinstance(stop_reason, str) else None
             self.finish_reason = (
                 STOP_REASON_MAP_REVERSE.get(stop_reason, FALLBACK_FINISH_REASON)
                 if isinstance(stop_reason, str)
                 else FALLBACK_FINISH_REASON
             )
-            usage = event.get("usage") or {}
-            if "output_tokens" in usage:
-                self.usage["output_tokens"] = usage.get("output_tokens", 0)
+            self._merge_usage(event.get("usage") or {})
         return out
+
+    def record_body(self) -> dict[str, Any] | None:
+        """Raw upstream usage kept for cost accounting (provider field semantics)."""
+        if not self.raw_usage:
+            return None
+        return {
+            "model": self.model,
+            "stop_reason": self.stop_reason or FALLBACK_STOP_REASON,
+            "usage": dict(self.raw_usage),
+        }
 
     def finish(self) -> list[str]:
         out: list[str] = []
@@ -736,8 +895,6 @@ class AnthropicToOpenAIStream:
             out.append(self._chunk({"role": "assistant"}, None))
         out.append(self._chunk({}, self.finish_reason or FALLBACK_FINISH_REASON))
         if self.usage:
-            prompt = self.usage.get("input_tokens", 0)
-            completion = self.usage.get("output_tokens", 0)
             out.append(
                 "data: "
                 + json.dumps(
@@ -747,11 +904,7 @@ class AnthropicToOpenAIStream:
                         "created": self.created,
                         "model": self.model,
                         "choices": [],
-                        "usage": {
-                            "prompt_tokens": prompt,
-                            "completion_tokens": completion,
-                            "total_tokens": prompt + completion,
-                        },
+                        "usage": dict(self.usage),
                     },
                     ensure_ascii=False,
                 )
@@ -911,14 +1064,14 @@ def _inject_system_prompt(
 def _extract_usage_from_sse(
     sse_data: bytes, api_format: str = "anthropic"
 ) -> dict[str, Any] | None:
-    """Extract the last chunk containing usage from the SSE stream.
+    """Merge usage chunks from an SSE stream.
 
-    When api_format="openai":
-      - the usage fields use prompt_tokens/completion_tokens
-      - finish_reason is mapped to stop_reason
-      - normalized to the input_tokens/output_tokens/cache_read_input_tokens field names
+    Anthropic splits usage across message_start (input/cache fields) and
+    message_delta (output_tokens), so taking only the last chunk loses input and
+    cache counts. OpenAI puts the final usage in one chunk; merging also handles
+    providers that send fields incrementally.
     """
-    last_usage: dict[str, Any] | None = None
+    merged_usage: dict[str, Any] = {}
     detected_model = ""
     detected_stop_reason = ""
 
@@ -933,6 +1086,10 @@ def _extract_usage_from_sse(
 
             if "model" in chunk:
                 detected_model = chunk["model"]
+            elif isinstance(chunk.get("message"), dict) and chunk["message"].get(
+                "model"
+            ):
+                detected_model = chunk["message"]["model"]
 
             if api_format == "anthropic":
                 sr = chunk.get("stop_reason") or (chunk.get("delta") or {}).get(
@@ -951,29 +1108,34 @@ def _extract_usage_from_sse(
                         # must not disguise an unknown reason as end_turn.
                         detected_stop_reason = FINISH_REASON_MAP.get(fr, fr)
 
-            if "usage" in chunk:
-                last_usage = chunk
+            usage = chunk.get("usage")
+            if not isinstance(usage, dict) and isinstance(chunk.get("message"), dict):
+                usage = chunk["message"].get("usage")
+            if isinstance(usage, dict):
+                for key, value in usage.items():
+                    if value is not None:
+                        merged_usage[key] = value
         except json.JSONDecodeError:
             continue
 
-    if last_usage:
-        if detected_model:
-            last_usage["model"] = detected_model
-        if detected_stop_reason:
-            last_usage["stop_reason"] = detected_stop_reason
+    if not merged_usage:
+        return None
+    result: dict[str, Any] = {"usage": merged_usage}
+    if detected_model:
+        result["model"] = detected_model
+    if detected_stop_reason:
+        result["stop_reason"] = detected_stop_reason
 
-        if api_format == "openai":
-            # Normalize the OpenAI usage field names to the unified format
-            u = last_usage.get("usage", {})
-            if "prompt_tokens" in u:
-                u["input_tokens"] = u["prompt_tokens"]
-            if "completion_tokens" in u:
-                u["output_tokens"] = u["completion_tokens"]
-            details = u.get("prompt_tokens_details", {})
-            if isinstance(details, dict) and "cached_tokens" in details:
-                u["cache_read_input_tokens"] = details["cached_tokens"]
-
-    return last_usage
+    if api_format == "openai":
+        # Normalize the OpenAI usage field names to the unified format.
+        if "prompt_tokens" in merged_usage:
+            merged_usage["input_tokens"] = merged_usage["prompt_tokens"]
+        if "completion_tokens" in merged_usage:
+            merged_usage["output_tokens"] = merged_usage["completion_tokens"]
+        details = merged_usage.get("prompt_tokens_details", {})
+        if isinstance(details, dict) and "cached_tokens" in details:
+            merged_usage["cache_read_input_tokens"] = details["cached_tokens"]
+    return result
 
 
 def _extract_output_from_sse(sse_data: bytes, api_format: str = "anthropic") -> str:

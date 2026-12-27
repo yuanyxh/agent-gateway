@@ -909,7 +909,7 @@ class StoreConsistencyTests(unittest.TestCase):
             write_result: Callable[..., dict[str, Any]],
         ) -> mock.Mock:
             with (
-                mock.patch.object(sum_llm, "configured_api_key", return_value="k"),
+                mock.patch.object(sum_llm, "is_llm_configured", return_value=True),
                 mock.patch.object(
                     summarize_main, "_acquire_single_instance", return_value=True
                 ),

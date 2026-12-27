@@ -229,11 +229,9 @@ class MultitenantScopeMatrixTest(unittest.TestCase):
 
     def test_llm_target_is_isolated_per_tenant(self) -> None:
         for tenant in self.ctxs:
+            port = 9310 + (0 if tenant == "acme" else 1)
             Path(self.ctxs[tenant].root, "agent-gateway.yaml").write_text(
-                "llm:\n"
-                f"  baseURL: https://{tenant}.example/v1\n"
-                f"  model: {tenant}-model\n"
-                "  apiKey: key\n",
+                f"llm:\n  model: {tenant}-model\nserver:\n  proxy:\n    port: {port}\n",
                 encoding="utf-8",
             )
         config_loader.reset_cache()

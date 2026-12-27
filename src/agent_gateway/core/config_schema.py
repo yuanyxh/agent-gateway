@@ -132,7 +132,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
             raise ValueError(f"duplicate config schema key: {path}")
         keys[path] = entry
 
-    add(_key("llm.apiKey", "", type_="string"))
     add(
         _key(
             "llm.timeout",
@@ -144,7 +143,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     )
     add(_key("language", "", type_="string"))
     add(_key("llm.model", "", type_="string"))
-    add(_key("llm.baseURL", "", type_="string"))
     add(
         _key(
             "notes.dir",

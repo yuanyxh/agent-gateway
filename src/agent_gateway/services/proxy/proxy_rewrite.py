@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
-from agent_gateway.core import trace_context
+from agent_gateway.core import llm_contract, trace_context
 from agent_gateway.llm import client as llm_client
 from aiohttp import web
 from agent_gateway.core.config import ui_language
@@ -238,6 +238,8 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
         "x-scope-id",
         "x-tenant-id",
         "x-user-id",
+        llm_contract.INTERNAL_TOKEN_HEADER.lower(),
+        llm_contract.INTERNAL_ROUTE_HEADER.lower(),
     }
     for k, v in state.request.headers.items():
         if k.lower() not in skip_headers:
@@ -380,6 +382,8 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     # from the client's: openai → anthropic (Claude Code scenario) or the
                     # reverse (an OpenAI-protocol client reaching an anthropic provider).
                     converter = None
+                    # Raw upstream response kept for usage accounting after conversion.
+                    upstream_usage_body: dict[str, Any] | None = None
                     if convert_resp and is_sse:
                         converter = (
                             OpenAIToAnthropicStream()
@@ -441,6 +445,8 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 }
                             try:
                                 resp_json = json.loads(bytes(raw_body))
+                                if isinstance(resp_json, dict):
+                                    upstream_usage_body = resp_json
                                 converted = (
                                     ProtocolConverter.response_openai_to_anthropic(
                                         resp_json
@@ -641,37 +647,12 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         }
                     usage_data: dict[str, Any] | None
                     if converter is not None:
-                        # The converter normalizes usage to input_tokens/output_tokens; the
-                        # converted stream is in the client's protocol.
-                        usage_data = dict(converter.usage)
+                        # Record the raw upstream usage (provider field semantics) so
+                        # cache token fields are not lost in protocol conversion.
+                        usage_data = converter.record_body()
                         out_format = state.api_format
                     elif convert_resp and not is_sse:
-                        converted_usage: dict[str, Any] = {}
-                        try:
-                            parsed = json.loads(
-                                sse_bytes.decode("utf-8", errors="replace")
-                            )
-                            converted_usage = (
-                                parsed.get("usage", {})
-                                if isinstance(parsed, dict)
-                                else {}
-                            )
-                        except (json.JSONDecodeError, UnicodeDecodeError):
-                            pass
-                        if state.api_format == "openai":
-                            usage_data = {
-                                "input_tokens": converted_usage.get("prompt_tokens", 0),
-                                "output_tokens": converted_usage.get(
-                                    "completion_tokens", 0
-                                ),
-                            }
-                        else:
-                            usage_data = {
-                                "input_tokens": converted_usage.get("input_tokens", 0),
-                                "output_tokens": converted_usage.get(
-                                    "output_tokens", 0
-                                ),
-                            }
+                        usage_data = upstream_usage_body
                         out_format = state.api_format
                     else:
                         if is_sse and sse_bytes:

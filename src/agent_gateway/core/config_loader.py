@@ -133,7 +133,7 @@ def value_in(
 
 
 def value(dotted: str, default: JsonValue | None = None) -> JsonValue | None:
-    """Read a dotted key (`llm.apiKey`); any missing level yields `default`."""
+    """Read a dotted key (`llm.model`); any missing level yields `default`."""
     return value_in(load_document(), dotted, default)
 
 

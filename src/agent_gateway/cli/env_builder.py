@@ -58,6 +58,7 @@ def mcp_environment(port: int, context: TenantContext | None = None) -> dict[str
     env = {
         "MCP_PORT": str(port),
         "MEMORY_SERVER_URL": f"http://127.0.0.1:{port}",
+        "MODEL_PROXY_PORT": str(config.model_proxy_port(context)),
         "GATEWAY_HOME": str(root),
         "QDRANT_PATH": config.qdrant_path(context),
         "FASTEMBED_CACHE_PATH": config.fastembed_cache_path(context),
@@ -145,6 +146,7 @@ def worker_environment(context: TenantContext | None = None) -> dict[str, str]:
     _require_tenant_user(context)
     root = config_root(context)
     env = {
+        "MODEL_PROXY_PORT": str(config.model_proxy_port(context)),
         "GATEWAY_HOME": str(root),
         "QDRANT_PATH": config.qdrant_path(context),
         "FASTEMBED_CACHE_PATH": config.fastembed_cache_path(context),

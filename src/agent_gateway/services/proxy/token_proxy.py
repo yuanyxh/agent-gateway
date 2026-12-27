@@ -15,6 +15,8 @@ from agent_gateway.core.auth import (
     AuthConfigError,
     AuthError,
     authenticate_request_with_context,
+    internal_token_authorized,
+    is_loopback_handler,
 )
 from agent_gateway.core.conventions import TRACE_ID_HEADER, is_valid_trace_id
 from agent_gateway.core.principal import ScopeError
@@ -172,6 +174,27 @@ async def gateway_log_middleware(
         ensure_usage_db(health_context)
         request["tenant"] = health_context
         with bind_tenant_context(health_context), bind_identity(None, None, None):
+            return await _gateway_logged(request, handler)
+
+    if internal_token_authorized(request) and is_loopback_handler(request):
+        tenant_header = request.headers.get("x-tenant-id")
+        if not tenant_header and any(ctx.tenant_id != "local" for ctx in contexts):
+            return web.json_response(
+                {"error": "tenant header required", "code": "unauthorized"},
+                status=401,
+            )
+        try:
+            resolved = loader(tenant_header or base.tenant_id)
+        except (ScopeError, TenantError):
+            return web.json_response(
+                {"error": "tenant_invalid", "detail": "unknown tenant"}, status=400
+            )
+        ensure_usage_db(resolved)
+        request["tenant"] = resolved
+        request["principal"] = None
+        request["scope_ref"] = None
+        request["scope_filter"] = None
+        with bind_tenant_context(resolved), bind_identity(None, None, None):
             return await _gateway_logged(request, handler)
 
     if not request.headers.get("Authorization"):

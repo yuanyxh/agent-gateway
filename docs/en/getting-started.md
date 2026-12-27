@@ -49,7 +49,7 @@ server:
 
 - `server.mcp.enabled: true` starts `memory-worker`, `scheduler-worker`, and `gateway-edge`; the MCP/REST port defaults to `9001`, and the model proxy defaults to `8613`.
 - When `memory.qdrantPath` and `notes.dir` are empty, they derive `<GATEWAY_HOME>/data/qdrant` and `<GATEWAY_HOME>/notes`; the first start downloads the embedding model into the cache directory.
-- Keep API keys out of version-controlled files and supply them through environment variables such as `AI_API_KEY`.
+- Keep API keys out of version-controlled files and supply them through environment variables such as `MODEL_PROXY_PROVIDERS`.
 
 ## Check the environment
 
@@ -122,11 +122,10 @@ After writing, search with `recall` using keywords such as `["sample-app", "pagi
 
 ## Enable the model proxy and LLM (optional)
 
-Memory summaries, anchor summaries, and quality scoring need an LLM. Override its settings with `AI_API_KEY`, `SUMMARY_API_URL`, `SUMMARY_MODEL`, and `AI_LLM_TIMEOUT`, or add them to the config. To route model traffic through the local proxy, enable `server.proxy` and configure at least one provider:
+Memory summaries, anchor summaries, and quality scoring need an LLM. Override the model name and timeout with `SUMMARY_MODEL` and `AI_LLM_TIMEOUT`, or write `llm.model` and `llm.timeout`. LLM calls are routed through the local model proxy, so enable `server.proxy` and configure at least one provider whose `models` or `aliases` contains `llm.model`:
 
 ```yaml
 llm:
-  baseURL: 'https://api.example.com/v1'
   model: 'your-model'
   timeout: 120
 server:
@@ -141,7 +140,7 @@ server:
         models: [your-model]
 ```
 
-Supply the key only through `AI_API_KEY` rather than writing it to a file, and point the client's model base URL at `http://127.0.0.1:8613`. See [LLM and prompts](guides/llm-and-prompts.md) and [Model proxy](guides/token-proxy.md).
+Keep provider keys only in `server.proxy.providers` (or the matching environment JSON), not in version-controlled files; external clients point their model base URL at `http://127.0.0.1:8613`. See [LLM and prompts](guides/llm-and-prompts.md) and [Model proxy](guides/token-proxy.md).
 
 ## Related
 

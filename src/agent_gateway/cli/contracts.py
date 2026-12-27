@@ -483,18 +483,19 @@ def prompts_contract() -> dict[str, Any]:
             "api_formats": [llm_client.API_OPENAI, llm_client.API_ANTHROPIC],
             "anthropic_version": llm_client.ANTHROPIC_VERSION,
             "default_target": {
-                "endpoint": "<SUMMARY_API_URL>/chat/completions",
+                "endpoint": "http://127.0.0.1:<proxy_port>/raw/v1/chat/completions",
                 "model": "<SUMMARY_MODEL>",
-                "api_key": "<AI_API_KEY>",
                 "api_format": llm_client.API_OPENAI,
+                "routing": "local model proxy exact model/alias match; unknown model rejected",
             },
             "headers": {
                 "openai": {
-                    "authorization": "Bearer <api_key>",
                     "content-type": "application/json",
+                    "internal_route": llm_contract.INTERNAL_ROUTE_HEADER,
+                    "internal_route_value": llm_contract.INTERNAL_ROUTE_STRICT,
+                    "internal_token": llm_contract.INTERNAL_TOKEN_HEADER,
                 },
                 "anthropic": {
-                    "x-api-key": "<api_key>",
                     "anthropic-version": llm_client.ANTHROPIC_VERSION,
                     "content-type": "application/json",
                 },
