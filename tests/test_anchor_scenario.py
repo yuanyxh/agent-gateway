@@ -221,7 +221,7 @@ class AnchorScenarioTest(unittest.TestCase):
                 anchors_rows,
             )
             alias_row = connection.execute(
-                "SELECT entity_id FROM entity_aliases WHERE alias_key='我' AND scope=''"
+                "SELECT entity_id FROM entity_aliases WHERE alias_key='我' AND owner_user_id=''"
             ).fetchone()
             self.assertEqual(alias_row[0], entities.entity_id("用户"))
             merged_edges = connection.execute(

@@ -14,6 +14,17 @@ TOOL_OUTPUT_RETENTION_DAYS = 5
 GATEWAY_LOG_SIZE_THRESHOLD = 512 * 1024
 GATEWAY_LOG_RETENTION_DAYS = 90
 
+#: Per-message caps kept from the original extraction behavior.
+INPUT_PREVIEW_MESSAGE_CHARS = 200
+ACTUAL_USER_INPUT_MESSAGE_CHARS = 500
+#: Total caps for the persisted preview fields in ``token_usage.sqlite``.
+INPUT_PREVIEW_MAX_CHARS = 1000
+ACTUAL_USER_INPUT_MAX_CHARS = 2000
+#: Appended when the joined preview exceeds its total cap.
+PREVIEW_TRUNCATION_ELLIPSIS = "…"
+#: Only core exchanges persist the full actual user input.
+ACTUAL_USER_INPUT_STOP_REASON = "end_turn"
+
 
 def db_dir(context: TenantContext | None = None) -> str:
     if context is not None:

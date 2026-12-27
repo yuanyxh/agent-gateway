@@ -1296,12 +1296,19 @@ async def _run_weekly_impl(
             "purged": purged,
             "capped": capped,
         }
+    unreferenced_entities = 0
     if not dry_run:
+        from agent_gateway.services.memory import entities as entity_store
+
+        unreferenced_entities = await asyncio.to_thread(
+            entity_store.purge_unreferenced_entities_db, db_path, dry_run=False
+        )
         await asyncio.to_thread(store.vacuum, db_path=db_path)
     return {
         "disputes": disputes,
         "archived": archived,
         "network": network_result,
+        "unreferenced_entities": unreferenced_entities,
     }
 
 

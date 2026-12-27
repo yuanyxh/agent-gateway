@@ -22,7 +22,7 @@ RUN_DIR = "run"
 MEMORY_SNAPSHOT_DIR = "snapshots/memory"
 MEMORY_SYNC_DB = "data/memory_sync.sqlite"
 SCHEDULER_STATE_DB = "data/scheduler_state.sqlite"
-MEMORY_SCHEMA_VERSION = 13
+MEMORY_SCHEMA_VERSION = 14
 DATA_CONTRACT_SCHEMA_VERSION = 1
 
 
@@ -153,6 +153,20 @@ MEMORY_SCHEMA_MIGRATIONS: tuple[dict[str, object], ...] = (
             "self rebuilt per evidence user when attributable, otherwise legacy_self"
         ),
         "backup": "pre-v13",
+    },
+    {
+        "version": 14,
+        "kind": "rebuild_table",
+        "tables": ["anchors", "entity_aliases"],
+        "description": (
+            "drop legacy scope columns from anchors and entity_aliases; rebuild "
+            "tables with owner_user_id in the primary key and deduplicate aliases"
+        ),
+        "backfill": (
+            "legacy non-empty scope copied into empty scope_id (and into empty "
+            "owner_user_id when it is not a scope id)"
+        ),
+        "backup": "pre-v14",
     },
 )
 

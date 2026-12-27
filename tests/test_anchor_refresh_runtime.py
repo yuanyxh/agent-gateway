@@ -38,7 +38,7 @@ def _make_db(path: str, *anchor_ids: str) -> None:
             )
             connection.execute(
                 "INSERT OR IGNORE INTO anchors "
-                "(entity_id, kind, scope, priority, status, protected, implicit, role, "
+                "(entity_id, kind, owner_user_id, priority, status, protected, implicit, role, "
                 "use_count, created_at, updated_at, metadata) "
                 "VALUES (?, '', '', 5, 'active', 0, 0, '', 0, 't', 't', '{}')",
                 (anchor_id,),

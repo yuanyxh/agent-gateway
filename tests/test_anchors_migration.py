@@ -82,7 +82,13 @@ class AnchorMigrationTest(unittest.TestCase):
         self.assertEqual(version, store.SCHEMA_VERSION)
         self.assertIn("anchors", tables)
         self.assertIn("entity_aliases", tables)
-        for name in ("implicit", "embedding", "embedding_model", "scope"):
+        for name in (
+            "implicit",
+            "embedding",
+            "embedding_model",
+            "scope_id",
+            "owner_user_id",
+        ):
             self.assertIn(name, columns)
 
     def test_v4_upgrade_backups_and_backfills_aliases(self) -> None:

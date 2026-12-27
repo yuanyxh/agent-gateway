@@ -151,7 +151,7 @@ class MultilingualSelfTest(unittest.TestCase):
                 (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, owner_user_id, priority, status, "
                 "protected, implicit, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, 'person', 'u1', 10, 'active', 1, 1, 0, ?, ?, '{}')",
                 (anchor_facts.SELF_ENTITY_ID, now, now),
@@ -159,7 +159,7 @@ class MultilingualSelfTest(unittest.TestCase):
             for alias in ("我", "用户", "自己", "me", "i", "user"):
                 connection.execute(
                     "INSERT INTO entity_aliases "
-                    "(alias_key, scope, entity_id, alias, created_at) "
+                    "(alias_key, owner_user_id, entity_id, alias, created_at) "
                     "VALUES (?, 'u1', ?, ?, ?)",
                     (
                         anchor_facts.normalize_alias(alias),
@@ -174,7 +174,7 @@ class MultilingualSelfTest(unittest.TestCase):
                 row[0]: (row[1], row[2])
                 for row in connection.execute(
                     "SELECT alias_key, role, source FROM entity_aliases "
-                    "WHERE entity_id=? AND scope='u1'",
+                    "WHERE entity_id=? AND owner_user_id='u1'",
                     (anchor_facts.SELF_ENTITY_ID,),
                 ).fetchall()
             }
@@ -201,7 +201,7 @@ class MultilingualSelfTest(unittest.TestCase):
                 row[0]: (row[1], row[2])
                 for row in connection.execute(
                     "SELECT alias_key, role, source FROM entity_aliases "
-                    "WHERE entity_id=? AND scope='u1'",
+                    "WHERE entity_id=? AND owner_user_id='u1'",
                     (anchor_facts.SELF_ENTITY_ID,),
                 ).fetchall()
             }
@@ -259,7 +259,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
                 (anchor_facts.SELF_ENTITY_ID, now, now),
             )
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, owner_user_id, priority, status, "
                 "protected, implicit, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, 'person', 'alice', 10, 'active', 1, 1, 0, ?, ?, '{}')",
                 (anchor_facts.SELF_ENTITY_ID, now, now),
@@ -267,7 +267,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
             for alias in ("我", "用户", "自己", "me", "i", "user"):
                 connection.execute(
                     "INSERT INTO entity_aliases "
-                    "(alias_key, scope, entity_id, alias, created_at) "
+                    "(alias_key, owner_user_id, entity_id, alias, created_at) "
                     "VALUES (?, 'alice', ?, ?, ?)",
                     (
                         anchor_facts.normalize_alias(alias),
@@ -284,7 +284,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
                     (eid, name, now, now),
                 )
                 connection.execute(
-                    "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                    "INSERT INTO anchors (entity_id, kind, owner_user_id, priority, status, "
                     "protected, implicit, use_count, created_at, updated_at, metadata) "
                     "VALUES (?, 'person', '', 5, 'active', 0, 0, 0, ?, ?, '{}')",
                     (eid, now, now),
@@ -327,7 +327,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
                 if alias:
                     connection.execute(
                         "INSERT INTO entity_aliases "
-                        "(alias_key, scope, entity_id, alias, created_at) "
+                        "(alias_key, owner_user_id, entity_id, alias, created_at) "
                         "VALUES (?, '', ?, ?, ?)",
                         (anchor_facts.normalize_alias(alias), eid, alias, now),
                     )
@@ -358,7 +358,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
                 (*sorted(expected), false_id, unrelated_id),
             ).fetchall()
             false_alias = connection.execute(
-                "SELECT entity_id FROM entity_aliases WHERE alias_key='my' AND scope=''"
+                "SELECT entity_id FROM entity_aliases WHERE alias_key='my' AND owner_user_id=''"
             ).fetchone()
         merged = {
             str(row[0])
@@ -423,7 +423,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
             aliases = {
                 (row[0], row[1]): (row[2], row[3])
                 for row in connection.execute(
-                    "SELECT alias_key, scope, role, source FROM entity_aliases "
+                    "SELECT alias_key, owner_user_id, role, source FROM entity_aliases "
                     "WHERE entity_id=?",
                     (anchor_facts.SELF_ENTITY_ID,),
                 ).fetchall()

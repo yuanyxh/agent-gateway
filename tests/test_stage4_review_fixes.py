@@ -1283,7 +1283,7 @@ class AnchorBackfillStage4Tests(unittest.TestCase):
                 "VALUES ('e1','用户','person','[]','{}','t','t')"
             )
             connection.execute(
-                "INSERT OR IGNORE INTO anchors (entity_id, kind, scope, priority, "
+                "INSERT OR IGNORE INTO anchors (entity_id, kind, owner_user_id, priority, "
                 "status, protected, implicit, use_count, created_at, updated_at, "
                 "metadata) VALUES (?, 'person', 'u', 10, 'active', 1, 1, 0, 't', 't', '{}')",
                 (self_id,),

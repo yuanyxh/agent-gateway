@@ -130,7 +130,7 @@ class ProfileMultiUserTest(unittest.TestCase):
                 "updated_at) VALUES ('legacy-e', 'Legacy', 'person', '', '', '')"
             )
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, owner_user_id, priority, status, "
                 "protected, implicit, role, use_count, created_at, updated_at, "
                 "metadata, scope_id) VALUES ('legacy-e', 'person', '', 5, 'active', "
                 "0, 0, '', 0, '2026-01-01', '2026-01-01', '{}', '')"
@@ -162,14 +162,14 @@ class ProfileMultiUserTest(unittest.TestCase):
     def test_anchor_summaries_do_not_overwrite_across_scopes(self) -> None:
         with store.connect(self.db) as connection:
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, owner_user_id, priority, status, "
                 "protected, implicit, role, use_count, created_at, updated_at, "
                 "metadata, scope_id) VALUES ('same', 'person', '', 5, 'active', 0, 0,"
                 "'', 0, '2026-01-01', '2026-01-01', '{}', ?)",
                 (self.alice.scope_id,),
             )
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, owner_user_id, priority, status, "
                 "protected, implicit, role, use_count, created_at, updated_at, "
                 "metadata, scope_id) VALUES ('same', 'person', '', 5, 'active', 0, 0,"
                 "'', 0, '2026-01-01', '2026-01-01', '{}', ?)",

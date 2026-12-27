@@ -12,7 +12,15 @@ from agent_gateway.services.proxy.proxy_normalize import _result_text as result_
 from agent_gateway.services.proxy.proxy_protocol import strip_injected_rules
 
 
-from agent_gateway.services.proxy.usage_constants import client_text, logger
+from agent_gateway.services.proxy.usage_constants import (
+    ACTUAL_USER_INPUT_MAX_CHARS,
+    ACTUAL_USER_INPUT_MESSAGE_CHARS,
+    INPUT_PREVIEW_MAX_CHARS,
+    INPUT_PREVIEW_MESSAGE_CHARS,
+    PREVIEW_TRUNCATION_ELLIPSIS,
+    client_text,
+    logger,
+)
 from agent_gateway.services.proxy.usage_resolver import strip_client_tags
 
 
@@ -132,6 +140,15 @@ def compute_session_key(
     return h.hexdigest()[:12]
 
 
+def _join_bounded(parts: list[str], max_chars: int) -> str:
+    """Join per-message previews and cap the total, appending an ellipsis."""
+    joined = " | ".join(parts)
+    if len(joined) <= max_chars:
+        return joined
+    keep = max(0, max_chars - len(PREVIEW_TRUNCATION_ELLIPSIS))
+    return joined[:keep] + PREVIEW_TRUNCATION_ELLIPSIS
+
+
 def extract_request_context(
     body: dict[str, Any], *, context: TenantContext | None = None
 ) -> dict[str, Any]:
@@ -183,8 +200,8 @@ def extract_request_context(
                 continue
             _observe_unregistered_blob(content_str)
             if content_str.strip():
-                user_texts.append(content_str[:200])
-    ctx["input_preview"] = " | ".join(user_texts)
+                user_texts.append(content_str[:INPUT_PREVIEW_MESSAGE_CHARS])
+    ctx["input_preview"] = _join_bounded(user_texts, INPUT_PREVIEW_MAX_CHARS)
 
     actual_parts = []
     for msg in messages:
@@ -196,8 +213,10 @@ def extract_request_context(
                 continue
             _observe_unregistered_blob(content_str)
             if content_str.strip():
-                actual_parts.append(content_str[:500])
-    ctx["actual_user_input"] = " | ".join(actual_parts) if actual_parts else ""
+                actual_parts.append(content_str[:ACTUAL_USER_INPUT_MESSAGE_CHARS])
+    ctx["actual_user_input"] = (
+        _join_bounded(actual_parts, ACTUAL_USER_INPUT_MAX_CHARS) if actual_parts else ""
+    )
 
     return ctx
 
@@ -277,10 +296,11 @@ def extract_tool_outputs(
     source for shape analysis, and stripping injected rules or removing client tags would
     distort content like "the file happens to contain `<system-reminder>`". Rule injection
     only affects the last real user message and never lands on tool_result blocks, so no
-    stripping is needed here anyway.
+    stripping is needed here anyway. ``output_text_raw`` is therefore empty; it is reserved
+    for a filtering path that would change ``output_text``.
 
-    Returns a list; each item contains: tool_name, tool_call_id, output_text, output_size,
-    output_lines, is_error.
+    Returns a list; each item contains: tool_name, tool_call_id, output_text,
+    output_text_raw, output_size, output_lines, is_error.
     """
     messages = body.get("messages", [])
     if not messages:
@@ -299,7 +319,7 @@ def extract_tool_outputs(
                     "tool_name": _resolve_openai_tool_name(messages, msg),
                     "tool_call_id": msg.get("tool_call_id", ""),
                     "output_text": text,
-                    "output_text_raw": text,  # equals output_text when there is no filtering
+                    "output_text_raw": "",
                     "output_size": len(text.encode("utf-8")),
                     "output_lines": text.count("\n") + 1 if text else 0,
                     "is_error": None,  # OpenAI has no is_error field
@@ -332,7 +352,7 @@ def extract_tool_outputs(
                         "tool_name": tool_names.get(b.get("tool_use_id", ""), ""),
                         "tool_call_id": b.get("tool_use_id", ""),
                         "output_text": text,
-                        "output_text_raw": text,  # equals output_text when there is no filtering
+                        "output_text_raw": "",
                         "output_size": len(text.encode("utf-8")),
                         "output_lines": text.count("\n") + 1 if text else 0,
                         # three states: True=failure / False=confirmed success / None=not provided by the protocol

@@ -172,14 +172,13 @@ def resolve_anchor_row(
         if self_user and any(is_shared_scope_id(item) for item in allowed):
             clauses.append(
                 "(a.role<>? OR a.scope_id LIKE 'personal:%' OR a.scope_id='' "
-                "OR (a.owner_user_id<>'' AND a.owner_user_id=?) "
-                "OR (a.owner_user_id='' AND a.scope=?))"
+                "OR a.owner_user_id=?)"
             )
-            clause_params.extend([SELF_ROLE, self_user, self_user])
+            clause_params.extend([SELF_ROLE, self_user])
     else:
         alias_scope = "1=1"
         if str(user_id or ""):
-            clauses.append("(a.scope='' OR a.scope=?)")
+            clauses.append("(a.owner_user_id='' OR a.owner_user_id=?)")
             clause_params.append(str(user_id))
     entity_match = (
         "(a.scope_id='' OR e.scope_id='' OR a.scope_id=e.scope_id)"
@@ -188,12 +187,13 @@ def resolve_anchor_row(
     )
     sql = (
         "SELECT a.entity_id, e.name, a.kind, a.priority, a.status, "
-        "a.role, a.implicit, a.scope_id, a.owner_user_id, a.scope FROM anchors a "
+        "a.role, a.implicit, a.scope_id, a.owner_user_id FROM anchors a "
         f"JOIN entities e ON e.entity_id=a.entity_id AND {entity_match} "
         f"WHERE {' AND '.join(clauses)} AND ("
         "a.entity_id=? OR e.name=? COLLATE NOCASE OR EXISTS ("
         "SELECT 1 FROM entity_aliases ea WHERE ea.entity_id=a.entity_id "
-        f"AND ea.alias_key=? AND (ea.scope='' OR ea.scope=?) AND {alias_scope})) "
+        f"AND ea.alias_key=? AND (ea.owner_user_id='' OR ea.owner_user_id=?) "
+        f"AND {alias_scope})) "
         "ORDER BY CASE WHEN a.entity_id=? THEN 0 ELSE 1 END, "
         "a.priority DESC, a.use_count DESC, a.entity_id ASC LIMIT 1"
     )
@@ -216,7 +216,7 @@ def resolve_anchor_row(
             and str(user_id or "").strip()
         ):
             owner = str(row[8] or "") if len(row) > 8 else ""
-            label = owner or (str(row[9] or "") if len(row) > 9 else "")
+            label = owner
             if label and label != str(user_id).strip():
                 return None
     return row
@@ -469,7 +469,8 @@ def _resolve_active_ids(
             "JOIN entities e ON e.entity_id=a.entity_id "
             "WHERE (a.entity_id=t.text OR e.name=t.text COLLATE NOCASE OR EXISTS ("
             "SELECT 1 FROM entity_aliases ea WHERE ea.entity_id=a.entity_id "
-            f"AND ea.alias_key=t.key AND (ea.scope='' OR ea.scope=t.scope))){scope_sql} "
+            "AND ea.alias_key=t.key AND (ea.owner_user_id='' OR ea.owner_user_id=t.scope)))"
+            f"{scope_sql} "
             "ORDER BY t.tid ASC, CASE WHEN a.entity_id=t.text THEN 0 ELSE 1 END, "
             "a.priority DESC, a.use_count DESC, a.entity_id ASC",
             params,

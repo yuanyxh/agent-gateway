@@ -129,7 +129,7 @@ class DefaultAnchorTests(unittest.TestCase):
                 "SELECT implicit, role FROM anchors WHERE entity_id=?", (canonical,)
             ).fetchone()
             alias_rows = connection.execute(
-                "SELECT alias_key, entity_id, role FROM entity_aliases WHERE scope='u1'"
+                "SELECT alias_key, entity_id, role FROM entity_aliases WHERE owner_user_id='u1'"
             ).fetchall()
         self.assertEqual(rows, [(canonical, "self", "person")])
         self.assertEqual(tuple(anchor), (1, anchor_facts.SELF_ROLE))
@@ -283,7 +283,7 @@ class PromotionAndMergeTests(unittest.TestCase):
             target = _add_entity(connection, "新名", "place")
             obj = _add_entity(connection, "对象")
             connection.execute(
-                "INSERT INTO entity_aliases (alias_key, scope, entity_id, alias, created_at) "
+                "INSERT INTO entity_aliases (alias_key, owner_user_id, entity_id, alias, created_at) "
                 "VALUES ('jiu', '', ?, '旧名', 't')",
                 (source,),
             )
@@ -295,13 +295,13 @@ class PromotionAndMergeTests(unittest.TestCase):
             _add_fact(connection, source, obj, "near", evidence=["m1"], supports=1)
             _add_fact(connection, target, obj, "near", evidence=["m2"], supports=2)
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, protected, "
+                "INSERT INTO anchors (entity_id, kind, scope_id, priority, status, protected, "
                 "implicit, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, '', '', 5, 'active', 0, 0, 0, 't', 't', '{}')",
                 (source,),
             )
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, protected, "
+                "INSERT INTO anchors (entity_id, kind, scope_id, priority, status, protected, "
                 "implicit, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, '', '', 5, 'active', 0, 0, 0, 't', 't', '{}')",
                 (target,),
@@ -565,13 +565,13 @@ class ProfileAndBudgetTests(unittest.TestCase):
             single = _add_entity(connection, "单字")
             connection.execute(
                 "INSERT OR IGNORE INTO entity_aliases "
-                "(alias_key, scope, entity_id, alias, created_at) "
+                "(alias_key, owner_user_id, entity_id, alias, created_at) "
                 "VALUES ('message', '', ?, 'message', 't')",
                 (anchor_id,),
             )
             connection.execute(
                 "INSERT OR IGNORE INTO entity_aliases "
-                "(alias_key, scope, entity_id, alias, created_at) "
+                "(alias_key, owner_user_id, entity_id, alias, created_at) "
                 "VALUES ('龙', '', ?, '龙', 't')",
                 (single,),
             )

@@ -23,18 +23,45 @@ def _v12_schema() -> str:
         "CREATE INDEX IF NOT EXISTS idx_aliases_owner ON entity_aliases(scope_id, owner_user_id);\n",
     ):
         schema = schema.replace(line, "")
-    for new, old in (
-        ("UNIQUE(scope_id, name, owner_user_id)", "UNIQUE(scope_id, name)"),
-        (
-            "PRIMARY KEY (entity_id, scope_id, owner_user_id)",
-            "PRIMARY KEY (entity_id, scope_id)",
-        ),
-        (
-            "PRIMARY KEY (alias_key, scope_id, scope, owner_user_id)",
-            "PRIMARY KEY (alias_key, scope_id, scope)",
-        ),
-    ):
-        schema = schema.replace(new, old)
+    schema = schema.replace(
+        "UNIQUE(scope_id, name, owner_user_id)", "UNIQUE(scope_id, name)"
+    )
+    schema = schema.replace(
+        "CREATE TABLE IF NOT EXISTS anchors (\n"
+        "  entity_id TEXT NOT NULL,\n"
+        "  kind TEXT NOT NULL DEFAULT '',\n",
+        "CREATE TABLE IF NOT EXISTS anchors (\n"
+        "  entity_id TEXT NOT NULL,\n"
+        "  kind TEXT NOT NULL DEFAULT '',\n"
+        "  scope TEXT NOT NULL DEFAULT '',\n",
+    )
+    schema = schema.replace(
+        "CREATE TABLE IF NOT EXISTS entity_aliases (\n"
+        "  alias_key TEXT NOT NULL,\n"
+        "  entity_id TEXT NOT NULL,\n"
+        "  alias TEXT NOT NULL,\n"
+        "  created_at TEXT NOT NULL,\n"
+        "  role TEXT NOT NULL DEFAULT '',\n"
+        "  source TEXT NOT NULL DEFAULT '',\n"
+        "  scope_id TEXT NOT NULL DEFAULT '',\n",
+        "CREATE TABLE IF NOT EXISTS entity_aliases (\n"
+        "  alias_key TEXT NOT NULL,\n"
+        "  entity_id TEXT NOT NULL,\n"
+        "  alias TEXT NOT NULL,\n"
+        "  created_at TEXT NOT NULL,\n"
+        "  role TEXT NOT NULL DEFAULT '',\n"
+        "  source TEXT NOT NULL DEFAULT '',\n"
+        "  scope TEXT NOT NULL DEFAULT '',\n"
+        "  scope_id TEXT NOT NULL DEFAULT '',\n",
+    )
+    schema = schema.replace(
+        "PRIMARY KEY (entity_id, scope_id, owner_user_id)",
+        "PRIMARY KEY (entity_id, scope_id)",
+    )
+    schema = schema.replace(
+        "PRIMARY KEY (alias_key, scope_id, owner_user_id)",
+        "PRIMARY KEY (alias_key, scope_id, scope)",
+    )
     return schema
 
 
@@ -149,7 +176,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
                 "SELECT COUNT(*) FROM memory_edges WHERE from_id=? AND type='fact'",
                 (self.old_personal,),
             ).fetchone()[0]
-        self.assertEqual(version, 13)
+        self.assertEqual(version, 14)
         self.assertEqual(personal, (self.old_personal, "alice"))
         self.assertEqual(facts, 1)
         backups = list(self.base.glob("graph.pre-v13-*.sqlite"))
@@ -189,7 +216,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
                 (new_id,),
             ).fetchone()[0]
             anchor = conn.execute(
-                "SELECT owner_user_id, scope FROM anchors WHERE entity_id=? AND scope_id=?",
+                "SELECT owner_user_id FROM anchors WHERE entity_id=? AND scope_id=?",
                 (new_id, self.shared),
             ).fetchone()
             self.assertIsNone(old)
@@ -198,7 +225,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
             )
             self.assertEqual(edges, 1)
             self.assertEqual(mentions, 1)
-            self.assertEqual(anchor, ("bob", "bob"))
+            self.assertEqual(anchor, ("bob",))
 
     def test_unattributable_shared_self_degraded_and_hidden(self) -> None:
         ctx = TenantContext("tenant-b", "carol", str(self.base))
@@ -208,7 +235,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
                 (self.old_legacy,),
             ).fetchone()
             anchor = conn.execute(
-                "SELECT role, implicit, scope FROM anchors WHERE entity_id=?",
+                "SELECT role, implicit FROM anchors WHERE entity_id=?",
                 (self.old_legacy,),
             ).fetchone()
             facts = conn.execute(
@@ -217,7 +244,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
             ).fetchone()[0]
             self.assertIsNotNone(row)
             self.assertFalse(str(row[0]).strip().lower() in ("self", "用户", "我"))
-            self.assertEqual(anchor, ("legacy_self", 0, ""))
+            self.assertEqual(anchor, ("legacy_self", 0))
             self.assertEqual(facts, 1)
             scope_filter = ScopeFilter(
                 "tenant-b",
@@ -258,7 +285,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
             conn.close()
         # Simulate resuming after a crash before user_version was bumped.
         with store.connect(str(self.db)) as reopened:
-            self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 13)
+            self.assertEqual(reopened.execute("PRAGMA user_version").fetchone()[0], 14)
             self.assertEqual(self._counts(), before)
         self.assertEqual(len(list(self.base.glob("graph.pre-v13-*.sqlite"))), 1)
 
@@ -417,17 +444,17 @@ class SchemaV13MergeConflictTest(unittest.TestCase):
             )
             self.assertEqual(json.loads(entities[0][3]), {"a": 1, "b": 2})
             anchor_rows = conn.execute(
-                "SELECT use_count, priority, status, embedding, owner_user_id, scope "
+                "SELECT use_count, priority, status, embedding, owner_user_id "
                 "FROM anchors WHERE entity_id=? AND scope_id=?",
                 (self.new_id, self.shared),
             ).fetchall()
             self.assertEqual(len(anchor_rows), 1)
-            use_count, priority, status, embedding, owner, scope = anchor_rows[0]
+            use_count, priority, status, embedding, owner = anchor_rows[0]
             self.assertEqual(use_count, 3)
             self.assertEqual(priority, 10)
             self.assertEqual(status, "active")
             self.assertIsNotNone(embedding)
-            self.assertEqual((owner, scope), ("bob", "bob"))
+            self.assertEqual(owner, "bob")
             edges = conn.execute(
                 "SELECT edge_id, supports, metadata, valid_to FROM memory_edges "
                 "WHERE from_id=? AND to_id='person:friend'",
@@ -449,7 +476,7 @@ class SchemaV13MergeConflictTest(unittest.TestCase):
             self.assertEqual(tuple(mentions), (1, 0.9))
             aliases = conn.execute(
                 "SELECT alias_key FROM entity_aliases WHERE entity_id=? AND scope_id=? "
-                "AND scope='bob' AND owner_user_id='bob' ORDER BY alias_key",
+                "AND owner_user_id='bob' ORDER BY alias_key",
                 (self.new_id, self.shared),
             ).fetchall()
             self.assertEqual([row[0] for row in aliases], ["me", "self"])
@@ -526,16 +553,16 @@ class SchemaV13PersonalOwnerTest(unittest.TestCase):
                     (entity_id,),
                 ).fetchone()
                 anchor = connection.execute(
-                    "SELECT owner_user_id, scope FROM anchors WHERE entity_id=?",
+                    "SELECT owner_user_id FROM anchors WHERE entity_id=?",
                     (entity_id,),
                 ).fetchone()
                 alias = connection.execute(
-                    "SELECT owner_user_id, scope FROM entity_aliases WHERE entity_id=?",
+                    "SELECT owner_user_id FROM entity_aliases WHERE entity_id=?",
                     (entity_id,),
                 ).fetchone()
                 self.assertEqual(entity[0], user)
-                self.assertEqual(anchor, (user, user))
-                self.assertEqual(alias, (user, user))
+                self.assertEqual(anchor, (user,))
+                self.assertEqual(alias, (user,))
                 anchors.ensure_default_anchors(
                     connection=connection,
                     scope=ScopeRef.personal("tenant-a", user),
@@ -587,49 +614,49 @@ class SchemaV13SelfRepairTest(unittest.TestCase):
             (self.friend, now, now, self.scope, self.user),
         )
         conn.execute(
-            "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+            "INSERT INTO anchors (entity_id, kind, priority, status, "
             "protected, implicit, role, use_count, created_at, updated_at, "
             "metadata, scope_id, owner_user_id) VALUES "
-            "(?, 'person', 'user', 10, 'active', 1, 1, 'self', 45, ?, ?, '{}', ?, ?)",
+            "(?, 'person', 10, 'active', 1, 1, 'self', 45, ?, ?, '{}', ?, ?)",
             (self.legacy, now, now, self.scope, self.user),
         )
         conn.execute(
-            "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+            "INSERT INTO anchors (entity_id, kind, priority, status, "
             "protected, implicit, role, use_count, created_at, updated_at, "
             "metadata, scope_id, owner_user_id) VALUES "
-            "(?, 'person', 'user', 10, 'active', 1, 1, 'self', 0, ?, ?, '{}', ?, '')",
+            "(?, 'person', 10, 'active', 1, 1, 'self', 0, ?, ?, '{}', ?, '')",
             (self.canonical, now, now, self.scope),
         )
         conn.execute(
-            "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+            "INSERT INTO anchors (entity_id, kind, priority, status, "
             "protected, implicit, role, use_count, created_at, updated_at, "
             "metadata, scope_id, owner_user_id) VALUES "
-            "(?, 'person', 'user', 10, 'active', 1, 1, 'self', 0, ?, ?, '{}', ?, ?)",
+            "(?, 'person', 10, 'active', 1, 1, 'self', 0, ?, ?, '{}', ?, ?)",
             (self.canonical, now, now, self.scope, self.user),
         )
         conn.execute(
-            "INSERT INTO entity_aliases (alias_key, scope, entity_id, alias, "
+            "INSERT INTO entity_aliases (alias_key, entity_id, alias, "
             "created_at, role, source, scope_id, owner_user_id) VALUES "
-            "('我', '', ?, '我', ?, 'self_ref', 'entity_extract', ?, ?)",
+            "('我', ?, '我', ?, 'self_ref', 'entity_extract', ?, ?)",
             (self.legacy, now, self.scope, self.user),
         )
         conn.execute(
-            "INSERT INTO entity_aliases (alias_key, scope, entity_id, alias, "
+            "INSERT INTO entity_aliases (alias_key, entity_id, alias, "
             "created_at, role, source, scope_id, owner_user_id) VALUES "
-            "('self', '', ?, 'self', ?, 'self_label', 'reserved', ?, '')",
+            "('self', ?, 'self', ?, 'self_label', 'reserved', ?, '')",
             (self.canonical, now, self.scope),
         )
         conn.execute(
-            "INSERT INTO entity_aliases (alias_key, scope, entity_id, alias, "
+            "INSERT INTO entity_aliases (alias_key, entity_id, alias, "
             "created_at, role, source, scope_id, owner_user_id) VALUES "
-            "('self', '', ?, 'self', ?, 'self_label', 'reserved', ?, ?)",
+            "('self', ?, 'self', ?, 'self_label', 'reserved', ?, ?)",
             (self.canonical, now, self.scope, self.user),
         )
         conn.execute(
-            "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+            "INSERT INTO anchors (entity_id, kind, priority, status, "
             "protected, implicit, role, use_count, created_at, updated_at, "
             "metadata, scope_id, owner_user_id) VALUES "
-            "('tombstone-user', '', '', 5, 'merged', 0, 0, '', 0, ?, ?, ?, ?, ?)",
+            "('tombstone-user', '', 5, 'merged', 0, 0, '', 0, ?, ?, ?, ?, ?)",
             (
                 now,
                 now,
@@ -923,10 +950,10 @@ class SchemaV13SelfRepairTest(unittest.TestCase):
                 (friend, self.now, self.now, scope),
             )
             conn.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, priority, status, "
                 "protected, implicit, role, use_count, created_at, updated_at, "
                 "metadata, scope_id, owner_user_id) VALUES "
-                "(?, 'person', '', 5, 'active', 0, 0, 'legacy_self', 3, ?, ?, '{}', ?, '')",
+                "(?, 'person', 5, 'active', 0, 0, 'legacy_self', 3, ?, ?, '{}', ?, '')",
                 (legacy, self.now, self.now, scope),
             )
             conn.execute(
@@ -985,17 +1012,17 @@ class SchemaV13SelfRepairTest(unittest.TestCase):
                 (self.friend, self.now, self.now, self.scope, self.user),
             )
             conn.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, priority, status, "
                 "protected, implicit, role, use_count, created_at, updated_at, "
                 "metadata, scope_id, owner_user_id) VALUES "
-                "(?, 'person', ?, 10, 'active', 1, 1, 'self', 0, ?, ?, '{}', ?, ?)",
-                (canonical, self.user, self.now, self.now, self.scope, self.user),
+                "(?, 'person', 10, 'active', 1, 1, 'self', 0, ?, ?, '{}', ?, ?)",
+                (canonical, self.now, self.now, self.scope, self.user),
             )
             conn.execute(
-                "INSERT INTO entity_aliases (alias_key, scope, entity_id, alias, "
+                "INSERT INTO entity_aliases (alias_key, entity_id, alias, "
                 "created_at, role, source, scope_id, owner_user_id) VALUES "
-                "('self', ?, ?, 'self', ?, 'self_label', 'reserved', ?, ?)",
-                (self.user, canonical, self.now, self.scope, self.user),
+                "('self', ?, 'self', ?, 'self_label', 'reserved', ?, ?)",
+                (canonical, self.now, self.scope, self.user),
             )
             conn.execute(
                 "INSERT INTO entities (entity_id, name, type, aliases, metadata, "

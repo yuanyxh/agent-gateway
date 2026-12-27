@@ -13,6 +13,7 @@ from agent_gateway.core.tenant import TenantContext
 
 
 from agent_gateway.services.proxy.usage_constants import (
+    ACTUAL_USER_INPUT_STOP_REASON,
     db_path,
     logger,
     tool_output_db_path,
@@ -55,7 +56,11 @@ def record_tool_outputs(
                         t.get("tool_name", ""),
                         t.get("tool_call_id", ""),
                         t.get("output_text", ""),
-                        t.get("output_text_raw", ""),
+                        (
+                            t.get("output_text_raw", "")
+                            if t.get("output_text_raw", "") != t.get("output_text", "")
+                            else ""
+                        ),
                         t.get("output_size", 0),
                         t.get("output_lines", 0),
                         t.get("is_error"),
@@ -118,12 +123,20 @@ async def record_usage(
     tool_name = tool_names[0] if tool_names else ""
     tool_names_json = json.dumps(tool_names, ensure_ascii=False) if tool_names else None
 
+    # Only core exchanges (end_turn) keep the actual user input; process turns
+    # (tool_use and friends) leave the column empty to bound row size.
+    actual_user_input = (
+        req_ctx["actual_user_input"]
+        if stop_reason == ACTUAL_USER_INPUT_STOP_REASON
+        else ""
+    )
+
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "request_type": req_ctx["request_type"],
         "context_summary": req_ctx["context_summary"],
         "input_preview": req_ctx["input_preview"],
-        "actual_user_input": req_ctx["actual_user_input"],
+        "actual_user_input": actual_user_input,
         "input_message_count": req_ctx["input_message_count"],
         "has_tool_result": req_ctx["has_tool_result"],
         "output_preview": output_preview,

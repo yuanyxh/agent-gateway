@@ -152,7 +152,6 @@ def record_aliases(
     entity_id: str,
     aliases: Iterable[str] | None,
     *,
-    scope: str = "",
     scope_id: str = "",
     now: str | None = None,
     role: str = "",
@@ -168,11 +167,10 @@ def record_aliases(
             continue
         cursor = connection.execute(
             "INSERT OR IGNORE INTO entity_aliases "
-            "(alias_key, scope, scope_id, entity_id, alias, created_at, role, "
-            "source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(alias_key, scope_id, entity_id, alias, created_at, role, "
+            "source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 key,
-                scope,
                 scope_id,
                 str(entity_id),
                 alias,
@@ -188,7 +186,7 @@ def record_aliases(
                 "UPDATE entity_aliases SET "
                 "role=CASE WHEN ?!='' THEN ? ELSE role END, "
                 "source=CASE WHEN ?!='' THEN ? ELSE source END "
-                "WHERE alias_key=? AND scope=? AND scope_id=? AND entity_id=? "
+                "WHERE alias_key=? AND scope_id=? AND entity_id=? "
                 "AND owner_user_id=?",
                 (
                     role,
@@ -196,7 +194,6 @@ def record_aliases(
                     source,
                     source,
                     key,
-                    scope,
                     scope_id,
                     str(entity_id),
                     str(owner_user_id or ""),
@@ -212,7 +209,6 @@ def record_self_alias(
     *,
     role: str,
     source: str,
-    scope: str = "",
     scope_id: str = "",
     now: str | None = None,
     owner_user_id: str = "",
@@ -224,17 +220,16 @@ def record_self_alias(
     now = now or _now()
     row = connection.execute(
         "SELECT entity_id, alias, role, source FROM entity_aliases "
-        "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=?",
-        (key, scope, scope_id, str(owner_user_id or "")),
+        "WHERE alias_key=? AND scope_id=? AND owner_user_id=?",
+        (key, scope_id, str(owner_user_id or "")),
     ).fetchone()
     if row is None:
         connection.execute(
             "INSERT INTO entity_aliases "
-            "(alias_key, scope, scope_id, entity_id, alias, created_at, role, "
-            "source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(alias_key, scope_id, entity_id, alias, created_at, role, "
+            "source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 key,
-                scope,
                 scope_id,
                 str(entity_id),
                 alias,
@@ -255,14 +250,13 @@ def record_self_alias(
         return False
     connection.execute(
         "UPDATE entity_aliases SET alias=?, role=?, source=? "
-        "WHERE alias_key=? AND scope=? AND scope_id=? AND entity_id=? "
+        "WHERE alias_key=? AND scope_id=? AND entity_id=? "
         "AND owner_user_id=?",
         (
             alias,
             role,
             source,
             key,
-            scope,
             scope_id,
             str(entity_id),
             str(owner_user_id or ""),
@@ -341,7 +335,7 @@ def ensure_default_anchors(
             scope_value = ""
             label = user or ""
             canonical_id = SELF_ENTITY_ID
-            owner = ""
+            owner = label
         elif scope is not None:
             scope_value = scope.scope_id
             label = scope.user_id or user
@@ -369,14 +363,15 @@ def ensure_default_anchors(
                 "SELECT 1 FROM entities WHERE entity_id=?", (canonical_id,)
             ).fetchone()
         anchor = conn.execute(
-            "SELECT status, protected, implicit, scope, kind, priority, embedding, "
-            "role FROM anchors WHERE entity_id=? AND scope_id=? AND owner_user_id=?",
+            "SELECT status, protected, implicit, owner_user_id, kind, priority, "
+            "embedding, role FROM anchors "
+            "WHERE entity_id=? AND scope_id=? AND owner_user_id=?",
             (canonical_id, scope_value, owner),
         ).fetchone()
         canonical_alias = conn.execute(
             "SELECT entity_id FROM entity_aliases "
-            "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=?",
-            (alias_key, label, scope_value, owner),
+            "WHERE alias_key=? AND scope_id=? AND owner_user_id=?",
+            (alias_key, scope_value, owner),
         ).fetchone()
         complete = (
             entity is not None
@@ -384,7 +379,7 @@ def ensure_default_anchors(
             and str(anchor[0] or "") == "active"
             and bool(anchor[1])
             and bool(anchor[2])
-            and str(anchor[3] or "") == label
+            and str(anchor[3] or "") == owner
             and str(anchor[4] or "") == "person"
             and int(anchor[5] or 0) >= 10
             and is_self_role(anchor[7])
@@ -406,19 +401,18 @@ def ensure_default_anchors(
         )
         conn.execute(
             "INSERT INTO anchors "
-            "(entity_id, kind, scope, priority, status, protected, implicit, "
+            "(entity_id, kind, priority, status, protected, implicit, "
             "role, use_count, created_at, updated_at, metadata, scope_id, "
             "owner_user_id) "
-            "VALUES (?, 'person', ?, 10, 'active', 1, 1, ?, 0, ?, ?, '{}', ?, ?) "
+            "VALUES (?, 'person', 10, 'active', 1, 1, ?, 0, ?, ?, '{}', ?, ?) "
             "ON CONFLICT(entity_id, scope_id, owner_user_id) DO UPDATE SET "
             "kind=CASE WHEN anchors.kind='' THEN 'person' ELSE anchors.kind END, "
-            "scope=excluded.scope, priority=MAX(anchors.priority, 10), "
+            "priority=MAX(anchors.priority, 10), "
             "status='active', protected=1, implicit=1, role=?, "
             "owner_user_id=excluded.owner_user_id, "
             "updated_at=excluded.updated_at",
             (
                 canonical_id,
-                label,
                 SELF_ROLE,
                 now,
                 now,
@@ -429,14 +423,13 @@ def ensure_default_anchors(
         )
         conn.execute(
             "INSERT INTO entity_aliases "
-            "(alias_key, scope, scope_id, entity_id, alias, created_at, role, "
-            "source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(alias_key, scope_id, scope, owner_user_id) DO UPDATE SET "
+            "(alias_key, scope_id, entity_id, alias, created_at, role, "
+            "source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(alias_key, scope_id, owner_user_id) DO UPDATE SET "
             "entity_id=excluded.entity_id, alias=excluded.alias, "
             "role=excluded.role, source=excluded.source",
             (
                 alias_key,
-                label,
                 scope_value,
                 canonical_id,
                 SELF_ENTITY_NAME,
@@ -446,25 +439,6 @@ def ensure_default_anchors(
                 owner,
             ),
         )
-        if label and not is_shared_scope_id(scope_value):
-            conn.execute(
-                "INSERT INTO entity_aliases "
-                "(alias_key, scope, scope_id, entity_id, alias, created_at, role, "
-                "source, owner_user_id) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(alias_key, scope_id, scope, owner_user_id) DO UPDATE SET "
-                "entity_id=excluded.entity_id, alias=excluded.alias, "
-                "role=excluded.role, source=excluded.source",
-                (
-                    alias_key,
-                    scope_value,
-                    canonical_id,
-                    SELF_ENTITY_NAME,
-                    now,
-                    ALIAS_ROLE_SELF_LABEL,
-                    ALIAS_SOURCE_RESERVED,
-                    owner,
-                ),
-            )
 
     if explicit is not None:
         _ensure(explicit)
@@ -571,7 +545,6 @@ def promote_entity(
     *,
     explicit: bool = False,
     kind: str = "",
-    scope: str = "",
     priority: int = 5,
     db_path: str | None = None,
     now: str | None = None,
@@ -598,19 +571,16 @@ def promote_entity(
         _sync_entity_aliases(connection, entity_id, now)
         connection.execute(
             "INSERT INTO anchors "
-            "(entity_id, kind, scope, priority, status, protected, implicit, "
+            "(entity_id, kind, priority, status, protected, implicit, "
             "use_count, created_at, updated_at, metadata, scope_id, owner_user_id) "
-            "VALUES (?, ?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}', ?, ?) "
+            "VALUES (?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}', ?, ?) "
             "ON CONFLICT(entity_id, scope_id, owner_user_id) DO UPDATE SET "
             "kind=COALESCE(NULLIF(excluded.kind, ''), anchors.kind), "
-            "scope=CASE WHEN excluded.scope!='' THEN excluded.scope "
-            "ELSE anchors.scope END, "
             "priority=MAX(anchors.priority, excluded.priority), "
             "status='active', updated_at=excluded.updated_at",
             (
                 entity_id,
                 kind,
-                str(scope or ""),
                 int(priority),
                 now,
                 now,
@@ -739,10 +709,10 @@ def auto_promote(
             scope_value = entity_scopes.get(eid, "")
             connection.execute(
                 "INSERT INTO anchors "
-                "(entity_id, kind, scope, priority, status, protected, implicit, "
+                "(entity_id, kind, priority, status, protected, implicit, "
                 "use_count, created_at, updated_at, metadata, scope_id, "
                 "owner_user_id) "
-                "VALUES (?, '', '', 5, 'active', 0, 0, 0, ?, ?, '{}', ?, ?) "
+                "VALUES (?, '', 5, 'active', 0, 0, 0, ?, ?, '{}', ?, ?) "
                 "ON CONFLICT(entity_id, scope_id, owner_user_id) DO UPDATE SET "
                 "status='active', updated_at=excluded.updated_at",
                 (eid, now, now, scope_value, entity_owners.get(eid, "")),
@@ -865,12 +835,11 @@ def _fetch_alias_rows(
         if self_user and any(is_shared_scope_id(item) for item in allowed):
             alias_clause += (
                 " AND (a.role<>'self' OR a.scope_id LIKE 'personal:%' "
-                "OR (a.owner_user_id<>'' AND a.owner_user_id=?) "
-                "OR (a.owner_user_id='' AND ea.scope=?))"
+                "OR a.owner_user_id=?)"
             )
-            params.extend([self_user, self_user])
+            params.append(self_user)
     else:
-        clauses.append("(a.scope='' OR a.scope=?)")
+        clauses.append("(a.owner_user_id='' OR a.owner_user_id=?)")
         params.append(str(user_id or ""))
         alias_clause = "1=1"
     alias_match = (
@@ -1120,10 +1089,9 @@ def _fuzzy_matches(
             fuzzy_clauses.append(
                 "(a.role<>'self' OR a.scope_id LIKE 'personal:%' "
                 "OR a.scope_id='' "
-                "OR (a.owner_user_id<>'' AND a.owner_user_id=?) "
-                "OR (a.owner_user_id='' AND a.scope=?))"
+                "OR a.owner_user_id=?)"
             )
-            fuzzy_params.extend([str(user_id).strip(), str(user_id).strip()])
+            fuzzy_params.append(str(user_id).strip())
     fuzzy_params.append(candidate_limit)
     entity_match = (
         "(e.scope_id='' OR a.scope_id='' OR e.scope_id=a.scope_id)"
@@ -1393,10 +1361,9 @@ def list_anchors(
             filters.append(
                 "(a.role<>'self' OR a.scope_id LIKE 'personal:%' "
                 "OR a.scope_id='' "
-                "OR (a.owner_user_id<>'' AND a.owner_user_id=?) "
-                "OR (a.owner_user_id='' AND a.scope=?))"
+                "OR a.owner_user_id=?)"
             )
-            params.extend([list_user, list_user])
+            params.append(list_user)
     text = text.strip()
     if text:
         key = f"%{normalize_alias(text)}%"

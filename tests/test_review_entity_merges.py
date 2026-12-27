@@ -78,7 +78,7 @@ class ReviewEntityMergesTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             connection.execute(
                 "INSERT INTO entity_aliases "
-                "(alias_key, scope, entity_id, alias, created_at) "
+                "(alias_key, owner_user_id, entity_id, alias, created_at) "
                 "VALUES ('低置信源别名', '', ?, '低置信源别名', 't')",
                 (source,),
             )

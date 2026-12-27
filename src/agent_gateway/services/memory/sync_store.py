@@ -13,6 +13,7 @@ from typing import Any
 
 from agent_gateway.core import storage
 from agent_gateway.core.db import durable_connection
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
 LEASE_SECONDS = 60.0
@@ -21,6 +22,8 @@ BACKOFF_MAX_SECONDS = 3600.0
 MAX_ATTEMPTS = 20
 SCAN_LEASE_KEY = "projection.scan_lease"
 SCAN_LEASE_SECONDS = 300.0
+
+logger = setup_logging("server")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memory_projection_outbox (
@@ -814,7 +817,7 @@ class SyncStore:
             ).fetchone()
         return _scan_dict(row) if row is not None else None
 
-    def prune_history(self, *, keep_days: float = 7.0) -> dict[str, int]:
+    def prune_history(self, *, keep_days: float = 5.0) -> dict[str, int]:
         now = float(self.now_fn())
         cutoff = now - max(0.0, float(keep_days)) * 86400.0
         scope = self._scope_id()
@@ -851,11 +854,47 @@ class SyncStore:
             )
             outbox_deleted = int(cursor.rowcount)
             connection.commit()
+        vacuumed = bool(scans_deleted or seen_deleted or outbox_deleted)
+        if vacuumed:
+            self.vacuum()
         return {
             "scans": scans_deleted,
             "scan_seen": seen_deleted,
             "outbox_done": outbox_deleted,
         }
+
+    def vacuum(self) -> bool:
+        """Reclaim free pages outside any transaction; safe under concurrent access.
+
+        VACUUM cannot run inside a transaction and fails with "database is locked"
+        when another connection holds a conflicting lock. This opens its own
+        autocommit connection against the tenant-scoped database path and treats a
+        transient lock as a skipped pass (the next prune retries). Never touches
+        another tenant's database.
+        """
+        path = str(self.path)
+        if not Path(path).is_file():
+            return False
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = sqlite3.connect(path, timeout=1.0, isolation_level=None)
+            connection.execute("PRAGMA busy_timeout=1000")
+            connection.execute("VACUUM")
+            return True
+        except sqlite3.Error as exc:
+            logger.warning(
+                json.dumps(
+                    {
+                        "msg": "memory_sync_vacuum_skipped",
+                        "tenant_id": self.tenant_id,
+                        "reason": str(exc),
+                    }
+                )
+            )
+            return False
+        finally:
+            if connection is not None:
+                connection.close()
 
     def finalize_scan(
         self,

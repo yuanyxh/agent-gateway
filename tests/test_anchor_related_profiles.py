@@ -32,7 +32,7 @@ def _anchor(
     eid = _entity(connection, name)
     connection.execute(
         "INSERT OR REPLACE INTO anchors "
-        "(entity_id, kind, scope, priority, status, protected, implicit, role, "
+        "(entity_id, kind, owner_user_id, priority, status, protected, implicit, role, "
         "use_count, created_at, updated_at, metadata) "
         "VALUES (?, '', '', 5, ?, 0, 0, '', 0, 't', 't', '{}')",
         (eid, status),

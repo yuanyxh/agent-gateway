@@ -29,7 +29,7 @@ def _add_entity(connection: sqlite3.Connection, name: str, kind: str = "") -> st
 def _add_alias(connection: sqlite3.Connection, entity_id: str, alias: str) -> None:
     connection.execute(
         "INSERT OR IGNORE INTO entity_aliases "
-        "(alias_key, scope, entity_id, alias, created_at) "
+        "(alias_key, owner_user_id, entity_id, alias, created_at) "
         "VALUES (?, '', ?, ?, 't')",
         (entity_merge.normalize_entity_name(alias), entity_id, alias),
     )
@@ -280,7 +280,7 @@ class EntityMergeTest(unittest.TestCase):
             source = _add_entity(connection, "用户配置")
             target = _add_entity(connection, "用户")
             connection.execute(
-                "INSERT INTO anchors (entity_id, kind, scope, priority, status, "
+                "INSERT INTO anchors (entity_id, kind, owner_user_id, priority, status, "
                 "protected, implicit, use_count, created_at, updated_at, metadata) "
                 "VALUES (?, '', '', 10, 'active', 1, 1, 0, 't', 't', '{}')",
                 (target,),

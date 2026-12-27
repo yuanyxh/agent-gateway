@@ -48,7 +48,7 @@ def _missing_aliases(connection: sqlite3.Connection) -> int:
         existing = {
             (str(row[0]), str(row[1]))
             for row in connection.execute(
-                "SELECT alias_key, scope FROM entity_aliases"
+                "SELECT alias_key, owner_user_id FROM entity_aliases"
             ).fetchall()
         }
     missing = 0
@@ -203,7 +203,7 @@ def _source_needs_merge(
     if not _has_table(connection, "entity_aliases"):
         return True
     existing = connection.execute(
-        "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND scope=''",
+        "SELECT entity_id FROM entity_aliases WHERE alias_key=? AND owner_user_id=''",
         (key,),
     ).fetchone()
     return existing is None or str(existing[0]) != target_id

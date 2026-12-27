@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.db import conn as dbconn
@@ -13,11 +15,16 @@ from agent_gateway.core.tenant import TenantContext
 
 
 from agent_gateway.services.proxy.usage_constants import (
+    ACTUAL_USER_INPUT_MAX_CHARS,
+    ACTUAL_USER_INPUT_STOP_REASON,
     API_USAGE_RETENTION_DAYS,
     db_dir,
     db_path,
     GATEWAY_LOG_RETENTION_DAYS,
     GATEWAY_LOG_SIZE_THRESHOLD,
+    INPUT_PREVIEW_MAX_CHARS,
+    PREVIEW_TRUNCATION_ELLIPSIS,
+    logger,
     tool_output_db_path,
     TOOL_OUTPUT_RETENTION_DAYS,
 )
@@ -113,6 +120,10 @@ def init_db(context: TenantContext | None = None) -> None:
         CREATE INDEX IF NOT EXISTS idx_api_usage_timestamp ON api_usage(timestamp);
         CREATE INDEX IF NOT EXISTS idx_api_usage_level ON api_usage(request_level);
     """)
+
+    # Migration: drop the retired routing-profile table from older databases.
+    conn.execute("DROP TABLE IF EXISTS router_profile")
+    conn.commit()
 
     # Migration: add new columns to old tables (if absent)
     cursor = conn.execute("PRAGMA table_info(api_usage)")
@@ -220,6 +231,172 @@ def init_db(context: TenantContext | None = None) -> None:
     conn.execute("DELETE FROM api_usage WHERE timestamp < ?", (cutoff,))
     conn.commit()
     conn.close()
+
+
+def _api_usage_columns(connection: sqlite3.Connection) -> set[str]:
+    return {str(row[1]) for row in connection.execute("PRAGMA table_info(api_usage)")}
+
+
+def cleanup_api_usage_history(
+    context: TenantContext | None = None,
+    *,
+    dry_run: bool = False,
+    vacuum: bool = True,
+) -> dict[str, Any]:
+    """Idempotently apply current preview limits to historical usage rows.
+
+    Unlike ``init_db`` (which only drops rows past the 90-day retention window),
+    this maintenance entry enforces the current column rules on existing rows:
+    ``input_preview`` <= 1000 chars (ellipsis on truncation), ``actual_user_input``
+    <= 2000 chars and non-empty only for ``stop_reason='end_turn'``. After the
+    update it VACUUMs the tenant database on a separate autocommit connection
+    (outside the transaction; a transient lock is reported, never raised).
+    """
+    ctx = context if context is not None else TenantContext.default_local()
+    path = db_path(ctx)
+    report: dict[str, Any] = {
+        "db": path,
+        "dry_run": bool(dry_run),
+        "vacuum": bool(vacuum),
+        "cleared_rows": 0,
+        "input_preview_truncated": 0,
+        "actual_user_input_truncated": 0,
+        "scanned_rows": 0,
+        "freelist_before": 0,
+        "freelist_after": 0,
+        "vacuumed": False,
+    }
+    if not os.path.isfile(path):
+        return report
+    connection = sqlite3.connect(path, timeout=5.0)
+    try:
+        columns = _api_usage_columns(connection)
+        if "timestamp" not in columns:
+            return report
+        report["scanned_rows"] = int(
+            connection.execute("SELECT COUNT(*) FROM api_usage").fetchone()[0]
+        )
+        row = connection.execute("PRAGMA freelist_count").fetchone()
+        report["freelist_before"] = int(row[0] or 0) if row else 0
+        keep_preview = max(
+            0, INPUT_PREVIEW_MAX_CHARS - len(PREVIEW_TRUNCATION_ELLIPSIS)
+        )
+        keep_actual = max(
+            0, ACTUAL_USER_INPUT_MAX_CHARS - len(PREVIEW_TRUNCATION_ELLIPSIS)
+        )
+        has_preview = "input_preview" in columns
+        has_actual = "actual_user_input" in columns
+        has_stop = "stop_reason" in columns
+        clear_where = "actual_user_input IS NOT NULL AND actual_user_input != ''"
+        if has_stop:
+            clear_where = (
+                f"({clear_where}) AND (stop_reason IS NULL OR stop_reason != ?)"
+            )
+            clear_params: tuple[Any, ...] = (ACTUAL_USER_INPUT_STOP_REASON,)
+        else:
+            clear_params = ()
+        if has_actual:
+            if dry_run:
+                report["cleared_rows"] = int(
+                    connection.execute(
+                        f"SELECT COUNT(*) FROM api_usage WHERE {clear_where}",
+                        clear_params,
+                    ).fetchone()[0]
+                )
+            else:
+                cursor = connection.execute(
+                    f"UPDATE api_usage SET actual_user_input='' WHERE {clear_where}",
+                    clear_params,
+                )
+                report["cleared_rows"] = int(cursor.rowcount)
+        truncate_actual_where = (
+            "actual_user_input IS NOT NULL AND length(actual_user_input) > ?"
+        )
+        truncate_actual_params: tuple[Any, ...] = (ACTUAL_USER_INPUT_MAX_CHARS,)
+        if has_stop and has_actual:
+            truncate_actual_where = (
+                "actual_user_input IS NOT NULL AND length(actual_user_input) > ? "
+                "AND stop_reason = ?"
+            )
+            truncate_actual_params = (
+                ACTUAL_USER_INPUT_MAX_CHARS,
+                ACTUAL_USER_INPUT_STOP_REASON,
+            )
+        if has_actual:
+            if dry_run:
+                report["actual_user_input_truncated"] = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM api_usage WHERE " + truncate_actual_where,
+                        truncate_actual_params,
+                    ).fetchone()[0]
+                )
+            else:
+                cursor = connection.execute(
+                    "UPDATE api_usage SET actual_user_input = substr(actual_user_input, 1, ?) || ? "
+                    "WHERE " + truncate_actual_where,
+                    (keep_actual, PREVIEW_TRUNCATION_ELLIPSIS, *truncate_actual_params),
+                )
+                report["actual_user_input_truncated"] = int(cursor.rowcount)
+        if has_preview:
+            truncate_preview_where = (
+                "input_preview IS NOT NULL AND length(input_preview) > ?"
+            )
+            if dry_run:
+                report["input_preview_truncated"] = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM api_usage WHERE "
+                        + truncate_preview_where,
+                        (INPUT_PREVIEW_MAX_CHARS,),
+                    ).fetchone()[0]
+                )
+            else:
+                cursor = connection.execute(
+                    "UPDATE api_usage SET input_preview = substr(input_preview, 1, ?) || ? "
+                    "WHERE " + truncate_preview_where,
+                    (
+                        keep_preview,
+                        PREVIEW_TRUNCATION_ELLIPSIS,
+                        INPUT_PREVIEW_MAX_CHARS,
+                    ),
+                )
+                report["input_preview_truncated"] = int(cursor.rowcount)
+        if not dry_run:
+            connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+    if not dry_run and vacuum:
+        report["vacuumed"] = _vacuum_db(path, report)
+    logger.info(json.dumps({"msg": "usage_history_cleanup", **report}))
+    return report
+
+
+def _vacuum_db(path: str, report: dict[str, Any]) -> bool:
+    """VACUUM on its own autocommit connection; transient locks are non-fatal."""
+    vacuum_connection: sqlite3.Connection | None = None
+    try:
+        vacuum_connection = sqlite3.connect(path, timeout=1.0, isolation_level=None)
+        vacuum_connection.execute("PRAGMA busy_timeout=1000")
+        vacuum_connection.execute("VACUUM")
+        row = vacuum_connection.execute("PRAGMA freelist_count").fetchone()
+        report["freelist_after"] = int(row[0] or 0) if row else 0
+        return True
+    except sqlite3.Error as exc:
+        logger.warning(
+            json.dumps(
+                {
+                    "msg": "usage_vacuum_skipped",
+                    "db": path,
+                    "reason": str(exc),
+                }
+            )
+        )
+        return False
+    finally:
+        if vacuum_connection is not None:
+            vacuum_connection.close()
 
 
 def init_tool_output_db(context: TenantContext | None = None) -> None:

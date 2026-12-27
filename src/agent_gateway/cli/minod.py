@@ -556,6 +556,43 @@ def members_command(argv: list[str]) -> int:
         return 2
 
 
+def usage_command(argv: list[str]) -> int:
+    """`agent-gateway usage cleanup [--tenant <id>] [--dry-run] [--no-vacuum]`."""
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(prog="agent-gateway usage")
+    action = parser.add_subparsers(dest="action", required=True)
+    cleanup = action.add_parser("cleanup")
+    cleanup.add_argument("--tenant", default="")
+    cleanup.add_argument("--dry-run", action="store_true")
+    cleanup.add_argument("--no-vacuum", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.tenant:
+            context = _tenant_table().get(args.tenant)
+            if context is None:
+                raise ValueError("unknown tenant")
+        else:
+            context = tenant_from_env()
+    except (TenantError, ValueError) as exc:
+        print(f"[agent-gateway] usage cleanup failed: {exc}")
+        return 2
+    from agent_gateway.services.proxy.usage_db import cleanup_api_usage_history
+
+    try:
+        result = cleanup_api_usage_history(
+            context,
+            dry_run=args.dry_run,
+            vacuum=not args.no_vacuum,
+        )
+    except Exception as exc:  # noqa: BLE001 - CLI maps failures
+        print(f"[agent-gateway] usage cleanup failed: {exc}")
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def supervisor_command(argv: list[str]) -> int:
     """`agent-gateway supervisor run`."""
     import argparse
@@ -598,6 +635,8 @@ def main(argv: list[str] | None = None) -> int:
         return tenants_command(args_in[1:])
     if args_in[:1] == ["members"]:
         return members_command(args_in[1:])
+    if args_in[:1] == ["usage"]:
+        return usage_command(args_in[1:])
     if args_in[:1] == ["supervisor"]:
         return supervisor_command(args_in[1:])
 

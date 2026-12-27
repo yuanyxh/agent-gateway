@@ -56,17 +56,17 @@ class SchemaV12MigrationTests(unittest.TestCase):
                     "('e3','Same','person','[]','{}','t','t','personal:a')"
                 )
             connection.execute(
-                "INSERT INTO anchors (entity_id, scope, scope_id, created_at, "
-                "updated_at) VALUES ('e1','','personal:a','t','t')"
+                "INSERT INTO anchors (entity_id, scope_id, created_at, "
+                "updated_at) VALUES ('e1','personal:a','t','t')"
             )
             connection.execute(
-                "INSERT INTO anchors (entity_id, scope, scope_id, created_at, "
-                "updated_at) VALUES ('e1','','personal:b','t','t')"
+                "INSERT INTO anchors (entity_id, scope_id, created_at, "
+                "updated_at) VALUES ('e1','personal:b','t','t')"
             )
             with self.assertRaises(sqlite3.IntegrityError):
                 connection.execute(
-                    "INSERT INTO anchors (entity_id, scope, scope_id, created_at, "
-                    "updated_at) VALUES ('e1','','personal:a','t','t')"
+                    "INSERT INTO anchors (entity_id, scope_id, created_at, "
+                    "updated_at) VALUES ('e1','personal:a','t','t')"
                 )
 
     def test_backup_failure_aborts_before_schema_changes(self) -> None:
@@ -112,9 +112,9 @@ class SchemaV12MigrationTests(unittest.TestCase):
             "'2026-01-01','2026-01-01','')"
         )
         raw.execute(
-            "INSERT INTO anchors (entity_id, kind, scope, priority, status, protected, "
+            "INSERT INTO anchors (entity_id, kind, priority, status, protected, "
             "implicit, role, use_count, created_at, updated_at, metadata, scope_id) "
-            "VALUES ('e1','','','5','active',0,0,'',0,'2026-01-01','2026-01-01','{}','')"
+            "VALUES ('e1','','5','active',0,0,'',0,'2026-01-01','2026-01-01','{}','')"
         )
         raw.execute(
             "INSERT INTO memory_edges (from_id, to_id, type, predicate, created_at, "

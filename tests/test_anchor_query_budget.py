@@ -77,7 +77,7 @@ class AnchorQueryBudgetTests(unittest.IsolatedAsyncioTestCase):
                 )
                 connection.execute(
                     "INSERT OR REPLACE INTO anchors "
-                    "(entity_id, kind, scope, priority, status, protected, implicit, "
+                    "(entity_id, kind, owner_user_id, priority, status, protected, implicit, "
                     "role, use_count, created_at, updated_at, metadata) "
                     "VALUES (?, '', '', 5, 'active', 0, 0, '', 0, 't', 't', '{}')",
                     (eid,),

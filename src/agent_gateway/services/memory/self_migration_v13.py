@@ -79,20 +79,23 @@ def _candidate_users(
     connection: sqlite3.Connection, entity_id: str, scope_id: str, name: str
 ) -> set[str]:
     users: set[str] = set()
-    for (label,) in connection.execute(
-        "SELECT scope FROM anchors WHERE entity_id=? AND scope_id=?",
-        (entity_id, scope_id),
-    ):
-        text = str(label or "").strip()
-        if text and text != scope_id and not text.startswith("personal:"):
-            users.add(text)
-    for (alias_scope,) in connection.execute(
-        "SELECT scope FROM entity_aliases WHERE entity_id=? AND scope_id=?",
-        (entity_id, scope_id),
-    ):
-        text = str(alias_scope or "").strip()
-        if text and text != scope_id and not text.startswith("personal:"):
-            users.add(text)
+    # Legacy pre-v14 schemas still carry label values in the ``scope`` column.
+    if _has_column(connection, "anchors", "scope"):
+        for (label,) in connection.execute(
+            "SELECT scope FROM anchors WHERE entity_id=? AND scope_id=?",
+            (entity_id, scope_id),
+        ):
+            text = str(label or "").strip()
+            if text and text != scope_id and not text.startswith("personal:"):
+                users.add(text)
+    if _has_column(connection, "entity_aliases", "scope"):
+        for (alias_scope,) in connection.execute(
+            "SELECT scope FROM entity_aliases WHERE entity_id=? AND scope_id=?",
+            (entity_id, scope_id),
+        ):
+            text = str(alias_scope or "").strip()
+            if text and text != scope_id and not text.startswith("personal:"):
+                users.add(text)
     users.update(_evidence_users(connection, entity_id, scope_id))
     return users
 
@@ -339,7 +342,7 @@ def _merge_edges(connection: sqlite3.Connection, old_id: str, new_id: str) -> No
 
 def _merge_anchors(connection: sqlite3.Connection, old_id: str, new_id: str) -> None:
     cursor = connection.execute(
-        "SELECT rowid, entity_id, kind, scope, priority, status, protected, "
+        "SELECT rowid, entity_id, kind, priority, status, protected, "
         "implicit, role, use_count, last_used_at, embedding, embedding_model, "
         "created_at, updated_at, metadata, scope_id, owner_user_id FROM anchors "
         "WHERE entity_id=?",
@@ -348,7 +351,7 @@ def _merge_anchors(connection: sqlite3.Connection, old_id: str, new_id: str) -> 
     for raw in cursor.fetchall():
         old = _row_dict(cursor, raw)
         existing_row = connection.execute(
-            "SELECT rowid, entity_id, kind, scope, priority, status, protected, "
+            "SELECT rowid, entity_id, kind, priority, status, protected, "
             "implicit, role, use_count, last_used_at, embedding, embedding_model, "
             "created_at, updated_at, metadata, scope_id, owner_user_id FROM anchors "
             "WHERE entity_id=? AND scope_id=? AND owner_user_id=?",
@@ -392,13 +395,12 @@ def _merge_anchors(connection: sqlite3.Connection, old_id: str, new_id: str) -> 
             if item
         ]
         connection.execute(
-            "UPDATE anchors SET kind=?, scope=?, priority=?, status=?, protected=?, "
+            "UPDATE anchors SET kind=?, priority=?, status=?, protected=?, "
             "implicit=?, role=?, use_count=?, last_used_at=?, embedding=?, "
             "embedding_model=?, created_at=?, updated_at=?, metadata=? "
             "WHERE rowid=?",
             (
                 str(existing.get("kind") or old.get("kind") or ""),
-                str(existing.get("scope") or old.get("scope") or ""),
                 max(int(existing.get("priority") or 0), int(old.get("priority") or 0)),
                 status,
                 max(
@@ -425,20 +427,19 @@ def _merge_anchors(connection: sqlite3.Connection, old_id: str, new_id: str) -> 
 
 def _merge_aliases(connection: sqlite3.Connection, old_id: str, new_id: str) -> None:
     cursor = connection.execute(
-        "SELECT rowid, alias_key, scope, entity_id, alias, created_at, role, "
+        "SELECT rowid, alias_key, entity_id, alias, created_at, role, "
         "source, scope_id, owner_user_id FROM entity_aliases WHERE entity_id=?",
         (old_id,),
     )
     for raw in cursor.fetchall():
         old = _row_dict(cursor, raw)
         existing_row = connection.execute(
-            "SELECT rowid, alias_key, scope, entity_id, alias, created_at, role, "
+            "SELECT rowid, alias_key, entity_id, alias, created_at, role, "
             "source, scope_id, owner_user_id FROM entity_aliases "
-            "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=? "
+            "WHERE alias_key=? AND scope_id=? AND owner_user_id=? "
             "AND rowid<>?",
             (
                 old["alias_key"],
-                old["scope"],
                 old["scope_id"],
                 old["owner_user_id"],
                 old["rowid"],
@@ -633,28 +634,22 @@ def _move_entity_references(
 ) -> None:
     # Normalize shared self attribution before merging so composite keys line up.
     connection.execute(
-        "UPDATE anchors SET owner_user_id=?, "
-        "scope=CASE WHEN scope='' THEN ? ELSE scope END "
-        "WHERE entity_id=? AND scope_id=?",
-        (user_id, user_id, old_id, scope_id),
+        "UPDATE anchors SET owner_user_id=? WHERE entity_id=? AND scope_id=?",
+        (user_id, old_id, scope_id),
     )
     connection.execute(
-        "UPDATE anchors SET owner_user_id=?, "
-        "scope=CASE WHEN scope='' THEN ? ELSE scope END "
+        "UPDATE anchors SET owner_user_id=? "
         "WHERE entity_id=? AND scope_id=? AND owner_user_id=''",
-        (user_id, user_id, new_id, scope_id),
+        (user_id, new_id, scope_id),
     )
     connection.execute(
-        "UPDATE entity_aliases SET owner_user_id=?, "
-        "scope=CASE WHEN scope='' THEN ? ELSE scope END "
-        "WHERE entity_id=? AND scope_id=?",
-        (user_id, user_id, old_id, scope_id),
+        "UPDATE entity_aliases SET owner_user_id=? WHERE entity_id=? AND scope_id=?",
+        (user_id, old_id, scope_id),
     )
     connection.execute(
-        "UPDATE entity_aliases SET owner_user_id=?, "
-        "scope=CASE WHEN scope='' THEN ? ELSE scope END "
+        "UPDATE entity_aliases SET owner_user_id=? "
         "WHERE entity_id=? AND scope_id=? AND owner_user_id=''",
-        (user_id, user_id, new_id, scope_id),
+        (user_id, new_id, scope_id),
     )
     _merge_mentions(connection, old_id, new_id)
     _merge_edges(connection, old_id, new_id)
@@ -679,13 +674,12 @@ def _rebuild_shared_self(
             (user_id, anchor_facts.self_entity_name(scope_id, user_id), old_id),
         )
         connection.execute(
-            "UPDATE anchors SET owner_user_id=?, scope=? WHERE entity_id=? AND scope_id=?",
-            (user_id, user_id, old_id, scope_id),
+            "UPDATE anchors SET owner_user_id=? WHERE entity_id=? AND scope_id=?",
+            (user_id, old_id, scope_id),
         )
         connection.execute(
-            "UPDATE entity_aliases SET owner_user_id=?, scope=CASE WHEN scope='' THEN ? ELSE scope END "
-            "WHERE entity_id=? AND scope_id=?",
-            (user_id, user_id, old_id, scope_id),
+            "UPDATE entity_aliases SET owner_user_id=? WHERE entity_id=? AND scope_id=?",
+            (user_id, old_id, scope_id),
         )
         return True
     _move_entity_references(
@@ -697,14 +691,12 @@ def _rebuild_shared_self(
         (user_id, canonical_name, now, new_id),
     )
     connection.execute(
-        "UPDATE anchors SET owner_user_id=?, scope=? WHERE entity_id=? AND scope_id=?",
-        (user_id, user_id, new_id, scope_id),
+        "UPDATE anchors SET owner_user_id=? WHERE entity_id=? AND scope_id=?",
+        (user_id, new_id, scope_id),
     )
     connection.execute(
-        "UPDATE entity_aliases SET owner_user_id=?, "
-        "scope=CASE WHEN scope='' THEN ? ELSE scope END "
-        "WHERE entity_id=? AND scope_id=?",
-        (user_id, user_id, new_id, scope_id),
+        "UPDATE entity_aliases SET owner_user_id=? WHERE entity_id=? AND scope_id=?",
+        (user_id, new_id, scope_id),
     )
     return True
 
@@ -713,12 +705,12 @@ def _degrade_legacy_self(
     connection: sqlite3.Connection, entity_id: str, scope_id: str, now: str
 ) -> None:
     connection.execute(
-        "UPDATE anchors SET role='legacy_self', implicit=0, scope='', updated_at=? "
+        "UPDATE anchors SET role='legacy_self', implicit=0, updated_at=? "
         "WHERE entity_id=? AND scope_id=? AND role=?",
         (now, entity_id, scope_id, anchor_facts.SELF_ROLE),
     )
     connection.execute(
-        "UPDATE anchors SET role='legacy_self', implicit=0, scope='', updated_at=? "
+        "UPDATE anchors SET role='legacy_self', implicit=0, updated_at=? "
         "WHERE entity_id=? AND scope_id=? AND implicit=1 AND role=''",
         (now, entity_id, scope_id),
     )
@@ -783,25 +775,24 @@ def _dedupe_owner_rows(
     for (rowid,) in anchor_rows:
         sentinel = f"__v13_self_owner__{rowid}__"
         connection.execute(
-            "UPDATE anchors SET entity_id=?, owner_user_id=?, "
-            "scope=CASE WHEN scope='' THEN ? ELSE scope END, updated_at=? "
+            "UPDATE anchors SET entity_id=?, owner_user_id=?, updated_at=? "
             "WHERE rowid=?",
-            (sentinel, user_id, user_id, now, rowid),
+            (sentinel, user_id, now, rowid),
         )
         _merge_anchors(connection, sentinel, entity_id)
         changed += 1
     alias_rows = connection.execute(
-        "SELECT rowid, alias_key, scope, alias, created_at, role, source "
+        "SELECT rowid, alias_key, alias, created_at, role, source "
         "FROM entity_aliases WHERE entity_id=? AND scope_id=? "
         "AND owner_user_id<>?",
         (entity_id, scope_id, user_id),
     ).fetchall()
     for row in alias_rows:
-        rowid, alias_key, alias_scope, alias, created_at, role, source = row
+        rowid, alias_key, alias, created_at, role, source = row
         existing = connection.execute(
             "SELECT rowid, alias, created_at, role, source FROM entity_aliases "
-            "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=?",
-            (alias_key, alias_scope, scope_id, user_id),
+            "WHERE alias_key=? AND scope_id=? AND owner_user_id=?",
+            (alias_key, scope_id, user_id),
         ).fetchone()
         if existing is None:
             connection.execute(
@@ -821,36 +812,6 @@ def _dedupe_owner_rows(
                     existing[0],
                 ),
             )
-            connection.execute("DELETE FROM entity_aliases WHERE rowid=?", (rowid,))
-        changed += 1
-    return changed
-
-
-def _dedupe_alias_scopes(
-    connection: sqlite3.Connection,
-    entity_id: str,
-    scope_id: str,
-    user_id: str,
-) -> int:
-    """Drop unscoped alias duplicates when the user-scoped twin already exists."""
-    changed = 0
-    rows = connection.execute(
-        "SELECT rowid, alias_key FROM entity_aliases WHERE entity_id=? "
-        "AND scope_id=? AND owner_user_id=? AND scope=''",
-        (entity_id, scope_id, user_id),
-    ).fetchall()
-    for rowid, alias_key in rows:
-        existing = connection.execute(
-            "SELECT rowid FROM entity_aliases WHERE alias_key=? AND scope=? "
-            "AND scope_id=? AND owner_user_id=?",
-            (alias_key, user_id, scope_id, user_id),
-        ).fetchone()
-        if existing is None:
-            connection.execute(
-                "UPDATE entity_aliases SET scope=? WHERE rowid=?",
-                (user_id, rowid),
-            )
-        else:
             connection.execute("DELETE FROM entity_aliases WHERE rowid=?", (rowid,))
         changed += 1
     return changed
@@ -1013,7 +974,6 @@ def reconcile_self_scope(
         _dedupe_owner_rows(connection, canonical, scope, user, now_text)
         for old_id in legacy_ids:
             _dedupe_owner_rows(connection, old_id, scope, user, now_text)
-            _dedupe_alias_scopes(connection, old_id, scope, user)
             _move_entity_references(
                 connection, old_id, canonical, user_id=user, scope_id=scope
             )
@@ -1064,10 +1024,8 @@ def reconcile_self_scope(
                 (canonical_name, user, now_text, canonical),
             )
         connection.execute(
-            "UPDATE anchors SET owner_user_id=?, "
-            "scope=CASE WHEN scope='' THEN ? ELSE scope END "
-            "WHERE entity_id=? AND scope_id=?",
-            (user, user, canonical, scope),
+            "UPDATE anchors SET owner_user_id=? WHERE entity_id=? AND scope_id=?",
+            (user, canonical, scope),
         )
         connection.execute(
             "UPDATE entity_aliases SET owner_user_id=? "
@@ -1138,7 +1096,6 @@ def repair_self_identity_v13(
     ).fetchall()
     targets: set[tuple[str, str]] = set()
     personal_owners: dict[str, set[str]] = {}
-    personal_labels: dict[str, set[str]] = {}
     for scope_raw, owner_raw in rows:
         scope = str(scope_raw or "")
         owner = str(owner_raw or "").strip()
@@ -1149,15 +1106,6 @@ def repair_self_identity_v13(
                 targets.add((scope, owner))
         elif owner:
             personal_owners.setdefault(scope, set()).add(owner)
-    for scope in personal_owners:
-        label_rows = connection.execute(
-            "SELECT DISTINCT scope FROM anchors WHERE scope_id=? AND role=? "
-            "AND scope<>'' AND scope<>?",
-            (scope, anchor_facts.SELF_ROLE, scope),
-        ).fetchall()
-        personal_labels[scope] = {
-            str(label or "").strip() for label in label_rows if str(label or "").strip()
-        }
     personal_scopes = {str(scope or "") for scope, _ in rows if str(scope or "")}
     for scope in personal_scopes:
         if anchor_facts.is_shared_scope_id(scope):
@@ -1165,15 +1113,6 @@ def repair_self_identity_v13(
         owners = personal_owners.get(scope, set())
         if len(owners) == 1:
             targets.add((scope, next(iter(owners))))
-            continue
-        if len(owners) > 1:
-            labels = personal_labels.get(scope, set())
-            if len(labels) == 1:
-                targets.add((scope, next(iter(labels))))
-            continue
-        labels = personal_labels.get(scope, set())
-        if len(labels) == 1:
-            targets.add((scope, next(iter(labels))))
             continue
         user = _personal_user(scope)
         if user:
@@ -1276,7 +1215,6 @@ def migrate_owner_user_v13(connection: sqlite3.Connection) -> dict[str, int]:
                         continue
                     if eid != canonical_id:
                         _dedupe_owner_rows(connection, eid, scope, personal_user, now)
-                        _dedupe_alias_scopes(connection, eid, scope, personal_user)
                         _dedupe_owner_rows(
                             connection, canonical_id, scope, personal_user, now
                         )
@@ -1298,10 +1236,9 @@ def migrate_owner_user_v13(connection: sqlite3.Connection) -> dict[str, int]:
                             ),
                         )
                         connection.execute(
-                            "UPDATE anchors SET owner_user_id=?, "
-                            "scope=CASE WHEN scope='' THEN ? ELSE scope END "
+                            "UPDATE anchors SET owner_user_id=? "
                             "WHERE entity_id=? AND scope_id=?",
-                            (personal_user, personal_user, canonical_id, scope),
+                            (personal_user, canonical_id, scope),
                         )
                         connection.execute(
                             "UPDATE entity_aliases SET owner_user_id=? "
@@ -1326,10 +1263,9 @@ def migrate_owner_user_v13(connection: sqlite3.Connection) -> dict[str, int]:
                         ),
                     )
                     connection.execute(
-                        "UPDATE anchors SET owner_user_id=?, "
-                        "scope=CASE WHEN scope='' THEN ? ELSE scope END "
+                        "UPDATE anchors SET owner_user_id=? "
                         "WHERE entity_id=? AND scope_id=?",
-                        (personal_user, personal_user, canonical_id, scope),
+                        (personal_user, canonical_id, scope),
                     )
                     connection.execute(
                         "UPDATE entity_aliases SET owner_user_id=? "

@@ -224,14 +224,14 @@ def find_exact_entity(
         if effective_scope:
             row = connection.execute(
                 "SELECT entity_id FROM entity_aliases "
-                f"WHERE scope='' AND alias_key IN ({placeholders}) "
+                f"WHERE owner_user_id='' AND alias_key IN ({placeholders}) "
                 "AND scope_id=? ORDER BY created_at LIMIT 1",
                 (*keys, effective_scope),
             ).fetchone()
         else:
             row = connection.execute(
                 "SELECT entity_id FROM entity_aliases "
-                f"WHERE scope='' AND alias_key IN ({placeholders}) "
+                f"WHERE owner_user_id='' AND alias_key IN ({placeholders}) "
                 "ORDER BY created_at LIMIT 1",
                 keys,
             ).fetchone()
@@ -639,13 +639,12 @@ def merge_entities(
         connection.execute("DELETE FROM entity_mentions WHERE entity_id=?", (source,))
         aliases = 0
         alias_rows = connection.execute(
-            "SELECT alias_key, scope, scope_id, alias, created_at, role, source, "
+            "SELECT alias_key, scope_id, alias, created_at, role, source, "
             "owner_user_id FROM entity_aliases WHERE entity_id=?",
             (source,),
         ).fetchall()
         for (
             alias_key,
-            scope,
             alias_scope_id,
             alias,
             created_at,
@@ -655,19 +654,18 @@ def merge_entities(
         ) in alias_rows:
             owner = connection.execute(
                 "SELECT entity_id, role, source FROM entity_aliases "
-                "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=?",
-                (alias_key, scope, alias_scope_id, alias_owner),
+                "WHERE alias_key=? AND scope_id=? AND owner_user_id=?",
+                (alias_key, alias_scope_id, alias_owner),
             ).fetchone()
             if owner is not None and str(owner[0]) not in (target, source):
                 continue
             if owner is None:
                 cursor = connection.execute(
                     "INSERT INTO entity_aliases "
-                    "(alias_key, scope, scope_id, entity_id, alias, created_at, "
-                    "role, source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(alias_key, scope_id, entity_id, alias, created_at, "
+                    "role, source, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         alias_key,
-                        scope,
                         alias_scope_id,
                         target,
                         alias,
@@ -684,14 +682,13 @@ def merge_entities(
                 merged_source = str(alias_source or owner[2] or "")
                 connection.execute(
                     "UPDATE entity_aliases SET entity_id=?, alias=?, role=?, source=? "
-                    "WHERE alias_key=? AND scope=? AND scope_id=? AND owner_user_id=?",
+                    "WHERE alias_key=? AND scope_id=? AND owner_user_id=?",
                     (
                         target,
                         alias,
                         merged_role,
                         merged_source,
                         alias_key,
-                        scope,
                         alias_scope_id,
                         alias_owner,
                     ),
@@ -705,21 +702,21 @@ def merge_entities(
         if key:
             owner = connection.execute(
                 "SELECT entity_id, alias, role, source FROM entity_aliases "
-                "WHERE alias_key=? AND scope='' AND scope_id=?",
+                "WHERE alias_key=? AND owner_user_id='' AND scope_id=?",
                 (key, target_scope),
             ).fetchone()
             if owner is None:
                 cursor = connection.execute(
                     "INSERT OR IGNORE INTO entity_aliases "
-                    "(alias_key, scope, scope_id, entity_id, alias, created_at) "
-                    "VALUES (?, '', ?, ?, ?, ?)",
+                    "(alias_key, scope_id, entity_id, alias, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
                     (key, target_scope, target, source_name, now),
                 )
                 aliases += cursor.rowcount
             elif str(owner[0]) == source:
                 connection.execute(
                     "UPDATE entity_aliases SET entity_id=?, alias=? "
-                    "WHERE alias_key=? AND scope='' AND scope_id=?",
+                    "WHERE alias_key=? AND owner_user_id='' AND scope_id=?",
                     (target, source_name, key, target_scope),
                 )
                 aliases += 1
@@ -864,11 +861,12 @@ def merge_entities(
             increment_contradicts=True,
         )
         source_anchor = connection.execute(
-            "SELECT kind, scope, priority, metadata FROM anchors WHERE entity_id=?",
+            "SELECT kind, priority, metadata, scope_id, owner_user_id "
+            "FROM anchors WHERE entity_id=?",
             (source,),
         ).fetchone()
         if source_anchor is not None:
-            meta = parse_json_object(source_anchor[3])
+            meta = parse_json_object(source_anchor[2])
             meta["merged_into"] = target
             connection.execute(
                 "UPDATE anchors SET status='merged', metadata=?, updated_at=? "
@@ -881,16 +879,18 @@ def merge_entities(
             if target_anchor is None:
                 connection.execute(
                     "INSERT INTO anchors "
-                    "(entity_id, kind, scope, priority, status, protected, "
-                    "implicit, use_count, created_at, updated_at, metadata) "
-                    "VALUES (?, ?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}')",
+                    "(entity_id, kind, priority, status, protected, "
+                    "implicit, use_count, created_at, updated_at, metadata, "
+                    "scope_id, owner_user_id) "
+                    "VALUES (?, ?, ?, 'active', 0, 0, 0, ?, ?, '{}', ?, ?)",
                     (
                         target,
                         str(source_anchor[0] or ""),
-                        str(source_anchor[1] or ""),
-                        int(source_anchor[2] or 5),
+                        int(source_anchor[1] or 5),
                         now,
                         now,
+                        str(source_anchor[3] or ""),
+                        str(source_anchor[4] or ""),
                     ),
                 )
             else:

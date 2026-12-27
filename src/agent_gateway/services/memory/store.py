@@ -202,7 +202,6 @@ CREATE INDEX IF NOT EXISTS idx_mentions_memory ON entity_mentions(memory_id);
 CREATE TABLE IF NOT EXISTS anchors (
   entity_id TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT '',
-  scope TEXT NOT NULL DEFAULT '',
   priority INTEGER NOT NULL DEFAULT 5,
   status TEXT NOT NULL DEFAULT 'active',
   protected INTEGER NOT NULL DEFAULT 0,
@@ -222,7 +221,6 @@ CREATE TABLE IF NOT EXISTS anchors (
 
 CREATE TABLE IF NOT EXISTS entity_aliases (
   alias_key TEXT NOT NULL,
-  scope TEXT NOT NULL DEFAULT '',
   entity_id TEXT NOT NULL,
   alias TEXT NOT NULL,
   created_at TEXT NOT NULL,
@@ -230,7 +228,7 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
   source TEXT NOT NULL DEFAULT '',
   scope_id TEXT NOT NULL DEFAULT '',
   owner_user_id TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (alias_key, scope_id, scope, owner_user_id)
+  PRIMARY KEY (alias_key, scope_id, owner_user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
 
@@ -361,7 +359,7 @@ INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_neurons_kind ON neurons(kind);
 CREATE INDEX IF NOT EXISTS idx_syn_kind ON synapses(kind, polarity);
 CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(name);
-CREATE INDEX IF NOT EXISTS idx_anchors_status ON anchors(status, scope);
+CREATE INDEX IF NOT EXISTS idx_anchors_status ON anchors(status, scope_id);
 CREATE INDEX IF NOT EXISTS idx_aliases_entity ON entity_aliases(entity_id);
 CREATE INDEX IF NOT EXISTS idx_buffer_updated ON activation_buffer(updated_at);
 CREATE INDEX IF NOT EXISTS idx_edges_fact_profile
@@ -708,11 +706,16 @@ def _normalized_table_sql(connection: sqlite3.Connection, table: str) -> str:
 
 
 def upgrade_owner_constraints_v13(connection: sqlite3.Connection) -> list[str]:
-    """Rebuild v13 tables so unique/primary keys include owner_user_id."""
+    """Rebuild legacy tables so unique/primary keys include owner_user_id."""
     rebuilt: list[str] = []
     for table, (template, marker, _, columns) in _V13_OWNER_TABLES.items():
         sql = _normalized_table_sql(connection, table)
-        if not sql or marker in sql:
+        if not sql:
+            continue
+        if table == "entities":
+            if marker in sql:
+                continue
+        elif "owner_user_id" in _table_primary_key(connection, table):
             continue
         temp = f"{table}_v13"
         connection.execute(f"DROP TABLE IF EXISTS {temp}")
@@ -802,8 +805,8 @@ def backfill_aliases_v5(connection: sqlite3.Connection, now: str | None = None) 
                 continue
             cursor = connection.execute(
                 "INSERT OR IGNORE INTO entity_aliases "
-                "(alias_key, scope, entity_id, alias, created_at) "
-                "VALUES (?, '', ?, ?, ?)",
+                "(alias_key, entity_id, alias, created_at) "
+                "VALUES (?, ?, ?, ?)",
                 (key, str(entity_id), alias, now),
             )
             written += cursor.rowcount
@@ -1098,6 +1101,156 @@ def upgrade_scope_tables_v12(connection: sqlite3.Connection) -> None:
         _ = rebuilt
 
 
+_ANCHORS_V14_SQL = """CREATE TABLE {name} (
+  entity_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT '',
+  priority INTEGER NOT NULL DEFAULT 5,
+  status TEXT NOT NULL DEFAULT 'active',
+  protected INTEGER NOT NULL DEFAULT 0,
+  implicit INTEGER NOT NULL DEFAULT 0,
+  role TEXT NOT NULL DEFAULT '',
+  use_count INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT,
+  embedding BLOB,
+  embedding_model TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  metadata TEXT,
+  scope_id TEXT NOT NULL DEFAULT '',
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (entity_id, scope_id, owner_user_id)
+)"""
+
+_ALIASES_V14_SQL = """CREATE TABLE {name} (
+  alias_key TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  alias TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  scope_id TEXT NOT NULL DEFAULT '',
+  owner_user_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (alias_key, scope_id, owner_user_id)
+)"""
+
+_ANCHORS_V14_COLUMNS = (
+    "entity_id",
+    "kind",
+    "priority",
+    "status",
+    "protected",
+    "implicit",
+    "role",
+    "use_count",
+    "last_used_at",
+    "embedding",
+    "embedding_model",
+    "created_at",
+    "updated_at",
+    "metadata",
+    "scope_id",
+    "owner_user_id",
+)
+
+_ALIASES_V14_COLUMNS = (
+    "alias_key",
+    "entity_id",
+    "alias",
+    "created_at",
+    "role",
+    "source",
+    "scope_id",
+    "owner_user_id",
+)
+
+
+def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
+
+
+def migrate_scope_columns_v14(
+    connection: sqlite3.Connection,
+) -> dict[str, int]:
+    """Drop legacy ``scope`` columns from anchors and entity_aliases.
+
+    Runs after the v13 owner attribution. Non-empty legacy ``scope`` values are
+    first folded into empty ``scope_id`` values (and into empty ``owner_user_id``
+    when the value is a user label rather than a scope id), then each table is
+    rebuilt without the column. ``entity_aliases`` rows that collide after the
+    drop are deduplicated, preferring the row that carried the label.
+    """
+    stats = {"anchors": 0, "entity_aliases": 0, "aliases_deduped": 0}
+    tables = table_names(connection)
+    if "anchors" in tables and "scope" in _table_columns(connection, "anchors"):
+        anchors_before = int(
+            connection.execute("SELECT COUNT(*) FROM anchors").fetchone()[0]
+        )
+        connection.execute("SAVEPOINT drop_scope_anchors_v14")
+        try:
+            connection.execute(
+                "UPDATE anchors SET scope_id=scope "
+                "WHERE scope<>'' AND (scope_id IS NULL OR scope_id='')"
+            )
+            connection.execute(
+                "UPDATE anchors SET owner_user_id=scope "
+                "WHERE scope<>'' AND (owner_user_id IS NULL OR owner_user_id='') "
+                "AND scope NOT LIKE '%:%'"
+            )
+            connection.execute("DROP TABLE IF EXISTS anchors_v14")
+            connection.execute(_ANCHORS_V14_SQL.format(name="anchors_v14"))
+            columns_sql = ", ".join(_ANCHORS_V14_COLUMNS)
+            connection.execute(
+                f"INSERT INTO anchors_v14 ({columns_sql}) "
+                f"SELECT {columns_sql} FROM anchors"
+            )
+            connection.execute("DROP TABLE anchors")
+            connection.execute("ALTER TABLE anchors_v14 RENAME TO anchors")
+            connection.execute("RELEASE SAVEPOINT drop_scope_anchors_v14")
+            stats["anchors"] = anchors_before
+        except BaseException:
+            connection.execute("ROLLBACK TO SAVEPOINT drop_scope_anchors_v14")
+            connection.execute("RELEASE SAVEPOINT drop_scope_anchors_v14")
+            raise
+    if "entity_aliases" in tables and "scope" in _table_columns(
+        connection, "entity_aliases"
+    ):
+        aliases_before = int(
+            connection.execute("SELECT COUNT(*) FROM entity_aliases").fetchone()[0]
+        )
+        connection.execute("SAVEPOINT drop_scope_aliases_v14")
+        try:
+            connection.execute(
+                "UPDATE entity_aliases SET scope_id=scope "
+                "WHERE scope<>'' AND (scope_id IS NULL OR scope_id='')"
+            )
+            connection.execute(
+                "UPDATE entity_aliases SET owner_user_id=scope "
+                "WHERE scope<>'' AND (owner_user_id IS NULL OR owner_user_id='') "
+                "AND scope NOT LIKE '%:%'"
+            )
+            connection.execute("DROP TABLE IF EXISTS entity_aliases_v14")
+            connection.execute(_ALIASES_V14_SQL.format(name="entity_aliases_v14"))
+            columns_sql = ", ".join(_ALIASES_V14_COLUMNS)
+            cursor = connection.execute(
+                f"INSERT OR IGNORE INTO entity_aliases_v14 ({columns_sql}) "
+                f"SELECT {columns_sql} FROM entity_aliases "
+                "ORDER BY CASE WHEN scope='' THEN 1 ELSE 0 END, rowid"
+            )
+            inserted = int(cursor.rowcount)
+            connection.execute("DROP TABLE entity_aliases")
+            connection.execute(
+                "ALTER TABLE entity_aliases_v14 RENAME TO entity_aliases"
+            )
+            connection.execute("RELEASE SAVEPOINT drop_scope_aliases_v14")
+            stats["entity_aliases"] = aliases_before
+            stats["aliases_deduped"] = max(0, aliases_before - inserted)
+        except BaseException:
+            connection.execute("ROLLBACK TO SAVEPOINT drop_scope_aliases_v14")
+            connection.execute("RELEASE SAVEPOINT drop_scope_aliases_v14")
+            raise
+    return stats
+
+
 def _migration_event(event: Event, **fields: object) -> None:
     from agent_gateway.core.conventions import format_utc_timestamp
     from agent_gateway.core.observability import Event as _Event
@@ -1252,6 +1405,18 @@ def connect(
                 )
             _ensure_self_repair_indexes(connection)
             self_migration_v13.repair_self_identity_v13(connection)
+            if version < 14:
+                scope_v14 = migrate_scope_columns_v14(connection)
+                if any(scope_v14.values()):
+                    _migration_event(
+                        Event.LEGACY_SCOPE_BACKFILL,
+                        tenant_id="",
+                        mode="drop_legacy_scope_v14",
+                        updated=int(scope_v14["anchors"])
+                        + int(scope_v14["entity_aliases"]),
+                        remaining=0,
+                        aliases_deduped=int(scope_v14["aliases_deduped"]),
+                    )
             connection.executescript(INDEXES)
             if version < 5:
                 backfill_aliases_v5(connection)

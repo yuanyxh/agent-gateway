@@ -26,6 +26,71 @@ BATCH = 10
 _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/entity")
 
 
+def _unreferenced_entity_where(connection: sqlite3.Connection) -> str:
+    """SQL predicate selecting entities without any reference.
+
+    Reference sources are entity_mentions, anchors, entity_aliases, entity_merges
+    (source_id/target_id) and entity_merge_proposals (source_id/target_id).
+    Tables absent from an older schema are skipped.
+    """
+    tables = store.table_names(connection)
+    clauses: list[str] = []
+    if "entity_mentions" in tables:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM entity_mentions em "
+            "WHERE em.entity_id=e.entity_id)"
+        )
+    if "anchors" in tables:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM anchors a WHERE a.entity_id=e.entity_id)"
+        )
+    if "entity_aliases" in tables:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM entity_aliases ea "
+            "WHERE ea.entity_id=e.entity_id)"
+        )
+    if "entity_merges" in tables:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM entity_merges m "
+            "WHERE m.source_id=e.entity_id OR m.target_id=e.entity_id)"
+        )
+    if "entity_merge_proposals" in tables:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM entity_merge_proposals p "
+            "WHERE p.source_id=e.entity_id OR p.target_id=e.entity_id)"
+        )
+    if not clauses:
+        return "1=0"
+    return " AND ".join(clauses)
+
+
+def purge_unreferenced_entities(
+    connection: sqlite3.Connection, *, dry_run: bool = False
+) -> int:
+    """Delete entities with no mention, anchor, alias or merge reference."""
+    if "entities" not in store.table_names(connection):
+        return 0
+    where = _unreferenced_entity_where(connection)
+    if dry_run:
+        row = connection.execute(
+            f"SELECT COUNT(*) FROM entities e WHERE {where}"
+        ).fetchone()
+        return int(row[0] or 0) if row else 0
+    cursor = connection.execute(
+        f"DELETE FROM entities WHERE entity_id IN ("
+        f"SELECT e.entity_id FROM entities e WHERE {where})"
+    )
+    return int(cursor.rowcount)
+
+
+def purge_unreferenced_entities_db(
+    db_path: str | None = None, *, dry_run: bool = False
+) -> int:
+    """Maintenance entry: clean unreferenced entities in one graph transaction."""
+    with store.connect(db_path) as connection:
+        return purge_unreferenced_entities(connection, dry_run=dry_run)
+
+
 def normalize(name: str) -> str:
     return re.sub(r"\s+", " ", str(name or "").strip()).casefold()
 
@@ -179,9 +244,6 @@ def upsert_entities(
                 else anchor_facts.SELF_ENTITY_ID
             )
             canonical_name = anchor_facts.self_entity_name(scope_id, user_id)
-            alias_scope = (
-                user_id if anchor_facts.is_shared_scope_id(scope_id) and user_id else ""
-            )
             surfaces = [
                 alias
                 for alias in ([name] + aliases)
@@ -229,7 +291,6 @@ def upsert_entities(
                 connection,
                 key,
                 surfaces,
-                scope=alias_scope,
                 scope_id=scope_id,
                 now=now,
                 role=anchors.ALIAS_ROLE_SELF_REF,
@@ -641,14 +702,10 @@ def _ensure_entity(
                     "SELECT entity_id FROM entities WHERE entity_id=?", (self_id,)
                 ).fetchone()
         key = str(existing[0]) if existing is not None else self_id
-        alias_scope = (
-            user_id if anchor_facts.is_shared_scope_id(scope) and user_id else ""
-        )
         written_aliases = anchors.record_aliases(
             connection,
             key,
             [name],
-            scope=alias_scope,
             scope_id=scope,
             now=now,
             role=anchors.ALIAS_ROLE_SELF_LABEL,

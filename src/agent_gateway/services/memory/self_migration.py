@@ -131,11 +131,11 @@ def _classify_target_aliases(
 ) -> int:
     changed = 0
     rows = connection.execute(
-        "SELECT alias_key, scope, alias, role, source FROM entity_aliases "
-        "WHERE entity_id=?",
+        "SELECT alias_key, owner_user_id, scope_id, alias, role, source "
+        "FROM entity_aliases WHERE entity_id=?",
         (anchor_facts.SELF_ENTITY_ID,),
     ).fetchall()
-    for alias_key, scope, alias, role, source in rows:
+    for alias_key, alias_owner, alias_scope_id, alias, role, source in rows:
         key = anchor_facts.normalize_alias(str(alias_key or alias))
         target_role, target_source = _classify_alias(
             key, str(alias or ""), identity_keys
@@ -158,8 +158,15 @@ def _classify_target_aliases(
             continue
         connection.execute(
             "UPDATE entity_aliases SET role=?, source=? "
-            "WHERE alias_key=? AND scope=? AND entity_id=?",
-            (new_role, new_source, alias_key, scope, anchor_facts.SELF_ENTITY_ID),
+            "WHERE alias_key=? AND scope_id=? AND owner_user_id=? AND entity_id=?",
+            (
+                new_role,
+                new_source,
+                alias_key,
+                str(alias_scope_id or ""),
+                str(alias_owner or ""),
+                anchor_facts.SELF_ENTITY_ID,
+            ),
         )
         changed += 1
     return changed
@@ -177,10 +184,10 @@ def _merge_identity_aliases(
         key = anchor_facts.normalize_alias(value)
         if not key:
             continue
-        scopes = [""]
+        owners = [""]
         if user_id:
-            scopes.append(str(user_id))
-        for scope in dict.fromkeys(scopes):
+            owners.append(str(user_id))
+        for owner in dict.fromkeys(owners):
             if anchors.record_self_alias(
                 connection,
                 anchor_facts.SELF_ENTITY_ID,
@@ -195,7 +202,7 @@ def _merge_identity_aliases(
                     if key in identity_keys
                     else anchors.ALIAS_SOURCE_LEGACY
                 ),
-                scope=scope,
+                owner_user_id=owner,
                 now=now,
             ):
                 changed += 1
@@ -236,17 +243,17 @@ def _finalize_target(
         "renamed": 0,
         "anchor_updated": 0,
     }
-    canonical_scopes = [""]
+    canonical_owners = [""]
     if user_id:
-        canonical_scopes.append(str(user_id))
-    for scope in dict.fromkeys(canonical_scopes):
+        canonical_owners.append(str(user_id))
+    for owner in dict.fromkeys(canonical_owners):
         if anchors.record_self_alias(
             connection,
             anchor_facts.SELF_ENTITY_ID,
             anchor_facts.SELF_ENTITY_NAME,
             role=anchors.ALIAS_ROLE_SELF_LABEL,
             source=anchors.ALIAS_SOURCE_RESERVED,
-            scope=scope,
+            owner_user_id=owner,
             now=now,
         ):
             stats["aliases_added"] += 1
@@ -260,7 +267,7 @@ def _finalize_target(
             old_name,
             role=role,
             source=source,
-            scope="",
+            owner_user_id="",
             now=now,
         ):
             stats["aliases_added"] += 1
@@ -302,19 +309,19 @@ def _finalize_target(
     ):
         connection.execute(
             "INSERT INTO anchors "
-            "(entity_id, kind, scope, priority, status, protected, implicit, role, "
-            "use_count, created_at, updated_at, metadata) "
-            "VALUES (?, 'person', ?, 10, 'active', 1, 1, ?, 0, ?, ?, '{}') "
+            "(entity_id, kind, priority, status, protected, implicit, role, "
+            "use_count, created_at, updated_at, metadata, owner_user_id) "
+            "VALUES (?, 'person', 10, 'active', 1, 1, ?, 0, ?, ?, '{}', ?) "
             "ON CONFLICT(entity_id, scope_id, owner_user_id) DO UPDATE SET "
             "kind=CASE WHEN anchors.kind='' THEN 'person' ELSE anchors.kind END, "
             "priority=MAX(anchors.priority, 10), status='active', protected=1, "
             "implicit=1, role=?, updated_at=excluded.updated_at",
             (
                 anchor_facts.SELF_ENTITY_ID,
-                str(user_id or ""),
                 anchor_facts.SELF_ROLE,
                 now,
                 now,
+                str(user_id or ""),
                 anchor_facts.SELF_ROLE,
             ),
         )
