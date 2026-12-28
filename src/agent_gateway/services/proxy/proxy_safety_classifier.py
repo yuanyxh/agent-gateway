@@ -133,7 +133,9 @@ def _adapter_policy(
     min_max_tokens = adapter.request.min_max_tokens
 
     def _adjust(body: dict[str, Any], api_format: str) -> None:
-        adjust_classifier_request(body, api_format, min_max_tokens)
+        adjust_classifier_request(
+            body, api_format, min_max_tokens, temperature=adapter.request.temperature
+        )
 
     def _guard(payload: bytes) -> bytes:
         return guard_classifier_response(payload, adapter)

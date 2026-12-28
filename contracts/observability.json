@@ -59,6 +59,7 @@
         "classifier_check_skip",
         "classifier_client_not_allowed",
         "classifier_thinking_disabled",
+        "classifier_verdict_final",
         "classifier_verdict_repaired",
         "classifier_verdict_unrepairable",
         "classifier_response_retry",
@@ -776,6 +777,27 @@
         ],
         "optional_fields": [
           "adapter"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_verdict_final": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "decision",
+          "severity",
+          "threshold",
+          "repaired",
+          "fallback",
+          "stop_reason"
+        ],
+        "optional_fields": [
+          "adapter",
+          "category",
+          "reason",
+          "trace_id"
         ],
         "controlled_fields": [],
         "internal_trace": false

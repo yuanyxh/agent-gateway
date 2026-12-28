@@ -160,8 +160,11 @@ server:
             headerPresent: ["X-Test"]
         request:
           bypassRewrites: false
+          rewritePrompt: false
+          localOnly: true
           disableThinking: false
           minMaxTokens: 128
+          temperature: 0.4
           maxMessages: 3
           allowStream: true
           allowTools: true
@@ -392,8 +395,11 @@ class UnifiedConfigTest(unittest.TestCase):
                     ],
                     "request": {
                         "bypass_rewrites": False,
+                        "rewrite_prompt": False,
+                        "local_only": True,
                         "disable_thinking": False,
                         "min_max_tokens": 128,
+                        "temperature": 0.4,
                         "max_messages": 3,
                         "allow_stream": True,
                         "allow_tools": True,

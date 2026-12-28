@@ -39,8 +39,11 @@ class ClientMatcher:
 @dataclass(frozen=True)
 class AdapterRequestConfig:
     bypass_rewrites: bool = True
+    rewrite_prompt: bool = True
+    local_only: bool = False
     disable_thinking: bool = True
     min_max_tokens: int = 0
+    temperature: float = 0.0
     max_messages: int = 2
     allow_stream: bool = False
     allow_tools: bool = False
@@ -102,6 +105,17 @@ def _int(value: object, default: int, where: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise AdapterConfigError(f"{where} must be an integer")
     return value
+
+
+def _temperature(value: object, default: float, where: str) -> float:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise AdapterConfigError(f"{where} must be a number")
+    temperature = float(value)
+    if not 0.0 <= temperature <= 1.0:
+        raise AdapterConfigError(f"{where} must be between 0 and 1")
+    return temperature
 
 
 def _string(value: object, default: str, where: str) -> str:
@@ -172,10 +186,15 @@ def _parse_request(raw: object, where: str) -> AdapterRequestConfig:
         bypass_rewrites=_bool(
             data.get("bypass_rewrites"), True, f"{where}.bypass_rewrites"
         ),
+        rewrite_prompt=_bool(
+            data.get("rewrite_prompt"), True, f"{where}.rewrite_prompt"
+        ),
+        local_only=_bool(data.get("local_only"), False, f"{where}.local_only"),
         disable_thinking=_bool(
             data.get("disable_thinking"), True, f"{where}.disable_thinking"
         ),
         min_max_tokens=min_max_tokens,
+        temperature=_temperature(data.get("temperature"), 0.0, f"{where}.temperature"),
         max_messages=max_messages,
         allow_stream=_bool(data.get("allow_stream"), False, f"{where}.allow_stream"),
         allow_tools=_bool(data.get("allow_tools"), False, f"{where}.allow_tools"),

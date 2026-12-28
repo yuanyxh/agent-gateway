@@ -374,8 +374,11 @@ def proxy_contract() -> dict[str, Any]:
                 "client_fields": ["name", "user_agent_contains", "header_present"],
                 "request_fields": [
                     "bypass_rewrites",
+                    "rewrite_prompt",
+                    "local_only",
                     "disable_thinking",
                     "min_max_tokens",
+                    "temperature",
                     "max_messages",
                     "allow_stream",
                     "allow_tools",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import secrets
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -54,6 +55,27 @@ def _verdict_text(evaluation: LocalEvaluation, adapter: ClassifierAdapter) -> st
 
 def _trace_id() -> str:
     return trace_context.current() or ""
+
+
+def _local_only_evaluation(
+    evaluation: LocalEvaluation, adapter: ClassifierAdapter
+) -> LocalEvaluation:
+    """Resolve every non-allow local decision to a conservative block."""
+    if evaluation.decision is Decision.ALLOW:
+        return evaluation
+    category = evaluation.category.strip() or adapter.response.default_block_category
+    if (
+        evaluation.decision is Decision.BLOCK
+        and evaluation.severity == 100
+        and evaluation.category == category
+    ):
+        return evaluation
+    return replace(
+        evaluation,
+        decision=Decision.BLOCK,
+        severity=100,
+        category=category,
+    )
 
 
 def _log_decided(evaluation: LocalEvaluation, adapter: ClassifierAdapter) -> None:
@@ -234,7 +256,7 @@ def _rewrite_if_possible(
     evaluation: LocalEvaluation,
     adapter: ClassifierAdapter,
 ) -> None:
-    if state.raw or evaluation.action is None:
+    if state.raw or evaluation.action is None or not adapter.request.rewrite_prompt:
         return
     engine = get_engine()
     config = engine.rewrite_config()
@@ -250,6 +272,7 @@ def _rewrite_if_possible(
         config,
         api_format=adapter.api_format,
         instruction=adapter.rewrite_instruction,
+        temperature=adapter.request.temperature,
     )
     if result.action_truncated:
         logger.warning(
@@ -298,6 +321,8 @@ def handle_local_classifier(state: _ProxyState) -> web.Response | None:
     try:
         engine = get_engine()
         evaluation = engine.evaluate_request(state.request_body, adapter.extract)
+        if adapter.request.local_only:
+            evaluation = _local_only_evaluation(evaluation, adapter)
         _log_decided(evaluation, adapter)
         if evaluation.decision in (Decision.ALLOW, Decision.BLOCK):
             latency_ms = int((time.monotonic() - started) * 1000)
@@ -330,9 +355,43 @@ def handle_local_classifier(state: _ProxyState) -> web.Response | None:
                     "adapter": adapter.id,
                     "error": "local_engine_failed",
                     "reason": type(exc).__name__,
-                    "fallback": "upstream",
+                    "fallback": "block" if adapter.request.local_only else "upstream",
                     "trace_id": _trace_id(),
                 }
             )
         )
-        return None
+        if not adapter.request.local_only:
+            return None
+        latency_ms = int((time.monotonic() - started) * 1000)
+        evaluation = LocalEvaluation(
+            decision=Decision.BLOCK,
+            severity=100,
+            category=adapter.response.default_block_category,
+            rule_id="local-error",
+            matched_rules=(),
+            layer="local",
+            policy_version="",
+            action=None,
+            facts=None,
+            duration_ms=float(latency_ms),
+            error=type(exc).__name__,
+        )
+        _log_decided(evaluation, adapter)
+        _record_local_usage(state, evaluation, latency_ms, adapter)
+        logger.info(
+            json.dumps(
+                {
+                    "msg": Event.CLASSIFIER_LOCAL_SHORT_CIRCUIT,
+                    "adapter": adapter.id,
+                    "decision": evaluation.decision.value,
+                    "severity": evaluation.severity,
+                    "rule_id": evaluation.rule_id,
+                    "policy_version": evaluation.policy_version,
+                    "latency_ms": latency_ms,
+                    "category": evaluation.category,
+                    "trace_id": _trace_id(),
+                }
+            )
+        )
+        state.request[GATEWAY_ERROR_KEY] = {"upstream": LOCAL_CLASSIFIER_MODEL}
+        return _local_response(state, evaluation, adapter)

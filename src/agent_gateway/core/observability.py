@@ -100,6 +100,7 @@ class Event(StrEnum):
     CLASSIFIER_CHECK_SKIP = "classifier_check_skip"
     CLASSIFIER_CLIENT_NOT_ALLOWED = "classifier_client_not_allowed"
     CLASSIFIER_THINKING_DISABLED = "classifier_thinking_disabled"
+    CLASSIFIER_VERDICT_FINAL = "classifier_verdict_final"
     CLASSIFIER_VERDICT_REPAIRED = "classifier_verdict_repaired"
     CLASSIFIER_VERDICT_UNREPAIRABLE = "classifier_verdict_unrepairable"
     CLASSIFIER_RESPONSE_RETRY = "classifier_response_retry"
@@ -614,6 +615,25 @@ def _build_specs() -> tuple[EventSpec, ...]:
             marker="",
             required_fields=["client", "messages", "model", "msg"],
             optional_fields=["adapter"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_verdict_final",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=[
+                "msg",
+                "decision",
+                "severity",
+                "threshold",
+                "repaired",
+                "fallback",
+                "stop_reason",
+            ],
+            optional_fields=["adapter", "category", "reason", "trace_id"],
             controlled_fields=[],
         )
     )
@@ -1695,6 +1715,7 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "classifier_check_skip",
             "classifier_client_not_allowed",
             "classifier_thinking_disabled",
+            "classifier_verdict_final",
             "classifier_verdict_repaired",
             "classifier_verdict_unrepairable",
             "classifier_response_retry",

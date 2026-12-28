@@ -9,9 +9,9 @@
 适配层声明哪些请求属于安全分类请求以及如何解析，通用层只处理动作与规则：
 
 - `clients`：客户端匹配，`userAgentContains` 任一命中且 `headerPresent` 全部存在。
-- `request`：请求形态与调整（`bypassRewrites`、`disableThinking`、`minMaxTokens`、`maxMessages`、`allowStream`、`allowTools`）。
+- `request`：请求形态与调整（`bypassRewrites`、`rewritePrompt`、`localOnly`、`disableThinking`、`minMaxTokens`、`temperature`、`maxMessages`、`allowStream`、`allowTools`）；`rewritePrompt` 为 `false` 时升级请求不做精简改写，直接发送客户端原始请求；`temperature` 为分类请求采样温度（0 到 1，默认 0）；`localOnly` 为 `true` 时本地规则引擎全量接管，未命中、`escalate`/`ask`、动作无法提取或本地引擎异常一律按默认拦截分类返回拦截裁决，不请求上游模型（默认 `false`）。
 - `extract`：从指定 `messageRole` 的文本块中按 `transcriptStartTag`/`transcriptEndTag` 截取转录，跳过 `skipKeys` 后取最后一条动作。
-- `response`：裁决标签、阈值、`categoryPattern`、`passStopReasons`、`refusalStopReason` 与默认拦截分类；本地响应与改写请求格式由 `apiFormat`（`anthropic` 或 `openai`）决定。
+- `response`：裁决标签、阈值、`categoryPattern`、`passStopReasons`、`refusalStopReason` 与默认拦截分类；本地响应与改写请求格式由 `apiFormat`（`anthropic` 或 `openai`）决定。Anthropic 响应可包含原生 `thinking` 块加单个 `text` 块：守卫从 `text` 块解析裁决，原生思考块按与内联 `<thinking>` 相同的规则校验（思考内出现高于阈值的 severity 视为不可修复并保守拦截）；其他块类型或多个 `text` 块仍视为非文本响应。
 - `rewriteInstruction`：可选，覆盖共享 `rewrite.yaml` 的升级提示词。
 
 所有适配器共享本目录的 `commands`、`shapes`、`policy`、`providers.yaml` 与 `rewrite.yaml`；规则不区分客户端。

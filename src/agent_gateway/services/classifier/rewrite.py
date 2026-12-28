@@ -140,6 +140,7 @@ def rewrite_classifier_request(
     *,
     api_format: str = "anthropic",
     instruction: str = "",
+    temperature: float | None = None,
 ) -> RewriteResult:
     """Replace the large classifier prompt with the compact instruction."""
     original_chars = _body_chars(body)
@@ -169,6 +170,8 @@ def rewrite_classifier_request(
         "stream": False,
         "messages": [{"role": "user", "content": prompt}],
     }
+    if temperature is not None:
+        new_body["temperature"] = temperature
     if api_format == "anthropic":
         new_body["thinking"] = {"type": "disabled"}
     return RewriteResult(

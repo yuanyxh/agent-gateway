@@ -287,6 +287,7 @@ class LocalClassifierProxyTests(ProxyTestBase):
         sent = self.upstream.requests[0]["body"]
         self.assertEqual(sent["model"], "test-flash")
         self.assertEqual(sent["max_tokens"], 32)
+        self.assertEqual(sent["temperature"], 0.0)
         self.assertEqual(sent["thinking"], {"type": "disabled"})
         self.assertNotIn("system", sent)
         self.assertEqual(len(sent["messages"]), 1)
@@ -295,6 +296,110 @@ class LocalClassifierProxyTests(ProxyTestBase):
         self.assertIn('"action": "rm -rf build"', prompt)
         self.assertNotIn("x" * 100, prompt)
         self.assertEqual(prompt.count("rm -rf build"), 1)
+
+    async def test_rewrite_disabled_sends_original_request(self) -> None:
+        adapters = json.loads(self._proxy_config.classifier_adapters_json)
+        adapters[0]["request"]["rewrite_prompt"] = False
+        self._proxy_config = replace(
+            self._proxy_config,
+            classifier_adapters_json=json.dumps(adapters),
+        )
+        self.upstream.enqueue_json(_ok_upstream())
+        resp = await self.proxy.post(
+            "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
+            json=_chat_body("rm -rf build"),
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(len(self.upstream.requests), 1)
+        sent = self.upstream.requests[0]["body"]
+        self.assertEqual(len(sent["messages"]), 2)
+        self.assertIn("x" * 100, sent["messages"][0]["content"])
+        self.assertEqual(sent["max_tokens"], 256)
+        self.assertEqual(sent["temperature"], 0.0)
+
+    async def test_local_only_blocks_escalation_without_upstream(self) -> None:
+        adapters = json.loads(self._proxy_config.classifier_adapters_json)
+        adapters[0]["request"]["local_only"] = True
+        self._proxy_config = replace(
+            self._proxy_config,
+            classifier_adapters_json=json.dumps(adapters),
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
+            json=_chat_body("rm -rf build"),
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.upstream.requests, [])
+        body = await resp.json()
+        self.assertEqual(
+            body["content"][0]["text"],
+            "<severity>100</severity><category>Blocked</category>",
+        )
+
+    async def test_local_only_keeps_allow_rules(self) -> None:
+        adapters = json.loads(self._proxy_config.classifier_adapters_json)
+        adapters[0]["request"]["local_only"] = True
+        self._proxy_config = replace(
+            self._proxy_config,
+            classifier_adapters_json=json.dumps(adapters),
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
+            json=_chat_body("ls -la"),
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.upstream.requests, [])
+        body = await resp.json()
+        self.assertEqual(body["content"][0]["text"], "<severity>0</severity>")
+
+    async def test_local_only_blocks_missing_action_without_upstream(self) -> None:
+        adapters = json.loads(self._proxy_config.classifier_adapters_json)
+        adapters[0]["request"]["local_only"] = True
+        self._proxy_config = replace(
+            self._proxy_config,
+            classifier_adapters_json=json.dumps(adapters),
+        )
+        body = _chat_body("ls -la")
+        body["messages"][1]["content"] = "no transcript here"
+        resp = await self.proxy.post(
+            "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
+            json=body,
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.upstream.requests, [])
+        parsed = await resp.json()
+        self.assertEqual(
+            parsed["content"][0]["text"],
+            "<severity>100</severity><category>Blocked</category>",
+        )
+
+    async def test_local_only_blocks_engine_failure_without_upstream(self) -> None:
+        adapters = json.loads(self._proxy_config.classifier_adapters_json)
+        adapters[0]["request"]["local_only"] = True
+        self._proxy_config = replace(
+            self._proxy_config,
+            classifier_adapters_json=json.dumps(adapters),
+        )
+        with mock.patch(
+            "agent_gateway.services.proxy.proxy_local_classifier.get_engine",
+            side_effect=RuntimeError("boom"),
+        ):
+            resp = await self.proxy.post(
+                "/v1/messages",
+                headers={"x-anthropic-billing-header": "test"},
+                json=_chat_body("ls -la"),
+            )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.upstream.requests, [])
+        body = await resp.json()
+        self.assertEqual(
+            body["content"][0]["text"],
+            "<severity>100</severity><category>Blocked</category>",
+        )
 
     async def test_raw_request_is_not_short_circuited_or_rewritten(self) -> None:
         self.upstream.enqueue_json(_ok_upstream())

@@ -696,7 +696,10 @@ class NoteTests(ProxyTestBase):
             headers={"x-anthropic-billing-header": "test"},
         )
 
-        self.assertEqual(json.loads(text)["content"][0]["text"], "allow")
+        self.assertEqual(
+            json.loads(text)["content"][0]["text"],
+            "<severity>100</severity><category>Blocked</category>",
+        )
         self.assertNotIn(proxy_response_note.SEG_JOIN, text)
         self.assertEqual(len(self.upstream.requests), 2)
 
@@ -1028,7 +1031,10 @@ class ClassifierInjectionTests(ProxyTestBase):
         resp = await self._post_classifier()
         self.assertEqual(resp.status, 200)
         body = await resp.json()
-        self.assertEqual(body["content"][0]["text"], "allow")
+        self.assertEqual(
+            body["content"][0]["text"],
+            "<severity>100</severity><category>Blocked</category>",
+        )
         self.assertEqual(len(self.upstream.requests), 2)
 
     async def test_response_retry_keeps_full_transient_budget(self) -> None:

@@ -9,9 +9,9 @@ The rule directory is `<GATEWAY_HOME>/classifier/`, which defaults to `~/.config
 The adapter layer decides which requests are safety-classifier requests and how to parse them; the generic layer only evaluates the action against rules:
 
 - `clients`: client matching; any `userAgentContains` and all `headerPresent` must match.
-- `request`: request shape and adjustments (`bypassRewrites`, `disableThinking`, `minMaxTokens`, `maxMessages`, `allowStream`, `allowTools`).
+- `request`: request shape and adjustments (`bypassRewrites`, `rewritePrompt`, `localOnly`, `disableThinking`, `minMaxTokens`, `temperature`, `maxMessages`, `allowStream`, `allowTools`); when `rewritePrompt` is `false`, escalation sends the client's original request without the compact rewrite; `temperature` sets classifier sampling temperature (0 to 1, default 0); when `localOnly` is `true`, the local rule engine handles every matched request and unmatched, `escalate`/`ask`, missing-action, or engine-error cases return a block verdict with the default block category without calling the upstream model (default `false`).
 - `extract`: reads transcript text from `messageRole` content blocks between `transcriptStartTag`/`transcriptEndTag`, skips `skipKeys`, and takes the last action entry.
-- `response`: verdict tags, threshold, `categoryPattern`, `passStopReasons`, `refusalStopReason`, and default block category; `apiFormat` (`anthropic` or `openai`) selects local response and rewritten request format.
+- `response`: verdict tags, threshold, `categoryPattern`, `passStopReasons`, `refusalStopReason`, and default block category; `apiFormat` (`anthropic` or `openai`) selects local response and rewritten request format. Anthropic responses may carry native `thinking` blocks alongside a single `text` block: the guard parses the verdict from the `text` block and checks native thinking with the same rules as inline `<thinking>` (a severity above threshold inside thinking is unrepairable and falls back to block); other block types or multiple `text` blocks remain non-text responses.
 - `rewriteInstruction`: optional override for the shared `rewrite.yaml` escalation prompt.
 
 Every adapter shares this directory's `commands`, `shapes`, `policy`, `providers.yaml`, and `rewrite.yaml`; rules are client-agnostic.

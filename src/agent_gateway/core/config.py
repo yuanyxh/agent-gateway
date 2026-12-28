@@ -703,8 +703,11 @@ def _classifier_adapters_payload(
                 "clients": _adapter_clients_payload(item.get("clients")),
                 "request": {
                     "bypass_rewrites": bool(request.get("bypassRewrites", True)),
+                    "rewrite_prompt": bool(request.get("rewritePrompt", True)),
+                    "local_only": bool(request.get("localOnly", False)),
                     "disable_thinking": bool(request.get("disableThinking", True)),
                     "min_max_tokens": request.get("minMaxTokens", 0),
+                    "temperature": request.get("temperature", 0.0),
                     "max_messages": request.get("maxMessages", 2),
                     "allow_stream": bool(request.get("allowStream", False)),
                     "allow_tools": bool(request.get("allowTools", False)),
