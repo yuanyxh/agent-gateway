@@ -18,6 +18,10 @@ from agent_gateway.core import storage
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.principal import Principal, ScopeFilter
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
+from agent_gateway.services.classifier.models import (
+    LOCAL_CLASSIFIER_MODEL,
+    LOCAL_CLASSIFIER_ROUTE_REASON,
+)
 from agent_gateway.services.usage.pricing import (
     FormulaError,
     PricingConfig,
@@ -351,6 +355,7 @@ def _aggregate(
             "output_tokens",
             "cache_read_tokens",
             "cache_write_tokens",
+            "route_reason" if "route_reason" in columns else "'' AS route_reason",
         ]
         scope_sql, scope_params = _scope_filter_sql(context, principal, scope_filter)
         where = "timestamp >= ? AND timestamp < ?"
@@ -385,6 +390,8 @@ def _aggregate(
                 "cache_write_tokens": 0,
                 "cost": Decimal(0),
                 "failed": False,
+                "local": False,
+                "has_nonlocal": False,
             },
         )
         bucket["requests"] += 1
@@ -392,6 +399,16 @@ def _aggregate(
         bucket["output_tokens"] += _int_value(row, "output_tokens")
         bucket["cache_read_tokens"] += _int_value(row, "cache_read_tokens")
         bucket["cache_write_tokens"] += _int_value(row, "cache_write_tokens")
+        route_reason = (
+            str(row["route_reason"] or "") if "route_reason" in row.keys() else ""
+        )
+        if (
+            model == LOCAL_CLASSIFIER_MODEL
+            or route_reason == LOCAL_CLASSIFIER_ROUTE_REASON
+        ):
+            bucket["local"] = True
+            continue
+        bucket["has_nonlocal"] = True
         if bucket["failed"]:
             continue
         try:
@@ -419,7 +436,9 @@ def _aggregate(
     total_cost = Decimal(0)
     for model in sorted(grouped):
         bucket = grouped[model]
-        priced = pricing.valid and not bucket["failed"]
+        priced = (pricing.valid and not bucket["failed"]) or (
+            bool(bucket["local"]) and not bool(bucket["has_nonlocal"])
+        )
         if priced:
             total_cost += bucket["cost"]
         models.append(

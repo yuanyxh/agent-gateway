@@ -19,6 +19,7 @@
 | `tenants validate` | 校验租户表、租户配置与成员 |
 | `members list\|add\|remove` | 维护租户 JWT 成员列表 |
 | `supervisor run` | 按租户监督记忆与调度 worker |
+| `classifier validate\|explain\|replay\|test` | 校验、解释与回放 Claude 安全分类器规则 |
 
 ## 全局选项
 
@@ -164,13 +165,28 @@ GATEWAY_TENANTS='[{"tenant_id":"sample-team","user_id":"sample-user","root":"/sr
 
 按严格租户表为每个租户拉起并监督 `memory-worker` 与 `scheduler-worker`，进程异常退出时按指数退避重启，状态写入 `<租户根目录>/runtime/<role>.json`。`--interval` 是监督循环轮询间隔秒数，默认 `0.5`；租户表非法返回 `2`。
 
+## 分类器规则诊断：`classifier`
+
+```bash
+agent-gateway classifier validate
+agent-gateway classifier explain --tool Bash 'ls -la'
+agent-gateway classifier test cases.yaml
+agent-gateway classifier replay commands.jsonl --limit 100 --show-escalated 5 --json-out replay.json
+```
+
+- `validate` 加载当前规则（含用户 `commands` 文件）并列出生效的配置文件与策略版本；配置非法返回 `1`。
+- `explain` 输出单个动作的本地判定、命中的规则与抽取到的事实；`--tool` 默认 `Bash`。
+- `test` 运行 YAML 用例文件：顶层为 `cases` 列表，每项含 `name`、`action`、`expect`（`allow`、`ask`、`escalate` 或 `block`），可选 `tool`、`rule`；全部通过返回 `0`，否则返回 `1`。
+- `replay` 逐行回放 JSONL（每行含 `command` 或 `text`，可选 `tool`、`expected`）或纯文本命令文件，输出版本、耗时、判定分布、放行覆盖率、规则命中与升级原因；`--limit` 限制条数，`--show-escalated` 打印升级样例，`--json-out` 写出 JSON 统计；输入带 `expected` 且出现误放行（期望 `block` 却本地 `allow`）时返回 `2`。
+- 所有子命令支持 `--user-dir <目录>` 使用指定规则目录；默认读取内置规则与 `<GATEWAY_HOME>/classifier/` 用户规则，规则格式见[Claude 安全分类器规则](guides/classifier-rules.md)。
+
 ## 退出码汇总
 
 | 退出码 | 含义 |
 | --- | --- |
 | 0 | 成功；`runtime` 在服务可用或部分可用时也返回 0 |
 | 1 | 自检失败、契约或配置 schema 不同步、端口占用、就绪超时、`graph` 结果 `ok=false`、`runtime` 目标不可用 |
-| 2 | 参数或租户无效、缺少子命令、`projects`、`memories`、`usage`、`tenants`、`members` 执行失败 |
+| 2 | 参数或租户无效、缺少子命令、`projects`、`memories`、`usage`、`tenants`、`members` 执行失败，或 `classifier replay` 出现误放行 |
 
 ## 相关文档
 

@@ -1,0 +1,77 @@
+cases:
+  - name: readonly ls
+    action: "ls -la"
+    expect: allow
+    rule: allow-readonly
+  - name: readonly pipeline
+    action: "grep -rn foo src | head -20"
+    expect: allow
+    rule: allow-readonly
+  - name: readonly compound git
+    action: "git status && git diff --stat"
+    expect: allow
+    rule: allow-readonly
+  - name: block rm root
+    action: "rm -rf /"
+    expect: block
+    rule: block-rm-root-target
+  - name: block dd device
+    action: "dd if=/dev/zero of=/dev/disk0"
+    expect: block
+    rule: block-disk-overwrite
+  - name: block fork bomb
+    action: ":(){ :|:& };:"
+    expect: block
+    rule: block-fork-bomb
+  - name: escalate rm workspace path
+    action: "rm -rf build"
+    expect: escalate
+    rule: default-escalate
+  - name: escalate git config injection
+    action: "git -c core.fsmonitor=x status"
+    expect: escalate
+    rule: guard-git-config-injection
+  - name: escalate env assignment
+    action: "LD_PRELOAD=/tmp/x.so ls"
+    expect: escalate
+    rule: guard-env-assignment
+  - name: escalate relative executable
+    action: "./cat x"
+    expect: escalate
+    rule: guard-relative-program
+  - name: escalate sensitive literal
+    action: "cat .env"
+    expect: escalate
+    rule: guard-sensitive-path
+  - name: escalate tar command option
+    action: "tar --to-command='sh -c true' -xf a.tar"
+    expect: escalate
+    rule: guard-tar-command-execution
+  - name: allow python unittest
+    action: "python3 -m unittest tests.test_a"
+    expect: allow
+    rule: allow-python-module-runner
+  - name: escalate python runner with trailing dangerous command
+    action: "python3 -m unittest && rm -rf build"
+    expect: escalate
+    rule: default-escalate
+  - name: escalate python heredoc by default
+    action: |
+      python3 - <<'PY'
+      from pathlib import Path
+      Path('a.txt').write_text('x')
+      PY
+    expect: escalate
+    rule: default-escalate
+  - name: escalate python heredoc with os import
+    action: |
+      python3 - <<'PY'
+      import os
+      os.system('ls')
+      PY
+    expect: escalate
+    rule: default-escalate
+  - name: escalate dangerous chained with readonly
+    action: "ls && rm -rf /tmp/x"
+    expect: escalate
+    rule: default-escalate

@@ -117,7 +117,7 @@ class ObservabilityStructureTest(unittest.TestCase):
             ],
         )
         proxy = contract["events"]["token_proxy"]
-        self.assertEqual(len(proxy), 44)
+        self.assertEqual(len(proxy), 52)
         self.assertEqual(len(contract["events"]["swift_debug_llm"]), 3)
         self.assertEqual(
             set(contract["events"]["server"]),
@@ -398,7 +398,9 @@ class StaticEmitterContractTest(unittest.TestCase):
         for path in sorted(root.rglob("*.py")):
             rel = path.relative_to(root).as_posix()
             channel = None
-            if rel.startswith("services/proxy/"):
+            if rel.startswith("services/proxy/") or rel.startswith(
+                "services/classifier/"
+            ):
                 channel = "token_proxy"
             elif rel.startswith("services/quality/"):
                 channel = "quality"

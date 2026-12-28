@@ -1,0 +1,22 @@
+rules:
+  - name: python-inline
+    command: [python3]
+    any_option: ["-c"]
+  - name: python-inline-python
+    command: [python]
+    any_option: ["-c"]
+  - name: python-stdin
+    command: [python3]
+    any_option: ["-"]
+  - name: python-stdin-python
+    command: [python]
+    any_option: ["-"]
+  - name: git-config-inject
+    command: [git]
+    any_option: ["-c", "--config-env", "--exec-path"]
+  - name: tar-command-execution
+    command: [tar]
+    any_option: ["--to-command", "--checkpoint-action"]
+  - name: curl-upload
+    command: [curl]
+    any_option: ["-d", "--data", "--data-binary", "--data-raw", "--data-urlencode", "-F", "--form", "-T", "--upload-file"]

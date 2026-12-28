@@ -91,10 +91,23 @@ The proxy routes by `model` in the request body:
 | Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
 | Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
 | Response annotation | Appends one line with the model and rewrite summary to the final text reply; when context tokens exceed `contextWarnTokens`, it suggests a new session; with `pricing` configured it shows the actual upstream model's cost for today after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); the line is stripped from the next request |
-| Client classifier requests | Recognized classifier-style requests skip content rewrites, override the model with `classifierModel`, disable thinking, and raise a very small output limit to `256`; malformed replies are retried once; controlled by `clientAccel` |
+| Client classifier requests | Recognized classifier-style requests are evaluated locally first (see below); unmatched requests skip content rewrites, override the model with `classifierModel`, disable thinking, and raise a very small output limit to `256`; malformed replies are retried once; controlled by `clientAccel` |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
 
 Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientAccel` and `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists.
+
+## Local classifier rules
+
+Client classifier requests (such as Claude Code auto-mode safety checks) are evaluated locally against rules first, without a local model:
+
+- Clearly safe read-only actions return an allow result directly with no upstream request and no token usage.
+- Clearly dangerous actions (such as recursive removal of a root or home directory, raw writes to block devices, or a fork bomb) return a block result and category directly.
+- Everything else has the request rewritten into a short prompt for the upstream model: the client's large configuration prompt is removed, only the action under review and a few recent context lines remain, and the output limit is reduced.
+- If local rules or plugins fail, the original request is forwarded unchanged.
+
+Built-in rules ship with the package and can be overridden or extended in the user directory `<GATEWAY_HOME>/classifier/`. Changes reload automatically; invalid configuration keeps the previous version and reports the reason in the log. Requests allowed or blocked locally are recorded with 0 tokens and zero cost and are not counted as unpriced. Logs keep only metadata such as decision, rule, and policy version, never command text, conversation content, or secrets.
+
+See [Claude safety classifier rules](classifier-rules.md) for the directory layout, conditions, priority rules, and example configuration, and the [CLI reference](../cli.md) for validate, explain, and replay commands.
 
 ## Configuration
 

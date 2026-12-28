@@ -1,0 +1,43 @@
+{
+  "allow_text": "<severity>0</severity>",
+  "upstream_after_allow": 0,
+  "block_text": "<severity>100</severity><category>Destructive Operation</category>",
+  "upstream_after_block": 0,
+  "escalate_status": "ok",
+  "upstream_after_escalate": 1,
+  "rewrite": {
+    "model": "test-flash",
+    "max_tokens": 32,
+    "message_count": 1,
+    "has_system": false,
+    "contains_large_prompt": false,
+    "contains_untrusted_wrapper": true,
+    "contains_action": true
+  },
+  "raw_status": "ok",
+  "upstream_after_raw": 2,
+  "raw_messages": 2,
+  "raw_kept_prompt": true,
+  "upstream_after_sentinel": 3,
+  "usage_rows": 5,
+  "local_rows": 2,
+  "local_rows_zero_tokens": true,
+  "local_rows_reason": true,
+  "local_rows_previews_empty": true,
+  "local_rows_detail_has_rule": true,
+  "local_rows_trace_present": true,
+  "log_files": [
+    "token_proxy-token-proxy-local.log"
+  ],
+  "sentinel_in_logs": false,
+  "short_circuit_logged": true,
+  "rewrite_logged": true,
+  "trace_field_logged": true,
+  "cost_local": {
+    "priced": true,
+    "cost": "0.00",
+    "unpriced_requests": 0,
+    "total_cost": "0.00"
+  }
+}
+

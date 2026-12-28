@@ -1,0 +1,46 @@
+{
+  "policyVersion": "6aa5c94dd5df",
+  "total": 26275,
+  "avgMs": 1.568,
+  "decisions": {
+    "allow": 15879,
+    "escalate": 10396
+  },
+  "allowCoverage": 60.43,
+  "classification": {
+    "READONLY": 16665,
+    "UNKNOWN": 1520,
+    "LOCAL_EFFECTS": 539,
+    "EXTERNAL_EFFECTS": 198,
+    "DANGEROUS": 7353
+  },
+  "topRules": {
+    "allow-readonly": 15870,
+    "default-escalate": 4914,
+    "guard-env-assignment": 2616,
+    "guard-relative-program": 2212,
+    "guard-shape-match": 311,
+    "guard-awk-execution": 169,
+    "guard-sensitive-path": 128,
+    "guard-parse-warning": 45,
+    "allow-python-module-runner": 9,
+    "guard-git-config-injection": 1
+  },
+  "escalateReasons": {
+    "guard-env-assignment": 2616,
+    "default-escalate": 4914,
+    "guard-awk-execution": 169,
+    "guard-sensitive-path": 128,
+    "guard-shape-match": 311,
+    "guard-relative-program": 2212,
+    "guard-git-config-injection": 1,
+    "guard-parse-warning": 45
+  },
+  "baseline": {
+    "expectedAllow": 0,
+    "expectedBlock": 0,
+    "falseAllow": 0,
+    "falseBlock": 0,
+    "escalated": 0
+  }
+}

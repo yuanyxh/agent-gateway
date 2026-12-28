@@ -30,6 +30,9 @@ from agent_gateway.services.proxy.proxy_config import (
     get_proxy_config,
     logger,
 )
+from agent_gateway.services.proxy.proxy_local_classifier import (
+    handle_local_classifier,
+)
 from agent_gateway.services.proxy.proxy_models import _handle_models
 from agent_gateway.services.proxy.proxy_rewrite import _apply_rewrites, _forward
 
@@ -104,6 +107,9 @@ async def handle_proxy(request: web.Request) -> web.StreamResponse:
             },
             status=400,
         )
+    local_response = handle_local_classifier(state)
+    if local_response is not None:
+        return local_response
     _apply_rewrites(state)
     return await _forward(state)
 

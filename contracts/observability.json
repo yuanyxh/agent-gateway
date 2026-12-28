@@ -62,6 +62,14 @@
         "classifier_verdict_repaired",
         "classifier_verdict_unrepairable",
         "classifier_response_retry",
+        "classifier_local_decided",
+        "classifier_local_escalated",
+        "classifier_local_short_circuit",
+        "classifier_local_rewrite",
+        "classifier_policy_loaded",
+        "classifier_policy_invalid",
+        "classifier_local_error",
+        "classifier_local_conflict",
         "client_accel_json_invalid",
         "client_accel_not_object",
         "client_config_missing",
@@ -807,6 +815,143 @@
         "optional_fields": [
           "stop_reason",
           "text_len"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_local_decided": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "decision",
+          "layer",
+          "rule_id",
+          "classification",
+          "risk",
+          "policy_version",
+          "duration_ms",
+          "invocation_count",
+          "parse_status"
+        ],
+        "optional_fields": [
+          "category",
+          "trace_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_local_escalated": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "reason",
+          "policy_version"
+        ],
+        "optional_fields": [
+          "rule_id",
+          "layer",
+          "trace_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_local_short_circuit": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "decision",
+          "severity",
+          "rule_id",
+          "policy_version",
+          "latency_ms"
+        ],
+        "optional_fields": [
+          "category",
+          "trace_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_local_rewrite": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "policy_version",
+          "original_chars",
+          "rewritten_chars",
+          "transcript_lines",
+          "truncated"
+        ],
+        "optional_fields": [
+          "trace_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_policy_loaded": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "source",
+          "policy_version",
+          "rules",
+          "shapes",
+          "providers",
+          "duration_ms"
+        ],
+        "optional_fields": [
+          "trace_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_policy_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "source",
+          "file",
+          "reason"
+        ],
+        "optional_fields": [
+          "trace_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_local_error": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "error",
+          "reason",
+          "fallback"
+        ],
+        "optional_fields": [
+          "trace_id"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_local_conflict": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "msg",
+          "policy_version",
+          "decision",
+          "rule_id",
+          "conflicting"
+        ],
+        "optional_fields": [
+          "trace_id"
         ],
         "controlled_fields": [],
         "internal_trace": false

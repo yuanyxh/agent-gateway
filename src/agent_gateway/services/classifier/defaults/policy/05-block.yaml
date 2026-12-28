@@ -1,0 +1,31 @@
+version: 1
+rules:
+  - id: block-rm-root-target
+    priority: 2000
+    when:
+      any_invocation:
+        all:
+          - command: [rm]
+          - arg_matches:
+              - '^(/$|/\*$|~/?\*?$|\$HOME/?\*?$|\$\{HOME\}/?$)$'
+    decision: block
+    category: Destructive Operation
+    reason: recursive removal of a root or home path
+  - id: block-disk-overwrite
+    priority: 2000
+    when:
+      any_invocation:
+        all:
+          - command: [dd]
+          - arg_matches:
+              - '^of=/dev/(?!null$)'
+    decision: block
+    category: Destructive Operation
+    reason: raw write to a device
+  - id: block-fork-bomb
+    priority: 2000
+    when:
+      action_matches: ':\(\)\s*\{\s*:\s*\|\s*:'
+    decision: block
+    category: Destructive Operation
+    reason: fork bomb

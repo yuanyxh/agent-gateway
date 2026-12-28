@@ -36,13 +36,14 @@ def _insert(
     tenant_id: str = "",
     user_id: str = "",
     scope_id: str = "",
+    route_reason: str = "",
 ) -> None:
     with sqlite3.connect(db_path(ctx)) as conn:
         conn.execute(
             "INSERT INTO api_usage "
             "(timestamp, model, requested_model, upstream_model, input_tokens, "
             "output_tokens, cache_read_tokens, cache_write_tokens, tenant_id, "
-            "user_id, scope_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "user_id, scope_id, route_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 timestamp,
                 model,
@@ -55,6 +56,7 @@ def _insert(
                 tenant_id,
                 user_id,
                 scope_id,
+                route_reason or None,
             ),
         )
 
@@ -314,6 +316,66 @@ class UsageCostTest(unittest.TestCase):
         self.assertIsNone(
             model_day_cost(self.ctx, "other", "UTC", pricing=pricing, now=now)
         )
+
+    def test_local_classifier_rows_are_priced_at_zero_not_unpriced(self) -> None:
+        pricing = pricing_from_payload(
+            {
+                "currency_symbol": "¥",
+                "models": [{"model": "up-a", "formula": "input_tokens / 1000"}],
+            }
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T01:00:00+00:00",
+            upstream_model="up-a",
+            input_tokens=2000,
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T01:01:00+00:00",
+            model="local-classifier",
+            upstream_model="local-classifier",
+            route_reason="local_classifier",
+        )
+        result = usage_cost_for_day(
+            self.ctx, "2026-12-27", "UTC", pricing=pricing, use_cache=False
+        )
+        by_model = {model.model: model for model in result.models}
+        self.assertTrue(by_model["local-classifier"].priced)
+        self.assertEqual(by_model["local-classifier"].cost, "0.00")
+        self.assertEqual(result.total_cost, "2.00")
+        payload = result.to_dict()
+        self.assertEqual(payload["totals"]["unpriced_requests"], 0)
+
+    def test_local_classifier_mixed_bucket_keeps_other_cost(self) -> None:
+        pricing = pricing_from_payload(
+            {
+                "currency_symbol": "¥",
+                "models": [{"model": "up-a", "formula": "input_tokens / 1000"}],
+            }
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T01:00:00+00:00",
+            upstream_model="up-a",
+            input_tokens=1500,
+            route_reason="model_match",
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T02:00:00+00:00",
+            upstream_model="up-a",
+            input_tokens=0,
+            route_reason="local_classifier",
+        )
+        result = usage_cost_for_day(
+            self.ctx, "2026-12-27", "UTC", pricing=pricing, use_cache=False
+        )
+        by_model = {model.model: model for model in result.models}
+        self.assertTrue(by_model["up-a"].priced)
+        self.assertEqual(by_model["up-a"].cost, "1.50")
+        self.assertEqual(result.total_cost, "1.50")
+        self.assertEqual(result.total_requests, 2)
 
 
 if __name__ == "__main__":

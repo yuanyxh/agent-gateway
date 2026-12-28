@@ -30,6 +30,34 @@ HUMAN_DOC_NAMES = ("README.md", "README.zh.md")
 REFERENCE_DOCS = ("reference/mcp-tools.md", "reference/rest-api.md")
 
 ALLOWED_LINK_PREFIXES = ("http://", "https://", "mailto:", "#")
+CLASSIFIER_CONFIG_IDENTIFIERS = frozenset(
+    {
+        "action_matches",
+        "alias_of",
+        "all_invocations",
+        "allowed_write_prefixes",
+        "any_arg_matches",
+        "any_invocation",
+        "any_option",
+        "arg_matches",
+        "command_prefix",
+        "env_assignments",
+        "env_matches",
+        "except_option",
+        "has_heredoc",
+        "has_option",
+        "has_parse_warning",
+        "has_sensitive_path",
+        "max_action_chars",
+        "max_tokens",
+        "max_transcript_chars",
+        "max_transcript_lines",
+        "python_heredoc",
+        "read_path_matches",
+        "relative_program",
+        "write_path_matches",
+    }
+)
 
 
 def _strip_fragment(target: str) -> str:
@@ -260,6 +288,8 @@ def _public_identifiers() -> set[str]:
             default = spec.get("default")
             if isinstance(default, str) and SNAKE_IDENTIFIER_RE.fullmatch(default):
                 allowed.add(default)
+    # Public local-classifier rule DSL and rule-file configuration keys.
+    allowed.update(CLASSIFIER_CONFIG_IDENTIFIERS)
     # Public tenant-table JSON fields (GATEWAY_TENANTS).
     allowed.update({"tenant_id", "user_id"})
     allowed.discard("")

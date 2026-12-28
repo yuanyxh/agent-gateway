@@ -20,6 +20,7 @@
 | `<项目根目录>/.agent-gateway/config.json` | 项目声明配置，仅接受 `version: 2` 格式 |
 | `projects.json`、`projects.lock` | 项目登记表与文件锁 |
 | `prompts/<feature>.md` | 用户提示词覆盖文件，语言无关 |
+| `<GATEWAY_HOME>/classifier/` | 可选的 Claude 安全分类器规则目录（`commands/`、`shapes/`、`policy/`、`providers.yaml`、`rewrite.yaml`）；详见[Claude 安全分类器规则](../guides/classifier-rules.md) |
 | `notes/` | 笔记目录，默认 `<租户根目录>/notes`，可由 `NOTES_DIR` / `notes.dir` 覆盖 |
 | `data/qdrant/` | 本地 Qdrant 目录，可由 `memory.qdrantPath` / `QDRANT_PATH` 覆盖；也可配置 `QDRANT_URL` 使用共享服务 |
 | `memory_graph.sqlite` | 记忆图、实体、事实、锚点、摘要与神经元网络投影 |

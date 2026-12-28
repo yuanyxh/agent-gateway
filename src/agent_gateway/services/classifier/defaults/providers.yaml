@@ -1,0 +1,6 @@
+providers:
+  - name: python_heredoc
+    module: agent_gateway.services.classifier.providers.python_heredoc
+    enabled: true
+    options:
+      allowed_write_prefixes: []

@@ -1,0 +1,36 @@
+version: 1
+rules:
+  - id: allow-readonly
+    priority: 10
+    when:
+      all:
+        - classification: [READONLY]
+        - risk: [LOW]
+        - env_assignments: false
+        - has_sensitive_path: false
+        - has_parse_warning: false
+    decision: allow
+    reason: read-only command
+  - id: allow-python-module-runner
+    priority: 100
+    when:
+      all:
+        - any_invocation:
+            all:
+              - command: [python3, python]
+              - has_option: [-m]
+              - arg_matches:
+                  - '^(unittest|pytest|ruff|mypy|compileall)$'
+        - all_invocations:
+            any:
+              - classification: [READONLY]
+              - all:
+                  - command: [python3, python]
+                  - has_option: [-m]
+                  - arg_matches:
+                      - '^(unittest|pytest|ruff|mypy|compileall)$'
+        - env_assignments: false
+        - has_sensitive_path: false
+        - has_parse_warning: false
+    decision: allow
+    reason: python test or lint module runner

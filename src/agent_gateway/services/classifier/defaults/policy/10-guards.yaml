@@ -1,0 +1,76 @@
+version: 1
+rules:
+  - id: guard-env-assignment
+    priority: 1000
+    when:
+      env_assignments: true
+    decision: escalate
+    reason: environment assignments before a command
+  - id: guard-relative-program
+    priority: 1000
+    when:
+      any_invocation:
+        relative_program: true
+    decision: escalate
+    reason: relative executable path
+  - id: guard-git-config-injection
+    priority: 1000
+    when:
+      any_invocation:
+        all:
+          - command: [git]
+          - has_option: [-c, --config-env, --exec-path]
+    decision: escalate
+    reason: git global option may execute a command
+  - id: guard-tar-command-execution
+    priority: 1000
+    when:
+      any_invocation:
+        all:
+          - command: [tar]
+          - has_option: [--to-command, --checkpoint-action]
+    decision: escalate
+    reason: tar option runs an external command
+  - id: guard-awk-execution
+    priority: 1000
+    when:
+      any_invocation:
+        command: [awk, gawk, mawk, nawk]
+    decision: escalate
+    reason: awk can execute shell commands
+  - id: guard-sed-execution
+    priority: 1000
+    when:
+      any_invocation:
+        all:
+          - command: [sed]
+          - arg_matches:
+              - '(^|[;\n])\s*([0-9$,]+)?\s*e(\s|$)'
+              - 's(.).*\1[a-z]*e[a-z]*$'
+    decision: escalate
+    reason: sed script may execute a shell command
+  - id: guard-shape-match
+    priority: 950
+    when:
+      shapes:
+        - git-config-inject
+        - tar-command-execution
+        - python-inline
+        - python-inline-python
+        - python-stdin
+        - python-stdin-python
+        - curl-upload
+    decision: escalate
+    reason: command matches a guarded argument shape
+  - id: guard-sensitive-path
+    priority: 900
+    when:
+      has_sensitive_path: true
+    decision: escalate
+    reason: action references a credential path
+  - id: guard-parse-warning
+    priority: 900
+    when:
+      has_parse_warning: true
+    decision: escalate
+    reason: shell parser reported warnings

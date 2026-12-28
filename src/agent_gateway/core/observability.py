@@ -103,6 +103,14 @@ class Event(StrEnum):
     CLASSIFIER_VERDICT_REPAIRED = "classifier_verdict_repaired"
     CLASSIFIER_VERDICT_UNREPAIRABLE = "classifier_verdict_unrepairable"
     CLASSIFIER_RESPONSE_RETRY = "classifier_response_retry"
+    CLASSIFIER_LOCAL_DECIDED = "classifier_local_decided"
+    CLASSIFIER_LOCAL_ESCALATED = "classifier_local_escalated"
+    CLASSIFIER_LOCAL_SHORT_CIRCUIT = "classifier_local_short_circuit"
+    CLASSIFIER_LOCAL_REWRITE = "classifier_local_rewrite"
+    CLASSIFIER_POLICY_LOADED = "classifier_policy_loaded"
+    CLASSIFIER_POLICY_INVALID = "classifier_policy_invalid"
+    CLASSIFIER_LOCAL_ERROR = "classifier_local_error"
+    CLASSIFIER_LOCAL_CONFLICT = "classifier_local_conflict"
     CLIENT_ACCEL_JSON_INVALID = "client_accel_json_invalid"
     CLIENT_ACCEL_NOT_OBJECT = "client_accel_not_object"
     CLIENT_CONFIG_MISSING = "client_config_missing"
@@ -646,6 +654,133 @@ def _build_specs() -> tuple[EventSpec, ...]:
             marker="",
             required_fields=["msg", "reason"],
             optional_fields=["stop_reason", "text_len"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_local_decided",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=[
+                "msg",
+                "decision",
+                "layer",
+                "rule_id",
+                "classification",
+                "risk",
+                "policy_version",
+                "duration_ms",
+                "invocation_count",
+                "parse_status",
+            ],
+            optional_fields=["category", "trace_id"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_local_escalated",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=["msg", "reason", "policy_version"],
+            optional_fields=["rule_id", "layer", "trace_id"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_local_short_circuit",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=[
+                "msg",
+                "decision",
+                "severity",
+                "rule_id",
+                "policy_version",
+                "latency_ms",
+            ],
+            optional_fields=["category", "trace_id"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_local_rewrite",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=[
+                "msg",
+                "policy_version",
+                "original_chars",
+                "rewritten_chars",
+                "transcript_lines",
+                "truncated",
+            ],
+            optional_fields=["trace_id"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_policy_loaded",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=[
+                "msg",
+                "source",
+                "policy_version",
+                "rules",
+                "shapes",
+                "providers",
+                "duration_ms",
+            ],
+            optional_fields=["trace_id"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_policy_invalid",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=["msg", "source", "file", "reason"],
+            optional_fields=["trace_id"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_local_error",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=["msg", "error", "reason", "fallback"],
+            optional_fields=["trace_id"],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_local_conflict",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=[
+                "msg",
+                "policy_version",
+                "decision",
+                "rule_id",
+                "conflicting",
+            ],
+            optional_fields=["trace_id"],
             controlled_fields=[],
         )
     )
@@ -1550,6 +1685,14 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "classifier_verdict_repaired",
             "classifier_verdict_unrepairable",
             "classifier_response_retry",
+            "classifier_local_decided",
+            "classifier_local_escalated",
+            "classifier_local_short_circuit",
+            "classifier_local_rewrite",
+            "classifier_policy_loaded",
+            "classifier_policy_invalid",
+            "classifier_local_error",
+            "classifier_local_conflict",
             "client_accel_json_invalid",
             "client_accel_not_object",
             "client_config_missing",

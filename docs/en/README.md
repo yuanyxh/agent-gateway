@@ -19,6 +19,7 @@
 | MCP service | [guides/mcp.md](guides/mcp.md) | MCP endpoint, tool access, SSE responses, and client setup |
 | LLM and prompts | [guides/llm-and-prompts.md](guides/llm-and-prompts.md) | Shared model calls, failure retries, prompt catalog, and overrides |
 | Model proxy | [guides/token-proxy.md](guides/token-proxy.md) | Local Anthropic/OpenAI-compatible proxy, routing, protocol conversion, and usage |
+| Claude safety classifier | [guides/classifier-rules.md](guides/classifier-rules.md) | Custom local decision rules for Claude Code safety-classifier requests, conditions, and example configuration |
 | Project graph | [guides/project-graph.md](guides/project-graph.md) | Multi-language code index, symbol lookup, impact analysis, and project allowlist |
 | Agent Mesh | [guides/mesh.md](guides/mesh.md) | Service cards, message delivery, and peer forwarding between gateways |
 | Scheduler and summarize | [guides/scheduler-and-summarize.md](guides/scheduler-and-summarize.md) | Scheduled maintenance tasks, daily summaries, and the memory summary pipeline |

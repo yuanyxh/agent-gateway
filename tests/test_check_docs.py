@@ -114,6 +114,8 @@ class CheckDocsInternalFieldsTest(unittest.TestCase):
         self.assertIn("include_archived", allowed)
         self.assertIn("quality_score", allowed)
         self.assertIn("min_interval", allowed)
+        self.assertIn("allowed_write_prefixes", allowed)
+        self.assertIn("has_option", allowed)
         self.assertNotIn("input_preview", allowed)
 
 

@@ -20,6 +20,7 @@ The local tenant root is `GATEWAY_HOME`; each named tenant root comes from the `
 | `<project root>/.agent-gateway/config.json` | Project declaration configuration; only `version: 2` is accepted |
 | `projects.json`, `projects.lock` | Registered project table and file lock |
 | `prompts/<feature>.md` | User prompt overrides, language-independent |
+| `<GATEWAY_HOME>/classifier/` | Optional Claude safety classifier rule directory (`commands/`, `shapes/`, `policy/`, `providers.yaml`, `rewrite.yaml`); see [Claude safety classifier rules](../guides/classifier-rules.md) |
 | `notes/` | Notes directory, default `<tenant root>/notes`, overridable with `NOTES_DIR` / `notes.dir` |
 | `data/qdrant/` | Local Qdrant directory, overridable with `memory.qdrantPath` / `QDRANT_PATH`; set `QDRANT_URL` for shared Qdrant |
 | `memory_graph.sqlite` | Memory graph, entities, facts, anchors, summaries, and neuron network projection |

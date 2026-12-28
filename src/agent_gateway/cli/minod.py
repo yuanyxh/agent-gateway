@@ -661,6 +661,10 @@ def main(argv: list[str] | None = None) -> int:
         return tenants_command(args_in[1:])
     if args_in[:1] == ["members"]:
         return members_command(args_in[1:])
+    if args_in[:1] == ["classifier"]:
+        from agent_gateway.cli.classifier import classifier_command
+
+        return classifier_command(args_in[1:])
     if args_in[:1] == ["usage"]:
         return usage_command(args_in[1:])
     if args_in[:1] == ["supervisor"]:
