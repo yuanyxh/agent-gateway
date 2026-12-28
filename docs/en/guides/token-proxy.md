@@ -91,14 +91,14 @@ The proxy routes by `model` in the request body:
 | Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
 | Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
 | Response annotation | Appends one line with the model and rewrite summary to the final text reply; when context tokens exceed `contextWarnTokens`, it suggests a new session; with `pricing` configured it shows the actual upstream model's cost for today after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); the line is stripped from the next request |
-| Client classifier requests | Recognized classifier-style requests are evaluated locally first (see below); unmatched requests skip content rewrites, override the model with `classifierModel`, disable thinking, and raise a very small output limit to `256`; malformed replies are retried once; controlled by `clientAccel` |
+| Client classifier requests | Matched by `classifierAdapters`; unmatched local rules skip content rewrites, override the model with `classifierModel`, apply adapter thinking/max_tokens settings, parse verdicts via `response`, and retry once on malformed replies |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
 
-Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientAccel` and `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists.
+Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists.
 
 ## Local classifier rules
 
-Client classifier requests (such as Claude Code auto-mode safety checks) are evaluated locally against rules first, without a local model:
+Client classifier requests (identified by adapters; the bundled host config includes a Claude Code adapter) are evaluated locally against rules first, without a local model:
 
 - Clearly safe read-only actions return an allow result directly with no upstream request and no token usage.
 - Clearly dangerous actions (such as recursive removal of a root or home directory, raw writes to block devices, or a fork bomb) return a block result and category directly.
@@ -107,7 +107,7 @@ Client classifier requests (such as Claude Code auto-mode safety checks) are eva
 
 Built-in rules ship with the package and can be overridden or extended in the user directory `<GATEWAY_HOME>/classifier/`. Changes reload automatically; invalid configuration keeps the previous version and reports the reason in the log. Requests allowed or blocked locally are recorded with 0 tokens and zero cost and are not counted as unpriced. Logs keep only metadata such as decision, rule, and policy version, never command text, conversation content, or secrets.
 
-See [Claude safety classifier rules](classifier-rules.md) for the directory layout, conditions, priority rules, and example configuration, and the [CLI reference](../cli.md) for validate, explain, and replay commands.
+See [Safety classifier rules](classifier-rules.md) for adapter fields, directory layout, conditions, priority rules, and example configuration, and the [CLI reference](../cli.md) for validate, explain, and replay commands.
 
 ## Configuration
 
@@ -117,7 +117,7 @@ See [Claude safety classifier rules](classifier-rules.md) for the directory layo
 | `server.proxy.port` | `8613` | `MODEL_PROXY_PORT` (local tenant only) | Listen port |
 | `server.proxy.providers` | `[]` | `MODEL_PROXY_PROVIDERS` (JSON) | Provider list |
 | `server.proxy.classifierModel` | `""` | `MODEL_PROXY_CLASSIFIER_MODEL` | Model override for classifier requests |
-| `server.proxy.clientAccel` | `{}` | `MODEL_PROXY_CLIENT_ACCEL` (JSON) | Client detection and classifier acceleration |
+| `server.proxy.classifierAdapters` | `[]` | `MODEL_PROXY_CLASSIFIER_ADAPTERS` (JSON) | Safety-classifier adapter list |
 | `server.proxy.clientText` | `{}` | `MODEL_PROXY_CLIENT_TEXT` (JSON) | Client text prefixes and injected tags |
 | `server.proxy.outputFilter` | `{}` | `MODEL_PROXY_OUTPUT_FILTER` (JSON) | Shell output slimming |
 | `server.proxy.toolOutputDedup` | `true` | `MODEL_PROXY_TOOL_OUTPUT_DEDUP` | Duplicate tool output dedup |

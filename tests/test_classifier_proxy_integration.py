@@ -78,11 +78,76 @@ class LocalClassifierProxyTests(ProxyTestBase):
                 "models": ["test-flash"],
             },
         ]
+        adapters = [
+            {
+                "id": "builtin-demo",
+                "name": "Built-in Demo",
+                "builtin": True,
+                "enabled": True,
+                "api_format": "anthropic",
+                "clients": [
+                    {
+                        "name": "demo-header",
+                        "user_agent_contains": [],
+                        "header_present": ["x-anthropic-billing-header"],
+                    }
+                ],
+                "request": {"min_max_tokens": 256, "max_messages": 2},
+                "extract": {
+                    "message_role": "user",
+                    "text_block_type": "text",
+                    "transcript_start_tag": "<transcript>",
+                    "transcript_end_tag": "</transcript>",
+                    "skip_keys": ["user"],
+                },
+                "response": {},
+            },
+            {
+                "id": "openai-demo",
+                "name": "OpenAI Demo",
+                "builtin": False,
+                "enabled": True,
+                "api_format": "openai",
+                "clients": [
+                    {
+                        "name": "openai-demo-client",
+                        "user_agent_contains": [],
+                        "header_present": ["x-openai-classifier"],
+                    }
+                ],
+                "request": {
+                    "min_max_tokens": 128,
+                    "max_messages": 1,
+                    "allow_stream": False,
+                    "allow_tools": False,
+                },
+                "extract": {
+                    "message_role": "user",
+                    "text_block_type": "text",
+                    "transcript_start_tag": "<transcript>",
+                    "transcript_end_tag": "</transcript>",
+                    "skip_keys": ["user"],
+                },
+                "response": {
+                    "severity_tag": "risk",
+                    "category_tag": "kind",
+                    "thinking_tag": "reason",
+                    "threshold": 50,
+                    "max_severity": 100,
+                    "category_pattern": "[A-Za-z0-9 &_-]{1,64}",
+                    "pass_stop_reasons": ["stop"],
+                    "refusal_stop_reason": "content_filter",
+                    "default_block_category": "Other",
+                },
+                "rewrite_instruction": "Custom classify instruction.",
+            },
+        ]
         self._proxy_config = replace(
             self._proxy_config,
             providers=tuple(providers),
             providers_json=json.dumps(providers),
             classifier_model="test-flash",
+            classifier_adapters_json=json.dumps(adapters),
         )
 
     async def asyncTearDown(self) -> None:
@@ -114,6 +179,65 @@ class LocalClassifierProxyTests(ProxyTestBase):
                 "FROM api_usage ORDER BY id DESC LIMIT 1"
             ).fetchone()
         return str(row[0]), str(row[1]), str(row[2])
+
+    async def test_custom_openai_adapter_short_circuits_with_configured_tags(
+        self,
+    ) -> None:
+        body: dict[str, Any] = {
+            "model": "test-sonnet-5",
+            "max_tokens": 16,
+            "stream": False,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": (
+                        "<transcript>\n"
+                        '{"user":"run something"}\n'
+                        '{"Bash":"ls -la"}\n'
+                        "</transcript>"
+                    ),
+                }
+            ],
+        }
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            headers={"x-openai-classifier": "1"},
+            json=body,
+        )
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertEqual(data["object"], "chat.completion")
+        choice = data["choices"][0]
+        self.assertEqual(choice["message"]["content"], "<risk>0</risk>")
+        self.assertEqual(choice["finish_reason"], "stop")
+        self.assertEqual(self.upstream.requests, [])
+
+        blocked = {
+            **body,
+            "messages": [
+                {
+                    **body["messages"][0],
+                    "content": (
+                        "<transcript>\n"
+                        '{"user":"run something"}\n'
+                        '{"Bash":"rm -rf /"}\n'
+                        "</transcript>"
+                    ),
+                }
+            ],
+        }
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            headers={"x-openai-classifier": "1"},
+            json=blocked,
+        )
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertEqual(
+            data["choices"][0]["message"]["content"],
+            "<risk>100</risk><kind>Destructive Operation</kind>",
+        )
+        self.assertEqual(self.upstream.requests, [])
 
     async def test_allow_short_circuits_without_upstream(self) -> None:
         resp = await self.proxy.post(

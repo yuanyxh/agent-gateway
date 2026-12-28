@@ -78,6 +78,17 @@ def _validate(args: argparse.Namespace) -> int:
     except ClassifierLoadError as exc:
         print(f"invalid: {exc}")
         return 1
+    from agent_gateway.core import config
+    from agent_gateway.services.classifier.adapters import (
+        AdapterConfigError,
+        validate_adapters_text,
+    )
+
+    try:
+        validate_adapters_text(config.proxy_classifier_adapters_text())
+    except AdapterConfigError as exc:
+        print(f"invalid: classifierAdapters: {exc}")
+        return 1
     summary = engine.bundle_summary
     print(f"ok  policy_version={summary['policyVersion']}")
     print(

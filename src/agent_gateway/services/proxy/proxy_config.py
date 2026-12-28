@@ -27,7 +27,7 @@ class ProxyConfig:
     port: int
     providers_json: str
     providers: tuple[dict[str, Any], ...]
-    client_accel_json: str
+    classifier_adapters_json: str
     tool_output_dedup_enabled: bool
     output_filter_json: str
     response_note_enabled: bool
@@ -49,7 +49,7 @@ class ProxyConfig:
             port=port,
             providers_json=providers_json,
             providers=tuple(_load_providers(providers_json)),
-            client_accel_json=config.proxy_client_accel_text(ctx),
+            classifier_adapters_json=config.proxy_classifier_adapters_text(ctx),
             tool_output_dedup_enabled=config.proxy_tool_output_dedup(ctx),
             output_filter_json=config.proxy_output_filter_text(ctx),
             response_note_enabled=config.proxy_response_annotation_enabled(ctx),

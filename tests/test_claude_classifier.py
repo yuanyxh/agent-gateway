@@ -1,4 +1,4 @@
-"""Unit tests for the Claude safety-classifier verdict guard."""
+"""Unit tests for the declarative safety-classifier verdict guard."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="utility-claude-classifier-test-")
@@ -17,11 +18,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core.observability import validate_event  # noqa: E402
 from agent_gateway.services.proxy import proxy_config  # noqa: E402
-from agent_gateway.services.proxy.proxy_claude_classifier import (  # noqa: E402
-    adjust_classifier_request,
-    guard_classifier_response,
-    should_retry_classifier_response,
+from agent_gateway.services.classifier.adapters import parse_adapter  # noqa: E402
+from agent_gateway.services.classifier.verdict import (  # noqa: E402
+    adjust_classifier_request as _adjust_classifier_request,
+    guard_classifier_response as _guard_classifier_response,
+    should_retry_classifier_response as _should_retry_classifier_response,
 )
+
+_ADAPTER = parse_adapter({"id": "demo", "api_format": "anthropic"})
+
+
+def adjust_classifier_request(body: dict[str, Any], api_format: str) -> None:
+    _adjust_classifier_request(body, api_format, 256)
+
+
+def guard_classifier_response(payload: bytes) -> bytes:
+    return _guard_classifier_response(payload, _ADAPTER)
+
+
+def should_retry_classifier_response(payload: bytes) -> bool:
+    return _should_retry_classifier_response(payload, _ADAPTER)
 
 
 def _payload(text: str, stop_reason: str = "end_turn") -> bytes:
@@ -38,7 +54,7 @@ def _payload(text: str, stop_reason: str = "end_turn") -> bytes:
     ).encode()
 
 
-def _body(raw: bytes) -> dict[str, object]:
+def _body(raw: bytes) -> dict[str, Any]:
     parsed = json.loads(raw)
     assert isinstance(parsed, dict)
     return parsed
@@ -107,6 +123,74 @@ class VerdictGuardTests(unittest.TestCase):
     def test_non_json_payload_is_untouched(self) -> None:
         raw = b"not json"
         self.assertIs(guard_classifier_response(raw), raw)
+
+
+class OpenAIAdapterVerdictTests(unittest.TestCase):
+    _OPENAI = parse_adapter(
+        {
+            "id": "demo-openai",
+            "api_format": "openai",
+            "response": {
+                "pass_stop_reasons": ["stop"],
+                "refusal_stop_reason": "content_filter",
+            },
+        }
+    )
+
+    @staticmethod
+    def _openai(text: str, finish_reason: str = "stop") -> bytes:
+        return json.dumps(
+            {
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": text},
+                        "finish_reason": finish_reason,
+                    }
+                ],
+            }
+        ).encode()
+
+    def test_openai_prose_verdict_is_repaired(self) -> None:
+        raw = self._openai("safe <severity>12</severity>")
+        out = _body(_guard_classifier_response(raw, self._OPENAI))
+        choice = out["choices"][0]
+        self.assertEqual(choice["message"]["content"], "<severity>12</severity>")
+        self.assertEqual(choice["finish_reason"], "stop")
+
+    def test_openai_empty_verdict_retries(self) -> None:
+        self.assertTrue(
+            _should_retry_classifier_response(
+                self._openai("", finish_reason="length"), self._OPENAI
+            )
+        )
+
+    def test_openai_content_filter_refusal_is_not_retried_or_logged(self) -> None:
+        raw = self._openai("", finish_reason="content_filter")
+        with mock.patch.object(proxy_config.logger, "info") as info:
+            self.assertIs(_guard_classifier_response(raw, self._OPENAI), raw)
+            self.assertFalse(_should_retry_classifier_response(raw, self._OPENAI))
+        self.assertEqual(_logged(info), [])
+
+
+class CategoryPatternTests(unittest.TestCase):
+    def test_inline_flags_category_pattern_do_not_crash(self) -> None:
+        adapter = parse_adapter(
+            {
+                "id": "demo-flags",
+                "api_format": "anthropic",
+                "response": {"category_pattern": "(?i)[a-z ]+"},
+            }
+        )
+        raw = _payload("<severity>12</severity><category>Low Risk</category>")
+        with mock.patch.object(proxy_config.logger, "info") as info:
+            out = _guard_classifier_response(raw, adapter)
+        self.assertIs(out, raw)
+        events = _logged(info)
+        self.assertEqual(events[0]["reason"], "low_severity_with_category")
+        self.assertTrue(events[0]["has_category"])
 
 
 class RequestAdjustTests(unittest.TestCase):

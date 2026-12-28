@@ -111,8 +111,9 @@ class Event(StrEnum):
     CLASSIFIER_POLICY_INVALID = "classifier_policy_invalid"
     CLASSIFIER_LOCAL_ERROR = "classifier_local_error"
     CLASSIFIER_LOCAL_CONFLICT = "classifier_local_conflict"
-    CLIENT_ACCEL_JSON_INVALID = "client_accel_json_invalid"
-    CLIENT_ACCEL_NOT_OBJECT = "client_accel_not_object"
+    CLASSIFIER_ADAPTERS_JSON_INVALID = "classifier_adapters_json_invalid"
+    CLASSIFIER_ADAPTERS_NOT_LIST = "classifier_adapters_not_list"
+    CLASSIFIER_ADAPTER_CONFIG_INVALID = "classifier_adapter_config_invalid"
     CLIENT_CONFIG_MISSING = "client_config_missing"
     CLIENT_TEXT_JSON_INVALID = "client_text_json_invalid"
     CLIENT_TEXT_MISS = "client_text_miss"
@@ -590,7 +591,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["client", "messages", "model", "msg", "stream", "tools"],
-            optional_fields=[],
+            optional_fields=["adapter"],
             controlled_fields=[],
         )
     )
@@ -601,7 +602,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "user_agent"],
-            optional_fields=[],
+            optional_fields=["adapter"],
             controlled_fields=[],
         )
     )
@@ -612,7 +613,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["client", "messages", "model", "msg"],
-            optional_fields=[],
+            optional_fields=["adapter"],
             controlled_fields=[],
         )
     )
@@ -623,7 +624,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "old_stop_reason", "reason", "severity"],
-            optional_fields=[],
+            optional_fields=["adapter"],
             controlled_fields=[],
         )
     )
@@ -635,6 +636,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             marker="",
             required_fields=["msg", "reason"],
             optional_fields=[
+                "adapter",
                 "stop_reason",
                 "text_len",
                 "has_thinking",
@@ -653,7 +655,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "reason"],
-            optional_fields=["stop_reason", "text_len"],
+            optional_fields=["adapter", "stop_reason", "text_len"],
             controlled_fields=[],
         )
     )
@@ -675,7 +677,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "invocation_count",
                 "parse_status",
             ],
-            optional_fields=["category", "trace_id"],
+            optional_fields=["adapter", "category", "trace_id"],
             controlled_fields=[],
         )
     )
@@ -686,7 +688,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "reason", "policy_version"],
-            optional_fields=["rule_id", "layer", "trace_id"],
+            optional_fields=["adapter", "rule_id", "layer", "trace_id"],
             controlled_fields=[],
         )
     )
@@ -704,7 +706,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "policy_version",
                 "latency_ms",
             ],
-            optional_fields=["category", "trace_id"],
+            optional_fields=["adapter", "category", "trace_id"],
             controlled_fields=[],
         )
     )
@@ -722,7 +724,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "transcript_lines",
                 "truncated",
             ],
-            optional_fields=["trace_id"],
+            optional_fields=["adapter", "trace_id"],
             controlled_fields=[],
         )
     )
@@ -763,7 +765,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "error", "reason", "fallback"],
-            optional_fields=["trace_id"],
+            optional_fields=["adapter", "trace_id"],
             controlled_fields=[],
         )
     )
@@ -786,7 +788,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
     )
     specs.append(
         EventSpec(
-            name="client_accel_json_invalid",
+            name="classifier_adapters_json_invalid",
             channel="token_proxy",
             format="json",
             marker="",
@@ -797,11 +799,22 @@ def _build_specs() -> tuple[EventSpec, ...]:
     )
     specs.append(
         EventSpec(
-            name="client_accel_not_object",
+            name="classifier_adapters_not_list",
             channel="token_proxy",
             format="json",
             marker="",
             required_fields=["effect", "msg"],
+            optional_fields=[],
+            controlled_fields=[],
+        )
+    )
+    specs.append(
+        EventSpec(
+            name="classifier_adapter_config_invalid",
+            channel="token_proxy",
+            format="json",
+            marker="",
+            required_fields=["effect", "id", "index", "msg", "reason"],
             optional_fields=[],
             controlled_fields=[],
         )
@@ -1693,8 +1706,9 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "classifier_policy_invalid",
             "classifier_local_error",
             "classifier_local_conflict",
-            "client_accel_json_invalid",
-            "client_accel_not_object",
+            "classifier_adapters_json_invalid",
+            "classifier_adapters_not_list",
+            "classifier_adapter_config_invalid",
             "client_config_missing",
             "client_text_json_invalid",
             "client_text_miss",

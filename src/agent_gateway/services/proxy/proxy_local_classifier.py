@@ -1,4 +1,4 @@
-"""Short-circuit and compact-prompt handling for Claude safety-classifier requests."""
+"""Short-circuit and compact-prompt handling for safety-classifier requests."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from agent_gateway.services.proxy.usage_db import ensure_usage_db
 from agent_gateway.services.proxy.usage_extract import extract_request_context
 
 if TYPE_CHECKING:
+    from agent_gateway.services.classifier.adapters import ClassifierAdapter
     from agent_gateway.services.proxy.proxy_state import _ProxyState
 
 
@@ -41,12 +42,13 @@ def _decision_reason(evaluation: LocalEvaluation) -> str:
     return "no policy rule matched"
 
 
-def _verdict_text(evaluation: LocalEvaluation) -> str:
+def _verdict_text(evaluation: LocalEvaluation, adapter: ClassifierAdapter) -> str:
+    config = adapter.response
     severity = evaluation.severity if evaluation.severity is not None else 100
-    text = f"<severity>{severity}</severity>"
+    text = f"<{config.severity_tag}>{severity}</{config.severity_tag}>"
     if evaluation.decision == Decision.BLOCK:
-        category = evaluation.category.strip() or "Blocked"
-        text += f"<category>{category}</category>"
+        category = evaluation.category.strip() or config.default_block_category
+        text += f"<{config.category_tag}>{category}</{config.category_tag}>"
     return text
 
 
@@ -54,10 +56,11 @@ def _trace_id() -> str:
     return trace_context.current() or ""
 
 
-def _log_decided(evaluation: LocalEvaluation) -> None:
+def _log_decided(evaluation: LocalEvaluation, adapter: ClassifierAdapter) -> None:
     facts = evaluation.facts
     fields: dict[str, Any] = {
         "msg": Event.CLASSIFIER_LOCAL_DECIDED,
+        "adapter": adapter.id,
         "decision": evaluation.decision.value,
         "layer": evaluation.layer,
         "rule_id": evaluation.rule_id,
@@ -75,11 +78,12 @@ def _log_decided(evaluation: LocalEvaluation) -> None:
     logger.info(json.dumps(fields))
 
 
-def _log_escalated(evaluation: LocalEvaluation) -> None:
+def _log_escalated(evaluation: LocalEvaluation, adapter: ClassifierAdapter) -> None:
     logger.info(
         json.dumps(
             {
                 "msg": Event.CLASSIFIER_LOCAL_ESCALATED,
+                "adapter": adapter.id,
                 "reason": _decision_reason(evaluation),
                 "policy_version": evaluation.policy_version,
                 "rule_id": evaluation.rule_id,
@@ -94,6 +98,7 @@ def _record_local_usage(
     state: _ProxyState,
     evaluation: LocalEvaluation,
     latency_ms: int,
+    adapter: ClassifierAdapter,
 ) -> None:
     context = state.proxy_config.context
     ctx = context if context is not None else TenantContext.default_local()
@@ -105,7 +110,7 @@ def _record_local_usage(
     scope_id = scope_ref.scope_id if scope_ref is not None else ""
     agent_id = principal.agent_id if principal is not None else ""
     route_detail = (
-        f"layer={evaluation.layer} rule={evaluation.rule_id} "
+        f"adapter={adapter.id} layer={evaluation.layer} rule={evaluation.rule_id} "
         f"decision={evaluation.decision.value} policy={evaluation.policy_version}"
     )
     from datetime import datetime, timezone
@@ -170,6 +175,7 @@ def _record_local_usage(
             json.dumps(
                 {
                     "msg": Event.CLASSIFIER_LOCAL_ERROR,
+                    "adapter": adapter.id,
                     "error": "usage_record_failed",
                     "reason": type(exc).__name__,
                     "fallback": "continue",
@@ -179,17 +185,42 @@ def _record_local_usage(
         )
 
 
-def _local_response(state: _ProxyState, evaluation: LocalEvaluation) -> web.Response:
-    text = _verdict_text(evaluation)
-    payload: dict[str, Any] = {
+def _local_response(
+    state: _ProxyState,
+    evaluation: LocalEvaluation,
+    adapter: ClassifierAdapter,
+) -> web.Response:
+    text = _verdict_text(evaluation, adapter)
+    model = str(
+        state.request_body.get("model")
+        or state.requested_model
+        or LOCAL_CLASSIFIER_MODEL
+    )
+    if adapter.api_format == "openai":
+        payload: dict[str, Any] = {
+            "id": f"chatcmpl-local_{secrets.token_hex(8)}",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": text},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+            },
+        }
+        return web.json_response(payload, status=200)
+    payload = {
         "id": f"msg_local_{secrets.token_hex(8)}",
         "type": "message",
         "role": "assistant",
-        "model": str(
-            state.request_body.get("model")
-            or state.requested_model
-            or LOCAL_CLASSIFIER_MODEL
-        ),
+        "model": model,
         "content": [{"type": "text", "text": text}],
         "stop_reason": "end_turn",
         "stop_sequence": None,
@@ -198,22 +229,34 @@ def _local_response(state: _ProxyState, evaluation: LocalEvaluation) -> web.Resp
     return web.json_response(payload, status=200)
 
 
-def _rewrite_if_possible(state: _ProxyState, evaluation: LocalEvaluation) -> None:
+def _rewrite_if_possible(
+    state: _ProxyState,
+    evaluation: LocalEvaluation,
+    adapter: ClassifierAdapter,
+) -> None:
     if state.raw or evaluation.action is None:
         return
     engine = get_engine()
     config = engine.rewrite_config()
     if config is None:
         return
-    lines = transcript_tail(state.request_body, config.max_transcript_lines + 8)
+    lines = transcript_tail(
+        state.request_body, config.max_transcript_lines + 8, adapter.extract
+    )
     result = rewrite_classifier_request(
-        state.request_body, evaluation.action, lines, config
+        state.request_body,
+        evaluation.action,
+        lines,
+        config,
+        api_format=adapter.api_format,
+        instruction=adapter.rewrite_instruction,
     )
     if result.action_truncated:
         logger.warning(
             json.dumps(
                 {
                     "msg": Event.CLASSIFIER_LOCAL_ERROR,
+                    "adapter": adapter.id,
                     "error": "rewrite_action_truncated",
                     "reason": "action_over_budget",
                     "fallback": "upstream_original",
@@ -228,6 +271,7 @@ def _rewrite_if_possible(state: _ProxyState, evaluation: LocalEvaluation) -> Non
         json.dumps(
             {
                 "msg": Event.CLASSIFIER_LOCAL_REWRITE,
+                "adapter": adapter.id,
                 "policy_version": evaluation.policy_version,
                 "original_chars": result.original_chars,
                 "rewritten_chars": result.rewritten_chars,
@@ -243,22 +287,26 @@ def handle_local_classifier(state: _ProxyState) -> web.Response | None:
     """Evaluate a matched classifier request locally; return a response to short-circuit."""
     if state.raw:
         return None
-    if state.policy is None or state.policy.name != "claude-classifier":
+    if state.policy is None or state.policy.classifier_adapter is None:
         return None
-    if state.api_format != "anthropic":
+    adapter = state.policy.classifier_adapter
+    if state.api_format != adapter.api_format:
+        return None
+    if state.request_body.get("stream") is True:
         return None
     started = time.monotonic()
     try:
         engine = get_engine()
-        evaluation = engine.evaluate_request(state.request_body)
-        _log_decided(evaluation)
+        evaluation = engine.evaluate_request(state.request_body, adapter.extract)
+        _log_decided(evaluation, adapter)
         if evaluation.decision in (Decision.ALLOW, Decision.BLOCK):
             latency_ms = int((time.monotonic() - started) * 1000)
-            _record_local_usage(state, evaluation, latency_ms)
+            _record_local_usage(state, evaluation, latency_ms, adapter)
             logger.info(
                 json.dumps(
                     {
                         "msg": Event.CLASSIFIER_LOCAL_SHORT_CIRCUIT,
+                        "adapter": adapter.id,
                         "decision": evaluation.decision.value,
                         "severity": evaluation.severity,
                         "rule_id": evaluation.rule_id,
@@ -270,15 +318,16 @@ def handle_local_classifier(state: _ProxyState) -> web.Response | None:
                 )
             )
             state.request[GATEWAY_ERROR_KEY] = {"upstream": LOCAL_CLASSIFIER_MODEL}
-            return _local_response(state, evaluation)
-        _log_escalated(evaluation)
-        _rewrite_if_possible(state, evaluation)
+            return _local_response(state, evaluation, adapter)
+        _log_escalated(evaluation, adapter)
+        _rewrite_if_possible(state, evaluation, adapter)
         return None
     except Exception as exc:  # noqa: BLE001 - any local failure falls back upstream
         logger.warning(
             json.dumps(
                 {
                     "msg": Event.CLASSIFIER_LOCAL_ERROR,
+                    "adapter": adapter.id,
                     "error": "local_engine_failed",
                     "reason": type(exc).__name__,
                     "fallback": "upstream",

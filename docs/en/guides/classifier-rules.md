@@ -1,8 +1,20 @@
-# Claude safety classifier rules
+# Safety classifier rules
 
-This guide explains how to write local classifier rule files for Claude Code auto-mode safety-classifier requests. The classifier handles only Claude Code safety-classifier requests; other requests are unaffected. Evaluation runs locally without an extra model; default rules ship with the package and can be overridden or extended in the user directory.
+This guide explains how to write local classifier rule files for safety-classifier requests. Generic-layer rules are shared by every adapter: adapters are declared under `server.proxy.classifierAdapters` (or `MODEL_PROXY_CLASSIFIER_ADAPTERS`), the default host configuration provides a built-in Claude Code entry, and entries can be enabled, disabled, or added as custom adapters. Evaluation runs locally without an extra model; default rules ship with the package and can be overridden or extended in the user directory.
 
 The rule directory is `<GATEWAY_HOME>/classifier/`, which defaults to `~/.config/agent-gateway/classifier/`. Create it as needed; when it is missing, built-in rules are used.
+
+## Adapters and the generic layer
+
+The adapter layer decides which requests are safety-classifier requests and how to parse them; the generic layer only evaluates the action against rules:
+
+- `clients`: client matching; any `userAgentContains` and all `headerPresent` must match.
+- `request`: request shape and adjustments (`bypassRewrites`, `disableThinking`, `minMaxTokens`, `maxMessages`, `allowStream`, `allowTools`).
+- `extract`: reads transcript text from `messageRole` content blocks between `transcriptStartTag`/`transcriptEndTag`, skips `skipKeys`, and takes the last action entry.
+- `response`: verdict tags, threshold, `categoryPattern`, `passStopReasons`, `refusalStopReason`, and default block category; `apiFormat` (`anthropic` or `openai`) selects local response and rewritten request format.
+- `rewriteInstruction`: optional override for the shared `rewrite.yaml` escalation prompt.
+
+Every adapter shares this directory's `commands`, `shapes`, `policy`, `providers.yaml`, and `rewrite.yaml`; rules are client-agnostic.
 
 ## Directory layout
 

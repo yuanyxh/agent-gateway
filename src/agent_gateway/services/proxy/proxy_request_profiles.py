@@ -6,7 +6,10 @@ from agent_gateway.core.observability import Event
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from agent_gateway.services.classifier.adapters import ClassifierAdapter
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import TenantContext
@@ -30,6 +33,7 @@ class RequestPolicy:
     adjust_body: _BodyAdjuster | None = None
     response_guard: _ResponseGuard | None = None
     response_retry: _ResponseRetry | None = None
+    classifier_adapter: ClassifierAdapter | None = None
 
 
 @dataclass(frozen=True)
@@ -38,16 +42,19 @@ class RequestProfile:
 
     matches: Callable[[dict[str, Any], HeaderSource], bool]
     policy: RequestPolicy | Callable[[TenantContext | None], RequestPolicy]
+    api_format: str | None = None
 
 
-def _active_profiles() -> tuple[RequestProfile, ...]:
+def _active_profiles(
+    context: TenantContext | None = None,
+) -> tuple[RequestProfile, ...]:
     if PROFILES is not None:
         return PROFILES
-    from agent_gateway.services.proxy.proxy_claude_classifier import (
-        CLAUDE_CLASSIFIER_PROFILE,
+    from agent_gateway.services.proxy.proxy_safety_classifier import (
+        load_classifier_profiles,
     )
 
-    return (CLAUDE_CLASSIFIER_PROFILE,)
+    return load_classifier_profiles(context)
 
 
 def resolve_request_policy(
@@ -55,9 +62,12 @@ def resolve_request_policy(
     headers: HeaderSource,
     *,
     context: TenantContext | None = None,
+    api_format: str | None = None,
 ) -> RequestPolicy | None:
     """Return the first matching profile policy, or None for default handling."""
-    for profile in _active_profiles():
+    for profile in _active_profiles(context):
+        if profile.api_format and api_format and profile.api_format != api_format:
+            continue
         if profile.matches(body, headers):
             policy = profile.policy
             return policy(context) if callable(policy) else policy

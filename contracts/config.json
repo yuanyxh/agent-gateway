@@ -4336,11 +4336,11 @@
       },
       "description": "env-mapped configuration with YAML fallback"
     },
-    "server.proxy.clientAccel": {
-      "path": "server.proxy.clientAccel",
-      "type": "object",
-      "default": {},
-      "env": "MODEL_PROXY_CLIENT_ACCEL",
+    "server.proxy.classifierAdapters": {
+      "path": "server.proxy.classifierAdapters",
+      "type": "array",
+      "default": [],
+      "env": "MODEL_PROXY_CLASSIFIER_ADAPTERS",
       "env_serialization": "json",
       "yaml_fallback": true,
       "owner": "shared",
@@ -4352,10 +4352,20 @@
       "enum": null,
       "nullable": false,
       "constraints": {
-        "fields": {
-          "enabled": "boolean",
-          "replaceDefaults": "boolean",
-          "clients": "array"
+        "items": {
+          "type": "object",
+          "fields": {
+            "id": "string",
+            "name": "string",
+            "builtin": "boolean",
+            "enabled": "boolean",
+            "apiFormat": "string",
+            "clients": "array",
+            "request": "object",
+            "extract": "object",
+            "response": "object",
+            "rewriteInstruction": "string"
+          }
         }
       },
       "description": "env-mapped configuration with YAML fallback"
@@ -7716,8 +7726,8 @@
         "search.runtime.timeoutSeconds",
         "server.mcp.synonyms",
         "server.mcp.toolDefaults",
+        "server.proxy.classifierAdapters",
         "server.proxy.classifierModel",
-        "server.proxy.clientAccel",
         "server.proxy.clientText",
         "server.proxy.contextWarnTokens",
         "server.proxy.outputFilter",

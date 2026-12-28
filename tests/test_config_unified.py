@@ -14,8 +14,10 @@ sys.path.insert(0, str(ROOT / "src"))
 from agent_gateway.core import models as model_mod  # noqa: E402
 from agent_gateway.core.embedder import resolve_embedder_dims  # noqa: E402
 from agent_gateway.core.models import DEFAULT_MODEL_ID, index_name, model_tag  # noqa: E402
-from agent_gateway.services.proxy.proxy_claude_classifier import (  # noqa: E402
-    ClientAccel,
+from agent_gateway.services.classifier.adapters import (  # noqa: E402
+    AdapterConfigError,
+    load_adapters,
+    parse_adapter,
 )
 from agent_gateway.services.proxy.proxy_client import ClientText  # noqa: E402
 
@@ -35,7 +37,7 @@ P8_ENV_KEYS = (
     "MCP_SYNONYMS",
     "MCP_TOOL_DEFAULTS",
     "MODEL_PROXY_PROVIDERS",
-    "MODEL_PROXY_CLIENT_ACCEL",
+    "MODEL_PROXY_CLASSIFIER_ADAPTERS",
     "MODEL_PROXY_CLIENT_TEXT",
     "MODEL_PROXY_OUTPUT_FILTER",
     "MODEL_PROXY_CLASSIFIER_MODEL",
@@ -53,7 +55,7 @@ from agent_gateway.core.synonyms import load_synonyms
 from agent_gateway.core.tool_defaults import load_defaults
 from agent_gateway.services.proxy import proxy_config as proxy_cfg_mod
 from agent_gateway.services.proxy import usage_constants
-from agent_gateway.services.proxy.proxy_claude_classifier import load_client_accel
+from agent_gateway.services.classifier.adapters import load_adapters
 from agent_gateway.services.proxy.proxy_client import load_client_text
 from agent_gateway.cli import env_builder
 
@@ -61,7 +63,7 @@ ctx = TenantContext.default_local()
 layout = StorageLayout.from_config(ctx)
 cfg = proxy_cfg_mod.get_proxy_config(ctx)
 client_text = usage_constants.client_text(ctx)
-accel_loaded = load_client_accel(config.proxy_client_accel_text())
+adapters_loaded = load_adapters(config.proxy_classifier_adapters_text())
 text_loaded = load_client_text(config.proxy_client_text_text())
 payload = {
     "accessors": {
@@ -72,7 +74,7 @@ payload = {
         "mcp_synonyms_text": config.mcp_synonyms_text(),
         "mcp_tool_defaults_text": config.mcp_tool_defaults_text(),
         "proxy_providers_text": config.proxy_providers_text(),
-        "proxy_client_accel_text": config.proxy_client_accel_text(),
+        "proxy_classifier_adapters_text": config.proxy_classifier_adapters_text(),
         "proxy_client_text_text": config.proxy_client_text_text(),
         "proxy_output_filter_text": config.proxy_output_filter_text(),
         "proxy_classifier_model": config.proxy_classifier_model(),
@@ -103,7 +105,7 @@ payload = {
     },
     "proxy_config": {
         "PROVIDERS_JSON": cfg.providers_json,
-        "CLIENT_ACCEL_JSON": cfg.client_accel_json,
+        "CLASSIFIER_ADAPTERS_JSON": cfg.classifier_adapters_json,
         "OUTPUT_FILTER_JSON": cfg.output_filter_json,
         "CLASSIFIER_MODEL": cfg.classifier_model,
         "TOOL_OUTPUT_DEDUP_ENABLED": cfg.tool_output_dedup_enabled,
@@ -114,8 +116,7 @@ payload = {
         "proxy": env_builder.proxy_environment(8613),
     },
     "client_loader": {
-        "accel_replace_defaults": accel_loaded.replace_defaults,
-        "accel_clients": [item.name for item in accel_loaded.clients],
+        "adapter_ids": [item.id for item in adapters_loaded],
         "text_replace_defaults": text_loaded.replace_defaults,
         "continuation_prefixes": list(text_loaded.continuation_prefixes),
         "summary_prefixes": list(text_loaded.summary_prefixes),
@@ -147,12 +148,40 @@ server:
         apiFormat: anthropic
         apiKey: k1
         models: [m1]
-    clientAccel:
-      enabled: false
-      clients:
-        - name: c1
-          userAgentContains: ["UA"]
-          headerPresent: ["X-Test"]
+    classifierAdapters:
+      - id: custom
+        name: Custom
+        builtin: false
+        enabled: false
+        apiFormat: openai
+        clients:
+          - name: c1
+            userAgentContains: ["UA"]
+            headerPresent: ["X-Test"]
+        request:
+          bypassRewrites: false
+          disableThinking: false
+          minMaxTokens: 128
+          maxMessages: 3
+          allowStream: true
+          allowTools: true
+        extract:
+          messageRole: developer
+          textBlockType: input_text
+          transcriptStartTag: '<tx>'
+          transcriptEndTag: '</tx>'
+          skipKeys: [user, system]
+        response:
+          severityTag: risk
+          categoryTag: kind
+          thinkingTag: reason
+          threshold: 60
+          maxSeverity: 200
+          categoryPattern: '[A-Za-z ]+'
+          passStopReasons: [stop]
+          refusalStopReason: content_filter
+          defaultBlockCategory: Other
+        rewriteInstruction: Classify only.
     clientText:
       continuationPrefixes: ["P"]
       summaryPrefixes: ["S"]
@@ -174,15 +203,33 @@ server:
 
 
 class ProxyClientMappingTest(unittest.TestCase):
-    def test_client_accel_invalid_mapping_falls_back_to_defaults(self) -> None:
-        accel = ClientAccel.from_mapping(["not", "a", "mapping"])
-        self.assertTrue(accel.enabled)
-        self.assertTrue(accel.clients)
-        partial = ClientAccel.from_mapping(
-            {"enabled": False, "replace_defaults": True, "clients": "bad"}
-        )
-        self.assertFalse(partial.enabled)
-        self.assertEqual(partial.clients, ())
+    def test_adapter_invalid_mapping_is_skipped_or_rejected(self) -> None:
+        self.assertEqual(load_adapters("not json"), ())
+        self.assertEqual(load_adapters('{"not": "a list"}'), ())
+        self.assertEqual(load_adapters('[{"id": "Bad ID"}]'), ())
+        with self.assertRaises(AdapterConfigError):
+            parse_adapter({"id": "Bad ID", "api_format": "anthropic"})
+        adapter = parse_adapter({"id": "custom", "api_format": "openai"})
+        self.assertEqual(adapter.name, "custom")
+        self.assertEqual(adapter.extract.skip_keys, ("user",))
+        self.assertEqual(adapter.response.pass_stop_reasons, ("stop",))
+        self.assertEqual(adapter.response.refusal_stop_reason, "content_filter")
+        with self.assertRaises(AdapterConfigError):
+            parse_adapter(
+                {
+                    "id": "empty-refusal",
+                    "api_format": "anthropic",
+                    "response": {"refusal_stop_reason": ""},
+                }
+            )
+        with self.assertRaises(AdapterConfigError):
+            parse_adapter(
+                {
+                    "id": "empty-matcher",
+                    "api_format": "anthropic",
+                    "clients": [{"name": "empty"}],
+                }
+            )
 
     def test_client_text_invalid_mapping_and_fields(self) -> None:
         text = ClientText.from_mapping("bad")
@@ -287,9 +334,8 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertEqual(proxy_env["MODEL_PROXY_RESPONSE_NOTE"], "1")
         self.assertEqual(proxy_env["MODEL_PROXY_CONTEXT_WARN"], "300000")
         loader = payload["client_loader"]
-        self.assertFalse(loader["accel_replace_defaults"])
+        self.assertEqual(loader["adapter_ids"], [])
         self.assertFalse(loader["text_replace_defaults"])
-        self.assertIn("claude-code:user-agent", loader["accel_clients"])
 
     def test_yaml_only_values_flow_to_all_consumers(self) -> None:
         payload, root, _, _ = self._probe(YAML)
@@ -329,18 +375,50 @@ class UnifiedConfigTest(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            json.loads(proxy["CLIENT_ACCEL_JSON"]),
-            {
-                "enabled": False,
-                "replace_defaults": False,
-                "clients": [
-                    {
-                        "name": "c1",
-                        "user_agent_contains": ["UA"],
-                        "header_present": ["X-Test"],
-                    }
-                ],
-            },
+            json.loads(proxy["CLASSIFIER_ADAPTERS_JSON"]),
+            [
+                {
+                    "id": "custom",
+                    "name": "Custom",
+                    "builtin": False,
+                    "enabled": False,
+                    "api_format": "openai",
+                    "clients": [
+                        {
+                            "name": "c1",
+                            "user_agent_contains": ["UA"],
+                            "header_present": ["X-Test"],
+                        }
+                    ],
+                    "request": {
+                        "bypass_rewrites": False,
+                        "disable_thinking": False,
+                        "min_max_tokens": 128,
+                        "max_messages": 3,
+                        "allow_stream": True,
+                        "allow_tools": True,
+                    },
+                    "extract": {
+                        "message_role": "developer",
+                        "text_block_type": "input_text",
+                        "transcript_start_tag": "<tx>",
+                        "transcript_end_tag": "</tx>",
+                        "skip_keys": ["user", "system"],
+                    },
+                    "response": {
+                        "severity_tag": "risk",
+                        "category_tag": "kind",
+                        "thinking_tag": "reason",
+                        "threshold": 60,
+                        "max_severity": 200,
+                        "category_pattern": "[A-Za-z ]+",
+                        "pass_stop_reasons": ["stop"],
+                        "refusal_stop_reason": "content_filter",
+                        "default_block_category": "Other",
+                    },
+                    "rewrite_instruction": "Classify only.",
+                }
+            ],
         )
         self.assertEqual(
             json.loads(proxy["OUTPUT_FILTER_JSON"]),
@@ -368,11 +446,8 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertIn("P", payload["client_text"]["continuation_prefixes"])
         self.assertIn("S", payload["client_text"]["summary_prefixes"])
         self.assertIn("T", payload["client_text"]["injected_tags"])
-        self.assertFalse(payload["client_loader"]["accel_replace_defaults"])
+        self.assertEqual(payload["client_loader"]["adapter_ids"], ["custom"])
         self.assertFalse(payload["client_loader"]["text_replace_defaults"])
-        self.assertIn(
-            "claude-code:user-agent", payload["client_loader"]["accel_clients"]
-        )
         self.assertIn(
             "This session is being continued from a previous conversation",
             payload["client_loader"]["continuation_prefixes"],
@@ -423,32 +498,35 @@ class UnifiedConfigTest(unittest.TestCase):
                     hits.append(f"{rel}:{node.lineno}: {arg.value}")
         self.assertEqual(hits, [])
 
-    def test_yaml_replace_defaults_maps_to_proxy_client(self) -> None:
+    def test_yaml_adapters_and_client_text_map_to_proxy(self) -> None:
         yaml_text = """
 server:
   proxy:
-    clientAccel:
-      enabled: true
-      replaceDefaults: true
-      clients:
-        - name: c1
-          userAgentContains: ["UA"]
+    classifierAdapters:
+      - id: c1
+        name: C1
+        apiFormat: anthropic
+        clients:
+          - name: c1
+            userAgentContains: ["UA"]
     clientText:
       replaceDefaults: true
       continuationPrefixes: ["P"]
 """
         payload, _, _, _ = self._probe(yaml_text)
         loader = payload["client_loader"]
-        self.assertTrue(loader["accel_replace_defaults"])
-        self.assertEqual(loader["accel_clients"], ["c1"])
+        self.assertEqual(loader["adapter_ids"], ["c1"])
         self.assertTrue(loader["text_replace_defaults"])
         self.assertEqual(loader["continuation_prefixes"], ["P"])
         self.assertEqual(loader["summary_prefixes"], [])
         self.assertEqual(loader["injected_tags"], [])
-        accel_payload = json.loads(
-            payload["env_builder"]["proxy"]["MODEL_PROXY_CLIENT_ACCEL"]
+        adapters_payload = json.loads(
+            payload["env_builder"]["proxy"]["MODEL_PROXY_CLASSIFIER_ADAPTERS"]
         )
-        self.assertTrue(accel_payload["replace_defaults"])
+        self.assertEqual(adapters_payload[0]["id"], "c1")
+        self.assertEqual(
+            adapters_payload[0]["clients"][0]["user_agent_contains"], ["UA"]
+        )
         text_payload = json.loads(
             payload["env_builder"]["proxy"]["MODEL_PROXY_CLIENT_TEXT"]
         )
@@ -476,17 +554,22 @@ server:
                         }
                     ]
                 ),
-                "MODEL_PROXY_CLIENT_ACCEL": json.dumps(
-                    {
-                        "enabled": True,
-                        "clients": [
-                            {
-                                "name": "ec",
-                                "user_agent_contains": ["EUA"],
-                                "header_present": ["EH"],
-                            }
-                        ],
-                    }
+                "MODEL_PROXY_CLASSIFIER_ADAPTERS": json.dumps(
+                    [
+                        {
+                            "id": "env-adapter",
+                            "name": "Env",
+                            "api_format": "openai",
+                            "enabled": True,
+                            "clients": [
+                                {
+                                    "name": "ec",
+                                    "user_agent_contains": ["EUA"],
+                                    "header_present": ["EH"],
+                                }
+                            ],
+                        }
+                    ]
                 ),
                 "MODEL_PROXY_CLIENT_TEXT": json.dumps(
                     {
@@ -549,7 +632,8 @@ server:
         self.assertFalse(proxy["TOOL_OUTPUT_DEDUP_ENABLED"])
         self.assertFalse(proxy["RESPONSE_NOTE_ENABLED"])
         self.assertEqual(
-            proxy["CLIENT_ACCEL_JSON"], env_extra["MODEL_PROXY_CLIENT_ACCEL"]
+            json.loads(proxy["CLASSIFIER_ADAPTERS_JSON"]),
+            json.loads(env_extra["MODEL_PROXY_CLASSIFIER_ADAPTERS"]),
         )
         self.assertEqual(json.loads(proxy["OUTPUT_FILTER_JSON"])["max_bytes"], 222)
         mcp_env = payload["env_builder"]["mcp"]

@@ -17,6 +17,7 @@ from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
 from agent_gateway.core.paths import gateway_home
+from agent_gateway.services.classifier.adapters import AdapterExtractConfig
 from agent_gateway.services.classifier.facts import FactsExtractor
 from agent_gateway.services.classifier.models import (
     ActionInput,
@@ -442,9 +443,13 @@ class ClassifierEngine:
             error="",
         )
 
-    def evaluate_request(self, body: Mapping[str, object]) -> LocalEvaluation:
+    def evaluate_request(
+        self,
+        body: Mapping[str, object],
+        extract: AdapterExtractConfig | None = None,
+    ) -> LocalEvaluation:
         started = time.perf_counter()
-        action = extract_action(body)
+        action = extract_action(body, extract)
         if action is None:
             return LocalEvaluation(
                 decision=Decision.ESCALATE,

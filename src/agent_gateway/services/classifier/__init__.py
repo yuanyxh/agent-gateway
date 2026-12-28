@@ -1,9 +1,10 @@
-"""Local rule engine for Claude Code safety-classifier requests.
+"""Local rule engine for safety-classifier requests.
 
-The package holds only generic mechanics: parsing the classifier request into an
+The package holds only generic mechanics: parsing a classifier request into an
 action, extracting typed facts, matching declarative shapes and evaluating
-declarative policy rules. Command knowledge, policy and providers live in YAML
-under ``defaults/`` and the user's classifier directory.
+declarative policy rules. Adapters, command knowledge, policy and providers
+live in configuration or YAML under ``defaults/`` and the user's classifier
+directory.
 """
 
 from agent_gateway.services.classifier.engine import ClassifierEngine, get_engine

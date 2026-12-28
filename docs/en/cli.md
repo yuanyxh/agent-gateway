@@ -19,7 +19,7 @@
 | `tenants validate` | Validates the tenant table, tenant configs, and members |
 | `members list\|add\|remove` | Maintains a tenant's JWT member list |
 | `supervisor run` | Supervises per-tenant memory and scheduler workers |
-| `classifier validate\|explain\|replay\|test` | Validates, explains, and replays Claude safety classifier rules |
+| `classifier validate\|explain\|replay\|test` | Validates, explains, and replays safety classifier rules |
 
 ## Global options
 
@@ -178,7 +178,7 @@ agent-gateway classifier replay commands.jsonl --limit 100 --show-escalated 5 --
 - `explain` prints the local decision, matched rules, and extracted facts for one action; `--tool` defaults to `Bash`.
 - `test` runs YAML case files: the top level is a `cases` list where each item has `name`, `action`, and `expect` (`allow`, `ask`, `escalate`, or `block`), with optional `tool` and `rule`; returns `0` when all pass, otherwise `1`.
 - `replay` replays a JSONL file (each line has `command` or `text`, with optional `tool` and `expected`) or a plain-text command file line by line and prints the policy version, timing, decision distribution, allow coverage, rule hits, and escalation reasons; `--limit` caps the count, `--show-escalated` prints escalation samples, and `--json-out` writes JSON stats; it returns `2` when input has `expected` and a false allow occurs (expected `block`, locally `allow`).
-- Every subcommand accepts `--user-dir <dir>` to use a specific rule directory; by default it reads built-in rules plus user rules under `<GATEWAY_HOME>/classifier/`, as described in [Claude safety classifier rules](guides/classifier-rules.md).
+- Every subcommand accepts `--user-dir <dir>` to use a specific rule directory; by default it reads built-in rules plus user rules under `<GATEWAY_HOME>/classifier/`, as described in [Safety classifier rules](guides/classifier-rules.md).
 
 ## Exit code summary
 

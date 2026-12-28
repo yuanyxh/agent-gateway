@@ -70,8 +70,9 @@
         "classifier_policy_invalid",
         "classifier_local_error",
         "classifier_local_conflict",
-        "client_accel_json_invalid",
-        "client_accel_not_object",
+        "classifier_adapters_json_invalid",
+        "classifier_adapters_not_list",
+        "classifier_adapter_config_invalid",
         "client_config_missing",
         "client_text_json_invalid",
         "client_text_miss",
@@ -745,7 +746,9 @@
           "stream",
           "tools"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "adapter"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -756,7 +759,9 @@
           "msg",
           "user_agent"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "adapter"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -769,7 +774,9 @@
           "model",
           "msg"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "adapter"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -782,7 +789,9 @@
           "reason",
           "severity"
         ],
-        "optional_fields": [],
+        "optional_fields": [
+          "adapter"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -794,6 +803,7 @@
           "reason"
         ],
         "optional_fields": [
+          "adapter",
           "stop_reason",
           "text_len",
           "has_thinking",
@@ -813,6 +823,7 @@
           "reason"
         ],
         "optional_fields": [
+          "adapter",
           "stop_reason",
           "text_len"
         ],
@@ -835,6 +846,7 @@
           "parse_status"
         ],
         "optional_fields": [
+          "adapter",
           "category",
           "trace_id"
         ],
@@ -850,6 +862,7 @@
           "policy_version"
         ],
         "optional_fields": [
+          "adapter",
           "rule_id",
           "layer",
           "trace_id"
@@ -869,6 +882,7 @@
           "latency_ms"
         ],
         "optional_fields": [
+          "adapter",
           "category",
           "trace_id"
         ],
@@ -887,6 +901,7 @@
           "truncated"
         ],
         "optional_fields": [
+          "adapter",
           "trace_id"
         ],
         "controlled_fields": [],
@@ -935,6 +950,7 @@
           "fallback"
         ],
         "optional_fields": [
+          "adapter",
           "trace_id"
         ],
         "controlled_fields": [],
@@ -956,7 +972,7 @@
         "controlled_fields": [],
         "internal_trace": false
       },
-      "client_accel_json_invalid": {
+      "classifier_adapters_json_invalid": {
         "format": "json",
         "marker": "",
         "required_fields": [
@@ -967,12 +983,26 @@
         "controlled_fields": [],
         "internal_trace": false
       },
-      "client_accel_not_object": {
+      "classifier_adapters_not_list": {
         "format": "json",
         "marker": "",
         "required_fields": [
           "effect",
           "msg"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "classifier_adapter_config_invalid": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "effect",
+          "id",
+          "index",
+          "msg",
+          "reason"
         ],
         "optional_fields": [],
         "controlled_fields": [],

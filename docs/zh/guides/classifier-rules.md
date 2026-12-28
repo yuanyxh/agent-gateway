@@ -1,8 +1,20 @@
-# Claude 安全分类器规则
+# 安全分类器规则
 
-本文说明如何编写 Claude Code 自动模式安全分类请求的本地分类器规则文件。该分类器只处理 Claude Code 的安全分类请求，其他请求不受影响；判定在本地完成，不需要额外模型。默认规则随安装包提供，你可以在用户目录中覆盖或扩展。
+本文说明如何编写安全分类器请求的本地分类器规则文件。通用层规则由所有适配器共享：适配器在 `server.proxy.classifierAdapters`（或 `MODEL_PROXY_CLASSIFIER_ADAPTERS`）中声明，默认配置由宿主提供内置 Claude Code 适配项，也可启停或新增自定义适配器。判定在本地完成，不需要额外模型；默认规则随安装包提供，你可以在用户目录中覆盖或扩展。
 
 规则目录为 `<GATEWAY_HOME>/classifier/`，默认即 `~/.config/agent-gateway/classifier/`。目录按需创建，不存在时使用内置规则。
+
+## 适配器与通用层
+
+适配层声明哪些请求属于安全分类请求以及如何解析，通用层只处理动作与规则：
+
+- `clients`：客户端匹配，`userAgentContains` 任一命中且 `headerPresent` 全部存在。
+- `request`：请求形态与调整（`bypassRewrites`、`disableThinking`、`minMaxTokens`、`maxMessages`、`allowStream`、`allowTools`）。
+- `extract`：从指定 `messageRole` 的文本块中按 `transcriptStartTag`/`transcriptEndTag` 截取转录，跳过 `skipKeys` 后取最后一条动作。
+- `response`：裁决标签、阈值、`categoryPattern`、`passStopReasons`、`refusalStopReason` 与默认拦截分类；本地响应与改写请求格式由 `apiFormat`（`anthropic` 或 `openai`）决定。
+- `rewriteInstruction`：可选，覆盖共享 `rewrite.yaml` 的升级提示词。
+
+所有适配器共享本目录的 `commands`、`shapes`、`policy`、`providers.yaml` 与 `rewrite.yaml`；规则不区分客户端。
 
 ## 目录结构
 

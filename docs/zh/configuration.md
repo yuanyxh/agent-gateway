@@ -25,7 +25,7 @@
 - YAML 键使用 camelCase（如 `server.mcp.port`、`memory.qdrantPath`）；环境变量为每个键提供单项覆盖，JSON 形式的环境变量使用小写下划线字段名（如 `MODEL_PROXY_PROVIDERS`），列表环境变量使用 CSV 或 JSON。
 - 空字符串、空数组、空对象或缺失值通常回退到默认值或派生路径：`memory.qdrantPath` 为 `<GATEWAY_HOME>/data/qdrant`，`notes.dir` 为 `<GATEWAY_HOME>/notes`，`memory.embedder.cacheDir` 为 `<GATEWAY_CACHE>/fastembed`。
 - 配置文件变更后下次读取自动生效；通过环境变量注入给子进程的配置在进程启动时固定，修改后需要重启对应服务。命名租户必须在自身配置中显式声明 `server.auth.mode`，缺失时按失败关闭拒绝请求。
-- `server.proxy.clientAccel` 与 `server.proxy.clientText` 同时接受 `replaceDefaults` 与 `replace_defaults`，两者映射到同一开关。
+- `server.proxy.clientText` 同时接受 `replaceDefaults` 与 `replace_defaults`，两者映射到同一开关；`server.proxy.classifierAdapters` 的字段在 YAML 中用 camelCase，在环境变量 JSON 中用小写下划线。
 - 密钥等敏感值只放在环境变量或未纳入版本控制的配置中；日志与契约中的敏感字段会脱敏。
 - YAML 中的日期与时间会转换为 ISO 字符串；非有限数、循环 alias 与非字符串 key 会作为配置错误拒绝。
 
@@ -77,7 +77,7 @@ agent-gateway --check-contracts
 | `server.proxy.port` | `8613` | 监听端口，设为 `0` 时自动选择空闲端口；本地租户可用 env `MODEL_PROXY_PORT` 覆盖 |
 | `server.proxy.classifierModel` | `""` | 安全分类器请求使用的模型；env `MODEL_PROXY_CLASSIFIER_MODEL` |
 | `server.proxy.providers` | `[]` | 上游提供方列表，启用代理时不能为空；env `MODEL_PROXY_PROVIDERS`（JSON） |
-| `server.proxy.clientAccel` | `{}` | 客户端识别加速配置；env `MODEL_PROXY_CLIENT_ACCEL`（JSON） |
+| `server.proxy.classifierAdapters` | `[]` | 安全分类器适配器列表；env `MODEL_PROXY_CLASSIFIER_ADAPTERS`（JSON） |
 | `server.proxy.clientText` | `{}` | 客户端注入的续写、摘要前缀与标签；env `MODEL_PROXY_CLIENT_TEXT`（JSON） |
 | `server.proxy.outputFilter` | `{}` | shell 工具输出瘦身配置；env `MODEL_PROXY_OUTPUT_FILTER`（JSON） |
 | `server.proxy.toolOutputDedup` | `true` | 将逐字节相同的重复工具结果折叠为短提示；env `MODEL_PROXY_TOOL_OUTPUT_DEDUP` |
@@ -96,9 +96,10 @@ agent-gateway --check-contracts
 | `models` | 该提供方支持的模型列表 |
 | `aliases` | 可选，别名到真实模型名的映射，真实模型必须在 `models` 中 |
 
-- `clientAccel` 字段：`enabled`（默认 `true`）、`replaceDefaults`（默认 `false`）、`clients`（追加客户端指纹，含 `name`、`userAgentContains`、`headerPresent`）。`clientText` 字段：`continuationPrefixes`、`summaryPrefixes`、`injectedTags` 与 `replaceDefaults`；为 `true` 时只用配置值，不加载内置列表。
+- `classifierAdapters` 每项字段：`id`、`name`、`builtin`、`enabled`、`apiFormat`（`anthropic` 或 `openai`）、`clients`（`name`、`userAgentContains`、`headerPresent`）、`request`（`bypassRewrites`、`disableThinking`、`minMaxTokens`、`maxMessages`、`allowStream`、`allowTools`）、`extract`（`messageRole`、`textBlockType`、`transcriptStartTag`、`transcriptEndTag`、`skipKeys`）、`response`（`severityTag`、`categoryTag`、`thinkingTag`、`threshold`、`maxSeverity`、`categoryPattern`、`passStopReasons`、`refusalStopReason`、`defaultBlockCategory`）与可选的 `rewriteInstruction`。所有适配器共享通用规则目录 `<GATEWAY_HOME>/classifier/`。
+- `clientText` 字段：`continuationPrefixes`、`summaryPrefixes`、`injectedTags` 与 `replaceDefaults`；为 `true` 时只用配置值，不加载内置列表。
 - `outputFilter` 字段：`enabled`（默认 `true`）、`maxBytes`（默认 `0`，使用内置上限）、`formatCompress`（默认 `true`）、`foldRepeatedLines`（默认 `false`）、`bypassTools`、`shellTools`、`rules`。
-- 环境变量形式的 JSON 使用小写下划线字段（如 `api_format`、`api_key`），客户端改写同时接受 `replaceDefaults` 与 `replace_defaults`。
+- 环境变量形式的 JSON 使用小写下划线字段（如 `api_format`、`api_key`），`clientText` 同时接受 `replaceDefaults` 与 `replace_defaults`。
 
 路由、协议转换、内容治理与用量接口见 [模型代理](guides/token-proxy.md)。
 

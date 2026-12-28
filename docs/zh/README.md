@@ -19,7 +19,7 @@
 | MCP 服务 | [guides/mcp.md](guides/mcp.md) | MCP 端点、工具接入、SSE 响应与客户端配置 |
 | LLM 与提示词 | [guides/llm-and-prompts.md](guides/llm-and-prompts.md) | 统一模型调用、失败重试、提示词目录与覆盖 |
 | 模型代理 | [guides/token-proxy.md](guides/token-proxy.md) | 兼容 Anthropic/OpenAI 的本地代理、路由、协议转换与用量 |
-| Claude 安全分类器 | [guides/classifier-rules.md](guides/classifier-rules.md) | 自定义 Claude Code 安全分类请求的本地判定规则、判定条件与示例配置 |
+| 安全分类器 | [guides/classifier-rules.md](guides/classifier-rules.md) | 适配器配置与通用本地判定规则、判定条件及示例 |
 | 项目图 | [guides/project-graph.md](guides/project-graph.md) | 多语言代码索引、符号查询、影响分析与项目白名单 |
 | Agent Mesh | [guides/mesh.md](guides/mesh.md) | 服务卡、消息投递与网关间 peer 转发 |
 | 调度与摘要 | [guides/scheduler-and-summarize.md](guides/scheduler-and-summarize.md) | 定时维护任务、每日摘要与记忆总结管线 |

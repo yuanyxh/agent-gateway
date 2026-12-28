@@ -155,7 +155,9 @@ async def _prepare_request(
             )
 
     requested_model = str(request_body.get("model") or "")
-    policy = resolve_request_policy(request_body, request.headers, context=cfg.context)
+    policy = resolve_request_policy(
+        request_body, request.headers, context=cfg.context, api_format=api_format
+    )
     if policy is not None:
         apply_request_policy(policy, request_body, api_format)
     routing_model = str(request_body.get("model") or "")

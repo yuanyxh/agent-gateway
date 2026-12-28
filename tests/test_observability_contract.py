@@ -117,7 +117,7 @@ class ObservabilityStructureTest(unittest.TestCase):
             ],
         )
         proxy = contract["events"]["token_proxy"]
-        self.assertEqual(len(proxy), 52)
+        self.assertEqual(len(proxy), 53)
         self.assertEqual(len(contract["events"]["swift_debug_llm"]), 3)
         self.assertEqual(
             set(contract["events"]["server"]),
@@ -1345,16 +1345,17 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
         return matched
 
     def test_config_parsing_warnings(self) -> None:
+        from agent_gateway.services.classifier import adapters
         from agent_gateway.services.proxy import (
-            proxy_claude_classifier,
             proxy_client,
             proxy_config,
             proxy_provider,
         )
 
         with _capture(logging.getLogger("token_proxy")) as records:
-            proxy_claude_classifier.ClientAccel.from_mapping("x")
-            proxy_claude_classifier.load_client_accel("{")
+            adapters.load_adapters("{")
+            adapters.load_adapters("{}")
+            adapters.load_adapters('[{"id": "Bad ID"}]')
             proxy_client.ClientText.from_mapping("x")
             proxy_client.load_client_text("{")
             proxy_client.load_client_text("{}")
@@ -1366,8 +1367,9 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
         self._assert_events(
             records,
             {
-                "client_accel_not_object",
-                "client_accel_json_invalid",
+                "classifier_adapters_not_list",
+                "classifier_adapters_json_invalid",
+                "classifier_adapter_config_invalid",
                 "client_text_not_object",
                 "client_text_json_invalid",
                 "client_config_missing",

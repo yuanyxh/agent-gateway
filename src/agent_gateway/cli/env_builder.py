@@ -15,7 +15,7 @@ from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.config import (
     embedder_idle_unload_configured,
     embedder_model_configured,
-    proxy_client_accel_text,
+    proxy_classifier_adapters_text,
     proxy_client_text_text,
     proxy_classifier_model,
     proxy_context_warn_tokens,
@@ -97,10 +97,10 @@ class _ProxyPayloads:
         return parsed if isinstance(parsed, list) else []
 
     @staticmethod
-    def client_accel(
+    def classifier_adapters(
         context: TenantContext | None = None,
-    ) -> dict[str, Any] | None:
-        text = proxy_client_accel_text(context)
+    ) -> list[dict[str, Any]] | None:
+        text = proxy_classifier_adapters_text(context)
         if not text:
             return None
         import json
@@ -109,7 +109,7 @@ class _ProxyPayloads:
             parsed = json.loads(text)
         except ValueError:
             return None
-        return parsed if isinstance(parsed, dict) else None
+        return parsed if isinstance(parsed, list) else None
 
     @staticmethod
     def client_text(
@@ -185,9 +185,9 @@ def proxy_environment(
     providers = _ProxyPayloads.providers(context)
     if providers:
         env["MODEL_PROXY_PROVIDERS"] = proxy_providers_text(context)
-    accel = _ProxyPayloads.client_accel(context)
-    if accel is not None:
-        env["MODEL_PROXY_CLIENT_ACCEL"] = _dumps(accel)
+    adapters = _ProxyPayloads.classifier_adapters(context)
+    if adapters is not None:
+        env["MODEL_PROXY_CLASSIFIER_ADAPTERS"] = _dumps(adapters)
     classifier = proxy_classifier_model(context)
     if classifier:
         env["MODEL_PROXY_CLASSIFIER_MODEL"] = classifier

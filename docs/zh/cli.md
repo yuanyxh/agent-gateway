@@ -19,7 +19,7 @@
 | `tenants validate` | 校验租户表、租户配置与成员 |
 | `members list\|add\|remove` | 维护租户 JWT 成员列表 |
 | `supervisor run` | 按租户监督记忆与调度 worker |
-| `classifier validate\|explain\|replay\|test` | 校验、解释与回放 Claude 安全分类器规则 |
+| `classifier validate\|explain\|replay\|test` | 校验、解释与回放安全分类器规则 |
 
 ## 全局选项
 
@@ -178,7 +178,7 @@ agent-gateway classifier replay commands.jsonl --limit 100 --show-escalated 5 --
 - `explain` 输出单个动作的本地判定、命中的规则与抽取到的事实；`--tool` 默认 `Bash`。
 - `test` 运行 YAML 用例文件：顶层为 `cases` 列表，每项含 `name`、`action`、`expect`（`allow`、`ask`、`escalate` 或 `block`），可选 `tool`、`rule`；全部通过返回 `0`，否则返回 `1`。
 - `replay` 逐行回放 JSONL（每行含 `command` 或 `text`，可选 `tool`、`expected`）或纯文本命令文件，输出版本、耗时、判定分布、放行覆盖率、规则命中与升级原因；`--limit` 限制条数，`--show-escalated` 打印升级样例，`--json-out` 写出 JSON 统计；输入带 `expected` 且出现误放行（期望 `block` 却本地 `allow`）时返回 `2`。
-- 所有子命令支持 `--user-dir <目录>` 使用指定规则目录；默认读取内置规则与 `<GATEWAY_HOME>/classifier/` 用户规则，规则格式见[Claude 安全分类器规则](guides/classifier-rules.md)。
+- 所有子命令支持 `--user-dir <目录>` 使用指定规则目录；默认读取内置规则与 `<GATEWAY_HOME>/classifier/` 用户规则，规则格式见[安全分类器规则](guides/classifier-rules.md)。
 
 ## 退出码汇总
 

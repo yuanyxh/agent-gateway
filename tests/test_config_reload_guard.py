@@ -29,7 +29,7 @@ CONFIG_ACCESSORS = {
     "proxy_providers_text",
     "proxies_payload",
     "proxy_classifier_model",
-    "proxy_client_accel_text",
+    "proxy_classifier_adapters_text",
     "proxy_client_text_text",
     "proxy_output_filter_text",
     "proxy_tool_output_dedup",

@@ -60,7 +60,7 @@ class EnvBuilderTest(unittest.TestCase):
         "MCP_SYNONYMS",
         "MCP_TOOL_DEFAULTS",
         "MODEL_PROXY_PROVIDERS",
-        "MODEL_PROXY_CLIENT_ACCEL",
+        "MODEL_PROXY_CLASSIFIER_ADAPTERS",
         "MODEL_PROXY_CLIENT_TEXT",
         "MODEL_PROXY_OUTPUT_FILTER",
         "MODEL_PROXY_CLASSIFIER_MODEL",

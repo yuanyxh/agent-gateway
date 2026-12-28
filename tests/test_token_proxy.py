@@ -102,6 +102,56 @@ class ProxyTestBase(unittest.IsolatedAsyncioTestCase):
             ProxyConfig.from_config(),
             providers_json=json.dumps(providers),
             providers=tuple(providers),
+            classifier_adapters_json=json.dumps(
+                [
+                    {
+                        "id": "claude-code",
+                        "name": "Claude Code",
+                        "builtin": True,
+                        "enabled": True,
+                        "api_format": "anthropic",
+                        "clients": [
+                            {
+                                "name": "claude-code:billing-header",
+                                "user_agent_contains": [],
+                                "header_present": ["x-anthropic-billing-header"],
+                            },
+                            {
+                                "name": "claude-code:user-agent",
+                                "user_agent_contains": ["claude"],
+                                "header_present": [],
+                            },
+                        ],
+                        "request": {
+                            "bypass_rewrites": True,
+                            "disable_thinking": True,
+                            "min_max_tokens": 256,
+                            "max_messages": 2,
+                            "allow_stream": False,
+                            "allow_tools": False,
+                        },
+                        "extract": {
+                            "message_role": "user",
+                            "text_block_type": "text",
+                            "transcript_start_tag": "<transcript>",
+                            "transcript_end_tag": "</transcript>",
+                            "skip_keys": ["user"],
+                        },
+                        "response": {
+                            "severity_tag": "severity",
+                            "category_tag": "category",
+                            "thinking_tag": "thinking",
+                            "threshold": 50,
+                            "max_severity": 100,
+                            "category_pattern": "[A-Za-z0-9 &_-]{1,64}",
+                            "pass_stop_reasons": ["end_turn", "stop_sequence"],
+                            "refusal_stop_reason": "refusal",
+                            "default_block_category": "Blocked",
+                        },
+                        "rewrite_instruction": "",
+                    }
+                ]
+            ),
             tool_output_dedup_enabled=False,
             response_note_enabled=False,
         )
@@ -1185,23 +1235,45 @@ class RequestProfileUnitTests(unittest.TestCase):
             "messages": [{"role": "user", "content": "x"}],
         }
         allowlisted = {"x-anthropic-billing-header": "1"}
+        adapters_json = json.dumps(
+            [
+                {
+                    "id": "demo",
+                    "name": "Demo",
+                    "api_format": "anthropic",
+                    "clients": [
+                        {
+                            "name": "demo-client",
+                            "user_agent_contains": [],
+                            "header_present": ["x-anthropic-billing-header"],
+                        }
+                    ],
+                    "request": {"max_messages": 2},
+                    "response": {},
+                }
+            ]
+        )
         with mock.patch.object(
             proxy_config,
             "get_proxy_config",
             return_value=SimpleNamespace(
-                classifier_model="configured-model", client_accel_json=""
+                classifier_model="configured-model",
+                classifier_adapters_json=adapters_json,
             ),
         ):
             policy = proxy_request_profiles.resolve_request_policy(body, allowlisted)
         assert policy is not None
-        self.assertEqual(policy.name, "claude-classifier")
+        self.assertEqual(policy.name, "demo")
+        self.assertIsNotNone(policy.classifier_adapter)
         self.assertTrue(policy.bypass_rewrites)
         self.assertEqual(policy.model, "configured-model")
         self.assertTrue(policy.disable_thinking)
         with mock.patch.object(
             proxy_config,
             "get_proxy_config",
-            return_value=SimpleNamespace(classifier_model="", client_accel_json=""),
+            return_value=SimpleNamespace(
+                classifier_model="", classifier_adapters_json=adapters_json
+            ),
         ):
             empty_policy = proxy_request_profiles.resolve_request_policy(
                 body, allowlisted
@@ -1217,6 +1289,33 @@ class RequestProfileUnitTests(unittest.TestCase):
         self.assertIsNone(
             proxy_request_profiles.resolve_request_policy(tools_body, allowlisted)
         )
+        with mock.patch.object(
+            proxy_config,
+            "get_proxy_config",
+            return_value=SimpleNamespace(
+                classifier_model="", classifier_adapters_json=""
+            ),
+        ):
+            self.assertIsNone(
+                proxy_request_profiles.resolve_request_policy(body, allowlisted)
+            )
+        with mock.patch.object(
+            proxy_config,
+            "get_proxy_config",
+            return_value=SimpleNamespace(
+                classifier_model="configured-model",
+                classifier_adapters_json=adapters_json,
+            ),
+        ):
+            self.assertIsNone(
+                proxy_request_profiles.resolve_request_policy(
+                    body, allowlisted, api_format="openai"
+                )
+            )
+            matched = proxy_request_profiles.resolve_request_policy(
+                body, allowlisted, api_format="anthropic"
+            )
+        self.assertIsNotNone(matched)
 
     def test_apply_policy_disables_thinking_per_format(self) -> None:
         policy = proxy_request_profiles.RequestPolicy(

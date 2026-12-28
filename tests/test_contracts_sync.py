@@ -63,7 +63,7 @@ class ContractsSyncTest(unittest.TestCase):
                 "QDRANT_PATH",
                 "FASTEMBED_CACHE_PATH",
                 "EMBEDDER_MODEL",
-                "MODEL_PROXY_CLIENT_ACCEL",
+                "MODEL_PROXY_CLASSIFIER_ADAPTERS",
                 "MODEL_PROXY_CLIENT_TEXT",
             }
             <= env

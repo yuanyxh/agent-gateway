@@ -132,7 +132,7 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "MCP_SYNONYMS": ("server.mcp.synonyms", "json"),
     "MCP_TOOL_DEFAULTS": ("server.mcp.toolDefaults", "json"),
     "MODEL_PROXY_PROVIDERS": ("server.proxy.providers", "json"),
-    "MODEL_PROXY_CLIENT_ACCEL": ("server.proxy.clientAccel", "json"),
+    "MODEL_PROXY_CLASSIFIER_ADAPTERS": ("server.proxy.classifierAdapters", "json"),
     "MODEL_PROXY_CLIENT_TEXT": ("server.proxy.clientText", "json"),
     "MODEL_PROXY_OUTPUT_FILTER": ("server.proxy.outputFilter", "json"),
     "MODEL_PROXY_CLASSIFIER_MODEL": ("server.proxy.classifierModel", "text"),
@@ -659,14 +659,9 @@ def _object_bool(node: dict[str, JsonValue], *keys: str) -> bool:
     return False
 
 
-def _client_accel_payload(
-    context: TenantContext | None = None,
-) -> dict[str, JsonValue] | None:
-    node = _yaml_node("server.proxy.clientAccel", None, context)
-    if not isinstance(node, dict) or not node:
-        return None
+def _adapter_clients_payload(value: JsonValue | None) -> list[JsonValue]:
     clients: list[JsonValue] = []
-    for item in _json_list_value(node.get("clients")):
+    for item in _json_list_value(value):
         if not isinstance(item, dict):
             continue
         clients.append(
@@ -676,17 +671,91 @@ def _client_accel_payload(
                 "header_present": _json_list_value(item.get("headerPresent")),
             }
         )
-    return {
-        "enabled": bool(node.get("enabled", True)),
-        "replace_defaults": _object_bool(node, "replaceDefaults"),
-        "clients": clients,
-    }
+    return clients
 
 
-def proxy_client_accel_text(context: TenantContext | None = None) -> str:
+def _adapter_nested(node: JsonValue | None) -> dict[str, JsonValue]:
+    return node if isinstance(node, dict) else {}
+
+
+def _classifier_adapters_payload(
+    context: TenantContext | None = None,
+) -> list[dict[str, JsonValue]] | None:
+    node = _yaml_node("server.proxy.classifierAdapters", None, context)
+    if not isinstance(node, list) or not node:
+        return None
+    payload: list[dict[str, JsonValue]] = []
+    for item in node:
+        if not isinstance(item, dict):
+            continue
+        request = _adapter_nested(item.get("request"))
+        extract = _adapter_nested(item.get("extract"))
+        response = _adapter_nested(item.get("response"))
+        api_format = item.get("apiFormat", "")
+        is_openai = api_format == "openai"
+        payload.append(
+            {
+                "id": item.get("id", ""),
+                "name": item.get("name", ""),
+                "builtin": bool(item.get("builtin", False)),
+                "enabled": bool(item.get("enabled", True)),
+                "api_format": item.get("apiFormat", ""),
+                "clients": _adapter_clients_payload(item.get("clients")),
+                "request": {
+                    "bypass_rewrites": bool(request.get("bypassRewrites", True)),
+                    "disable_thinking": bool(request.get("disableThinking", True)),
+                    "min_max_tokens": request.get("minMaxTokens", 0),
+                    "max_messages": request.get("maxMessages", 2),
+                    "allow_stream": bool(request.get("allowStream", False)),
+                    "allow_tools": bool(request.get("allowTools", False)),
+                },
+                "extract": {
+                    "message_role": extract.get("messageRole", "user"),
+                    "text_block_type": extract.get("textBlockType", "text"),
+                    "transcript_start_tag": extract.get(
+                        "transcriptStartTag", "<transcript>"
+                    ),
+                    "transcript_end_tag": extract.get(
+                        "transcriptEndTag", "</transcript>"
+                    ),
+                    "skip_keys": (
+                        _json_list_value(extract.get("skipKeys"))
+                        if "skipKeys" in extract
+                        else ["user"]
+                    ),
+                },
+                "response": {
+                    "severity_tag": response.get("severityTag", "severity"),
+                    "category_tag": response.get("categoryTag", "category"),
+                    "thinking_tag": response.get("thinkingTag", "thinking"),
+                    "threshold": response.get("threshold", 50),
+                    "max_severity": response.get("maxSeverity", 100),
+                    "category_pattern": response.get(
+                        "categoryPattern", r"[A-Za-z0-9 &_-]{1,64}"
+                    ),
+                    "pass_stop_reasons": (
+                        _json_list_value(response.get("passStopReasons"))
+                        if "passStopReasons" in response
+                        else (["stop"] if is_openai else ["end_turn", "stop_sequence"])
+                    ),
+                    "refusal_stop_reason": response.get(
+                        "refusalStopReason",
+                        "content_filter" if is_openai else "refusal",
+                    ),
+                    "default_block_category": response.get(
+                        "defaultBlockCategory", "Blocked"
+                    ),
+                },
+                "rewrite_instruction": item.get("rewriteInstruction", ""),
+            }
+        )
+    return payload
+
+
+def proxy_classifier_adapters_text(context: TenantContext | None = None) -> str:
     return _env_or_json_text(
-        "MODEL_PROXY_CLIENT_ACCEL",
-        lambda: _client_accel_payload(context),
+        "MODEL_PROXY_CLASSIFIER_ADAPTERS",
+        lambda: _classifier_adapters_payload(context),
         context,
     )
 

@@ -1072,15 +1072,27 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
             }
         },
     )
-    obj_key(
-        "server.proxy.clientAccel",
-        {},
+    list_key(
+        "server.proxy.classifierAdapters",
+        [],
         owner=OWNER_SHARED,
+        env="MODEL_PROXY_CLASSIFIER_ADAPTERS",
+        env_serialization="json",
         constraints={
-            "fields": {
-                "enabled": "boolean",
-                "replaceDefaults": "boolean",
-                "clients": "array",
+            "items": {
+                "type": "object",
+                "fields": {
+                    "id": "string",
+                    "name": "string",
+                    "builtin": "boolean",
+                    "enabled": "boolean",
+                    "apiFormat": "string",
+                    "clients": "array",
+                    "request": "object",
+                    "extract": "object",
+                    "response": "object",
+                    "rewriteInstruction": "string",
+                },
             }
         },
     )

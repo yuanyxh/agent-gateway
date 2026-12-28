@@ -503,12 +503,12 @@
         "env_serialization": "text",
         "yaml_fallback": true
       },
-      "server.proxy.clientAccel": {
-        "path": "server.proxy.clientAccel",
-        "type": "object",
-        "default": {},
+      "server.proxy.classifierAdapters": {
+        "path": "server.proxy.classifierAdapters",
+        "type": "array",
+        "default": [],
         "owner": "shared",
-        "env": "MODEL_PROXY_CLIENT_ACCEL",
+        "env": "MODEL_PROXY_CLASSIFIER_ADAPTERS",
         "env_serialization": "json",
         "yaml_fallback": true
       },
@@ -559,16 +559,50 @@
       }
     },
     "config_file": "config.json",
-    "client_accel": {
-      "env": "MODEL_PROXY_CLIENT_ACCEL",
+    "classifier_adapters": {
+      "env": "MODEL_PROXY_CLASSIFIER_ADAPTERS",
       "fields": [
+        "id",
+        "name",
+        "builtin",
         "enabled",
-        "clients"
+        "api_format",
+        "clients",
+        "request",
+        "extract",
+        "response",
+        "rewrite_instruction"
       ],
       "client_fields": [
         "name",
         "user_agent_contains",
         "header_present"
+      ],
+      "request_fields": [
+        "bypass_rewrites",
+        "disable_thinking",
+        "min_max_tokens",
+        "max_messages",
+        "allow_stream",
+        "allow_tools"
+      ],
+      "extract_fields": [
+        "message_role",
+        "text_block_type",
+        "transcript_start_tag",
+        "transcript_end_tag",
+        "skip_keys"
+      ],
+      "response_fields": [
+        "severity_tag",
+        "category_tag",
+        "thinking_tag",
+        "threshold",
+        "max_severity",
+        "category_pattern",
+        "pass_stop_reasons",
+        "refusal_stop_reason",
+        "default_block_category"
       ]
     },
     "client_text": {

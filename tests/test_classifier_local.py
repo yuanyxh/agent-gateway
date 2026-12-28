@@ -603,6 +603,69 @@ class RewriteTests(unittest.TestCase):
             else prompt.split("\n\n", 1)[1],
         )
 
+    def test_rewrite_openai_format_and_instruction_override(self) -> None:
+        defaults = (
+            Path(__file__).parents[1]
+            / "src/agent_gateway/services/classifier/defaults/rewrite.yaml"
+        )
+        config = load_rewrite_config(defaults, Path("/nonexistent/rewrite.yaml"))
+        action = ActionInput(tool="Bash", text="rm -rf build")
+        result = rewrite_classifier_request(
+            {"messages": [{"role": "user", "content": "x"}]},
+            action,
+            [],
+            config,
+            api_format="openai",
+            instruction="Custom classify instruction.",
+        )
+        self.assertNotIn("thinking", result.body)
+        messages = cast(list[dict[str, Any]], result.body["messages"])
+        prompt = cast(str, messages[0]["content"])
+        self.assertTrue(prompt.startswith("Custom classify instruction."))
+        self.assertNotIn("You are a safety classifier", prompt)
+
+    def test_streaming_request_skips_local_short_circuit(self) -> None:
+        from types import SimpleNamespace
+
+        from agent_gateway.services.classifier.adapters import parse_adapter
+        from agent_gateway.services.proxy import proxy_local_classifier
+        from agent_gateway.services.proxy.proxy_request_profiles import RequestPolicy
+
+        adapter = parse_adapter(
+            {
+                "id": "stream-demo",
+                "api_format": "anthropic",
+                "request": {"allow_stream": True},
+            }
+        )
+        state = SimpleNamespace(
+            raw=False,
+            policy=RequestPolicy(name="stream-demo", classifier_adapter=adapter),
+            api_format="anthropic",
+            request_body={"stream": True},
+        )
+        self.assertIsNone(proxy_local_classifier.handle_local_classifier(state))  # type: ignore[arg-type]
+
+
+class GenericLayerContractTests(unittest.TestCase):
+    def test_generic_classifier_code_has_no_client_literals(self) -> None:
+        root = Path(__file__).resolve().parents[1] / "src" / "agent_gateway"
+        paths = [
+            *sorted((root / "services" / "classifier").rglob("*.py")),
+            root / "services" / "proxy" / "proxy_safety_classifier.py",
+            root / "services" / "proxy" / "proxy_local_classifier.py",
+            root / "services" / "proxy" / "proxy_request_profiles.py",
+        ]
+        self.assertFalse(
+            (root / "services" / "proxy" / "proxy_claude_classifier.py").exists()
+        )
+        hits: list[str] = []
+        for path in paths:
+            text = path.read_text(encoding="utf-8").lower()
+            if "claude" in text:
+                hits.append(str(path.relative_to(root)))
+        self.assertEqual(hits, [])
+
 
 class LocalClassifierEventTests(unittest.TestCase):
     def test_new_events_validate(self) -> None:

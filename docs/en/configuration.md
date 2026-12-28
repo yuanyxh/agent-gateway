@@ -25,7 +25,7 @@ Configuration resolves in this order, with higher entries overriding lower ones:
 - YAML keys use camelCase (for example `server.mcp.port`, `memory.qdrantPath`). Environment variables override single keys; JSON environment values use lowercase underscore field names (such as `MODEL_PROXY_PROVIDERS`), and list variables accept CSV or JSON.
 - Empty strings, arrays, objects, or missing values usually fall back to defaults or derived paths: `memory.qdrantPath` derives `<GATEWAY_HOME>/data/qdrant`, `notes.dir` derives `<GATEWAY_HOME>/notes`, and `memory.embedder.cacheDir` derives `<GATEWAY_CACHE>/fastembed`.
 - File changes take effect on the next read. Values injected into child processes through environment variables are fixed at process start; restart the affected service after changing them. Named tenants must declare `server.auth.mode` in their own config, or requests are rejected closed.
-- `server.proxy.clientAccel` and `server.proxy.clientText` accept both `replaceDefaults` and `replace_defaults`, mapped to the same switch.
+- `server.proxy.clientText` accepts both `replaceDefaults` and `replace_defaults`, mapped to the same switch; `server.proxy.classifierAdapters` uses camelCase in YAML and lowercase underscore fields in environment JSON.
 - Keep secrets in environment variables or unversioned config; sensitive fields are redacted in logs and contracts.
 - YAML dates and times become ISO strings; non-finite numbers, cyclic aliases, and non-string keys are rejected as configuration errors.
 
@@ -77,7 +77,7 @@ Endpoints, SSE, and client setup are covered in [MCP service](guides/mcp.md).
 | `server.proxy.port` | `8613` | Listen port; `0` selects a free port; local tenants can override with env `MODEL_PROXY_PORT` |
 | `server.proxy.classifierModel` | `""` | Model used for safety-classifier requests; env `MODEL_PROXY_CLASSIFIER_MODEL` |
 | `server.proxy.providers` | `[]` | Upstream provider list; must not be empty when the proxy is enabled; env `MODEL_PROXY_PROVIDERS` (JSON) |
-| `server.proxy.clientAccel` | `{}` | Client recognition acceleration settings; env `MODEL_PROXY_CLIENT_ACCEL` (JSON) |
+| `server.proxy.classifierAdapters` | `[]` | Safety-classifier adapter list; env `MODEL_PROXY_CLASSIFIER_ADAPTERS` (JSON) |
 | `server.proxy.clientText` | `{}` | Client-injected continuation and summary prefixes and tags; env `MODEL_PROXY_CLIENT_TEXT` (JSON) |
 | `server.proxy.outputFilter` | `{}` | Shell tool output slimming settings; env `MODEL_PROXY_OUTPUT_FILTER` (JSON) |
 | `server.proxy.toolOutputDedup` | `true` | Folds byte-identical repeated tool results into a short notice; env `MODEL_PROXY_TOOL_OUTPUT_DEDUP` |
@@ -96,7 +96,8 @@ Fields of each `server.proxy.providers` item:
 | `models` | Models supported by this provider |
 | `aliases` | Optional alias-to-real-model map; targets must exist in `models` |
 
-- `clientAccel` fields: `enabled` (default `true`), `replaceDefaults` (default `false`), and `clients` (extra client fingerprints with `name`, `userAgentContains`, `headerPresent`). `clientText` fields: `continuationPrefixes`, `summaryPrefixes`, `injectedTags`, and `replaceDefaults`; when `true`, only configured values are used without built-in lists.
+- `classifierAdapters` entry fields: `id`, `name`, `builtin`, `enabled`, `apiFormat` (`anthropic` or `openai`), `clients` (`name`, `userAgentContains`, `headerPresent`), `request` (`bypassRewrites`, `disableThinking`, `minMaxTokens`, `maxMessages`, `allowStream`, `allowTools`), `extract` (`messageRole`, `textBlockType`, `transcriptStartTag`, `transcriptEndTag`, `skipKeys`), `response` (`severityTag`, `categoryTag`, `thinkingTag`, `threshold`, `maxSeverity`, `categoryPattern`, `passStopReasons`, `refusalStopReason`, `defaultBlockCategory`), and optional `rewriteInstruction`. All adapters share the generic rule directory `<GATEWAY_HOME>/classifier/`.
+- `clientText` fields: `continuationPrefixes`, `summaryPrefixes`, `injectedTags`, and `replaceDefaults`; when `true`, only configured values are used without built-in lists.
 - `outputFilter` fields: `enabled` (default `true`), `maxBytes` (default `0`, using the built-in limit), `formatCompress` (default `true`), `foldRepeatedLines` (default `false`), `bypassTools`, `shellTools`, and `rules`.
 - JSON environment variables use lowercase underscore fields (such as `api_format`, `api_key`); client rewrite settings accept both `replaceDefaults` and `replace_defaults`.
 

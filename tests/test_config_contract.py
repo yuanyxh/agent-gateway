@@ -101,10 +101,16 @@ class ConfigContractTest(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_proxy_client_objects_declare_replace_defaults(self) -> None:
-        for path in ("server.proxy.clientAccel", "server.proxy.clientText"):
-            fields = config_schema.CONFIG_KEYS[path]["constraints"]["fields"]
-            self.assertEqual(fields.get("replaceDefaults"), "boolean")
-            self.assertNotIn("replace_defaults", fields)
+        fields = config_schema.CONFIG_KEYS["server.proxy.clientText"]["constraints"][
+            "fields"
+        ]
+        self.assertEqual(fields.get("replaceDefaults"), "boolean")
+        self.assertNotIn("replace_defaults", fields)
+        adapters = config_schema.CONFIG_KEYS["server.proxy.classifierAdapters"][
+            "constraints"
+        ]["items"]["fields"]
+        self.assertEqual(adapters.get("apiFormat"), "string")
+        self.assertNotIn("api_format", adapters)
 
     def test_scanner_finds_all_read_keys_and_reports_new_ones(self) -> None:
         discovered = config_schema.discover_config_keys()

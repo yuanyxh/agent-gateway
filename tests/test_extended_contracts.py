@@ -292,7 +292,7 @@ class ProxyContractTest(unittest.TestCase):
         self.assertEqual(payload["request"]["rewrites"]["disabled_prefixes"], ["/raw/"])
         for path in (
             "server.proxy.providers",
-            "server.proxy.clientAccel",
+            "server.proxy.classifierAdapters",
             "server.proxy.clientText",
             "server.proxy.outputFilter",
         ):
@@ -542,7 +542,7 @@ class ConfigSchemaMetaTest(unittest.TestCase):
             "server.mcp.synonyms",
             "server.mcp.toolDefaults",
             "server.proxy.providers",
-            "server.proxy.clientAccel",
+            "server.proxy.classifierAdapters",
             "server.proxy.clientText",
             "server.proxy.outputFilter",
             "server.proxy.classifierModel",
