@@ -1246,7 +1246,7 @@ class AnchorTruncationStage4Tests(unittest.TestCase):
         payload = json.loads(blocks[0].text)
         self.assertEqual(payload["truncated_by"], "limit,relevance")
         self.assertEqual(payload["remaining"], 1)
-        self.assertEqual(payload["anchors_relevance"]["engine"], "reranker")
+        self.assertNotIn("anchors_relevance", payload)
         self.assertIn("Local relevance selection", payload["truncation_hint"])
         self.assertIn("Increase anchor fact/related limits", payload["truncation_hint"])
 

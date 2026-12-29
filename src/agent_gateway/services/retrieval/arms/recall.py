@@ -140,7 +140,7 @@ def _canonical_cold_ids(
 
 #: Decision fields only; timestamps, heat and access counters live in the trace.
 _HOT_RESULT_KEYS = ("id", "layer", "content", "score")
-_HOT_META_KEYS = ("tags", "confidence", STATUS_FIELD)
+_HOT_META_KEYS = ("confidence", STATUS_FIELD)
 
 
 #: A floor miss this close to the floor is kept as a marked weak candidate

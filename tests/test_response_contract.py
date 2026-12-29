@@ -36,7 +36,6 @@ RECALL_TOP_KEYS = {
     "trace_id",
     "anchors",
     "anchors_truncated",
-    "anchors_relevance",
     "truncated",
     "truncated_by",
     "dropped",
@@ -59,7 +58,7 @@ RECALL_ITEM_KEYS = {
     "rerank_rescued",
     "reason",
 }
-RECALL_META_KEYS = {"tags", "status", "confidence"}
+RECALL_META_KEYS = {"status", "confidence"}
 
 
 async def _call_recall(arguments: dict[str, Any]) -> list[TextContent]:
@@ -115,7 +114,7 @@ class RecallResponseTest(unittest.TestCase):
 
         self.assertTrue(item.to_result()["rerank_rescued"])
 
-    def test_metadata_keeps_only_tags_status_confidence(self) -> None:
+    def test_metadata_keeps_only_status_confidence(self) -> None:
         out = _item().to_result()
 
         self.assertEqual(set(out["metadata"]), RECALL_META_KEYS)

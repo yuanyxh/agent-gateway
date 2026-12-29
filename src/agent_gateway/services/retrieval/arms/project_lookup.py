@@ -23,10 +23,17 @@ class ProjectLookupArm:
 
     name = "project_lookup"
 
-    def __init__(self, project_path: str, kind: str = "", file_path: str = ""):
+    def __init__(
+        self,
+        project_path: str,
+        kind: str = "",
+        file_path: str = "",
+        include_callers: bool = False,
+    ):
         self._project_path = project_path
         self._kind = kind
         self._file_path = file_path
+        self._include_callers = include_callers
 
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
@@ -35,7 +42,12 @@ class ProjectLookupArm:
 
         try:
             result = tool_project_lookup(
-                self._project_path, query.text, self._kind, self._file_path, limit
+                self._project_path,
+                query.text,
+                self._kind,
+                self._file_path,
+                limit,
+                include_callers=self._include_callers,
             )
         except Exception as e:  # noqa: BLE001 - one arm must not kill the call
             logger.warning(f"Project lookup failed: {e}")
@@ -51,6 +63,13 @@ class ProjectLookupArm:
             file = str(row.get("file") or "")
             line = int(row.get("startLine") or 0)
             name = str(row.get("name") or "")
+            extra: dict[str, Any] = {
+                "name": name,
+                "caller_count": int(row.get("callerCount") or 0),
+                "resolver": str(row.get("resolver") or ""),
+            }
+            if self._include_callers:
+                extra["top_callers"] = row.get("topCallers") or []
             items.append(
                 RetrievedItem(
                     id=f"{LAYER}:{file}:{row.get('kind', '')}:{name}:{line}",
@@ -64,12 +83,7 @@ class ProjectLookupArm:
                         "line": line,
                         "end_line": int(row.get("endLine") or 0),
                     },
-                    extra={
-                        "name": name,
-                        "caller_count": int(row.get("callerCount") or 0),
-                        "top_callers": row.get("topCallers") or [],
-                        "resolver": str(row.get("resolver") or ""),
-                    },
+                    extra=extra,
                 )
             )
         return ArmResult(name=self.name, items=items)

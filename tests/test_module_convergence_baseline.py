@@ -98,7 +98,6 @@ ANCHOR_LIST_ITEM_KEYS = {
 }
 RECALL_KEYS = {
     "anchors",
-    "anchors_relevance",
     "anchors_truncated",
     "candidates",
     "count",

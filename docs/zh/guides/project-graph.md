@@ -81,7 +81,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 
 ### `project_lookup`
 
-按符号名或文件路径查找定义位置，并附带一跳调用方：
+按符号名或文件路径查找定义位置；传 `include_callers=true` 时附带一跳调用方：
 
 ```json
 {
@@ -96,7 +96,7 @@ agent-gateway graph status --root /tmp/sample-app --json
 ```
 
 - 省略 `query` 且未传 `file_path` 时返回项目图概览（文件、符号、边、语言分布与构建时间）；省略 `query` 但提供 `file_path` 时列出匹配该路径的文件。
-- 返回匹配状态与结果列表，每条结果给出符号名、种类、文件位置、行列范围、调用方数量与主要调用方；文件命中的范围为第 1 行到文件末行。
+- 返回匹配状态与结果列表，每条结果给出符号名、种类、文件位置、行列范围与调用方数量；传 `include_callers=true` 时额外给出主要调用方；文件命中的范围为第 1 行到文件末行。
 
 ### `project_impact`
 

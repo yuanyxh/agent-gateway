@@ -78,7 +78,7 @@
 
 | 工具 | 必填 | 常用可选参数（默认值） | 用途 |
 | --- | --- | --- | --- |
-| `project_lookup` | — | `query`、`path`/`project_id`、`file_path`、`kind`、`limit=50` | 查找符号或文件定义与一跳调用者；省略 `query` 返回图概览或文件列表 |
+| `project_lookup` | — | `query`、`path`/`project_id`、`file_path`、`kind`、`limit=50`、`include_callers=false` | 查找符号或文件定义，传 `include_callers=true` 时附带一跳调用者；省略 `query` 返回图概览或文件列表 |
 | `project_impact` | `target` | `direction=callers`、`depth=2`、`limit=30`、`includeStale=false`、`path`/`project_id` | 多跳分析调用者或被调用者影响范围 |
 | `websearch_engine` | `query` | `limit=5`、`fetch_top=0`、`max_chars=6000`、`engines` | 多引擎搜索，`fetch_top` 最多 3 篇正文 |
 | `read_url` | `url` | `max_chars=0`（不限）、`use_proxy=false` | 读取网页并转换为 Markdown |

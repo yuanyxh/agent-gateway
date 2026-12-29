@@ -231,15 +231,7 @@ class AnchorRecallTest(unittest.TestCase):
         )
         self.assertEqual(self_anchor["matched_alias"], "我")
         self.assertEqual(self_anchor["facts"][0]["object"], "青禾")
-        self_detail = next(
-            item
-            for item in payload["anchors_relevance"]["anchors"]
-            if item.get("anchor") == "self"
-        )
-        relevance = json.dumps(self_detail, ensure_ascii=False)
-        self.assertNotIn("我准备", relevance)
-        self.assertNotIn("lives_in", relevance)
-        self.assertNotIn("雾凇", relevance)
+        self.assertNotIn("anchors_relevance", payload)
 
     def test_recall_anchor_budget_trims_by_chars(self) -> None:
         payload = self._call(

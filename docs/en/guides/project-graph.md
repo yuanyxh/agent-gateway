@@ -81,7 +81,7 @@ Both tools require a project selected by `project_id` or a registered absolute `
 
 ### `project_lookup`
 
-Locate a symbol or file definition with one-hop caller context:
+Locate a symbol or file definition; pass `include_callers=true` to include one-hop caller context:
 
 ```json
 {
@@ -96,7 +96,7 @@ Locate a symbol or file definition with one-hop caller context:
 ```
 
 - Omitting `query` and `file_path` returns a graph overview (files, symbols, edges, language distribution, build time); omitting `query` but passing `file_path` lists files matching that path.
-- Returns a match status and result list; each item gives the symbol name, kind, file location, line range, caller count, and main callers; a file match spans line 1 through the last line of the file.
+- Returns a match status and result list; each item gives the symbol name, kind, file location, line range, and caller count, plus main callers when `include_callers=true`; a file match spans line 1 through the last line of the file.
 
 ### `project_impact`
 

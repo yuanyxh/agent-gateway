@@ -94,50 +94,62 @@ def _built_at(connection: sqlite3.Connection) -> str | None:
 
 
 def _caller_context(
-    connection: sqlite3.Connection, to_key: str
+    connection: sqlite3.Connection, to_key: str, include_top: bool = False
 ) -> tuple[int, list[dict[str, Any]]]:
     count_row = connection.execute(
         "SELECT COUNT(DISTINCT path) AS total FROM edges "
         "WHERE to_key=? AND status='ok'",
         (to_key,),
     ).fetchone()
-    top_rows = connection.execute(
-        "SELECT e.path, e.from_key, e.start_line, e.kind, e.resolver, "
-        "s.name AS from_name "
-        "FROM edges e LEFT JOIN symbols s ON e.from_key='sym:'||s.sym_key "
-        "WHERE e.to_key=? AND e.status='ok' "
-        "ORDER BY e.path, e.start_line LIMIT 3",
-        (to_key,),
-    ).fetchall()
-    top = [
-        {
-            "file": row["path"],
-            "symbol": row["from_name"],
-            "line": row["start_line"],
-            "kind": row["kind"],
-            "weak": row["resolver"] == "global_unique",
-        }
-        for row in top_rows
-    ]
+    top: list[dict[str, Any]] = []
+    if include_top:
+        top_rows = connection.execute(
+            "SELECT e.path, e.from_key, e.start_line, e.kind, e.resolver, "
+            "s.name AS from_name "
+            "FROM edges e LEFT JOIN symbols s ON e.from_key='sym:'||s.sym_key "
+            "WHERE e.to_key=? AND e.status='ok' "
+            "ORDER BY e.path, e.start_line LIMIT 3",
+            (to_key,),
+        ).fetchall()
+        top = [
+            {
+                "file": row["path"],
+                "symbol": row["from_name"],
+                "line": row["start_line"],
+                "kind": row["kind"],
+                "weak": row["resolver"] == "global_unique",
+            }
+            for row in top_rows
+        ]
     return int(count_row["total"]), top
 
 
-def _symbol_result(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
-    count, top = _caller_context(connection, f"sym:{row['sym_key']}")
-    return {
+def _symbol_result(
+    connection: sqlite3.Connection, row: sqlite3.Row, include_callers: bool = False
+) -> dict[str, Any]:
+    count, top = _caller_context(
+        connection, f"sym:{row['sym_key']}", include_top=include_callers
+    )
+    out = {
         "name": row["name"],
         "kind": row["kind"],
         "file": row["path"],
         "startLine": row["start_line"],
         "endLine": row["end_line"],
         "callerCount": count,
-        "topCallers": top,
         "resolver": "treesitter",
     }
+    if include_callers:
+        out["topCallers"] = top
+    return out
 
 
-def _file_result(connection: sqlite3.Connection, path: str) -> dict[str, Any]:
-    count, top = _caller_context(connection, f"file:{path}")
+def _file_result(
+    connection: sqlite3.Connection, path: str, include_callers: bool = False
+) -> dict[str, Any]:
+    count, top = _caller_context(
+        connection, f"file:{path}", include_top=include_callers
+    )
     lines = 0
     try:
         row = connection.execute(
@@ -155,16 +167,18 @@ def _file_result(connection: sqlite3.Connection, path: str) -> dict[str, Any]:
         lines = int(span[0] or 0) if span is not None else 0
     if lines <= 0:
         lines = 1
-    return {
+    out = {
         "name": os.path.basename(path),
         "kind": "file",
         "file": path,
         "startLine": 1,
         "endLine": lines,
         "callerCount": count,
-        "topCallers": top,
         "resolver": "filesystem",
     }
+    if include_callers:
+        out["topCallers"] = top
+    return out
 
 
 def _overview(connection: sqlite3.Connection) -> dict[str, Any]:
@@ -303,6 +317,7 @@ def tool_project_lookup(
     *,
     context: Any | None = None,
     project_id: str = "",
+    include_callers: bool = False,
 ) -> dict[str, Any]:
     trace_id = _trace("gl")
     project_path, denied, code, detail = _resolve_registered_project(
@@ -340,7 +355,8 @@ def tool_project_lookup(
                 if file_path:
                     file_rows = _query_files(connection, "", file_path, limit)
                     file_results = [
-                        _file_result(connection, row["path"]) for row in file_rows
+                        _file_result(connection, row["path"], include_callers)
+                        for row in file_rows
                     ]
                     if not file_results:
                         return _no_match_payload(db_path, "", ["files"], trace_id)
@@ -369,7 +385,10 @@ def tool_project_lookup(
         with _read(db_path) as connection:
             if _looks_like_path(query):
                 file_rows = _query_files(connection, query, file_path, limit)
-                results = [_file_result(connection, row["path"]) for row in file_rows]
+                results = [
+                    _file_result(connection, row["path"], include_callers)
+                    for row in file_rows
+                ]
             if not results:
                 search_query = query
                 if "." in query and not _looks_like_path(query):
@@ -384,10 +403,15 @@ def tool_project_lookup(
                         if owner_row is not None:
                             search_query = member
                 rows = _query_symbols(connection, search_query, kind, file_path, limit)
-                results = [_symbol_result(connection, row) for row in rows]
+                results = [
+                    _symbol_result(connection, row, include_callers) for row in rows
+                ]
             if not results:
                 file_rows = _query_files(connection, query, file_path, limit)
-                results = [_file_result(connection, row["path"]) for row in file_rows]
+                results = [
+                    _file_result(connection, row["path"], include_callers)
+                    for row in file_rows
+                ]
     except (sqlite3.Error, FileNotFoundError) as exc:
         return {
             "status": TOOL_STATUS_ERROR,

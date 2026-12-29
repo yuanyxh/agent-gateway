@@ -60,7 +60,7 @@ data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{...}"
 | 锚点 | `anchor_get`：读取锚点画像、事实、证据与摘要 | `anchor_list`：列出活跃锚点及摘要预览 |
 | 记忆图 | `memory_get`：按 ID 读取记忆全文与状态 | `memory_graph`：沿版本、episode 等边查询关系 |
 | 记忆图 | `memory_expand`：沿神经图快速扩展关联记忆 | — |
-| 项目图 | `project_lookup`：查找符号或文件定义与调用者 | `project_impact`：多跳分析变更影响范围 |
+| 项目图 | `project_lookup`：查找符号或文件定义 | `project_impact`：多跳分析变更影响范围 |
 | 网页 | `websearch_engine`：多引擎搜索并抓取结果正文 | `read_url`：读取 URL 并转换为 Markdown |
 | 资源 | `tool_resource`：读取技能附带的参考文件或脚本 | — |
 | 用量 | `usage_cost`：按天或回溯区间查询各模型的用量与计算费用 | — |

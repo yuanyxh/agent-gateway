@@ -74,6 +74,27 @@ class ProjectLookupArmTest(unittest.TestCase):
 
         self.assertNotEqual(result.items[0].id, result.items[1].id)
 
+    def test_top_callers_omitted_by_default(self) -> None:
+        result = self._retrieve({"status": "ok", "results": ROWS})
+
+        for item in result.items:
+            self.assertNotIn("top_callers", item.extra)
+
+    def test_top_callers_included_when_requested(self) -> None:
+        arm = ProjectLookupArm("/tmp/project", include_callers=True)
+        with mock.patch(
+            TARGET, return_value={"status": "ok", "results": ROWS}
+        ) as target:
+            result = arm.retrieve(Query(text="scan"), 10)
+
+        target.assert_called_once_with(
+            "/tmp/project", "scan", "", "", 10, include_callers=True
+        )
+        self.assertEqual(
+            result.items[0].extra["top_callers"],
+            [{"file": "b.py", "symbol": "run"}],
+        )
+
     def test_lookup_error_becomes_arm_error(self) -> None:
         result = self._retrieve(
             {"status": "error", "error": "graph database not found"}

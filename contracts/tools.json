@@ -1554,7 +1554,7 @@
     },
     {
       "name": "project_lookup",
-      "description": "Locate a symbol or file and return its definition with one-hop caller context. Prefer over grep for definition lookup. Omit query for a graph overview (files, symbols, edges, languages), or omit query and set file_path to list files under that path.",
+      "description": "Locate a symbol or file and return its definition. Prefer over grep for definition lookup. Omit query for a graph overview (files, symbols, edges, languages), or omit query and set file_path to list files under that path. Pass include_callers=true to include one-hop caller context.",
       "input_schema": {
         "properties": {
           "path": {
@@ -1621,6 +1621,11 @@
             "default": 50,
             "description": "Max results",
             "type": "integer"
+          },
+          "include_callers": {
+            "default": false,
+            "description": "Include one-hop topCallers for each result; default false",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -1628,6 +1633,7 @@
       "required": [],
       "properties": [
         "file_path",
+        "include_callers",
         "kind",
         "limit",
         "path",
@@ -1640,7 +1646,8 @@
         "query": null,
         "kind": null,
         "file_path": null,
-        "limit": 50
+        "limit": 50,
+        "include_callers": false
       },
       "category": "project_graph",
       "source": "services.mcp.server_tools.register_tools",

@@ -336,7 +336,7 @@ class LexicalMemoryArm:
             if meta_context:
                 extra["context"] = meta_context
             metadata: dict[str, Any] = {
-                key: meta[key] for key in ("tags", "confidence") if key in meta
+                key: meta[key] for key in ("confidence",) if key in meta
             }
             metadata["status"] = status
             extra["metadata"] = metadata

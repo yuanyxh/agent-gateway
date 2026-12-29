@@ -167,9 +167,19 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(hit["startLine"], 5)
         self.assertEqual(hit["endLine"], 120)
         self.assertEqual(hit["callerCount"], 1)
-        self.assertEqual(hit["topCallers"][0]["file"], "Sources/App/AppDelegate.swift")
+        self.assertNotIn("topCallers", hit)
         self.assertEqual(hit["resolver"], "treesitter")
         self.assertTrue(result["trace_id"].startswith("gl_"))
+
+    def test_include_callers_returns_top_callers(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            _create_db(root)
+            result = graph_tools.tool_project_lookup(
+                root, "ProjectScanner", include_callers=True
+            )
+        self.assertEqual(result["status"], "ok")
+        hit = result["results"][0]
+        self.assertEqual(hit["topCallers"][0]["file"], "Sources/App/AppDelegate.swift")
 
     def test_falls_back_to_file_lookup(self) -> None:
         with tempfile.TemporaryDirectory() as root:

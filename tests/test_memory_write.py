@@ -348,12 +348,18 @@ class ProjectionTest(unittest.TestCase):
         row = {
             "id": "m1",
             "memory": "fact",
-            "metadata": {"fact": "fact", "context": "why", "tags": ["t"]},
+            "metadata": {
+                "fact": "fact",
+                "context": "why",
+                "tags": ["t"],
+                "confidence": 1.0,
+            },
         }
 
         out = project_hot_result(row)
 
-        self.assertEqual(out["metadata"]["tags"], ["t"])
+        self.assertNotIn("tags", out["metadata"])
+        self.assertEqual(out["metadata"]["confidence"], 1.0)
         self.assertNotIn("fact", out["metadata"])
 
 

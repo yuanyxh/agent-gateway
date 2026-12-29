@@ -1126,10 +1126,6 @@ class MemoryService:
             "scope_id": resolved_scope_filter.active_scope_id,
             "scope_mode": resolved_scope_filter.mode,
         }
-        anchor_relevance = anchor_meta.get("relevance")
-        payload["anchors_relevance"] = (
-            anchor_relevance if isinstance(anchor_relevance, dict) else None
-        )
         if anchors_budget_skipped:
             payload["anchors_budget_skipped"] = True
         if payload["truncated"]:
@@ -1140,8 +1136,7 @@ class MemoryService:
                 hints.append("Increase anchor fact/related limits or narrow the query")
             if "relevance" in truncation_reasons:
                 hints.append(
-                    "Local relevance selection filtered anchor facts; rephrase the query "
-                    "or inspect anchors_relevance"
+                    "Local relevance selection filtered anchor facts; rephrase the query"
                 )
             if "budget" in truncation_reasons:
                 hints.append("Increase max_chars so anchors receive a budget")
@@ -1686,6 +1681,7 @@ class MemoryService:
         kind = arguments.get("kind", "")
         file_path = arguments.get("file_path", "")
         limit = _int_arg(arguments, "limit", LOOKUP_DEFAULT_LIMIT)
+        include_callers = bool(arguments.get("include_callers", False))
         try:
             await asyncio.to_thread(schedule_project_graph_refresh, path)
         except Exception as exc:
@@ -1697,31 +1693,38 @@ class MemoryService:
         ):
             return dict(
                 await asyncio.to_thread(
-                    tool_project_lookup, path, query, kind, file_path, limit
+                    tool_project_lookup,
+                    path,
+                    query,
+                    kind,
+                    file_path,
+                    limit,
+                    include_callers=include_callers,
                 )
             )
         pipeline = Pipeline(
             name="project_lookup",
-            arms=[ProjectLookupArm(path, kind, file_path)],
+            arms=[ProjectLookupArm(path, kind, file_path, include_callers)],
             fusion=MaxScoreFusion(),
             gate=PassThroughGate(),
         )
         out = await asyncio.to_thread(
             pipeline.run, query, limit, None, "project_lookup"
         )
-        results = [
-            {
+        results = []
+        for row in out["results"]:
+            item = {
                 "name": row.get("name", ""),
                 "kind": row.get("kind", ""),
                 "file": (row.get("locator") or {}).get("file", ""),
                 "startLine": (row.get("locator") or {}).get("line", 0),
                 "endLine": (row.get("locator") or {}).get("end_line", 0),
                 "callerCount": row.get("caller_count", 0),
-                "topCallers": row.get("top_callers", []),
                 "resolver": row.get("resolver", ""),
             }
-            for row in out["results"]
-        ]
+            if include_callers:
+                item["topCallers"] = row.get("top_callers", [])
+            results.append(item)
         payload: dict[str, Any] = {
             "status": out["status"],
             "query": query,
@@ -1731,7 +1734,13 @@ class MemoryService:
         }
         if out["status"] == "no_match":
             diagnostic = await asyncio.to_thread(
-                tool_project_lookup, path, query, kind, file_path, limit
+                tool_project_lookup,
+                path,
+                query,
+                kind,
+                file_path,
+                limit,
+                include_callers=include_callers,
             )
             for key in ("searched", "coverage"):
                 if key in diagnostic:

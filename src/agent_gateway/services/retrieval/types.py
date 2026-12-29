@@ -72,7 +72,7 @@ class RetrievedItem:
         "activation",
         "truncated",
     )
-    RESULT_META_KEYS = ("tags", "status", "confidence")
+    RESULT_META_KEYS = ("status", "confidence")
 
     def to_result(self, expose: tuple[str, ...] = ()) -> dict[str, Any]:
         out: dict[str, Any] = {

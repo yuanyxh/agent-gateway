@@ -107,6 +107,9 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
     "param.graph_include_stale": (
         "Include edges marked stale after a file changed; default false"
     ),
+    "param.graph_include_callers": (
+        "Include one-hop topCallers for each result; default false"
+    ),
     "param.file_path": (
         "Optional. Restrict to a file path (fuzzy match); lists files when "
         "query is omitted"

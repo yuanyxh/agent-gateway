@@ -600,6 +600,13 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
                 description=param_text("param.max_results"),
             ),
         ] = LOOKUP_DEFAULT_LIMIT,
+        include_callers: Annotated[
+            bool,
+            Field(
+                default=False,
+                description=param_text("param.graph_include_callers"),
+            ),
+        ] = False,
     ) -> str:
         return await _run(
             handlers,
@@ -612,6 +619,7 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
                     "kind": kind,
                     "file_path": file_path,
                     "limit": limit,
+                    "include_callers": include_callers,
                 }
             ),
         )

@@ -63,7 +63,7 @@ class ToolDispatchTest(unittest.TestCase):
     def test_optional_arguments_are_omitted_when_unset(self) -> None:
         mcp, seen = self._server()
         asyncio.run(mcp.call_tool("project_lookup", {"path": "/tmp"}))
-        self.assertEqual(set(seen[0]), {"path", "limit"})
+        self.assertEqual(set(seen[0]), {"path", "limit", "include_callers"})
 
 
 if __name__ == "__main__":

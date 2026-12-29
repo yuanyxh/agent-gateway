@@ -60,7 +60,7 @@ data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{...}"
 | Anchors | `anchor_get`: read one anchor profile, facts, evidence, and summary | `anchor_list`: list active anchors with summary previews |
 | Memory graph | `memory_get`: read a memory body and lifecycle status by ID | `memory_graph`: walk version, episode, and other edges |
 | Memory graph | `memory_expand`: quickly expand associated memories along the neuron graph | — |
-| Project graph | `project_lookup`: locate a symbol or file definition with caller context | `project_impact`: analyze multi-hop impact of a change |
+| Project graph | `project_lookup`: locate a symbol or file definition | `project_impact`: analyze multi-hop impact of a change |
 | Web | `websearch_engine`: search multiple engines and optionally fetch page text | `read_url`: read a URL and convert it to Markdown |
 | Resource | `tool_resource`: read a skill's reference file or script | — |
 | Usage | `usage_cost`: query daily or lookback-range usage and computed cost per model | — |

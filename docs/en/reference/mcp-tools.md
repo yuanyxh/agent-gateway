@@ -78,7 +78,7 @@ Other dimension fields `episode_id`, `project`, `project_id`, `project_path`, `t
 
 | Tool | Required | Common optional arguments (default) | Purpose |
 | --- | --- | --- | --- |
-| `project_lookup` | — | `query`, `path`/`project_id`, `file_path`, `kind`, `limit=50` | Locate a symbol or file definition with one-hop callers; omit `query` for an overview or file list |
+| `project_lookup` | — | `query`, `path`/`project_id`, `file_path`, `kind`, `limit=50`, `include_callers=false` | Locate a symbol or file definition; pass `include_callers=true` to include one-hop callers; omit `query` for an overview or file list |
 | `project_impact` | `target` | `direction=callers`, `depth=2`, `limit=30`, `includeStale=false`, `path`/`project_id` | Analyze multi-hop caller or callee impact |
 | `websearch_engine` | `query` | `limit=5`, `fetch_top=0`, `max_chars=6000`, `engines` | Search multiple engines; `fetch_top` fetches up to 3 pages |
 | `read_url` | `url` | `max_chars=0` (unlimited), `use_proxy=false` | Read a page as Markdown |
