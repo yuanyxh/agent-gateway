@@ -9,9 +9,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.services.memory.backup import cleanup_retention_days
 from agent_gateway.core.conventions import (
     ERROR_ANCHOR_NOT_FOUND,
     ERROR_INTERNAL,
@@ -2802,6 +2804,21 @@ class MemoryService:
         from agent_gateway.services.runtime.scheduler_runtime import rss_peak_mb
 
         return {"rss_peak_mb": round(rss_peak_mb(), 1)}
+
+    async def maintenance_backup_cleanup(
+        self, days: int | None = None
+    ) -> dict[str, Any]:
+        from agent_gateway.services.memory.backup import cleanup_old_backups
+
+        roots = [self.context.root]
+        qdrant_path = config.qdrant_path(self.context)
+        if qdrant_path:
+            qdrant_dir = Path(qdrant_path).expanduser()
+            roots.append(str(qdrant_dir.parent))
+        return cleanup_old_backups(
+            roots,
+            days=days if days is not None else cleanup_retention_days(self.context),
+        )
 
 
 def _recall_keywords(arguments: dict[str, Any]) -> list[str]:

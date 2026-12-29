@@ -41,6 +41,7 @@ LONG_METHOD_PREFIXES = (
     "maintenance.auto_rejudge",
     "maintenance.anchor_refresh",
     "maintenance.pending_reconcile",
+    "maintenance.backup_cleanup",
 )
 
 HEAVY_METHOD_PREFIXES = (

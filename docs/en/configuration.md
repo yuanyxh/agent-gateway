@@ -170,6 +170,7 @@ Service cards, message routing, peer forwarding, and security boundaries are cov
 | `memory.brain.pairMode` | `v3` | Memory pairing algorithm (`v2` or `v3`); env `MEMORY_BRAIN_PAIR_MODE` |
 | `memory.brain.sparseFloor` | `0.0` | Sparse-code similarity floor; `0` disables; env `MEMORY_BRAIN_SPARSE_FLOOR` |
 | `memory.brain.attractor` | `true` | Learning, forgetting, and replay switches: `attractor`, `forgetting`, `buffer`, `replay`, and `semantic` all default to `true`; envs are `MEMORY_BRAIN_*` |
+| `memory.backup.retentionDays` | `5` | Days to keep program-created database backups before moving expired ones to trash daily; `0` moves all on the next cleanup |
 | `memory.rankSignal.recency` | `0.0` | Ranking weights (0 to 1): `recency` for time, `access` for visit frequency, `quality` for quality; envs `RANK_SIGNAL_*` |
 
 ### Memory anchors

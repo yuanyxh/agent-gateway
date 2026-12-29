@@ -21,6 +21,7 @@ JOB_NAMES: tuple[str, ...] = (
     "projection_drain",
     "projection_reconcile",
     "projection_scan",
+    "backup_cleanup",
 )
 
 
@@ -102,6 +103,12 @@ def job_specs(
             {"pages": 5},
             60.0,
             60.0,
+        ),
+        "backup_cleanup": (
+            "maintenance.backup_cleanup",
+            {},
+            24 * 3600.0,
+            600.0,
         ),
     }
     overrides_interval = intervals or {}

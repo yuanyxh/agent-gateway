@@ -363,6 +363,16 @@ def register_memory_methods(
     ) -> dict[str, Any]:
         return await _result(maintenance_lookup(context).maintenance_rss_sample())
 
+    async def _backup_cleanup(
+        context: TenantContext, params: dict[str, Any], _p: Any
+    ) -> dict[str, Any]:
+        raw = params.get("days")
+        return await _result(
+            maintenance_lookup(context).maintenance_backup_cleanup(
+                days=int(raw) if raw is not None else None
+            )
+        )
+
     maintenance_handlers: dict[str, Callable[..., Awaitable[dict[str, Any]]]] = {
         "maintenance.archive": _archive_job,
         "maintenance.consolidation": _consolidation_job,
@@ -376,6 +386,7 @@ def register_memory_methods(
         "maintenance.projection_scan": _scan,
         "maintenance.patch_memory_payload": _patch_payload,
         "maintenance.rss_sample": _rss_sample,
+        "maintenance.backup_cleanup": _backup_cleanup,
     }
     for method, handler in maintenance_handlers.items():
         dispatcher.register(method, handler)

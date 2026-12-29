@@ -170,6 +170,7 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `memory.brain.pairMode` | `v3` | 记忆配对算法（`v2` 或 `v3`）；env `MEMORY_BRAIN_PAIR_MODE` |
 | `memory.brain.sparseFloor` | `0.0` | 稀疏码相似度下限，`0` 关闭；env `MEMORY_BRAIN_SPARSE_FLOOR` |
 | `memory.brain.attractor` | `true` | 学习、遗忘与重放开关：`attractor`、`forgetting`、`buffer`、`replay`、`semantic` 默认均为 `true`；对应 env 为 `MEMORY_BRAIN_*` |
+| `memory.backup.retentionDays` | `5` | 程序创建的数据库备份保留天数，每天自动把过期备份移入废纸篓；`0` 在下一次清理时全部移走 |
 | `memory.rankSignal.recency` | `0.0` | 检索排序权重（0 到 1）：`recency` 时近性、`access` 访问频率、`quality` 质量；env `RANK_SIGNAL_*` |
 
 ### 记忆锚点

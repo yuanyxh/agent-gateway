@@ -107,6 +107,8 @@ python -m agent_gateway.services.memory.snapshot restore --source-dir snapshots/
 
 校验会检查嵌入模型身份、维度与点数，失败不会覆盖现有数据。完整流程与错误处理见[运维指南](operations.md)。
 
+数据库迁移与维护脚本通过统一备份入口在升级前创建带时间戳的快照。系统每天自动清理超过 5 天的程序创建备份，优先移入系统废纸篓（`~/.Trash`），不可用时退回数据目录下的 `.trash` 以便恢复；手工备份与活动数据库不受影响。
+
 ## 常用配置
 
 | 配置键 | 默认值 | 说明 |

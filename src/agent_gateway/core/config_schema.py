@@ -929,6 +929,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         owner=OWNER_GATEWAY,
     )
     int_key("memory.retention.highDays", 365, low=0, owner=OWNER_GATEWAY)
+    int_key("memory.backup.retentionDays", 5, low=0, owner=OWNER_GATEWAY)
     int_key("memory.retention.midDays", 180, low=0, owner=OWNER_GATEWAY)
     int_key("memory.retention.lowMinDays", 30, low=0, owner=OWNER_GATEWAY)
     int_key("memory.retention.lowMaxDays", 90, low=0, owner=OWNER_GATEWAY)

@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 387,
+  "key_count": 388,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -3443,6 +3443,25 @@
       "path": "memory.retention.highDays",
       "type": "integer",
       "default": 365,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.backup.retentionDays": {
+      "path": "memory.backup.retentionDays",
+      "type": "integer",
+      "default": 5,
       "env": null,
       "env_serialization": null,
       "yaml_fallback": false,
@@ -7535,7 +7554,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 230,
+      "count": 231,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7553,6 +7572,7 @@
         "memory.anchors.score.mentionsWeight",
         "memory.archive.days",
         "memory.archive.intervalHours",
+        "memory.backup.retentionDays",
         "memory.buffer.decayPer5Min",
         "memory.buffer.keep",
         "memory.buffer.maxRows",

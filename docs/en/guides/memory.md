@@ -107,6 +107,8 @@ python -m agent_gateway.services.memory.snapshot restore --source-dir snapshots/
 
 Validation checks embedder identity, dimensions, and point counts; a failed check does not overwrite existing data. See [Operations](operations.md) for the full procedure and error handling.
 
+Database migrations and maintenance scripts create timestamped snapshots through the shared backup helper. Program-created backups older than 5 days are cleaned up daily, moving into the system trash (`~/.Trash`) or falling back to `.trash` under the data directory when unavailable; manual backups and active databases are left untouched.
+
 ## Common configuration
 
 | Config key | Default | Notes |
