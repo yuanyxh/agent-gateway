@@ -38,6 +38,30 @@ class ToolOutputRawExtractionTest(unittest.TestCase):
         self.assertEqual(items[0]["tool_name"], "Read")
         self.assertEqual(items[0]["output_text"], raw)
         self.assertEqual(items[0]["output_text_raw"], "")
+        self.assertEqual(items[0]["is_error"], 0)
+
+    def test_anthropic_explicit_tool_error_is_failure(self) -> None:
+        body = {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": "t1", "name": "Read"}],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "t1",
+                            "content": "failed",
+                            "is_error": True,
+                        }
+                    ],
+                },
+            ]
+        }
+        items = usage_extract.extract_tool_outputs(body)
+        self.assertEqual(items[0]["is_error"], 1)
 
     def test_openai_preserves_injected_rules_and_leaves_raw_empty(self) -> None:
         raw = "--rule_start\ninternal rules\n--rule_end\nremaining output"

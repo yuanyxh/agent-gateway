@@ -34,7 +34,7 @@ Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge`; `tok
 
 - **Qdrant is the memory primary store**: the hot layer holds raw memory entries, the cold layer holds organized knowledge and summaries, and the archive layer is a `<hot>_archive` collection in the same store. The default is the local directory `data/qdrant/`, or a remote `QDRANT_URL`. Metadata updates modify the stored payload directly to avoid re-embedding.
 - **`memory_graph.sqlite` is the graph projection**: entities, facts, anchors, summaries, and the neuron network. Write intents enter the `data/memory_sync.sqlite` outbox and are projected by background tasks or reconciliation scripts; SQLite backups use `VACUUM INTO`.
-- **Notes and summaries**: the `notes/` directory is the input and output location for note retrieval and daily summaries; summary errors append to `pipeline_error_log.jsonl`.
+- **Notes and summaries**: the `notes/` directory is the input and output location for note retrieval, dynamic skills, rule injection, and daily summaries; the local tenant uses it directly, while named tenants with a bound active scope use the matching directory beneath `<notes root>/scopes/`; summary errors append to `pipeline_error_log.jsonl`.
 - **Usage and quality**: `token_usage.sqlite` and `tool_output.sqlite` record model proxy usage and tool output; quality and trace data are isolated per tenant.
 
 ## Dependency Direction and Configuration

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from agent_gateway.core.observability import Event
 import json
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
@@ -33,6 +34,7 @@ def record_tool_outputs(
     stop_reason: str = "",
     model: str = "",
     session_key: str = "",
+    duration_ms: int | None = None,
     context: TenantContext | None = None,
 ) -> None:
     """Write tool outputs into the independent tool_output_log DB."""
@@ -47,8 +49,8 @@ def record_tool_outputs(
                 "INSERT OR IGNORE INTO tool_output_log "
                 "(api_usage_id, timestamp, tool_name, tool_call_id, "
                 "output_text, output_text_raw, output_size, output_lines, "
-                "is_error, stop_reason, model, session_key, tenant_id, user_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "is_error, stop_reason, model, session_key, tenant_id, user_id, duration_ms) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     (
                         api_usage_id,
@@ -69,6 +71,7 @@ def record_tool_outputs(
                         session_key,
                         ctx.tenant_id,
                         ctx.user_id,
+                        t.get("duration_ms", duration_ms),
                     )
                     for t in tool_outputs
                 ],
@@ -94,16 +97,20 @@ async def record_usage(
     route_detail: str = "",
     requested_model: str = "",
     upstream_model: str = "",
+    request_started_at: float | None = None,
     context: TenantContext | None = None,
 ) -> None:
     """Record the token usage of one API call."""
     if status != 200:
         return
 
+    response_finished_at = datetime.now(timezone.utc).isoformat()
     ctx = context if context is not None else TenantContext.default_local()
     usage = await resolver.resolve(response_body, context=ctx)
     req_ctx = extract_request_context(request_body, context=ctx)
     resp_ctx = extract_response_context(response_body)
+
+    session_key = compute_session_key(request_body, context=ctx)
 
     model = response_body.get("model", "unknown")
     if not upstream_model:
@@ -135,7 +142,7 @@ async def record_usage(
     )
 
     record = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": response_finished_at,
         "request_type": req_ctx["request_type"],
         "context_summary": req_ctx["context_summary"],
         "input_preview": req_ctx["input_preview"],
@@ -163,6 +170,7 @@ async def record_usage(
         "route_reason": route_reason,
         "route_detail": route_detail,
         "error_message": error_message,
+        "session_key": session_key,
     }
 
     try:
@@ -173,7 +181,36 @@ async def record_usage(
         scope_ref = current_scope_ref()
         scope_id = scope_ref.scope_id if scope_ref is not None else ""
         agent_id = principal.agent_id if principal is not None else ""
+        tool_duration_ms: int | None = None
         with dbconn(db_path(ctx)) as conn:
+            if (
+                request_started_at is not None
+                and session_key
+                and record["has_tool_result"]
+            ):
+                try:
+                    previous = conn.execute(
+                        "SELECT timestamp, stop_reason FROM api_usage "
+                        "WHERE session_key = ? "
+                        "AND COALESCE(tenant_id, '') = ? "
+                        "AND COALESCE(user_id, '') = ? "
+                        "AND COALESCE(scope_id, '') = ? "
+                        "AND COALESCE(agent_id, '') = ? "
+                        "ORDER BY timestamp DESC LIMIT 1",
+                        (session_key, ctx.tenant_id, ctx.user_id, scope_id, agent_id),
+                    ).fetchone()
+                except sqlite3.Error:
+                    previous = None
+                if previous and previous[0] and str(previous[1] or "") == "tool_use":
+                    try:
+                        previous_at = datetime.fromisoformat(str(previous[0]))
+                        if previous_at.tzinfo is None:
+                            previous_at = previous_at.replace(tzinfo=timezone.utc)
+                        elapsed = request_started_at - previous_at.timestamp()
+                        if elapsed >= 0:
+                            tool_duration_ms = int(elapsed * 1000)
+                    except ValueError:
+                        pass
             cursor = conn.execute(
                 "INSERT INTO api_usage "
                 "(timestamp, request_type, context_summary, "
@@ -183,8 +220,8 @@ async def record_usage(
                 "output_tokens, cache_read_tokens, cache_write_tokens, "
                 "latency_ms, api_format, request_level, tool_name, tool_names, parent_id, "
                 "route_tier, route_reason, route_detail, error_message, trace_id, "
-                "tenant_id, user_id, scope_id, agent_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "tenant_id, user_id, scope_id, agent_id, session_key) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     record["timestamp"],
                     record["request_type"],
@@ -219,6 +256,7 @@ async def record_usage(
                     ctx.user_id,
                     scope_id,
                     agent_id,
+                    session_key,
                 ),
             )
             record_id = cursor.lastrowid
@@ -253,7 +291,8 @@ async def record_usage(
                 api_usage_id=record_id,
                 stop_reason=stop_reason,
                 model=model,
-                session_key=compute_session_key(request_body, context=ctx),
+                session_key=session_key,
+                duration_ms=tool_duration_ms,
                 context=ctx,
             )
     except Exception as e:

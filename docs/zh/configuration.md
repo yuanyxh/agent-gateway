@@ -186,6 +186,11 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `memory.anchors.recall.maxAnchors` | `3` | 召回注入的最大锚点数；env `MEMORY_ANCHORS_RECALL_MAX_ANCHORS` |
 | `memory.anchors.recall.maxRelated` | `3` | 关联画像数量上限与画像字符预算 `maxChars`（默认 2000）；env `MEMORY_ANCHORS_RECALL_MAX_RELATED`、`MEMORY_ANCHORS_RECALL_MAX_CHARS` |
 | `memory.anchors.recall.maxFacts` | `8` | 召回注入的最大强锚点事实数；env `MEMORY_ANCHORS_RECALL_MAX_FACTS` |
+| `memory.anchors.relevance.lexicalWeight` | `0.35` | 锚点事实粗排词面权重；同类键 `vectorWeight`（`0.45`）、`profileWeight`（`0.20`）、`coreBoost`（`0.25`）；`0` 关闭对应信号 |
+| `memory.anchors.relevance.coreSlots` | `[]` | 参与核心加权与直通的 slot 列表（不区分大小写）；默认空，不启用该信号 |
+| `memory.anchors.relevance.coreDirectLimit` | `3` | 核心 slot 事实直通上限；`0` 关闭直通 |
+| `memory.anchors.relevance.maxCandidates` | `20` | 粗排候选池上限（至少 1） |
+| `memory.anchors.relevance.embedBatch` / `sqliteChunk` | `64` / `500` | 事实向量嵌入批大小与 SQLite 查询分块（至少 1） |
 
 锚点复核、画像摘要与召回注入见[记忆锚点](guides/memory-anchors.md)；神经网与记忆图见[记忆图](guides/memory-graph.md)；记忆生命周期见[记忆系统](guides/memory.md)。
 
@@ -257,6 +262,7 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `retrieval.pipeline.termVariants` | `3` | 单一查询词扩展的变体数 |
 | `retrieval.pipeline.boost.enabled` | `true` | 启用字段命中加权（步长等见配置契约） |
 | `retrieval.pipeline.rerankRescue.enabled` | `true` | 重排判负时保留词面命中 |
+| `retrieval.rerank.minScore` | `0.0` | 重排 logit 判定门槛；分数不高于该值视为负相关 |
 | `retrieval.lexical.enabled` | `true` | 启用词面召回兜底 |
 | `retrieval.recall.floorFallback.enabled` | `true` | 启用召回相关性下限兜底 |
 | `retrieval.recall.hotLiteralCoverage` | `0.5` | 热层字面覆盖率阈值（其余 recall 参数见配置契约） |

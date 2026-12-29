@@ -39,6 +39,7 @@ class UnreferencedEntityPurgeTest(unittest.TestCase):
             "merge_target": "merge-target",
             "proposal_source": "proposal-source",
             "proposal_target": "proposal-target",
+            "edged": "edged",
         }
         for entity_id in ids.values():
             conn.execute(
@@ -71,6 +72,11 @@ class UnreferencedEntityPurgeTest(unittest.TestCase):
             "VALUES ('proposal-source', 'proposal-target', ?)",
             (now,),
         )
+        conn.execute(
+            "INSERT INTO memory_edges (from_id, to_id, type, created_at) "
+            "VALUES ('edged', 'mentioned', 'fact', ?)",
+            (now,),
+        )
 
     def test_purges_only_entities_without_any_reference(self) -> None:
         with store.connect(self.db) as conn:
@@ -99,6 +105,7 @@ class UnreferencedEntityPurgeTest(unittest.TestCase):
                     "mentioned",
                     "anchored",
                     "aliased",
+                    "edged",
                     "merge-source",
                     "merge-target",
                     "proposal-source",
@@ -114,9 +121,9 @@ class UnreferencedEntityPurgeTest(unittest.TestCase):
             conn.execute("DELETE FROM anchors")
             conn.execute("DELETE FROM entity_aliases")
             self.assertEqual(
-                entities.purge_unreferenced_entities(conn, dry_run=True), 4
+                entities.purge_unreferenced_entities(conn, dry_run=True), 3
             )
-            self.assertEqual(entities.purge_unreferenced_entities(conn), 4)
+            self.assertEqual(entities.purge_unreferenced_entities(conn), 3)
             remaining = {
                 str(row[0])
                 for row in conn.execute("SELECT entity_id FROM entities").fetchall()
@@ -124,6 +131,8 @@ class UnreferencedEntityPurgeTest(unittest.TestCase):
             self.assertEqual(
                 remaining,
                 {
+                    "edged",
+                    "mentioned",
                     "merge-source",
                     "merge-target",
                     "proposal-source",

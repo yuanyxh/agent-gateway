@@ -100,6 +100,73 @@ func spawn() {
             ("run", "external"), {(u["raw_name"], u["reason"]) for u in unresolved}
         )
 
+    def test_swift_self_call_binds_method(self) -> None:
+        files = {
+            "src/a.swift": b"""class Worker {
+    func run() {
+        self.helper()
+    }
+    func helper() {}
+}
+""",
+        }
+        with tempfile.TemporaryDirectory() as root:
+            index, analyses = _index(root, files)
+            edges, _unresolved = resolver.resolve_file(analyses["src/a.swift"], index)
+        helper_edges = [edge for edge in edges if edge["raw_name"] == "helper"]
+        self.assertEqual(len(helper_edges), 1)
+        self.assertEqual(helper_edges[0]["resolver"], "local")
+
+    def test_super_resolves_base_in_base_module(self) -> None:
+        files = {
+            "pkg/a.py": b"""class A:
+    def run(self):
+        pass
+
+class C(B):
+    def go(self):
+        super().run()
+""",
+            "pkg/b.py": b"""class A:
+    def run(self):
+        pass
+
+class B(A):
+    pass
+""",
+        }
+        with tempfile.TemporaryDirectory() as root:
+            index, analyses = _index(root, files)
+            edges, _unresolved = resolver.resolve_file(analyses["pkg/a.py"], index)
+        run_edges = [edge for edge in edges if edge["from_name"] == "go"]
+        self.assertEqual(len(run_edges), 1)
+        self.assertEqual(run_edges[0]["to_path"], "pkg/b.py")
+        self.assertEqual(run_edges[0]["to_start_line"], 2)
+
+    def test_python_super_and_constructor_calls_bind_method(self) -> None:
+        files = {
+            "pkg/a.py": b"""class Base:
+    def run(self):
+        pass
+
+class Child(Base):
+    def run(self):
+        super().run()
+
+def caller():
+    Child().run()
+""",
+        }
+        with tempfile.TemporaryDirectory() as root:
+            index, analyses = _index(root, files)
+            edges, unresolved = resolver.resolve_file(analyses["pkg/a.py"], index)
+        run_edges = [edge for edge in edges if edge["raw_name"] == "run"]
+        self.assertEqual(len(run_edges), 2)
+        super_edges = [edge for edge in run_edges if edge["from_name"] == "run"]
+        self.assertEqual(len(super_edges), 1)
+        self.assertEqual(super_edges[0]["to_start_line"], 2)
+        self.assertNotIn("run", {item["raw_name"] for item in unresolved})
+
     def test_import_scope_with_multiple_files_is_ambiguous(self) -> None:
         files = {
             "pkg/a.py": b"from pkg import one, two\n\ndef f():\n    Shared()\n",
@@ -257,3 +324,59 @@ class ExternalReasonTest(unittest.TestCase):
 
         reasons = {(row["raw_name"], row["reason"]) for row in unresolved}
         self.assertIn(("run", "no_binding"), reasons)
+
+    def test_chained_swift_receiver_is_external(self) -> None:
+        files = {
+            "src/a.swift": (
+                b"func go() {\n"
+                b'    let key = Bundle.main.object(forInfoDictionaryKey: "k")\n'
+                b'    let font = Text("x").font(.body)\n'
+                b"}\n"
+            )
+        }
+        with tempfile.TemporaryDirectory() as root:
+            index, analyses = _index(root, files)
+            _, unresolved = resolver.resolve_file(analyses["src/a.swift"], index)
+
+        reasons = {(row["raw_name"], row["reason"]) for row in unresolved}
+        self.assertIn(("object", "external"), reasons)
+        self.assertIn(("font", "external"), reasons)
+
+    def test_swift_attributes_and_defer_are_not_references(self) -> None:
+        files = {
+            "src/a.swift": (
+                b"@MainActor\nfinal class A {\n"
+                b"    func run() {\n        defer { cleanup() }\n    }\n}\n"
+            )
+        }
+        with tempfile.TemporaryDirectory() as root:
+            index, analyses = _index(root, files)
+            _, unresolved = resolver.resolve_file(analyses["src/a.swift"], index)
+
+        names = {row["raw_name"] for row in unresolved}
+        self.assertNotIn("MainActor", names)
+        self.assertNotIn("defer", names)
+
+    def test_python_literal_receiver_is_external(self) -> None:
+        files = {"a.py": b'def run(items):\n    return " ".join(items)\n'}
+        with tempfile.TemporaryDirectory() as root:
+            index, analyses = _index(root, files)
+            _, unresolved = resolver.resolve_file(analyses["a.py"], index)
+
+        reasons = {(row["raw_name"], row["reason"]) for row in unresolved}
+        self.assertIn(("join", "external"), reasons)
+
+    def test_python_builtin_and_external_import_are_external(self) -> None:
+        files = {
+            "a.py": (
+                b"from collections import Counter\n"
+                b"def run():\n    Counter()\n    raise ValueError('bad')\n"
+            )
+        }
+        with tempfile.TemporaryDirectory() as root:
+            index, analyses = _index(root, files)
+            _, unresolved = resolver.resolve_file(analyses["a.py"], index)
+
+        reasons = {(row["raw_name"], row["reason"]) for row in unresolved}
+        self.assertIn(("Counter", "external"), reasons)
+        self.assertIn(("ValueError", "external"), reasons)

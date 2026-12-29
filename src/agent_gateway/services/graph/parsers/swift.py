@@ -40,6 +40,7 @@ BUILTIN_CALLS = frozenset(
         "abs",
         "assert",
         "debugPrint",
+        "defer",
         "dump",
         "fatalError",
         "max",
@@ -132,15 +133,28 @@ def _call_name(node: Node, source: bytes) -> str | None:
     return None
 
 
+_EXTERNAL_RECEIVER = "<expr>"
+
+
 def _call_receiver(node: Node, source: bytes) -> str | None:
-    """Root receiver of a member call, e.g. ProjectScanner in ProjectScanner.shared.scan."""
+    """Root receiver of a member call, e.g. Bundle in Bundle.main.object(...)."""
     if node.type != "navigation_expression" or not node.named_children:
         return None
     root = node.named_children[0]
-    if root.type not in ("simple_identifier", "identifier"):
-        return None
-    text = _text(source, root)
-    return text.split(".")[0] if text else None
+    while root.type == "navigation_expression" and root.named_children:
+        root = root.named_children[0]
+    if root.type in ("simple_identifier", "identifier"):
+        text = _text(source, root)
+        return text.split(".")[0] if text else None
+    if root.type == "self_expression":
+        return "self"
+    if root.type == "super_expression":
+        return "super"
+    if root.type == "call_expression" and root.named_children:
+        name = _call_name(root.named_children[0], source)
+        if name:
+            return name
+    return _EXTERNAL_RECEIVER
 
 
 def _body_start(node: Node) -> int | None:
@@ -213,6 +227,9 @@ def _visit(
     enclosing: SymbolDef | None,
 ) -> None:
     kind = node.type
+
+    if kind == "attribute":
+        return
 
     if kind == "import_declaration":
         _add_import(node, source, analysis)

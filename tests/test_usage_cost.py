@@ -37,13 +37,18 @@ def _insert(
     user_id: str = "",
     scope_id: str = "",
     route_reason: str = "",
+    request_type: str = "",
+    tool_name: str = "",
+    tool_names: str = "",
+    session_key: str = "",
 ) -> None:
     with sqlite3.connect(db_path(ctx)) as conn:
         conn.execute(
             "INSERT INTO api_usage "
             "(timestamp, model, requested_model, upstream_model, input_tokens, "
             "output_tokens, cache_read_tokens, cache_write_tokens, tenant_id, "
-            "user_id, scope_id, route_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "user_id, scope_id, route_reason, request_type, tool_name, tool_names, "
+            "session_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 timestamp,
                 model,
@@ -57,6 +62,10 @@ def _insert(
                 user_id,
                 scope_id,
                 route_reason or None,
+                request_type or None,
+                tool_name or None,
+                tool_names or None,
+                session_key or None,
             ),
         )
 
@@ -131,6 +140,49 @@ class UsageCostTest(unittest.TestCase):
         payload = result.to_dict()
         self.assertEqual(payload["totals"]["unpriced_requests"], 1)
         self.assertEqual(payload["models"][1]["cost"], None)
+
+    def test_attribution_breaks_requests_down_by_type_tool_and_session(self) -> None:
+        pricing = pricing_from_payload(
+            {
+                "currency_symbol": "¥",
+                "models": [{"model": "up-a", "formula": "input_tokens / 1000"}],
+            }
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T01:00:00+00:00",
+            upstream_model="up-a",
+            request_type="tool_result",
+            tool_name="Read",
+            tool_names='["Read"]',
+            session_key="sess-a",
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T02:00:00+00:00",
+            upstream_model="up-a",
+            request_type="tool_use",
+            tool_name="Bash",
+            tool_names='["Bash", "Read"]',
+            session_key="sess-a",
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T03:00:00+00:00",
+            upstream_model="up-a",
+            request_type="conversation",
+            session_key="sess-b",
+        )
+        payload = usage_cost_for_day(
+            self.ctx, "2026-12-27", "UTC", pricing=pricing, use_cache=False
+        ).to_dict()
+        attribution = payload["attribution"]
+        self.assertEqual(
+            attribution["request_type"],
+            {"tool_result": 1, "tool_use": 1, "conversation": 1},
+        )
+        self.assertEqual(attribution["tool"], {"Read": 2, "Bash": 1})
+        self.assertEqual(attribution["session"], {"sess-a": 2, "sess-b": 1})
 
     def test_days_lookback_includes_from_n_days_ago_through_end_date(self) -> None:
         pricing = pricing_from_payload(

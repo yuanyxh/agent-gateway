@@ -68,6 +68,7 @@ def summarize_contract() -> dict[str, Any]:
                 "exit_codes": {
                     "ok": 0,
                     "early_return": 0,
+                    "tenant_invalid": 2,
                     "uncaught_exception": "nonzero (Python default)",
                 },
                 "early_return_conditions": [
@@ -85,6 +86,9 @@ def summarize_contract() -> dict[str, Any]:
                 "memory_server_url": "MEMORY_SERVER_URL",
                 "gateway_home": "GATEWAY_HOME",
                 "gateway_cache": "GATEWAY_CACHE",
+                "tenant_id": "GATEWAY_TENANT_ID",
+                "tenant_root": "GATEWAY_TENANT_ROOT",
+                "user_id": "GATEWAY_USER_ID",
             },
         },
         "lock_and_idempotency": {

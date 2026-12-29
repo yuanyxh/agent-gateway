@@ -161,21 +161,15 @@ def clear_cache(
     return len(keys)
 
 
-def _prompt_scope() -> str:
-    from agent_gateway.core.scope import current_scope_ref, current_scope_filter
+def _prompt_scope(context: TenantContext | None = None) -> str:
+    from agent_gateway.core.scope import bound_scope_id
 
-    scope_ref = current_scope_ref()
-    if scope_ref is not None:
-        return scope_ref.scope_id
-    scope_filter = current_scope_filter()
-    if scope_filter is not None:
-        return scope_filter.active_scope_id
-    return ""
+    return bound_scope_id(context)
 
 
 def template(feature: str, *, context: TenantContext | None = None) -> PromptTemplate:
     """Get a template by priority (cached per tenant and scope in-process)."""
-    key = (*_scope(context), feature, current_lang(), _prompt_scope())
+    key = (*_scope(context), feature, current_lang(), _prompt_scope(context))
     cached = _cache.get(key)
     if cached is not None:
         return cached

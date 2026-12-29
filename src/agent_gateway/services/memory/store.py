@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.core.db import connect_readonly
 from agent_gateway.core.db import conn as sqlite_conn
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
@@ -1472,11 +1473,7 @@ def connect(
 @contextmanager
 def readonly_connect(db_path: str) -> Iterator[sqlite3.Connection]:
     """Open an existing graph read-only, including uncheckpointed WAL frames."""
-    path = Path(db_path)
-    if not path.is_file():
-        raise FileNotFoundError(str(path))
-    uri = path.resolve().as_uri() + "?mode=ro"
-    connection = sqlite3.connect(uri, uri=True, timeout=5.0)
+    connection = connect_readonly(db_path)
     try:
         yield connection
     finally:
@@ -1714,6 +1711,75 @@ def find_node_by_point_id(
         if not node_visible(node, effective):
             return None
     return node
+
+
+_POINT_LOOKUP_CHUNK = 200
+
+
+def find_nodes_by_point_ids(
+    point_ids: list[str],
+    db_path: str | None = None,
+    *,
+    scope_filter: Any = None,
+) -> dict[str, dict[str, Any]]:
+    """Resolve Qdrant point, legacy or node ids to canonical cold nodes.
+
+    Cold recall returns the Qdrant point id; callers and graph edges address
+    nodes by ``node_id``. One batched lookup maps every alias a point was ever
+    stored under, avoiding a connection per hit.
+    """
+    ids = [point_id for point_id in dict.fromkeys(point_ids) if point_id]
+    if not ids:
+        return {}
+    try:
+        with connect(db_path, readonly=True) as connection:
+            rows: list[sqlite3.Row] = []
+            for start in range(0, len(ids), _POINT_LOOKUP_CHUNK):
+                chunk = ids[start : start + _POINT_LOOKUP_CHUNK]
+                marks = ",".join("?" for _ in chunk)
+                rows.extend(
+                    connection.execute(
+                        f"SELECT {', '.join(NODE_FIELDS)} FROM memory_nodes "
+                        "WHERE layer='cold' AND ("
+                        f"node_id IN ({marks}) OR (json_valid(metadata) AND ("
+                        f"json_extract(metadata, '$.point_id') IN ({marks}) OR "
+                        f"json_extract(metadata, '$.legacy_id') IN ({marks}) OR "
+                        "EXISTS (SELECT 1 FROM json_each(memory_nodes.metadata, "
+                        "'$.legacy_ids') WHERE json_each.value IN (" + marks + ")))))",
+                        (*chunk, *chunk, *chunk, *chunk),
+                    ).fetchall()
+                )
+    except (OSError, sqlite3.Error):
+        return {}
+    effective = _effective_scope_filter(scope_filter)
+    scope_check = None
+    if effective is not None:
+        from agent_gateway.core.scope import node_visible
+
+        scope_check = node_visible
+    requested = set(ids)
+    resolved: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        node = _decode(row)
+        if node is None:
+            continue
+        if scope_check is not None and not scope_check(node, effective):
+            continue
+        meta = node.get("metadata")
+        aliases: list[Any] = [
+            node.get("node_id"),
+            meta.get("point_id") if isinstance(meta, dict) else None,
+            meta.get("legacy_id") if isinstance(meta, dict) else None,
+        ]
+        if isinstance(meta, dict):
+            legacy = meta.get("legacy_ids")
+            if isinstance(legacy, list):
+                aliases.extend(legacy)
+        for alias in aliases:
+            text = str(alias or "")
+            if text and text in requested:
+                resolved[text] = node
+    return resolved
 
 
 def list_nodes(

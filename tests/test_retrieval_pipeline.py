@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from collections.abc import Callable
 from dataclasses import replace
@@ -18,6 +19,8 @@ os.environ.setdefault("RETRIEVAL_TRACE", "0")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core.observability import validate_event
+from agent_gateway.core.principal import ScopeFilter
+from agent_gateway.core.scope import current_scope_filter
 from agent_gateway.services.retrieval import config, trace  # noqa: E402
 from agent_gateway.services.retrieval.fusion.score import (  # noqa: E402
     HeatWeightedFusion,
@@ -636,7 +639,7 @@ class PipelineTest(unittest.TestCase):
                 limit=5,
             )
 
-        self.assertEqual(seen, ["kw1 kw2", "a sentence"])
+        self.assertCountEqual(seen, ["kw1 kw2", "a sentence"])
         self.assertEqual(recorder.call_args[0][0]["fusion"], "rrf")
         self.assertNotIn("score_kind", out["results"][0])
 
@@ -709,7 +712,7 @@ class QueryVariantTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(seen, ["A B C", "cccccc", "bbbb", "aa"])
+        self.assertCountEqual(seen, ["A B C", "cccccc", "bbbb", "aa"])
 
     def test_terms_are_skipped_when_the_base_passes_fill_the_limit(self) -> None:
         arm = FakeArm("a", [item("x", 0.9), item("y", 0.8)])
@@ -732,7 +735,7 @@ class QueryVariantTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(seen[0], "alpha")
+        self.assertCountEqual(seen, ["alpha", "epsilon", "delta", "gamma"])
         self.assertEqual(len(seen), 4)
 
 
@@ -1230,6 +1233,90 @@ class TraceStatsTest(unittest.TestCase):
         self.assertEqual(candidate["reason"], "below_floor")
         for legacy in ("floor_fallback", "filter_fallback", "rerank_fallback"):
             self.assertNotIn(legacy, candidate)
+
+
+class PipelineParallelTest(unittest.TestCase):
+    def test_same_stage_arms_run_concurrently_and_keep_order(self) -> None:
+        barrier = threading.Barrier(2, timeout=2.0)
+
+        class BarrierArm(FakeArm):
+            def retrieve(
+                self,
+                query: Query,
+                limit: int,
+                filters: dict[str, Any] | None = None,
+            ) -> ArmResult:
+                barrier.wait()
+                return super().retrieve(query, limit, filters)
+
+        first = BarrierArm("first", [item("a", 0.9)])
+        second = BarrierArm("second", [item("b", 0.8)])
+        pipeline = Pipeline(
+            name="t",
+            arms=[first, second],
+            fusion=MaxScoreFusion(),
+            gate=PassThroughGate(),
+        )
+
+        out = pipeline.run_query(Query(text="q", language="en"), limit=2)
+
+        self.assertEqual([row["id"] for row in out["results"]], ["a", "b"])
+
+    def test_query_variants_run_concurrently(self) -> None:
+        barrier = threading.Barrier(2, timeout=2.0)
+
+        class VariantArm(FakeArm):
+            def retrieve(
+                self,
+                query: Query,
+                limit: int,
+                filters: dict[str, Any] | None = None,
+            ) -> ArmResult:
+                barrier.wait()
+                return ArmResult(
+                    name=self.name,
+                    items=[item(query.text, 0.9 if query.text == "q" else 0.8)],
+                )
+
+        pipeline = Pipeline(
+            name="t",
+            arms=[VariantArm("a", [])],
+            fusion=RRFFusion(),
+            gate=PassThroughGate(),
+        )
+
+        out = pipeline.run_query(
+            Query(text="q", language="en", semantic_text="alternate"),
+            limit=2,
+        )
+
+        self.assertEqual({row["id"] for row in out["results"]}, {"q", "alternate"})
+
+    def test_scope_filter_reaches_worker_threads(self) -> None:
+        filt = ScopeFilter("acme", ("scope:a",), "scope:a")
+        captured: list[Any] = []
+
+        class CaptureArm(FakeArm):
+            def retrieve(
+                self,
+                query: Query,
+                limit: int,
+                filters: dict[str, Any] | None = None,
+            ) -> ArmResult:
+                captured.append(current_scope_filter())
+                return ArmResult(name=self.name, items=[item("a", 0.9)])
+
+        pipeline = Pipeline(
+            name="t",
+            arms=[CaptureArm("a", []), CaptureArm("b", [])],
+            fusion=MaxScoreFusion(),
+            gate=PassThroughGate(),
+            scope_filter=filt,
+        )
+
+        pipeline.run_query(Query(text="q", language="en"), limit=2)
+
+        self.assertEqual(captured, [filt, filt])
 
 
 class ConfigTest(unittest.TestCase):

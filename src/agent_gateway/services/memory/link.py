@@ -106,6 +106,7 @@ def record_cold_memory(
     created_at: str = "",
     importance: int = 5,
     importance_source: str = "default",
+    protected: bool = False,
     db_path: str | None = None,
     context: TenantContext | None = None,
 ) -> str:
@@ -129,6 +130,7 @@ def record_cold_memory(
             **dict(dimensions or {}),
             "importance": int(importance),
             "importance_source": importance_source,
+            "protected": bool(protected),
             "scope_id": scope_id,
             "owner_scope_id": scope_id,
             "visibility_scope_id": scope_id,

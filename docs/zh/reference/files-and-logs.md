@@ -21,7 +21,7 @@
 | `projects.json`、`projects.lock` | 项目登记表与文件锁 |
 | `prompts/<feature>.md` | 用户提示词覆盖文件，语言无关 |
 | `<GATEWAY_HOME>/classifier/` | 可选的安全分类器通用规则目录（`commands/`、`shapes/`、`policy/`、`providers.yaml`、`rewrite.yaml`）；详见[安全分类器规则](../guides/classifier-rules.md) |
-| `notes/` | 笔记目录，默认 `<租户根目录>/notes`，可由 `NOTES_DIR` / `notes.dir` 覆盖 |
+| `notes/` | 笔记目录，默认 `<租户根目录>/notes`，可由 `NOTES_DIR` / `notes.dir` 覆盖；本地租户直接使用，命名租户绑定活动 scope 时读写 `<笔记根目录>/scopes/` 下对应的 scope 目录 |
 | `data/qdrant/` | 本地 Qdrant 目录，可由 `memory.qdrantPath` / `QDRANT_PATH` 覆盖；也可配置 `QDRANT_URL` 使用共享服务 |
 | `memory_graph.sqlite` | 记忆图、实体、事实、锚点、摘要与神经元网络投影 |
 | `consolidation_state.json` | 整理任务进度状态 |
@@ -29,8 +29,8 @@
 | `data/scheduler_state.sqlite` | 调度 worker 持久化的任务状态 |
 | `cold_sync.sqlite` | 冷层同步状态 |
 | `<GATEWAY_HOME>/summarize_last_run`、`summarize.lock` | 摘要节流时间戳与单实例锁 |
-| `token_usage.sqlite` | 模型代理用量记录；保留 90 天，历史预览按当前上限裁剪 |
-| `tool_output.sqlite` | 模型代理工具输出日志；保留 5 天，保留未过滤的原始输出全文 |
+| `token_usage.sqlite` | 模型代理用量记录（含会话标识）；保留 90 天，历史预览按当前上限裁剪 |
+| `tool_output.sqlite` | 模型代理工具输出日志（含工具往返耗时）；保留 5 天，保留未过滤的原始输出全文 |
 | `retrieval_thresholds.json` | 校准得到的检索相关性下限 |
 | `mesh/` | 服务卡与收件箱 |
 | `runtime/<service>.json` | 运行中服务状态 |

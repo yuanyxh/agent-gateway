@@ -6,6 +6,7 @@ memory, quality, aggregate, textutil, refine, writer. This file keeps only main(
 """
 
 import json
+import sys
 from datetime import date, datetime
 from typing import Any
 
@@ -78,6 +79,31 @@ def _all_groups_written(
 
 
 def main() -> None:
+    from agent_gateway.core.tenant import (
+        TenantError,
+        bind_tenant_context,
+        tenant_from_env,
+    )
+
+    try:
+        context = tenant_from_env()
+    except TenantError as exc:
+        logger.error(
+            json.dumps(
+                {
+                    "msg": "startup_failed",
+                    "error_code": "tenant_invalid",
+                    "error": str(exc),
+                },
+                ensure_ascii=False,
+            )
+        )
+        sys.exit(2)
+    with bind_tenant_context(context):
+        _run_main()
+
+
+def _run_main() -> None:
     if not _acquire_single_instance():
         print("⚠️ A summarize instance is already running, skipping this run")
         return

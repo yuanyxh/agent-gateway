@@ -30,6 +30,7 @@ RETRIEVAL_DEFAULTS: dict[str, Any] = {
         "or",
         "with",
     ],
+    "rerank.minScore": 0.0,
     "lexical.enabled": True,
     "lexical.maxScore": 0.60,
     "lexical.baseScore": 0.40,
@@ -233,6 +234,19 @@ class CacheConfig:
 @dataclass(frozen=True)
 class ObserveConfig:
     stats_retention_days: int = 30
+
+
+@dataclass(frozen=True)
+class AnchorRelevanceConfig:
+    lexical_weight: float = 0.35
+    vector_weight: float = 0.45
+    profile_weight: float = 0.20
+    core_boost: float = 0.25
+    core_slots: tuple[str, ...] = ()
+    core_direct_limit: int = 3
+    max_candidates: int = 20
+    embed_batch: int = 64
+    sqlite_chunk: int = 500
 
 
 #: Default proxy pricing configuration (user-configured per upstream model).

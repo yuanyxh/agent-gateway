@@ -307,7 +307,8 @@ SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE files (
   path TEXT PRIMARY KEY, lang TEXT NOT NULL, size INTEGER NOT NULL,
-  mtime REAL NOT NULL, content_hash TEXT NOT NULL
+  mtime REAL NOT NULL, content_hash TEXT NOT NULL,
+  line_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE symbols (
   sym_key TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL,
@@ -367,7 +368,7 @@ def _make_db(
         )
         for value in files or []:
             connection.execute(
-                "INSERT INTO files VALUES (?, ?, 10, 0, 'h')",
+                "INSERT INTO files VALUES (?, ?, 10, 0, 'h', 12)",
                 (value, value.rsplit(".", 1)[-1]),
             )
         connection.executemany(
@@ -391,6 +392,8 @@ class GraphToolRegressionTest(unittest.TestCase):
             result = graph_tools.tool_project_lookup(root, "README.md")
         self.assertEqual(result["results"][0]["kind"], "file")
         self.assertEqual(result["results"][0]["file"], "docs/README.md")
+        self.assertEqual(result["results"][0]["startLine"], 1)
+        self.assertEqual(result["results"][0]["endLine"], 12)
 
     def test_class_method_target_uses_owner_range(self) -> None:
         with tempfile.TemporaryDirectory() as root:

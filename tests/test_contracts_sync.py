@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.cli import contracts
+from agent_gateway.services.graph.constants import ENGINE_VERSION, SCHEMA_VERSION
 
 CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
 
@@ -78,13 +79,40 @@ class ContractsSyncTest(unittest.TestCase):
                 filename,
             )
         graph = json.loads((CONTRACTS_DIR / "graph.json").read_text("utf-8"))
-        self.assertEqual(graph["schema_version"], "1")
+        self.assertEqual(graph["engine_version"], ENGINE_VERSION)
+        self.assertEqual(graph["schema_version"], SCHEMA_VERSION)
 
     def test_contract_files_stay_under_size_limit(self) -> None:
         limit = 256 * 1024
         for _, filename in contracts.CONTRACT_FILES:
             size = (CONTRACTS_DIR / filename).stat().st_size
             self.assertLessEqual(size, limit, filename)
+
+    def test_health_route_contract_matches_handler_surface(self) -> None:
+        api = json.loads((CONTRACTS_DIR / "api.json").read_text("utf-8"))
+        health = next(
+            route
+            for route in api["routes"]
+            if route["path"] == "/health"
+            and route["service"] == "mcp"
+            and route["kind"] == "health"
+        )
+        self.assertEqual(health["handler"], "health_route")
+        response = health["response"]
+        self.assertEqual(set(response["health_status_enum"]), {"ok", "degraded"})
+        self.assertTrue(
+            {
+                "status",
+                "service",
+                "ready",
+                "components",
+                "tenant_id",
+                "auth_mode",
+                "schedules",
+            }
+            <= set(response["fields"])
+        )
+        self.assertEqual(health["status_codes"], [200, 400])
 
     def test_check_contracts_reports_drift_without_modifying_input(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -15,7 +15,8 @@ SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE files (
   path TEXT PRIMARY KEY, lang TEXT NOT NULL, size INTEGER NOT NULL,
-  mtime REAL NOT NULL, content_hash TEXT NOT NULL
+  mtime REAL NOT NULL, content_hash TEXT NOT NULL,
+  line_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE symbols (
   sym_key TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL,
@@ -53,10 +54,10 @@ def _create_db(project_root: str) -> str:
             "INSERT INTO meta VALUES ('built_at', '2026-11-01T00:00:00Z')"
         )
         connection.executemany(
-            "INSERT INTO files VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)",
             [
-                ("Sources/Scanner/ProjectScanner.swift", "swift", 10, 0, "h1"),
-                ("Sources/App/AppDelegate.swift", "swift", 10, 0, "h2"),
+                ("Sources/Scanner/ProjectScanner.swift", "swift", 10, 0, "h1", 130),
+                ("Sources/App/AppDelegate.swift", "swift", 10, 0, "h2", 60),
             ],
         )
         connection.executemany(
@@ -175,7 +176,10 @@ class LookupTest(unittest.TestCase):
             _create_db(root)
             result = graph_tools.tool_project_lookup(root, "ProjectScanner.swift")
         self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["results"][0]["kind"], "file")
+        hit = result["results"][0]
+        self.assertEqual(hit["kind"], "file")
+        self.assertEqual(hit["startLine"], 1)
+        self.assertEqual(hit["endLine"], 130)
 
     def test_empty_query_returns_overview(self) -> None:
         with tempfile.TemporaryDirectory() as root:

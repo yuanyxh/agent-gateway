@@ -226,6 +226,8 @@ def _exception_code(exc: Exception) -> tuple[str, bool]:
 
 
 def _dominant_failure(attempts: list[dict[str, object]]) -> str:
+    if any(a.get("error_code") == ERROR_INVALID_URL for a in attempts):
+        return ERROR_INVALID_URL
     if any(
         a.get("error_code") == ERROR_PAYWALL or a.get("status") == ERROR_PAYWALL
         for a in attempts
@@ -234,7 +236,11 @@ def _dominant_failure(attempts: list[dict[str, object]]) -> str:
     for code in (ERROR_NETWORK_SSL, ERROR_NETWORK_ERROR, ERROR_FETCH_FAILED):
         if any(a.get("error_code") == code for a in attempts):
             return code
-    for code in (ERROR_RENDERER_UNAVAILABLE, ERROR_RENDER_TIMEOUT, ERROR_RENDER_FAILED):
+    for code in (
+        ERROR_RENDERER_UNAVAILABLE,
+        ERROR_RENDER_TIMEOUT,
+        ERROR_RENDER_FAILED,
+    ):
         if any(a.get("error_code") == code for a in attempts):
             return code
     if any(a.get("status") == "empty" for a in attempts):
@@ -299,6 +305,39 @@ class RenderError(Exception):
         self.code = code
 
 
+_RENDER_STATUS_CODES = {
+    "render_timeout": ERROR_RENDER_TIMEOUT,
+    "network_error": ERROR_NETWORK_ERROR,
+    "invalid_url": ERROR_INVALID_URL,
+}
+
+
+def _renderer_payload_error(payload: dict[str, Any], returncode: int) -> RenderError:
+    """Preserve the renderer's structured status/error on a failed render."""
+    status = str(payload.get("status") or "failed")
+    detail = str(payload.get("error") or "").strip()
+    code = _RENDER_STATUS_CODES.get(status, ERROR_RENDER_FAILED)
+    message = (
+        f"renderer exit {returncode} ({status})" if returncode else f"renderer {status}"
+    )
+    if detail:
+        message = f"{message}: {detail}"
+    return RenderError(code, message)
+
+
+def _last_json_object(text: str) -> dict[str, Any] | None:
+    lines = (text or "").strip().splitlines()
+    if not lines:
+        return None
+    try:
+        parsed = json.loads(lines[-1])
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return {str(key): value for key, value in parsed.items()}
+
+
 def _renderer_spec() -> RendererSpec | None:
     """Host-injected renderer command; the gateway never discovers the binary."""
     raw: dict[str, Any] = {}
@@ -346,6 +385,9 @@ def _fetch_rendered(url: str) -> tuple[str, str]:
     except FileNotFoundError as exc:
         raise RenderError(ERROR_RENDERER_UNAVAILABLE, str(exc)) from exc
     if proc.returncode != 0:
+        payload = _last_json_object(proc.stdout or "")
+        if payload is not None and (payload.get("status") or payload.get("error")):
+            raise _renderer_payload_error(payload, proc.returncode)
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         raise RenderError(
             ERROR_RENDER_FAILED,
@@ -358,15 +400,15 @@ def _fetch_rendered(url: str) -> tuple[str, str]:
         payload = json.loads(lines[-1])
     except ValueError as exc:
         raise RenderError(ERROR_RENDER_FAILED, "renderer output is not JSON") from exc
-    if not isinstance(payload, dict) or not payload.get("ok"):
-        status = (
-            payload.get("status", "failed") if isinstance(payload, dict) else "failed"
-        )
-        raise RenderError(ERROR_RENDER_FAILED, f"renderer {status}")
-    html = str(payload.get("html") or "")
+    if not isinstance(payload, dict):
+        raise RenderError(ERROR_RENDER_FAILED, "renderer output is not an object")
+    typed_payload = {str(key): value for key, value in payload.items()}
+    if not typed_payload.get("ok"):
+        raise _renderer_payload_error(typed_payload, 0)
+    html = str(typed_payload.get("html") or "")
     if not html.strip():
         raise RenderError(ERROR_RENDER_FAILED, "renderer returned empty html")
-    final_url = str(payload.get("final_url") or url)
+    final_url = str(typed_payload.get("final_url") or url)
     return final_url, md_article.extract_article(html, base_url=final_url)
 
 
@@ -585,6 +627,8 @@ def read_url(
         hint = "TLS certificate verification failed; verify the URL or its certificate"
     elif failure_kind == ERROR_NETWORK_ERROR:
         hint = "the network request failed; check connectivity or retry later"
+    elif failure_kind == ERROR_INVALID_URL:
+        hint = "the URL is invalid; fix or clean the URL and do not retry via proxy"
     elif failure_kind in (
         ERROR_RENDERER_UNAVAILABLE,
         ERROR_RENDER_TIMEOUT,

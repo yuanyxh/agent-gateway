@@ -351,6 +351,13 @@ def register_memory_methods(
             )
         )
 
+    async def _patch_payload(
+        context: TenantContext, params: dict[str, Any], _p: Any
+    ) -> dict[str, Any]:
+        return await _result(
+            maintenance_lookup(context).maintenance_patch_memory_payload(params)
+        )
+
     async def _rss_sample(
         context: TenantContext, _params: dict[str, Any], _p: Any
     ) -> dict[str, Any]:
@@ -367,6 +374,7 @@ def register_memory_methods(
         "maintenance.projection_drain": _drain,
         "maintenance.projection_reconcile": _reconcile,
         "maintenance.projection_scan": _scan,
+        "maintenance.patch_memory_payload": _patch_payload,
         "maintenance.rss_sample": _rss_sample,
     }
     for method, handler in maintenance_handlers.items():

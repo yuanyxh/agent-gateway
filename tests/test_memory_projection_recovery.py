@@ -537,6 +537,39 @@ class ColdWriteRecoveryTest(unittest.TestCase):
         qdrant.upsert.assert_called_once()
         self.assertEqual(self.sync.queue_stats()["remaining"], 1)
 
+    def test_cold_upsert_payload_carries_scope_and_protected(self) -> None:
+        qdrant = mock.Mock()
+        body = {"content": "cold fact", "protected": True}
+        with (
+            mock.patch.object(
+                memory_service_module,
+                "embed_doc",
+                return_value=SimpleNamespace(tolist=lambda: [0.1]),
+            ),
+            mock.patch.object(
+                memory_service_module,
+                "_cold_episode_id",
+                return_value="ep",
+            ),
+            mock.patch.object(
+                getattr(memory_service_module, "memory_link"),
+                "inherit_source_dimensions",
+                return_value={},
+            ),
+            mock.patch.object(memory_link, "record_cold_memory"),
+            mock.patch.object(memory_service_module, "spawn_contradiction_check"),
+        ):
+            response = asyncio.run(
+                self._cold_service(qdrant).memory_add_knowledge(body)
+            )
+        self.assertEqual(response.status_code, 200)
+        point = qdrant.upsert.call_args.kwargs["points"][0]
+        payload = point.payload
+        self.assertTrue(payload["scope_id"])
+        self.assertEqual(payload["owner_scope_id"], payload["scope_id"])
+        self.assertEqual(payload["visibility_scope_id"], payload["scope_id"])
+        self.assertIs(payload["protected"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

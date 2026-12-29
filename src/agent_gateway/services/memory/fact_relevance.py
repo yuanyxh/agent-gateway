@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from agent_gateway.core import config
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event, get_event
@@ -26,16 +27,6 @@ from agent_gateway.services.retrieval import rerank as rerank
 from agent_gateway.services.retrieval.text.analyzer import split_terms
 
 logger = setup_logging("server")
-
-MAX_CANDIDATES = 20
-LEXICAL_WEIGHT = 0.35
-VECTOR_WEIGHT = 0.45
-PROFILE_WEIGHT = 0.20
-CORE_BOOST = 0.25
-CORE_SLOTS = frozenset({"residence", "spouse"})
-CORE_DIRECT_LIMIT = 3
-EMBED_BATCH = 64
-SQLITE_CHUNK = 500
 
 
 def fact_text(fact: dict[str, Any]) -> str:
@@ -89,18 +80,24 @@ def _ms(started: float) -> float:
 
 
 def load_vectors(
-    db_path: str, edge_ids: list[int], identity: str, dims: int
+    db_path: str,
+    edge_ids: list[int],
+    identity: str,
+    dims: int,
+    *,
+    context: TenantContext | None = None,
 ) -> dict[int, tuple[str, np.ndarray]]:
     if not edge_ids:
         return {}
+    chunk_size = config.memory_anchors_relevance(context).sqlite_chunk
     result: dict[int, tuple[str, np.ndarray]] = {}
     try:
         with store.readonly_connect(db_path) as connection:
             tables = store.table_names(connection)
             if "fact_embeddings" not in tables:
                 return {}
-            for start in range(0, len(edge_ids), SQLITE_CHUNK):
-                chunk = edge_ids[start : start + SQLITE_CHUNK]
+            for start in range(0, len(edge_ids), chunk_size):
+                chunk = edge_ids[start : start + chunk_size]
                 placeholders = ",".join("?" for _ in chunk)
                 rows = connection.execute(
                     "SELECT edge_id, model, dims, text_hash, vector "
@@ -168,7 +165,7 @@ def ensure_vectors(
     context: TenantContext | None = None,
 ) -> dict[str, Any]:
     edge_ids = [edge_id for edge_id, _text in entries]
-    stored = load_vectors(db_path, edge_ids, identity, dims)
+    stored = load_vectors(db_path, edge_ids, identity, dims, context=context)
     vectors: dict[int, np.ndarray] = {}
     missing: list[tuple[int, str, str]] = []
     for edge_id, text in entries:
@@ -191,8 +188,9 @@ def ensure_vectors(
         return {"vectors": vectors, "stats": stats}
     now = datetime.now().isoformat()
     rows: list[tuple[int, str, int, str, bytes, str]] = []
-    for start in range(0, len(missing), EMBED_BATCH):
-        batch = missing[start : start + EMBED_BATCH]
+    batch_size = config.memory_anchors_relevance(context).embed_batch
+    for start in range(0, len(missing), batch_size):
+        batch = missing[start : start + batch_size]
         embedded = _embed_texts([text for _edge_id, text, _digest in batch], context)
         if len(embedded) != len(batch):
             stats["unavailable"] = True
@@ -268,6 +266,11 @@ def select_relevant(
         meta["relevance_filtered"] = 0
         meta["limit_remaining"] = 0
     total = len(facts)
+    relevance = config.memory_anchors_relevance(context)
+    rerank_threshold = rerank.min_score(context)
+    max_candidates = relevance.max_candidates
+    core_slots = frozenset(relevance.core_slots)
+    core_direct_limit = relevance.core_direct_limit
     layout = _layout(context)
     identity = str(layout.embedder_spec.identity)
     dims = int(layout.embedder_dims)
@@ -307,7 +310,7 @@ def select_relevant(
     limit = int(limit)
     query = str(query_text or "").strip()
     if not query:
-        pool_size = min(total, MAX_CANDIDATES)
+        pool_size = min(total, max_candidates)
         selected = facts[: min(limit, pool_size)]
         candidates_truncated = total > pool_size
         candidates_remaining = total - pool_size
@@ -384,13 +387,13 @@ def select_relevant(
     rows: list[dict[str, Any]] = []
     for index, fact in enumerate(facts):
         profile_score = 1.0 / (1.0 + index)
-        core = str(fact.get("slot") or "").strip().lower() in CORE_SLOTS
+        core = str(fact.get("slot") or "").strip().lower() in core_slots
         vector_score = vector_scores[index]
         pre = (
-            LEXICAL_WEIGHT * lexical_scores[index]
-            + VECTOR_WEIGHT * max(0.0, vector_score or 0.0)
-            + PROFILE_WEIGHT * profile_score
-            + (CORE_BOOST if core else 0.0)
+            relevance.lexical_weight * lexical_scores[index]
+            + relevance.vector_weight * max(0.0, vector_score or 0.0)
+            + relevance.profile_weight * profile_score
+            + (relevance.core_boost if core else 0.0)
         )
         rows.append(
             {
@@ -406,10 +409,10 @@ def select_relevant(
             }
         )
     ranked_pre = sorted(rows, key=lambda row: (-float(row["pre"]), row["index"]))
-    core_rows = [row for row in ranked_pre if row["core"]][:CORE_DIRECT_LIMIT]
+    core_rows = [row for row in ranked_pre if row["core"]][:core_direct_limit]
     core_row_ids = {int(row["index"]) for row in core_rows}
     rest_rows = [row for row in ranked_pre if int(row["index"]) not in core_row_ids]
-    pool_rows = core_rows + rest_rows[: max(0, MAX_CANDIDATES - len(core_rows))]
+    pool_rows = core_rows + rest_rows[: max(0, max_candidates - len(core_rows))]
     pool_indices = {int(row["index"]) for row in pool_rows}
     pool_dropped_ids = [
         int(row["edge_id"])
@@ -452,15 +455,15 @@ def select_relevant(
         for row in pool_rows:
             score = scored_scores[int(row["index"])]
             row["rerank"] = score
-            row["stage"] = "filtered" if score <= rerank.MIN_SCORE else "candidate"
-        core_pool = [row for row in pool_rows if row["core"]][:CORE_DIRECT_LIMIT]
+            row["stage"] = "filtered" if score <= rerank_threshold else "candidate"
+        core_pool = [row for row in pool_rows if row["core"]][:core_direct_limit]
         core_pool_ids = {int(row["index"]) for row in core_pool}
         non_core = [row for row in pool_rows if int(row["index"]) not in core_pool_ids]
         rerank_positive = sum(
-            1 for row in pool_rows if float(row["rerank"]) > rerank.MIN_SCORE
+            1 for row in pool_rows if float(row["rerank"]) > rerank_threshold
         )
         positive = sorted(
-            (row for row in non_core if float(row["rerank"]) > rerank.MIN_SCORE),
+            (row for row in non_core if float(row["rerank"]) > rerank_threshold),
             key=lambda row: (-float(row["rerank"]), row["index"]),
         )
         core_selected = core_pool[:limit]
@@ -471,7 +474,7 @@ def select_relevant(
         filtered_ids = {
             int(row["index"])
             for row in non_core
-            if float(row["rerank"]) <= rerank.MIN_SCORE
+            if float(row["rerank"]) <= rerank_threshold
         }
         relevance_filtered = len(filtered_ids)
         limit_remaining = max(0, len(core_pool) + len(positive) - len(selected_rows))
@@ -486,7 +489,7 @@ def select_relevant(
     else:
         degraded = True
         degraded_reason = "reranker_error" if rerank_failed else "reranker_unavailable"
-        core_pool = [row for row in pool_rows if row["core"]][:CORE_DIRECT_LIMIT]
+        core_pool = [row for row in pool_rows if row["core"]][:core_direct_limit]
         core_pool_ids = {int(row["index"]) for row in core_pool}
         ordered_rest = sorted(
             (row for row in pool_rows if int(row["index"]) not in core_pool_ids),
@@ -600,7 +603,7 @@ def backfill_fact_embeddings(
     dry_run: bool = False,
     force: bool = False,
     limit: int = 0,
-    batch_size: int = EMBED_BATCH,
+    batch_size: int = 0,
     context: TenantContext | None = None,
 ) -> dict[str, Any]:
     path = str(db_path or store.graph_db_path())
@@ -614,7 +617,7 @@ def backfill_fact_embeddings(
         with store.connect(path) as connection:
             entries = _db_fact_rows(connection)
     all_ids = [edge_id for edge_id, _text in entries]
-    stored = load_vectors(path, all_ids, identity, dims)
+    stored = load_vectors(path, all_ids, identity, dims, context=context)
     pending: list[tuple[int, str, str]] = []
     skipped = 0
     for edge_id, text in entries:
@@ -639,7 +642,8 @@ def backfill_fact_embeddings(
     if dry_run or not pending:
         _log_backfill_result(result)
         return result
-    size = int(batch_size) if int(batch_size) > 0 else EMBED_BATCH
+    default_batch = config.memory_anchors_relevance(context).embed_batch
+    size = int(batch_size) if int(batch_size) > 0 else default_batch
     for start in range(0, len(pending), size):
         batch = pending[start : start + size]
         vectors = _embed_texts([text for _edge_id, text, _digest in batch], context)
@@ -674,9 +678,6 @@ def _log_backfill_result(result: dict[str, Any]) -> None:
 
 
 __all__ = [
-    "CORE_DIRECT_LIMIT",
-    "CORE_SLOTS",
-    "MAX_CANDIDATES",
     "backfill_fact_embeddings",
     "ensure_vectors",
     "fact_text",

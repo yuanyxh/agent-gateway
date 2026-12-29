@@ -573,6 +573,23 @@ class ColdEpisodeExpansionTest(unittest.TestCase):
 
         self.assertEqual(expanded, [])
 
+    def test_expansion_returns_canonical_cold_node_id(self) -> None:
+        seed = _seed("cold:seed", 0.8, "ep_c", layer="cold")
+        points = [_point("point-c2", content="sibling")]
+        with (
+            mock.patch.object(
+                server_state, "get_qdrant", return_value=FakeColdQdrant(points)
+            ),
+            mock.patch.object(
+                recall_arms,
+                "_canonical_cold_ids",
+                return_value={"point-c2": "cold:canonical"},
+            ),
+        ):
+            expanded = recall_arms._expand_cold([seed], None, EXPANDED_FLOOR)
+
+        self.assertEqual([item.id for item in expanded], ["cold:canonical"])
+
     def test_non_cold_seed_ignored(self) -> None:
         seed = _seed("h1", 1.0, "ep_h", layer="hot")
 

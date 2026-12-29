@@ -125,12 +125,19 @@ class TenantValidationTest(unittest.TestCase):
                 )
             }
             with mock.patch.dict(os.environ, env, clear=False):
-                self.assertEqual(memory_worker.main(), 2)
-                self.assertEqual(scheduler_worker.main(), 2)
-                self.assertEqual(edge_server.main(), 2)
+                for name, main, role in (
+                    ("memory-worker", memory_worker.main, "memory-worker"),
+                    ("scheduler-worker", scheduler_worker.main, "scheduler-worker"),
+                    ("gateway-edge", edge_server.main, "gateway-edge"),
+                ):
+                    os.environ.pop("GATEWAY_LOG_ROLE", None)
+                    self.assertEqual(main(), 2, name)
+                    self.assertEqual(os.environ.get("GATEWAY_LOG_ROLE"), role, name)
+                os.environ.pop("GATEWAY_LOG_ROLE", None)
                 with self.assertRaises(SystemExit) as caught:
                     token_proxy.main()
                 self.assertEqual(caught.exception.code, 2)
+                self.assertEqual(os.environ.get("GATEWAY_LOG_ROLE"), "token-proxy")
 
 
 if __name__ == "__main__":

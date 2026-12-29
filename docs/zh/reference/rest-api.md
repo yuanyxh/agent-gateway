@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | GET, POST, DELETE | `/` | MCP Streamable HTTP 端点（与 `/mcp` 等价） |
 | GET, POST, DELETE | `/mcp` | MCP Streamable HTTP 端点 |
-| GET | `/health` | gateway-edge 健康检查，始终返回 200 并报告 `ready` 与组件 |
+| GET | `/health` | gateway-edge 健康检查，有效租户上下文下始终返回 200，`status` 为 `ok` 或 `degraded`，并报告 `ready` 与组件；租户上下文无效时返回 400 |
 
 ### REST 能力接口
 
@@ -91,6 +91,8 @@ curl -sS -X POST http://127.0.0.1:9001/api/memory/add_knowledge -H 'Content-Type
 ```
 
 响应：`{"success": true, "layer": "cold"}`。
+
+请求体可选 `protected: true`，用于防止该条目被自动归档、清理或自动取代。
 
 ### 记忆读取：`GET /api/memories/recent`
 

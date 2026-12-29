@@ -12,7 +12,10 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.services.memory import hot as server_memory  # noqa: E402
-from agent_gateway.services.memory.project_infer import infer_project  # noqa: E402
+from agent_gateway.services.memory.project_infer import (  # noqa: E402
+    infer_project,
+    single_source_project,
+)
 
 _PROJECTS = ("sample-alpha", "sample-beta", "sample-wms-app")
 
@@ -80,6 +83,24 @@ class InferProjectTest(unittest.TestCase):
                 ),
                 "sample-alpha",
             )
+
+    def test_single_source_project_requires_every_path_to_agree(self) -> None:
+        configured = json.dumps(list(_PROJECTS))
+        with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": configured}):
+            self.assertEqual(
+                single_source_project(
+                    ["/repos/sample-alpha/a.py", "/repos/sample-alpha/b.py"]
+                ),
+                "sample-alpha",
+            )
+            self.assertEqual(
+                single_source_project(
+                    ["/repos/sample-alpha/a.py", "/repos/sample-beta/b.py"]
+                ),
+                "",
+            )
+            self.assertEqual(single_source_project(["/tmp/unknown/a.py"]), "")
+            self.assertEqual(single_source_project([]), "")
 
 
 class WritePathTest(unittest.TestCase):

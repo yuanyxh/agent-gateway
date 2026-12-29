@@ -46,7 +46,7 @@
         "GET"
       ],
       "health_response_fields": {
-        "status": "ok",
+        "status": "ok|degraded",
         "service": "string",
         "ready": "boolean",
         "components": "object",
@@ -231,7 +231,8 @@
   },
   "health": {
     "status_enum": [
-      "ok"
+      "ok",
+      "degraded"
     ],
     "status_ok": "ok",
     "conventions_ref": "health",

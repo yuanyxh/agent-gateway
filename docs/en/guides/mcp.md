@@ -120,7 +120,7 @@ The equivalent environment form is `MCP_TOOL_DEFAULTS='{"recall":{"limit":8},"re
 
 ## Dynamic Skill Tools
 
-Every `**/*.md` file and `SKILL.md` under `<notes.dir>/MCP/Skills/` registers as a parameterless dynamic tool:
+Every `**/*.md` file and `SKILL.md` under the notes directory's `MCP/Skills/` registers as a parameterless dynamic tool; the local tenant always uses `<notes.dir>/MCP/Skills/`, while named tenants with a bound active scope use `MCP/Skills/` inside the matching scope directory beneath `<notes.dir>/scopes/`:
 
 - The tool name comes from front-matter `name` (`-` becomes `_`), falling back to the filename; the description comes from `description`; only an explicit `enable: false` skips registration.
 - The skill body is the tool result and is re-read on each call. A directory skill registers only `SKILL.md`; its `references/`, `agents/`, and `scripts/` files are read through `tool_resource` by path.

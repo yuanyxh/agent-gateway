@@ -61,18 +61,12 @@ def trace_dir(context: Any = None) -> str:
 
 
 def _scope_key() -> tuple[str, str]:
-    from agent_gateway.core.scope import current_scope_ref
+    from agent_gateway.core.scope import bound_scope_id
     from agent_gateway.core.tenant import current_tenant_context
 
-    from agent_gateway.core.scope import current_scope_filter
-
     ctx = current_tenant_context()
-    scope_ref = current_scope_ref()
-    scope_id = str(scope_ref.scope_id) if scope_ref is not None else ""
-    if not scope_id:
-        filt = current_scope_filter()
-        scope_id = str(filt.active_scope_id) if filt is not None else ""
-    return (str(ctx.tenant_id) if ctx is not None else "", scope_id)
+    tenant_id = str(ctx.tenant_id) if ctx is not None else ""
+    return tenant_id, bound_scope_id(ctx)
 
 
 def _allowed_scopes(scope_filter: Any) -> set[str] | None:

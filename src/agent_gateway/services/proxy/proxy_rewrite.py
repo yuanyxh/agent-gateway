@@ -733,6 +733,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 route_detail=state.route_detail,
                                 requested_model=state.requested_model,
                                 upstream_model=state.upstream_model,
+                                request_started_at=state.request_started_at,
                                 context=state.proxy_config.context,
                             )
                         )

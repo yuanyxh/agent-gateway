@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from collections.abc import Sequence
@@ -44,6 +45,7 @@ _DOC_CACHE: dict[
     ],
     tuple[tuple[int, int, int, int], list[tuple[str, str, str, str, str, str]]],
 ] = {}
+_DOC_CACHE_LOCK = threading.Lock()
 
 
 def _stat_pair(path: str) -> tuple[int, int]:
@@ -168,7 +170,8 @@ class LexicalMemoryArm:
             reader_scope,
         )
         signature = _db_signature(db_path)
-        cached = _DOC_CACHE.get(key)
+        with _DOC_CACHE_LOCK:
+            cached = _DOC_CACHE.get(key)
         if cached is not None and cached[0] == signature:
             return cached[1], None
         marks = ",".join("?" * len(statuses))
@@ -194,14 +197,15 @@ class LexicalMemoryArm:
             return [], str(e)
         docs = [self._serialize_row(row) for row in rows]
         bucket = (db_path, ctx.tenant_id, ctx.root, readable)
-        same_scope = [
-            item
-            for item in _DOC_CACHE
-            if (item[0], item[1], item[2], item[3]) == bucket
-        ]
-        while len(same_scope) >= 128:
-            _DOC_CACHE.pop(same_scope.pop(0), None)
-        _DOC_CACHE[key] = (signature, docs)
+        with _DOC_CACHE_LOCK:
+            same_scope = [
+                item
+                for item in _DOC_CACHE
+                if (item[0], item[1], item[2], item[3]) == bucket
+            ]
+            while len(same_scope) >= 128:
+                _DOC_CACHE.pop(same_scope.pop(0), None)
+            _DOC_CACHE[key] = (signature, docs)
         return docs, None
 
     @staticmethod

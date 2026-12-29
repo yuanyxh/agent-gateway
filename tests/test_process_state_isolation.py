@@ -320,17 +320,70 @@ class ProcessStateIsolationTest(unittest.TestCase):
         )
 
     def test_notes_dir_scope_isolated(self) -> None:
+        from agent_gateway.core.settings import NotesSettings
+
         legacy = Path(self.root_a) / "notes"
         legacy.mkdir()
         (legacy / "legacy.md").write_text("legacy note", encoding="utf-8")
         with bind_tenant_context(self.ctx_a):
             with bind_identity(self.pa, self.a, self.fa):
                 alice_dir = Path(config.notes_dir(self.ctx_a))
+                alice_settings = Path(NotesSettings.from_config(self.ctx_a).notes_dir)
             with bind_identity(self.pb, self.b, self.fb):
                 bob_dir = Path(config.notes_dir(self.ctx_a))
         self.assertEqual(alice_dir, legacy / "scopes" / self.a.scope_id)
+        self.assertEqual(alice_settings, alice_dir)
         self.assertEqual(bob_dir, legacy / "scopes" / self.b.scope_id)
         self.assertTrue(legacy.joinpath("legacy.md").is_file())
+
+    def test_notes_dir_local_env_uses_base_notes(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"GATEWAY_HOME": self.root_a, "GATEWAY_USER_ID": "alice"},
+            clear=False,
+        ):
+            for key in ("NOTES_DIR", "GATEWAY_TENANT_ID", "GATEWAY_TENANT_ROOT"):
+                os.environ.pop(key, None)
+            self.assertEqual(config.notes_dir(), str(Path(self.root_a) / "notes"))
+
+    def test_notes_dir_local_ignores_bound_scope(self) -> None:
+        local_ctx = TenantContext("local", "alice", self.root_a)
+        principal, ref, filt = _identity("local", "alice")
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            bind_tenant_context(local_ctx),
+            bind_identity(principal, ref, filt),
+        ):
+            os.environ.pop("NOTES_DIR", None)
+            self.assertEqual(
+                config.notes_dir(local_ctx), str(Path(self.root_a) / "notes")
+            )
+
+    def test_summarize_main_binds_env_tenant_context(self) -> None:
+        from agent_gateway.core.tenant import current_tenant_context
+        from agent_gateway.services.summarize import summarize as summarize_main
+
+        captured: dict[str, Any] = {}
+
+        def _fake_run_main() -> None:
+            captured["context"] = current_tenant_context()
+            captured["notes_dir"] = config.notes_dir()
+
+        with mock.patch.dict(
+            os.environ,
+            {"GATEWAY_HOME": self.root_a, "GATEWAY_USER_ID": "alice"},
+            clear=False,
+        ):
+            for key in ("NOTES_DIR", "GATEWAY_TENANT_ID", "GATEWAY_TENANT_ROOT"):
+                os.environ.pop(key, None)
+            with mock.patch.object(
+                summarize_main, "_run_main", side_effect=_fake_run_main
+            ):
+                summarize_main.main()
+        context = captured["context"]
+        self.assertIsNotNone(context)
+        self.assertEqual(context.user_id, "alice")
+        self.assertEqual(captured["notes_dir"], str(Path(self.root_a) / "notes"))
 
     def test_anchor_embedding_backfill_is_scope_filtered(self) -> None:
         db = str(self.base / "graph.sqlite")

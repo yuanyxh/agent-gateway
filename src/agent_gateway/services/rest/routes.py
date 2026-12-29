@@ -19,6 +19,7 @@ from agent_gateway.core.conventions import (
     ERROR_LLM_UNAVAILABLE,
     ERROR_RATE_LIMITED,
     ERROR_UNAUTHORIZED,
+    HEALTH_STATUS_DEGRADED,
     HEALTH_STATUS_OK,
     MCP_SERVICE_NAME,
     error_envelope,
@@ -368,7 +369,7 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
             payload["tenant_id"] = context.tenant_id
             payload["auth_mode"] = gateway_config.auth_mode(context)
         if context is None:
-            payload["status"] = "degraded"
+            payload["status"] = HEALTH_STATUS_DEGRADED
             payload["components"] = {
                 "tenant": {"status": "invalid", "error_code": "tenant_invalid"}
             }
@@ -414,6 +415,15 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
             "pid": __import__("os").getpid(),
         }
         payload["ready"] = bool(worker_ok and scheduler_ok)
+        payload["status"] = (
+            HEALTH_STATUS_OK if payload["ready"] else HEALTH_STATUS_DEGRADED
+        )
+        network = payload.get("memory_network")
+        quality = payload.get("quality")
+        if isinstance(network, dict) and network.get("error"):
+            payload["status"] = HEALTH_STATUS_DEGRADED
+        if isinstance(quality, dict) and quality.get("error"):
+            payload["status"] = HEALTH_STATUS_DEGRADED
         return JSONResponse(payload)
 
     return Route("/health", endpoint=edge_health, methods=["GET"])

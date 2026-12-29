@@ -96,7 +96,7 @@ Locate a symbol or file definition with one-hop caller context:
 ```
 
 - Omitting `query` and `file_path` returns a graph overview (files, symbols, edges, language distribution, build time); omitting `query` but passing `file_path` lists files matching that path.
-- Returns a match status and result list; each item gives the symbol name, kind, file location, line range, caller count, and main callers.
+- Returns a match status and result list; each item gives the symbol name, kind, file location, line range, caller count, and main callers; a file match spans line 1 through the last line of the file.
 
 ### `project_impact`
 

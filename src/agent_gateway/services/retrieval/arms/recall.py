@@ -115,6 +115,29 @@ def _payload_scope_visible(
     return legacy_unscoped_visible()
 
 
+def _canonical_cold_ids(
+    point_ids: list[str],
+    context: TenantContext | None = None,
+    scope_filter: ScopeFilter | None = None,
+) -> dict[str, str]:
+    """Map Qdrant point ids to canonical cold node ids, falling back to the input."""
+    if not point_ids:
+        return {}
+    try:
+        resolved = memory_store.find_nodes_by_point_ids(
+            point_ids,
+            db_path=os.path.join(_ctx(context).root, "memory_graph.sqlite"),
+            scope_filter=_scope_filter(context, scope_filter),
+        )
+    except Exception as e:  # noqa: BLE001 - id resolution must not drop hits
+        logger.warning(f"Cold id resolution failed: {e}")
+        return {}
+    return {
+        point_id: str(node.get("node_id") or point_id)
+        for point_id, node in resolved.items()
+    }
+
+
 #: Decision fields only; timestamps, heat and access counters live in the trace.
 _HOT_RESULT_KEYS = ("id", "layer", "content", "score")
 _HOT_META_KEYS = ("tags", "confidence", STATUS_FIELD)
@@ -473,6 +496,11 @@ class ColdMemoryArm:
                 score_threshold=None,
             )
             stats["raw"] = len(resp.points)
+            id_map = _canonical_cold_ids(
+                [str(hit.id) for hit in resp.points],
+                self._context,
+                scope_filter,
+            )
             fallback_enabled = floor_fallback_enabled(self._context)
             fallback_ratio = floor_fallback_ratio(self._context)
             for hit in resp.points:
@@ -497,8 +525,9 @@ class ColdMemoryArm:
                     stats.setdefault("hidden", 0)
                     stats["hidden"] += 1
                     continue
+                point_id = str(hit.id)
                 item = RetrievedItem(
-                    id=str(hit.id),
+                    id=id_map.get(point_id, point_id),
                     kind="memory",
                     score=float(hit.score),
                     score_kind="dense",
@@ -525,7 +554,7 @@ class ColdMemoryArm:
                         weak.append(item)
                     continue
                 items.append(item)
-                update_cold_heat(hit.id, self._context)
+                update_cold_heat(point_id, self._context)
         except Exception as e:  # noqa: BLE001 - keep notes results usable
             logger.warning(f"Qdrant cold search failed: {e}")
             return ArmResult(name=self.name, items=items, error=str(e), stats=stats)
@@ -598,7 +627,9 @@ class NotesArm:
                 dirs[:] = [
                     d
                     for d in dirs
-                    if d not in notes.exclude_dirs and not d.startswith(".")
+                    if d not in notes.exclude_dirs
+                    and not d.startswith(".")
+                    and not (root == notes.notes_dir and d == "scopes")
                 ]
                 for name in files:
                     if not name.lower().endswith(notes.extensions):
@@ -697,11 +728,17 @@ def _edge_expand_per_seed(context: TenantContext | None = None) -> int:
 
 
 _EXPAND_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="recall-expand")
+_EPISODE_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="recall-episode")
 
 
 def _submit_expand(func: Any, *args: Any, **kwargs: Any) -> Any:
     copied = contextvars.copy_context()
     return _EXPAND_POOL.submit(copied.run, func, *args, **kwargs)
+
+
+def _submit_episode(func: Any, *args: Any, **kwargs: Any) -> Any:
+    copied = contextvars.copy_context()
+    return _EPISODE_POOL.submit(copied.run, func, *args, **kwargs)
 
 
 def _associative_expand(
@@ -831,15 +868,26 @@ def _expand_edges(
     if not seeds:
         return []
     known = {item.id for item in items}
-    pairs = []
-    for seed in seeds:
+
+    def _neighbors(seed: RetrievedItem) -> tuple[RetrievedItem, list[dict[str, Any]]]:
         try:
             edges = memory_graph.neighbors(
-                seed.id, types=_EDGE_EXPAND_TYPES, limit=_edge_expand_per_seed(context)
+                seed.id,
+                types=_EDGE_EXPAND_TYPES,
+                limit=_edge_expand_per_seed(context),
             )
         except Exception as e:  # noqa: BLE001 - graph is optional context
             logger.warning(f"Edge expansion failed: {e}")
-            continue
+            return seed, []
+        return seed, edges
+
+    if len(seeds) <= 1:
+        neighbor_results = [_neighbors(seed) for seed in seeds]
+    else:
+        futures = [_submit_episode(_neighbors, seed) for seed in seeds]
+        neighbor_results = [future.result() for future in futures]
+    pairs = []
+    for seed, edges in neighbor_results:
         for edge in edges:
             other = edge["to_id"] if edge["from_id"] == seed.id else edge["from_id"]
             if other not in known:
@@ -1027,6 +1075,7 @@ def _expand_episode_layer(
     warning: str,
     context: TenantContext | None = None,
     scope_filter: ScopeFilter | None = None,
+    resolve_ids: Callable[[list[str]], dict[str, str]] | None = None,
 ) -> list[RetrievedItem]:
     memory_tuning = _tuning(context)
     resolved_scope = _scope_filter(context, scope_filter)
@@ -1037,7 +1086,9 @@ def _expand_episode_layer(
         return []
     known = {i.id for i in items}
     out: list[RetrievedItem] = []
-    for seed in seeds:
+    prefetch_limit = len(known) + memory_tuning.episode_expand_per_group
+
+    def _scroll(seed: RetrievedItem) -> list[Any]:
         episode_id = str(seed.extra.get("episode_id") or "")
         try:
             points, _ = client.scroll(
@@ -1050,17 +1101,37 @@ def _expand_episode_layer(
                     ],
                     should=_scope_filter_conditions(resolved_scope),
                 ),
-                limit=memory_tuning.episode_expand_per_group + len(known),
+                limit=prefetch_limit,
                 with_payload=True,
                 with_vectors=query_vec is not None,
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"{warning}: {e}")
-            continue
+            return []
+        return list(points)
+
+    if len(seeds) <= 1:
+        scroll_results = [_scroll(seed) for seed in seeds]
+    else:
+        futures = [_submit_episode(_scroll, seed) for seed in seeds]
+        scroll_results = [future.result() for future in futures]
+    for seed, points in zip(seeds, scroll_results):
+        episode_id = str(seed.extra.get("episode_id") or "")
+        id_map = (
+            resolve_ids([str(point.id) for point in points])
+            if resolve_ids is not None
+            else {}
+        )
         candidates = []
+        seen_candidates: set[str] = set()
         for point in points:
             payload = point.payload or {}
-            if point.id in known or payload.get("archived"):
+            canonical_id = id_map.get(str(point.id), str(point.id))
+            if canonical_id in known or str(point.id) in known:
+                continue
+            if canonical_id in seen_candidates:
+                continue
+            if payload.get("archived"):
                 continue
             if not _payload_scope_visible(payload, resolved_scope, context):
                 continue
@@ -1074,16 +1145,18 @@ def _expand_episode_layer(
             )
             if score < min_score:
                 continue
+            seen_candidates.add(canonical_id)
             candidates.append((score, point, payload))
         candidates.sort(key=lambda c: -c[0])
         for candidate_score, point, payload in candidates[
             : memory_tuning.episode_expand_per_group
         ]:
-            known.add(point.id)
+            canonical_id = id_map.get(str(point.id), str(point.id))
+            known.add(canonical_id)
             content = payload.get(content_key, "")
             out.append(
                 RetrievedItem(
-                    id=str(point.id),
+                    id=canonical_id,
                     kind="memory",
                     score=float(
                         min(
@@ -1191,4 +1264,5 @@ def _expand_cold(
         warning="Cold episode expansion failed",
         context=context,
         scope_filter=scope_filter,
+        resolve_ids=lambda ids: _canonical_cold_ids(ids, context, scope_filter),
     )

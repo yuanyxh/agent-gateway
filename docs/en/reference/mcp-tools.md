@@ -129,7 +129,7 @@ Common error codes by area; see [contracts/conventions.json](../../../contracts/
 
 ## Dynamic Skill Tools
 
-Every `**/*.md` file and `SKILL.md` under `<notes.dir>/MCP/Skills/` registers as a parameterless dynamic tool and is excluded from the static list in [contracts/tools.json](../../../contracts/tools.json). The tool name comes from front-matter `name` (`-` becomes `_`), the description from `description`, and only an explicit `enable: false` skips registration. Calls return the skill body; companion files of a directory skill are read through `tool_resource`. For logs and troubleshooting, see [Files and logs](files-and-logs.md).
+Every `**/*.md` file and `SKILL.md` under the notes directory's `MCP/Skills/` registers as a parameterless dynamic tool and is excluded from the static list in [contracts/tools.json](../../../contracts/tools.json); the local tenant uses `<notes root>/MCP/Skills/`, named tenants with a bound active scope use the matching directory beneath `<notes root>/scopes/`. The tool name comes from front-matter `name` (`-` becomes `_`), the description from `description`, and only an explicit `enable: false` skips registration. Calls return the skill body; companion files of a directory skill are read through `tool_resource`. For logs and troubleshooting, see [Files and logs](files-and-logs.md).
 
 ## Related
 

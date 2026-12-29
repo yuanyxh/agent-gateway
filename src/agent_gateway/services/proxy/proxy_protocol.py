@@ -934,6 +934,7 @@ def _detect_api_format(body: dict[str, Any]) -> str:
     return "anthropic"
 
 
+_sys_prompt_missing_paths: set[str] = set()
 _sys_prompt_content: str | None = None
 
 _sys_prompt_mtime: float = 0
@@ -994,6 +995,7 @@ def _inject_system_prompt(
 ) -> tuple[bytes | None, int]:
     """Inject the full rule block into **every** real user input."""
     global _sys_prompt_content, _sys_prompt_mtime, _sys_prompt_path
+    global _sys_prompt_missing_paths
 
     prompt_path = SYSTEM_PROMPTS_FILE or os.path.join(
         config.notes_dir(context), "MCP", "System_Prompts.md"
@@ -1006,7 +1008,21 @@ def _inject_system_prompt(
         current_mtime = os.path.getmtime(prompt_path)
     except OSError:
         _sys_prompt_content = None
+        _sys_prompt_mtime = 0
+        if prompt_path not in _sys_prompt_missing_paths:
+            if len(_sys_prompt_missing_paths) >= 256:
+                _sys_prompt_missing_paths.clear()
+            _sys_prompt_missing_paths.add(prompt_path)
+            logger.warning(
+                json.dumps(
+                    {
+                        "msg": Event.SYSTEM_PROMPT_READ_FAILED,
+                        "error": f"not found: {prompt_path}",
+                    }
+                )
+            )
         return None, 0
+    _sys_prompt_missing_paths.discard(prompt_path)
 
     if current_mtime != _sys_prompt_mtime:
         try:
@@ -1024,9 +1040,15 @@ def _inject_system_prompt(
                 )
         except Exception as e:
             _sys_prompt_content = None
-            logger.warning(
-                json.dumps({"msg": Event.SYSTEM_PROMPT_READ_FAILED, "error": str(e)})
-            )
+            if prompt_path not in _sys_prompt_missing_paths:
+                if len(_sys_prompt_missing_paths) >= 256:
+                    _sys_prompt_missing_paths.clear()
+                _sys_prompt_missing_paths.add(prompt_path)
+                logger.warning(
+                    json.dumps(
+                        {"msg": Event.SYSTEM_PROMPT_READ_FAILED, "error": str(e)}
+                    )
+                )
             return None, 0
 
     if _sys_prompt_content is None:

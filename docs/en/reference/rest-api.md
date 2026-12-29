@@ -26,7 +26,7 @@ This page lists the HTTP interfaces of agent-gateway: `gateway-edge` (default `h
 | --- | --- | --- |
 | GET, POST, DELETE | `/` | MCP Streamable HTTP endpoint (equivalent to `/mcp`) |
 | GET, POST, DELETE | `/mcp` | MCP Streamable HTTP endpoint |
-| GET | `/health` | gateway-edge health check; always 200 with `ready` and component status |
+| GET | `/health` | gateway-edge health check; always 200 with a valid tenant context, `status` is `ok` or `degraded` with `ready` and component status; 400 on invalid tenant context |
 
 ### REST Capability Routes
 
@@ -91,6 +91,8 @@ curl -sS -X POST http://127.0.0.1:9001/api/memory/add_knowledge -H 'Content-Type
 ```
 
 Response: `{"success": true, "layer": "cold"}`.
+
+The optional request field `protected: true` keeps the entry from automatic archiving, purge, or supersede.
 
 ### Read memories: `GET /api/memories/recent`
 

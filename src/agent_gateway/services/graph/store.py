@@ -14,11 +14,14 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Iterable
 
+from agent_gateway.core.db import connect_readonly
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (
   path TEXT PRIMARY KEY, lang TEXT NOT NULL, size INTEGER NOT NULL,
-  mtime REAL NOT NULL, content_hash TEXT NOT NULL
+  mtime REAL NOT NULL, content_hash TEXT NOT NULL,
+  line_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS symbols (
   sym_key TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL,
@@ -75,6 +78,7 @@ class FileRow:
     size: int
     mtime: float
     content_hash: str
+    line_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -129,14 +133,28 @@ class GraphStore:
         self.path = os.path.abspath(path)
         if not readonly:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        uri = "file:" + urllib.parse.quote(self.path) + ("?mode=ro" if readonly else "")
-        self.conn = sqlite3.connect(uri, uri=True, timeout=5.0, check_same_thread=False)
+        if readonly:
+            self.conn = connect_readonly(
+                self.path, timeout=5.0, check_same_thread=False
+            )
+        else:
+            uri = "file:" + urllib.parse.quote(self.path)
+            self.conn = sqlite3.connect(
+                uri, uri=True, timeout=5.0, check_same_thread=False
+            )
         self.conn.row_factory = sqlite3.Row
         if not readonly:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
             self.conn.execute("PRAGMA busy_timeout=5000")
             self.conn.executescript(SCHEMA)
+            columns = {
+                str(row[1]) for row in self.conn.execute("PRAGMA table_info(files)")
+            }
+            if "line_count" not in columns:
+                self.conn.execute(
+                    "ALTER TABLE files ADD COLUMN line_count INTEGER NOT NULL DEFAULT 0"
+                )
             self.conn.commit()
 
     def close(self) -> None:
@@ -262,9 +280,19 @@ class GraphStore:
         unresolved: Iterable[UnresolvedRow],
     ) -> None:
         self.conn.executemany(
-            "INSERT INTO files(path, lang, size, mtime, content_hash) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [(f.path, f.lang, f.size, f.mtime, f.content_hash) for f in files],
+            "INSERT INTO files(path, lang, size, mtime, content_hash, line_count) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    f.path,
+                    f.lang,
+                    f.size,
+                    f.mtime,
+                    f.content_hash,
+                    f.line_count,
+                )
+                for f in files
+            ],
         )
         self.conn.executemany(
             "INSERT INTO symbols(sym_key, path, name, kind, signature, "

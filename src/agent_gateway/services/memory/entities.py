@@ -29,9 +29,9 @@ _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/entity")
 def _unreferenced_entity_where(connection: sqlite3.Connection) -> str:
     """SQL predicate selecting entities without any reference.
 
-    Reference sources are entity_mentions, anchors, entity_aliases, entity_merges
-    (source_id/target_id) and entity_merge_proposals (source_id/target_id).
-    Tables absent from an older schema are skipped.
+    Reference sources are entity_mentions, anchors, entity_aliases, memory_edges,
+    entity_merges (source_id/target_id) and entity_merge_proposals
+    (source_id/target_id). Tables absent from an older schema are skipped.
     """
     tables = store.table_names(connection)
     clauses: list[str] = []
@@ -48,6 +48,11 @@ def _unreferenced_entity_where(connection: sqlite3.Connection) -> str:
         clauses.append(
             "NOT EXISTS (SELECT 1 FROM entity_aliases ea "
             "WHERE ea.entity_id=e.entity_id)"
+        )
+    if "memory_edges" in tables:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM memory_edges me "
+            "WHERE me.from_id=e.entity_id OR me.to_id=e.entity_id)"
         )
     if "entity_merges" in tables:
         clauses.append(

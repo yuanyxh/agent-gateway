@@ -57,6 +57,13 @@ def sha1(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()
 
 
+def line_count(data: bytes) -> int:
+    """Physical line count used for file-level lookup locators."""
+    if not data:
+        return 1
+    return data.count(b"\n") + (0 if data.endswith(b"\n") else 1)
+
+
 #: Directory names skipped for every project. A project that keeps sources
 #: under one of them would be indexed silently short, so each hit is reported.
 GENERIC_SKIP_DIRS = frozenset({"out", "target", "vendor"})
@@ -101,6 +108,7 @@ class ProjectIndex:
         self.failed_files: list[str] = []
         self._hashes: dict[str, str] = {}
         self._langs: dict[str, str] = {}
+        self._line_counts: dict[str, int] = {}
         self._loaded = False
 
     def prepare(self, paths: set[str]) -> int:
@@ -125,9 +133,11 @@ class ProjectIndex:
             self._drop_symbols(analysis)
             self._hashes.pop(rel, None)
             self._langs.pop(rel, None)
+            self._line_counts.pop(rel, None)
             self.file_paths.discard(rel)
         self._hashes.pop(path, None)
         self._langs.pop(path, None)
+        self._line_counts.pop(path, None)
         self.file_paths.discard(path)
 
     def ensure_loaded(self) -> None:
@@ -181,6 +191,7 @@ class ProjectIndex:
         self.analyses[rel] = analysis
         self._hashes[rel] = sha1(data)
         self._langs[rel] = lang
+        self._line_counts[rel] = line_count(data)
         self._add_symbols(analysis)
 
     def _add_symbols(self, analysis: FileAnalysis) -> None:
@@ -209,18 +220,31 @@ class ProjectIndex:
     def content_hash(self, path: str) -> str | None:
         return self._hashes.get(path)
 
-    def apply(self, analysis: FileAnalysis, digest: str) -> None:
+    def file_line_count(self, path: str) -> int | None:
+        return self._line_counts.get(path)
+
+    def apply(
+        self,
+        analysis: FileAnalysis,
+        digest: str,
+        line_count_value: int | None = None,
+    ) -> None:
         previous = self.analyses.get(analysis.path)
         if previous is not None:
             self._drop_symbols(previous)
         self.analyses[analysis.path] = analysis
         self._hashes[analysis.path] = digest
+        if line_count_value is None:
+            self._line_counts.pop(analysis.path, None)
+        else:
+            self._line_counts[analysis.path] = line_count_value
         self._add_symbols(analysis)
 
     def analyze_bytes(
         self, rel_path: str, lang: str, data: bytes
     ) -> tuple[FileAnalysis, str]:
         digest = sha1(data)
+        self._line_counts[rel_path] = line_count(data)
         cached = self.analyses.get(rel_path)
         if (
             cached is not None

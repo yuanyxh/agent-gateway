@@ -41,7 +41,7 @@ curl -sS http://127.0.0.1:9001/api/memory/schedules
 
 摘要服务把近期未处理的记忆聚合、精炼为文章写入 `<笔记目录>/Extracts/`，把规则类记忆写入 `<笔记目录>/MCP/Rules/`，最后在笔记目录执行 git 提交。
 
-触发入口为同步 `main()`，没有任何命令行参数；完整成功与提前跳过都返回退出码 0，未捕获异常返回非 0：
+触发入口为同步 `main()`，没有任何命令行参数；完整成功与提前跳过都返回退出码 0，租户环境变量无效返回退出码 2，未捕获异常返回非 0：
 
 ```bash
 python -c "import sys; from agent_gateway.services.summarize.summarize import main; sys.exit(main())"
@@ -51,7 +51,7 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 - `llm.model`（环境变量 `SUMMARY_MODEL`）；模型调用经本地模型代理路由，需启用 `server.proxy` 并配置能匹配该模型的提供方。
 - `MEMORY_SERVER_URL` 指向可访问的网关 REST 地址，例如 `http://127.0.0.1:9001`。
-- `NOTES_DIR` 或 `notes.dir` 指定笔记目录，缺省 `<GATEWAY_HOME>/notes`；目录应为 git 仓库，否则提交错误会写入错误日志。
+- `NOTES_DIR` 或 `notes.dir` 指定笔记目录，缺省 `<GATEWAY_HOME>/notes`；进程从 `GATEWAY_HOME`、`GATEWAY_USER_ID`、`GATEWAY_TENANT_ID`、`GATEWAY_TENANT_ROOT` 等环境绑定租户身份，且不绑定活动 scope，因此始终使用 `<笔记根目录>/`（不追加 `scopes/` 子目录）；目录应为 git 仓库，否则提交错误会写入错误日志。
 
 执行流程：
 

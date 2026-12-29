@@ -20,6 +20,8 @@ Scope ids use three formats:
 
 A principal carries readable and writable scope sets; writable scopes must be a subset of readable scopes. Local principals and principals with the `admin` role are administrators; cross-tenant scope combinations return 400, and unauthorized writes or promotion into an unwritable target return 403.
 
+Named-tenant notes are stored per bound active scope: note retrieval, dynamic skills, and model-proxy rule injection use the matching scope directory beneath `<notes root>/scopes/`, and scopes never read or write each other's files. The local tenant never adds a scope directory and always uses `<notes root>/`; named-tenant calls without a bound scope also use `<notes root>/`, and the daily summarize process binds no active scope, so its output and error log live in `<notes root>/`.
+
 ## Tenant configuration and authentication
 
 Provide multiple tenants as a JSON array in `GATEWAY_TENANTS`, or use the single-tenant variables `GATEWAY_TENANT_ID`, `GATEWAY_TENANT_ROOT`, and `GATEWAY_USER_ID`:

@@ -143,7 +143,7 @@ Scripts live in `scripts/` and run from the repository root with `PYTHONPATH=src
 | --- | --- | --- |
 | `reconcile_memory_projection.py` | Reconcile projection outbox, tombstones, and full scans | `--tenant-id`, `--dry-run`, `--apply`, `--scan`, `--limit`, `--cursor`, `--requeue-quarantine` |
 | `reconcile_memory_facts.py` | Close active fact edges supported only by retired or disputed memories | `--db`, `--dry-run`, `--limit`, `--cursor`, `--offset`, `--backup-dir` |
-| `repair_memory_graph.py` | Clean dangling edges and backfill metadata sources | `--db`, `--dry-run`, `--apply`, `--trash-dir` |
+| `repair_memory_graph.py` | Repair dangling edges, provenance, project labels and dispute retirement; hot retirement and metadata/Qdrant sync require `--worker-socket` (`--skip-metadata` defers payload sync), and the protection threshold follows `memory.protectImportance` | `--db`, `--dry-run`, `--apply`, `--trash-dir`, `--worker-socket`, `--projects-file`, `--skip-metadata` |
 | `backfill_anchor_summaries.py` | Backfill cached anchor profile summaries | `--db`, `--apply`, `--force`, `--limit`, `--cursor`, `--anchor`, `--status` |
 | `backfill_memory_anchors.py` | Backfill anchors and fact embeddings | `--db`, `--dry-run`, `--limit`, `--batch`, `--user-id`, `--embeddings-only`, `--force` |
 | `backfill_memory_facts.py` | Backfill, classify, extract, and rejudge fact edges | `--db`, `--dry-run`, `--rejudge-anchors`, `--limit`, `--cursor`, `--offset`, `--concurrency`, `--force` |

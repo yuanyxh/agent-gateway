@@ -86,6 +86,7 @@ The proxy routes by `model` in the request body:
 
 | Capability | Behavior |
 | --- | --- |
+| Rule injection | When `MCP/System_Prompts.md` exists in the request's notes directory, the rule block is inserted into every real user message; `/raw` and rewrite-skipped requests are not injected; a missing file logs a warning and skips injection |
 | Protocol conversion | When client protocol and provider `apiFormat` differ, convert requests and responses in both directions, including SSE streams; paths map between `v1/messages` and `v1/chat/completions`, and `v1/completions` maps to `v1/messages` |
 | Streaming | `stream: true` responses are forwarded as SSE; event lines are converted when protocol conversion is active |
 | Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
@@ -94,7 +95,7 @@ The proxy routes by `model` in the request body:
 | Client classifier requests | Matched by `classifierAdapters`; unmatched local rules skip content rewrites, override the model with `classifierModel`, apply adapter thinking/max_tokens settings, parse verdicts via `response`, retry once on malformed replies, and fall back to a blocking verdict when no valid verdict can be obtained |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
 
-Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists.
+Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists. The rule file follows the request's notes directory: the local tenant uses `<notes root>/MCP/System_Prompts.md`; named tenants with a bound active scope use `MCP/System_Prompts.md` inside the matching scope directory beneath `<notes root>/scopes/`, otherwise `<notes root>/MCP/System_Prompts.md`.
 
 ## Local classifier rules
 
@@ -141,11 +142,11 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
 - `/usage/summary` returns input, output, and cache-read token totals plus request counts for the selected range; the `days` parameter accepts 1–90 and defaults to 7.
-- The `usage_cost` MCP tool returns daily or lookback-range usage and computed cost per upstream model; `date` defaults to today in the selected timezone, `timezone` defaults to the current system timezone with an optional IANA name, and `days` defaults to `0` for the end date only while `N` counts back `N` days from the end date inclusive; models without a formula are marked unpriced.
+- The `usage_cost` MCP tool returns daily or lookback-range usage and computed cost per upstream model; `date` defaults to today in the selected timezone, `timezone` defaults to the current system timezone with an optional IANA name, and `days` defaults to `0` for the end date only while `N` counts back `N` days from the end date inclusive; models without a formula are marked unpriced; the tool also reports request counts grouped by request type, tool, and session (top 10 each, remaining grouped as other); session identity includes tenant, user, scope, and agent dimensions.
 - `/usage/tools` counts tool calls over `days` (1–90, default 7); older records are counted separately.
 - `/usage/layers` pages through detail records by `level` (`core`, `process`, or `other`; default `core`) with `limit` and `offset`.
 - Usage records cap the input preview at 1000 characters and core-turn user input at 2000 characters in total (per-message caps stay 200/500; over-limit values end with `…`). Only completed core turns store user input; other turns leave it empty. Historical rows are trimmed idempotently by `agent-gateway usage cleanup`, which also reclaims space.
-- The tool output log keeps the unfiltered raw tool output (no client-tag or injected-rule stripping); there is currently no filtering step, so no separate pre-filter copy is stored.
+- The tool output log keeps the unfiltered raw tool output (no client-tag or injected-rule stripping); there is currently no filtering step, so no separate pre-filter copy is stored; it also records the gap from the previous response end to this request arrival in the same session (client tool execution plus round-trip overhead).
 
 Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `tool_output.sqlite`. See [Files and logs](../reference/files-and-logs.md) for locations, retention, and logs.
 

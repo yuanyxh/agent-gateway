@@ -7,6 +7,7 @@ produce an edge.
 
 from __future__ import annotations
 
+import builtins
 import posixpath
 from typing import Iterable, Protocol, TypedDict
 
@@ -319,6 +320,126 @@ def _type_scope(analysis: FileAnalysis, line: int) -> SymbolDef | None:
     return best
 
 
+def _base_names(scope: SymbolDef) -> list[str]:
+    sig = (scope.signature or "").strip()
+    rest = ""
+    if sig.startswith(scope.name):
+        rest = sig[len(scope.name) :].strip()
+    else:
+        marker = f" {scope.name}"
+        idx = sig.find(marker)
+        if idx < 0:
+            return []
+        rest = sig[idx + len(marker) :].strip()
+    if rest.startswith("<"):
+        end = rest.find(">")
+        if end >= 0:
+            rest = rest[end + 1 :].strip()
+    if "extends" in rest:
+        rest = rest.split("extends", 1)[1]
+        rest = rest.split("implements", 1)[0].strip()
+        names: list[str] = []
+        for raw in rest.split(","):
+            item = raw.strip().split("<", 1)[0].split("(", 1)[0].strip()
+            base = item.split(".")[-1].strip()
+            if base and base.isidentifier():
+                names.append(base)
+        return names
+    if rest.startswith(":"):
+        rest = rest[1:].split("where", 1)[0].strip()
+        names = []
+        for raw in rest.split(","):
+            item = raw.strip().split("<", 1)[0].split("(", 1)[0].strip()
+            base = item.split(".")[-1].strip()
+            if base and base.isidentifier():
+                names.append(base)
+        return names
+    if not (rest.startswith("(") and rest.endswith(")")):
+        return []
+    names = []
+    depth = 0
+    current = ""
+    for ch in rest[1:-1] + ",":
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            item = current.strip()
+            current = ""
+            if not item or "=" in item or "*" in item:
+                continue
+            item = item.split("[", 1)[0].strip()
+            base = item.split(".")[-1].strip()
+            if base and base.isidentifier():
+                names.append(base)
+            continue
+        current += ch
+    return names
+
+
+def _named_symbols(
+    analysis: FileAnalysis, index: SymbolIndex, name: str
+) -> list[SymbolDef]:
+    seen: set[tuple[str, str, int]] = set()
+    found: list[SymbolDef] = []
+    for item in [*analysis.symbols, *index.by_name.get(name, ())]:
+        if item.name != name:
+            continue
+        key = (item.path, item.name, item.start_line)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(item)
+    return found
+
+
+def _super_method(
+    scope: SymbolDef,
+    reference: Reference,
+    analysis: FileAnalysis,
+    index: SymbolIndex,
+    seen: set[tuple[str, str, int]] | None = None,
+) -> SymbolDef | None:
+    visited = set() if seen is None else seen
+    key = (scope.path, scope.name, scope.start_line)
+    if key in visited:
+        return None
+    visited.add(key)
+    for base_name in _base_names(scope):
+        bases = [
+            item
+            for item in _named_symbols(analysis, index, base_name)
+            if item.kind in TYPE_KINDS and _family(item.path) == _family(scope.path)
+        ]
+        bases.sort(
+            key=lambda item: (
+                item.path != scope.path,
+                item.path != analysis.path,
+                item.start_line,
+            )
+        )
+        for base in bases:
+            methods = [
+                item
+                for item in [
+                    *analysis.symbols,
+                    *index.by_name.get(reference.raw_name, ()),
+                ]
+                if item.name == reference.raw_name
+                and item.path == base.path
+                and base.start_line <= item.start_line
+                and item.end_line <= base.end_line
+                and _kind_matches(reference.kind, item.kind)
+            ]
+            if methods:
+                return _choose(methods, reference.kind)
+            nested = _super_method(base, reference, analysis, index, visited)
+            if nested is not None:
+                return nested
+    return None
+
+
 def _receiver_module_paths(
     analysis: FileAnalysis, receiver: str, paths: PathIndex
 ) -> set[str]:
@@ -418,6 +539,29 @@ def _receiver_is_project(
     return _module_path(receiver, paths, analysis.path) is not None
 
 
+def _python_external(
+    reference: Reference, analysis: FileAnalysis | None, paths: PathIndex | None
+) -> bool:
+    """Python builtins and names imported from modules outside the project."""
+    if analysis is None or not analysis.path.endswith(".py"):
+        return False
+    name = reference.raw_name
+    if name in builtins.__dict__:
+        return True
+    if paths is None:
+        return False
+    for imported in analysis.imports:
+        if imported.level:
+            continue
+        names = set(imported.names)
+        names.update(local for local, _original in imported.aliases)
+        if name not in names:
+            continue
+        if not import_paths(analysis.path, imported, paths):
+            return True
+    return False
+
+
 def _external_reason(
     reference: Reference,
     index: SymbolIndex | None = None,
@@ -436,6 +580,8 @@ def _external_reason(
     if reference.raw_name in EXTERNAL_TYPE_NAMES:
         return "external"
     if reference.kind == "call" and reference.raw_name in EXTERNAL_CALL_NAMES:
+        return "external"
+    if _python_external(reference, analysis, paths):
         return "external"
     return None
 
@@ -568,8 +714,27 @@ def resolve_file(
             )
             continue
 
+        if receiver == "super":
+            scope = _type_scope(analysis, reference.line)
+            target = (
+                _super_method(scope, reference, analysis, index)
+                if scope is not None
+                else None
+            )
+            if target is not None:
+                edges.append(
+                    _edge(
+                        reference,
+                        target,
+                        "local" if target.path == analysis.path else "import_scoped",
+                    )
+                )
+            else:
+                unresolved.append(_unresolved(reference, "no_binding"))
+            continue
+
         local_pool = analysis.symbols
-        if receiver in ("self", "super", "this", "cls"):
+        if receiver in ("self", "this", "cls"):
             scope = _type_scope(analysis, reference.line)
             if scope is not None:
                 scoped_pool = [

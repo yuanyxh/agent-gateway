@@ -16,6 +16,7 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 import asyncio  # noqa: E402
 
 from agent_gateway.core import config  # noqa: E402
+from agent_gateway.core.config_defaults import AnchorRelevanceConfig  # noqa: E402
 from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core.models import model_spec  # noqa: E402
 from agent_gateway.core.settings import StorageLayout  # noqa: E402
@@ -358,6 +359,13 @@ class _BrokenReranker:
 
 class RelevanceSelectionTest(unittest.TestCase):
     def setUp(self) -> None:
+        relevance = mock.patch.object(
+            config,
+            "memory_anchors_relevance",
+            return_value=AnchorRelevanceConfig(core_slots=("residence", "spouse")),
+        )
+        relevance.start()
+        self.addCleanup(relevance.stop)
         self.facts = [
             {
                 "edge_id": index,

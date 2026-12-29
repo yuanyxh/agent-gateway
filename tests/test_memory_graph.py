@@ -304,11 +304,13 @@ class LinkTest(_GraphCase):
             db_path=self.db,
             importance=8,
             importance_source="scored",
+            protected=True,
         )
 
         meta = self.node_row(node_id)["metadata"]
         self.assertTrue(meta["title_truncated"])
         self.assertEqual(meta["importance_source"], "scored")
+        self.assertTrue(meta["protected"])
 
     def test_cold_write_links_back_to_sources(self) -> None:
         self.node("h1")

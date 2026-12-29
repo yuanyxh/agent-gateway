@@ -3,6 +3,7 @@
 import asyncio
 from typing import Any
 import json
+import os
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -363,6 +364,7 @@ def create_app(
 
 
 def main() -> None:
+    os.environ["GATEWAY_LOG_ROLE"] = "token-proxy"
     try:
         contexts = load_tenant_contexts_strict()
         if not contexts:
@@ -379,9 +381,6 @@ def main() -> None:
         )
         sys.exit(2)
     context = contexts[0]
-    import os
-
-    os.environ["GATEWAY_LOG_ROLE"] = "token-proxy"
     os.environ["GATEWAY_TENANT_ID"] = context.tenant_id
     cfg = get_proxy_config(context)
     if not cfg.providers:

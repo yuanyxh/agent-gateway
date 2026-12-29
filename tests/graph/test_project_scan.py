@@ -14,6 +14,8 @@ from agent_gateway.core import config_loader
 from agent_gateway.core.types import JsonValue, require_object
 from agent_gateway.services.graph import indexer, project_scan
 from agent_gateway.services.graph.analysis import MAX_FILE_BYTES
+from agent_gateway.services.graph.store import GraphStore
+from agent_gateway.services.graph.constants import ENGINE_VERSION, SCHEMA_VERSION
 
 
 def _stats(result: dict[str, object]) -> dict[str, JsonValue]:
@@ -46,22 +48,28 @@ class ProjectScanTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_sync_builds_agent_gateway_db(self) -> None:
-        result = project_scan.sync(str(self.root), "2", "1")
+        result = project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         self.assertTrue(result["ok"])
         stats = _stats(result)
         self.assertEqual(stats["files"], 2)
         self.assertEqual(stats["symbols"], 2)
         self.assertEqual(stats["edges"], 2)
-        self.assertTrue(
-            (self.root / "home" / ".agent-gateway" / "graph.sqlite").is_file()
-        )
+        db_path = self.root / "home" / ".agent-gateway" / "graph.sqlite"
+        self.assertTrue(db_path.is_file())
+        conn = sqlite3.connect(db_path)
+        try:
+            rows = dict(conn.execute("SELECT path, line_count FROM files"))
+        finally:
+            conn.close()
+        self.assertEqual(rows["a.py"], 2)
+        self.assertEqual(rows["b.py"], 4)
 
     def test_sync_is_idempotent(self) -> None:
-        project_scan.sync(str(self.root), "2", "1")
+        project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         before = (
             (self.root / "home" / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
         )
-        project_scan.sync(str(self.root), "2", "1")
+        project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         after = (
             (self.root / "home" / ".agent-gateway" / "graph.sqlite").stat().st_mtime_ns
         )
@@ -69,9 +77,9 @@ class ProjectScanTest(unittest.TestCase):
 
     def test_head_change_forces_rebuild(self) -> None:
         with mock.patch.object(project_scan, "_git_head", return_value="aaa"):
-            project_scan.sync(str(self.root), "2", "1")
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         with mock.patch.object(project_scan, "_git_head", return_value="bbb"):
-            project_scan.sync(str(self.root), "2", "1")
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         conn = sqlite3.connect(self.root / "home" / ".agent-gateway" / "graph.sqlite")
         try:
             value = conn.execute(
@@ -93,14 +101,14 @@ class ProjectScanTest(unittest.TestCase):
 
     def test_same_head_keeps_graph(self) -> None:
         with mock.patch.object(project_scan, "_git_head", return_value="aaa"):
-            project_scan.sync(str(self.root), "2", "1")
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
             first = self._meta("built_at")
-            project_scan.sync(str(self.root), "2", "1")
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
             second = self._meta("built_at")
         self.assertEqual(first, second)
 
     def test_index_file_writes_and_remove_deletes(self) -> None:
-        project_scan.sync(str(self.root), "2", "1")
+        project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         response = indexer.handle_line(
             json.dumps({"op": "index_file", "root": str(self.root), "path": "b.py"})
         )
@@ -117,16 +125,84 @@ class ProjectScanTest(unittest.TestCase):
 
     def test_index_file_refreshes_freshness_meta(self) -> None:
         with mock.patch.object(project_scan, "_git_head", return_value="aaa"):
-            project_scan.sync(str(self.root), "2", "1")
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         built_at = self._meta("built_at")
         with mock.patch.object(project_scan, "_git_head", return_value="bbb"):
             response = indexer.handle_line(
                 json.dumps({"op": "index_file", "root": str(self.root), "path": "b.py"})
             )
         self.assertTrue(response["ok"])
-        self.assertEqual(self._meta("git_head"), "bbb")
+        self.assertEqual(self._meta("git_head"), "aaa")
+        self.assertEqual(self._meta("git_clean"), "0")
         self.assertEqual(self._meta("built_at"), built_at)
         self.assertTrue(self._meta("updated_at"))
+
+    def test_missing_git_head_forces_rebuild(self) -> None:
+        stamps = iter(["2026-01-01T00:00:00.000Z", "2026-01-01T00:00:01.000Z"])
+        with (
+            mock.patch.object(project_scan, "_git_head", return_value=""),
+            mock.patch.object(project_scan, "format_utc_timestamp", side_effect=stamps),
+        ):
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
+            first = self._meta("built_at")
+        with (
+            mock.patch.object(project_scan, "_git_head", return_value="aaa"),
+            mock.patch.object(project_scan, "format_utc_timestamp", side_effect=stamps),
+        ):
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
+        self.assertEqual(self._meta("git_head"), "aaa")
+        self.assertNotEqual(first, self._meta("built_at"))
+
+    def test_tree_change_forces_rebuild(self) -> None:
+        stamps = iter(["2026-01-01T00:00:00.000Z", "2026-01-01T00:00:01.000Z"])
+        with (
+            mock.patch.object(project_scan, "_git_head", return_value="aaa"),
+            mock.patch.object(project_scan, "_git_tree", return_value="tree-1"),
+            mock.patch.object(project_scan, "format_utc_timestamp", side_effect=stamps),
+        ):
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
+            first = self._meta("built_at")
+        with (
+            mock.patch.object(project_scan, "_git_head", return_value="aaa"),
+            mock.patch.object(project_scan, "_git_tree", return_value="tree-2"),
+            mock.patch.object(project_scan, "format_utc_timestamp", side_effect=stamps),
+        ):
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
+        self.assertEqual(self._meta("git_tree"), "tree-2")
+        self.assertNotEqual(first, self._meta("built_at"))
+
+    def test_head_matches_requires_clean_full_build(self) -> None:
+        with (
+            mock.patch.object(project_scan, "_git_head", return_value="aaa"),
+            mock.patch.object(project_scan, "_git_tree", return_value="tree-1"),
+            mock.patch.object(project_scan, "_worktree_clean", return_value=True),
+        ):
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
+            db = GraphStore(str(self.root / "home" / ".agent-gateway" / "graph.sqlite"))
+            try:
+                self.assertTrue(project_scan.head_matches(db, str(self.root)))
+                project_scan.stamp_freshness(db, str(self.root))
+                self.assertFalse(project_scan.head_matches(db, str(self.root)))
+            finally:
+                db.close()
+
+    def test_head_matches_rejects_dirty_worktree(self) -> None:
+        with (
+            mock.patch.object(project_scan, "_git_head", return_value="aaa"),
+            mock.patch.object(project_scan, "_git_tree", return_value="tree-1"),
+            mock.patch.object(project_scan, "_worktree_clean", return_value=True),
+        ):
+            project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
+        db = GraphStore(str(self.root / "home" / ".agent-gateway" / "graph.sqlite"))
+        try:
+            with (
+                mock.patch.object(project_scan, "_git_head", return_value="aaa"),
+                mock.patch.object(project_scan, "_git_tree", return_value="tree-1"),
+                mock.patch.object(project_scan, "_worktree_clean", return_value=False),
+            ):
+                self.assertFalse(project_scan.head_matches(db, str(self.root)))
+        finally:
+            db.close()
 
     def test_status_reports_missing_db(self) -> None:
         status = indexer.handle_line(
@@ -135,10 +211,26 @@ class ProjectScanTest(unittest.TestCase):
         self.assertFalse(status["up_to_date"])
         self.assertEqual(status["stats"]["files"], 0)
 
+    def test_sync_log_reports_graph_counts(self) -> None:
+        with mock.patch.object(indexer, "logger") as logger:
+            response = indexer.handle_line(
+                json.dumps({"op": "sync", "root": str(self.root)})
+            )
+            indexer.handle_line(json.dumps({"op": "sync", "root": str(self.root)}))
+        self.assertTrue(response["ok"])
+        entries = [json.loads(call.args[0]) for call in logger.info.call_args_list]
+        sync_entries = [entry for entry in entries if entry.get("op") == "sync"]
+        self.assertEqual(len(sync_entries), 2)
+        stats = _stats(response)
+        self.assertEqual(sync_entries[0]["edge_count"], stats["edges"])
+        self.assertEqual(sync_entries[0]["unresolved_count"], stats["unresolved"])
+        self.assertGreater(sync_entries[0]["edge_count"], 0)
+        self.assertEqual(sync_entries[1]["edge_count"], stats["edges"])
+
     def test_sync_skips_oversized_file(self) -> None:
         (self.root / "big.py").write_bytes(b"#" * (MAX_FILE_BYTES + 1))
         with mock.patch.object(project_scan, "logger") as logger:
-            result = project_scan.sync(str(self.root), "2", "1")
+            result = project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         self.assertTrue(result["ok"])
         self.assertEqual(_stats(result)["files"], 2)
         events = [json.loads(call.args[0]) for call in logger.warning.call_args_list]
@@ -153,7 +245,7 @@ class ProjectScanTest(unittest.TestCase):
 
     def test_partial_parse_is_recorded_in_diagnostics(self) -> None:
         (self.root / "broken.py").write_text("def broken(:\n    pass\n")
-        result = project_scan.sync(str(self.root), "2", "1")
+        result = project_scan.sync(str(self.root), ENGINE_VERSION, SCHEMA_VERSION)
         self.assertEqual(result["partial_parse_files"], 1)
         conn = sqlite3.connect(self.root / "home" / ".agent-gateway" / "graph.sqlite")
         try:

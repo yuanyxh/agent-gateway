@@ -1,7 +1,8 @@
 """Per-request proxy state."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
+import time
 from typing import Any
 
 from aiohttp import web
@@ -63,6 +64,7 @@ class _ProxyState:
     policy: RequestPolicy | None = None
     #: Model actually sent upstream after alias/classifier resolution (billing key).
     upstream_model: str = ""
+    request_started_at: float = field(default_factory=time.time)
 
     @property
     def skip_rewrites(self) -> bool:
@@ -83,7 +85,9 @@ async def handle_proxy(request: web.Request) -> web.StreamResponse:
     path = _upstream_path(request.path)
     if request.method == "GET" and path == "v1/models":
         return await _handle_models(request)
+    started = time.time()
     state = await _prepare_request(request, path, raw=raw, cfg=cfg)
+    state.request_started_at = started
     strict = (
         request.headers.get(llm_contract.INTERNAL_ROUTE_HEADER, "")
         == llm_contract.INTERNAL_ROUTE_STRICT

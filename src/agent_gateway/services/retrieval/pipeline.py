@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import contextvars
 import re
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from agent_gateway.core.config_defaults import RETRIEVAL_DEFAULTS
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.scope import bind_scope_filter, current_scope_filter
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.services.retrieval import trace as trace_mod
 from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.fusion.score import RRFFusion
@@ -22,6 +24,20 @@ from agent_gateway.services.retrieval.types import (
 )
 
 logger = setup_logging("server")
+
+#: Passes and arms are independent reads; separate pools keep nested waits safe.
+_PASS_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="retrieval-pass")
+_ARM_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="retrieval-arm")
+
+
+def _submit(
+    pool: ThreadPoolExecutor,
+    func: Callable[..., Any],
+    *args: Any,
+) -> Future[Any]:
+    copied = contextvars.copy_context()
+    return pool.submit(copied.run, func, *args)
+
 
 Expander = Callable[
     [Query, list[RetrievedItem], dict[str, Any] | None], list[RetrievedItem]
@@ -178,10 +194,25 @@ class Pipeline:
         for stage in self.stages:
             if stage.only_if_empty and seen:
                 break
-            results = [
-                self._run_arm(arm, query, arm_limit, filters, scope_filter)
-                for arm in stage.arms
-            ]
+            if len(stage.arms) <= 1:
+                results = [
+                    self._run_arm(arm, query, arm_limit, filters, scope_filter)
+                    for arm in stage.arms
+                ]
+            else:
+                pending = [
+                    _submit(
+                        _ARM_POOL,
+                        self._run_arm,
+                        arm,
+                        query,
+                        arm_limit,
+                        filters,
+                        scope_filter,
+                    )
+                    for arm in stage.arms
+                ]
+                results = [future.result() for future in pending]
             collected.extend(results)
             for result in results:
                 seen.update(row.id for row in result.items)
@@ -276,18 +307,57 @@ class Pipeline:
 
         retrieve_started = time.perf_counter()
         passes: list[tuple[str, list[ArmResult]]] = []
-        for label, variant in self._query_variants(query):
-            passes.append(
-                (label, self._retrieve(variant, limit, filters, resolved_scope))
-            )
+        variants = self._query_variants(query)
+        if len(variants) <= 1:
+            for label, variant in variants:
+                passes.append(
+                    (label, self._retrieve(variant, limit, filters, resolved_scope))
+                )
+        else:
+            pending = [
+                (
+                    label,
+                    _submit(
+                        _PASS_POOL,
+                        self._retrieve,
+                        variant,
+                        limit,
+                        filters,
+                        resolved_scope,
+                    ),
+                )
+                for label, variant in variants
+            ]
+            passes = [(label, future.result()) for label, future in pending]
         # Each extra pass costs an embedding round trip, so terms only run when
         # the base passes leave the result short.
         seen_ids = {item.id for _, arms in passes for arm in arms for item in arm.items}
         if len(seen_ids) < limit:
-            for label, variant in self._term_variants(query):
-                passes.append(
-                    (label, self._retrieve(variant, limit, filters, resolved_scope))
-                )
+            term_variants = self._term_variants(query)
+            if len(term_variants) <= 1:
+                for label, variant in term_variants:
+                    passes.append(
+                        (
+                            label,
+                            self._retrieve(variant, limit, filters, resolved_scope),
+                        )
+                    )
+            else:
+                pending = [
+                    (
+                        label,
+                        _submit(
+                            _PASS_POOL,
+                            self._retrieve,
+                            variant,
+                            limit,
+                            filters,
+                            resolved_scope,
+                        ),
+                    )
+                    for label, variant in term_variants
+                ]
+                passes.extend((label, future.result()) for label, future in pending)
         latency["retrieve"] = round((time.perf_counter() - retrieve_started) * 1000, 2)
 
         # Narrowing runs before fusion truncates, or a matching row ranked below
@@ -370,7 +440,11 @@ class Pipeline:
         if self.reranker is not None and rerank_input:
             rerank_started = time.perf_counter()
             try:
-                ranked = self.reranker(query, rerank_input)
+                if self._context is not None:
+                    with bind_tenant_context(self._context):
+                        ranked = self.reranker(query, rerank_input)
+                else:
+                    ranked = self.reranker(query, rerank_input)
             except Exception as e:  # noqa: BLE001 - reranking must not kill the call
                 logger.warning(f"[pipeline:{self.name}] rerank failed: {e!r}")
             else:

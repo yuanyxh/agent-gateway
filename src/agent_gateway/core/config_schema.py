@@ -12,6 +12,7 @@ from typing import Any, TypedDict
 
 from agent_gateway.core.config import _YAML_FALLBACKS
 from agent_gateway.core.config_defaults import (
+    AnchorRelevanceConfig,
     CacheConfig,
     LlmConfig,
     ObserveConfig,
@@ -411,6 +412,61 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     float_key(
         "memory.anchors.score.importanceWeight",
         0.1,
+        owner=OWNER_GATEWAY,
+    )
+    relevance = AnchorRelevanceConfig()
+    float_key(
+        "memory.anchors.relevance.lexicalWeight",
+        relevance.lexical_weight,
+        low=0.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.anchors.relevance.vectorWeight",
+        relevance.vector_weight,
+        low=0.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.anchors.relevance.profileWeight",
+        relevance.profile_weight,
+        low=0.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.anchors.relevance.coreBoost",
+        relevance.core_boost,
+        low=0.0,
+        owner=OWNER_GATEWAY,
+    )
+    list_key(
+        "memory.anchors.relevance.coreSlots",
+        list(relevance.core_slots),
+        owner=OWNER_GATEWAY,
+        constraints={"items": {"type": "string"}},
+    )
+    int_key(
+        "memory.anchors.relevance.coreDirectLimit",
+        relevance.core_direct_limit,
+        low=0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.anchors.relevance.maxCandidates",
+        relevance.max_candidates,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.anchors.relevance.embedBatch",
+        relevance.embed_batch,
+        low=1,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.anchors.relevance.sqliteChunk",
+        relevance.sqlite_chunk,
+        low=1,
         owner=OWNER_GATEWAY,
     )
 

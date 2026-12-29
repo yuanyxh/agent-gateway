@@ -484,7 +484,9 @@ def _inherited_importance(source_memory_ids: list[str] | None) -> tuple[int, str
         return 5, "default"
     metas = [(node.get("metadata") or {}) for node in nodes.values()]
     values = [int(meta.get("importance") or 5) for meta in metas]
-    sources = [str(meta.get("importance_source") or "default") for meta in metas]
+    from agent_gateway.services.memory import projection as memory_projection
+
+    sources = [memory_projection.importance_source(meta) for meta in metas]
     return (max(values) if values else 5), (
         "scored" if "scored" in sources else "default"
     )

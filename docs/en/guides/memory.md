@@ -43,6 +43,7 @@ Example `recall` arguments:
 - `keywords` is the main query and `query` adds a one-sentence semantic query; both are merged, deduplicated, and ranked.
 - Only current memories are returned by default. `include_superseded` and `include_archived` add superseded history and archived entries respectively; deleted memories are never returned.
 - Results cut by budget or count report how many remain and why they were trimmed. See [Retrieval](retrieval.md) for statuses and ranking.
+- Result ids are stable node ids; cold-tier historical entries can be passed directly to `memory_get`.
 - `catch_up` takes `since_days` (default 3), `limit` (default 50), `offset`, `max_chars`, and `include_superseded`, for example `{"since_days": 7, "limit": 20}`; `memory_get` takes `{"node_id": "<memory-id>"}`; `forget` takes `{"memory_id": "<memory-id>", "layer": "hot"}` (or `point_id` for cold); `set_memory_processed` takes `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`.
 
 ## Lifecycle and status

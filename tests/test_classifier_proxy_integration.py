@@ -14,6 +14,7 @@ from unittest import mock
 
 from agent_gateway.services.classifier.engine import reset_engines
 from agent_gateway.services.proxy import usage_constants
+from agent_gateway.services.proxy.usage_extract import compute_session_key
 from tests.test_token_proxy import ProxyTestBase
 
 
@@ -257,6 +258,16 @@ class LocalClassifierProxyTests(ProxyTestBase):
         self.assertIn("rule=allow-readonly", detail)
         self.assertIn("decision=allow", detail)
         self.assertEqual(self._usage_previews(), ("", "", ""))
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            row = conn.execute(
+                "SELECT session_key FROM api_usage ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(
+            row[0],
+            compute_session_key(
+                _chat_body("ls -la"), context=self._proxy_config.context
+            ),
+        )
 
     async def test_block_short_circuits_with_category(self) -> None:
         resp = await self.proxy.post(

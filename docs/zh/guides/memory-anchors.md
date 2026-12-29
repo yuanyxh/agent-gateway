@@ -82,6 +82,13 @@ PYTHONPATH=src .venv/bin/python scripts/backfill_anchor_summaries.py \
 | 3 | `memory.anchors.recall.maxRelated` | 相关锚点数上限 |
 | 2000 | `memory.anchors.recall.maxChars` | 召回注入画像字符预算 |
 | 8 | `memory.anchors.recall.maxFacts` | 召回注入事实数上限（1 到 20） |
+| 0.35 | `memory.anchors.relevance.lexicalWeight` | 词面权重（`0` 关闭）；同类键 `vectorWeight`、`profileWeight`、`coreBoost` |
+| `[]` | `memory.anchors.relevance.coreSlots` | 核心 slot 列表；默认不启用核心加权与直通 |
+| 3 | `memory.anchors.relevance.coreDirectLimit` | 核心 slot 直通上限（`0` 关闭） |
+| 20 | `memory.anchors.relevance.maxCandidates` | 粗排候选池上限 |
+| 0.0 | `retrieval.rerank.minScore` | 重排 logit 判定门槛 |
+
+锚点事实相关性先按词面、向量与画像先验加权，可选的 `coreSlots` 事实参与核心加权与直通，再交给可选的本地重排器；各信号权重可单独置 `0` 关闭，默认不启用核心 slot。调整排序参数前应在同一评测集对比首位命中率与返回上下文字数。
 
 完整键与默认值见[配置参考](../configuration.md)与[配置契约](../../../contracts/config.json)。
 

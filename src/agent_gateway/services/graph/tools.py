@@ -9,13 +9,13 @@ from __future__ import annotations
 import os
 import secrets
 import sqlite3
-import urllib.parse
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, TypeAlias
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.db import connect_readonly
 from agent_gateway.core.conventions import (
     TOOL_STATUS_ERROR,
     TOOL_STATUS_NO_MATCH,
@@ -58,11 +58,9 @@ def _trace(prefix: str) -> str:
 
 @contextmanager
 def _read(db_path: str) -> Iterator[sqlite3.Connection]:
-    uri = "file:" + urllib.parse.quote(os.path.abspath(db_path)) + "?mode=ro"
-    connection = sqlite3.connect(uri, uri=True, timeout=5.0)
+    connection = connect_readonly(db_path)
     connection.row_factory = sqlite3.Row
     try:
-        connection.execute("PRAGMA query_only=ON")
         connection.execute("PRAGMA busy_timeout=5000")
         connection.execute("BEGIN")
         yield connection
@@ -90,7 +88,7 @@ def _built_at(connection: sqlite3.Connection) -> str | None:
         row = connection.execute(
             "SELECT value FROM meta WHERE key='built_at'"
         ).fetchone()
-    except sqlite3.Error:
+    except (sqlite3.Error, FileNotFoundError):
         return None
     return row["value"] if row else None
 
@@ -140,12 +138,29 @@ def _symbol_result(connection: sqlite3.Connection, row: sqlite3.Row) -> dict[str
 
 def _file_result(connection: sqlite3.Connection, path: str) -> dict[str, Any]:
     count, top = _caller_context(connection, f"file:{path}")
+    lines = 0
+    try:
+        row = connection.execute(
+            "SELECT line_count FROM files WHERE path=?", (path,)
+        ).fetchone()
+        if row is not None:
+            lines = int(row[0] or 0)
+    except (sqlite3.Error, FileNotFoundError):
+        lines = 0
+    if lines <= 0:
+        span = connection.execute(
+            "SELECT COALESCE(MAX(end_line), 0) FROM symbols WHERE path=?",
+            (path,),
+        ).fetchone()
+        lines = int(span[0] or 0) if span is not None else 0
+    if lines <= 0:
+        lines = 1
     return {
         "name": os.path.basename(path),
         "kind": "file",
         "file": path,
-        "startLine": 0,
-        "endLine": 0,
+        "startLine": 1,
+        "endLine": lines,
         "callerCount": count,
         "topCallers": top,
         "resolver": "filesystem",
@@ -181,7 +196,7 @@ def _coverage(db_path: str) -> dict[str, Any] | None:
     try:
         with _read(db_path) as connection:
             return _overview(connection)
-    except sqlite3.Error:
+    except (sqlite3.Error, FileNotFoundError):
         return None
 
 
@@ -336,7 +351,7 @@ def tool_project_lookup(
                         "trace_id": trace_id,
                     }
                 overview = _overview(connection)
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, FileNotFoundError) as exc:
             return {
                 "status": TOOL_STATUS_ERROR,
                 "query": "",
@@ -373,7 +388,7 @@ def tool_project_lookup(
             if not results:
                 file_rows = _query_files(connection, query, file_path, limit)
                 results = [_file_result(connection, row["path"]) for row in file_rows]
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, FileNotFoundError) as exc:
         return {
             "status": TOOL_STATUS_ERROR,
             "query": query,
@@ -761,7 +776,7 @@ def tool_project_impact(
                 for entry in entries:
                     entry["item"]["direction"] = entry["direction"]
             groups, truncated, total = _entries_to_groups(entries, limit)
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, FileNotFoundError) as exc:
         return {
             "status": TOOL_STATUS_ERROR,
             "target": empty_target,

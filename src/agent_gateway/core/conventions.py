@@ -303,10 +303,12 @@ MESH_ERROR_HTTP_STATUS: dict[str, int | None] = {
 
 class HealthStatus(StrEnum):
     OK = "ok"
+    DEGRADED = "degraded"
 
 
 HEALTH_STATUSES = tuple(item.value for item in HealthStatus)
 HEALTH_STATUS_OK = HealthStatus.OK.value
+HEALTH_STATUS_DEGRADED = HealthStatus.DEGRADED.value
 HEALTH_STATUS_FIELD = "status"
 HEALTH_ERROR_FIELD = "error"
 HEALTH_SERVICE_FIELD = "service"

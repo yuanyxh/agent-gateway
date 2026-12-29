@@ -83,7 +83,8 @@ def init_db(context: TenantContext | None = None) -> None:
             tenant_id TEXT,
             user_id TEXT,
             scope_id TEXT,
-            agent_id TEXT
+            agent_id TEXT,
+            session_key TEXT
         );
         CREATE TABLE IF NOT EXISTS usage_field_cache (
             provider TEXT NOT NULL,
@@ -209,6 +210,9 @@ def init_db(context: TenantContext | None = None) -> None:
         if scope_column not in columns:
             conn.execute(f"ALTER TABLE api_usage ADD COLUMN {scope_column} TEXT")
             conn.commit()
+    if "session_key" not in columns:
+        conn.execute("ALTER TABLE api_usage ADD COLUMN session_key TEXT")
+        conn.commit()
 
     gateway_columns = [
         row[1] for row in conn.execute("PRAGMA table_info(gateway_log)").fetchall()
@@ -238,6 +242,9 @@ def init_db(context: TenantContext | None = None) -> None:
         conn.execute("ALTER TABLE api_usage DROP COLUMN project_path")
     if "estimated_cost_usd" in columns:
         conn.execute("ALTER TABLE api_usage DROP COLUMN estimated_cost_usd")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_api_usage_session ON api_usage(session_key)"
+    )
     conn.commit()
 
     # Fix history: a first-day interruption (stop_reason empty string '') was backfilled to
@@ -446,7 +453,8 @@ def init_tool_output_db(context: TenantContext | None = None) -> None:
             route_tier TEXT,
             session_key TEXT,
             tenant_id TEXT,
-            user_id TEXT
+            user_id TEXT,
+            duration_ms INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_tool_output_timestamp ON tool_output_log(timestamp);
         CREATE INDEX IF NOT EXISTS idx_tool_output_tool_name ON tool_output_log(tool_name);
@@ -459,6 +467,8 @@ def init_tool_output_db(context: TenantContext | None = None) -> None:
     for col in ("output_text_raw", "session_key", "tenant_id", "user_id"):
         if col not in existing:
             conn.execute(f"ALTER TABLE tool_output_log ADD COLUMN {col} TEXT")
+    if "duration_ms" not in existing:
+        conn.execute("ALTER TABLE tool_output_log ADD COLUMN duration_ms INTEGER")
 
     # The session_key index must be created **after** the migration: the old DB must
     # first gain that column, otherwise "CREATE INDEX referencing a non-existent column"

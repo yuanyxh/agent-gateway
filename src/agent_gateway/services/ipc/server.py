@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.principal import Principal, ScopeError, ScopeRef
 from agent_gateway.core.scope import (
@@ -367,15 +368,22 @@ class IpcServer:
                     )
                 )
                 return
-            with (
-                bind_tenant_context(request.tenant),
-                bind_identity(principal, scope_ref, scope_filter),
-            ):
-                result = (
-                    await asyncio.wait_for(coro, timeout=timeout)
-                    if timeout is not None
-                    else await coro
-                )
+            trace_token = (
+                trace_context.bind(request.trace_id) if request.trace_id else None
+            )
+            try:
+                with (
+                    bind_tenant_context(request.tenant),
+                    bind_identity(principal, scope_ref, scope_filter),
+                ):
+                    result = (
+                        await asyncio.wait_for(coro, timeout=timeout)
+                        if timeout is not None
+                        else await coro
+                    )
+            finally:
+                if trace_token is not None:
+                    trace_context.reset(trace_token)
             await send(
                 RpcResponse(
                     request.request_id, result, trace_id=request.trace_id

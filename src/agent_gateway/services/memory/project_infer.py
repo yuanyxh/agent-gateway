@@ -70,3 +70,20 @@ def infer_project(
         if project:
             return project
     return ""
+
+
+def single_source_project(
+    source_files: list[str],
+    *,
+    projects: tuple[str, ...] | list[str] | None = None,
+) -> str:
+    """One project only when every non-empty source path names the same one."""
+    found: set[str] = set()
+    for raw in source_files or []:
+        if not str(raw or "").strip():
+            continue
+        project = infer_project([str(raw)], projects=projects)
+        if not project:
+            return ""
+        found.add(project)
+    return next(iter(found)) if len(found) == 1 else ""

@@ -1,5 +1,6 @@
 """Quality gate for memory facts."""
 
+import contextvars
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -164,10 +165,15 @@ def _quality_llm_review(
         valid = [v for v in votes if v in ("keep", "drop")]
         return m, valid.count("drop") == sum_constants.memory_quality_review_votes()
 
+    contexts = [contextvars.copy_context() for _ in reviews]
     with ThreadPoolExecutor(
         max_workers=sum_constants.memory_quality_llm_threads()
     ) as ex:
-        results = list(ex.map(vote, reviews))
+        futures = [
+            ex.submit(ctx.run, vote, item)
+            for ctx, item in zip(contexts, reviews, strict=True)
+        ]
+        results = [future.result() for future in futures]
     kept = [m for m, is_drop in results if not is_drop]
     dropped = [m for m, is_drop in results if is_drop]
     return kept, dropped

@@ -703,7 +703,8 @@
   },
   "health": {
     "statuses": [
-      "ok"
+      "ok",
+      "degraded"
     ],
     "status_field": "status",
     "error_field": "error",

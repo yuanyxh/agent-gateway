@@ -268,6 +268,7 @@ class EdgeTenantRoutingTests(unittest.TestCase):
             self.client.health_fail = True
             degraded = client.get("/health", headers=headers)
         self.assertEqual(degraded.status_code, 200)
+        self.assertEqual(degraded.json()["status"], "degraded")
         self.assertFalse(degraded.json()["ready"])
         self.assertEqual(
             degraded.json()["components"]["memory_worker"]["status"], "unavailable"

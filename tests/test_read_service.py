@@ -1,8 +1,10 @@
 """read_url failures keep a concrete error_code in the retrieval trace."""
 
+import json
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
@@ -84,6 +86,80 @@ class ReadFailureTraceTest(unittest.TestCase):
         self.assertEqual(
             read_service._dominant_failure([{"error_code": "http_403"}]), "blocked"
         )
+
+
+class RendererFailureTest(unittest.TestCase):
+    def _run_failure(
+        self, page: dict[str, object], stderr: str = ""
+    ) -> tuple[str, str]:
+        proc = SimpleNamespace(
+            returncode=1,
+            stdout=json.dumps(page) + "\n",
+            stderr=stderr,
+        )
+        with (
+            mock.patch.object(
+                read_service,
+                "_renderer_spec",
+                return_value=read_service.RendererSpec(("renderer",)),
+            ),
+            mock.patch(
+                "agent_gateway.services.read.read_service.subprocess.run",
+                return_value=proc,
+            ),
+        ):
+            with self.assertRaises(read_service.RenderError) as caught:
+                read_service._fetch_rendered("https://example.com")
+        return caught.exception.code, str(caught.exception)
+
+    def test_timeout_status_maps_to_render_timeout_code(self) -> None:
+        code, message = self._run_failure(
+            {
+                "ok": False,
+                "status": "render_timeout",
+                "error": "render timed out",
+            }
+        )
+        self.assertEqual(code, "render_timeout")
+        self.assertIn("render_timeout", message)
+        self.assertIn("render timed out", message)
+
+    def test_network_status_maps_to_network_error_code(self) -> None:
+        code, message = self._run_failure(
+            {
+                "ok": False,
+                "status": "network_error",
+                "error": "host unreachable",
+            }
+        )
+        self.assertEqual(code, "network_error")
+        self.assertIn("host unreachable", message)
+
+    def test_other_status_keeps_renderer_status_and_error(self) -> None:
+        code, message = self._run_failure(
+            {"ok": False, "status": "empty", "error": "no text extracted"}
+        )
+        self.assertEqual(code, "render_failed")
+        self.assertIn("empty", message)
+        self.assertIn("no text extracted", message)
+
+    def test_non_json_failure_falls_back_to_stderr(self) -> None:
+        proc = SimpleNamespace(returncode=2, stdout="", stderr="boom\n")
+        with (
+            mock.patch.object(
+                read_service,
+                "_renderer_spec",
+                return_value=read_service.RendererSpec(("renderer",)),
+            ),
+            mock.patch(
+                "agent_gateway.services.read.read_service.subprocess.run",
+                return_value=proc,
+            ),
+        ):
+            with self.assertRaises(read_service.RenderError) as caught:
+                read_service._fetch_rendered("https://example.com")
+        self.assertEqual(caught.exception.code, "render_failed")
+        self.assertIn("renderer exit 2: boom", str(caught.exception))
 
 
 if __name__ == "__main__":

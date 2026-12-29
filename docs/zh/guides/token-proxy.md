@@ -86,6 +86,7 @@ curl -s http://127.0.0.1:8613/v1/messages \
 
 | 能力 | 行为 |
 | --- | --- |
+| 规则注入 | 请求对应笔记目录的 `MCP/System_Prompts.md` 存在时，把规则块写入每条真实用户消息；`/raw` 与跳过改写的请求不注入；文件缺失时记录告警且不注入 |
 | 协议转换 | 客户端协议与 provider 的 `apiFormat` 不一致时双向转换请求与响应（含 SSE 流）；路径在 `v1/messages` 与 `v1/chat/completions` 间互转，`v1/completions` 转 `v1/messages` |
 | 流式响应 | 请求 `stream: true` 时以 SSE 转发；协议转换开启时按行转换事件 |
 | 工具输出去重 | 同一会话中内容字节完全相同的工具结果，第二次起替换为短提示并指向首次调用，保留第一份；由 `toolOutputDedup` 控制 |
@@ -94,7 +95,7 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | 客户端分类器请求 | 由 `classifierAdapters` 按适配器识别；未命中本地规则时跳过内容改写，把模型覆盖为 `classifierModel`，按适配器配置关闭思考、调整 `max_tokens` 下限并按 `response` 解析裁决，异常时重试一次，仍无法得到有效裁决时按保守策略返回拦截裁决 |
 | 客户端文本识别 | `clientText` 声明续写前缀、摘要前缀与注入标签，用于用量解析 |
 
-响应注记不会追加在工具调用轮、错误响应、`/raw`、分类器请求以及本身就是单个 JSON 对象的回复上。`clientText` 的 `replaceDefaults`（环境变量中为 `replace_defaults`）默认为 `false`，把自定义条目追加到内置列表；设为 `true` 时替换内置列表。
+响应注记不会追加在工具调用轮、错误响应、`/raw`、分类器请求以及本身就是单个 JSON 对象的回复上。`clientText` 的 `replaceDefaults`（环境变量中为 `replace_defaults`）默认为 `false`，把自定义条目追加到内置列表；设为 `true` 时替换内置列表。规则文件按请求对应笔记目录解析：本地租户为 `<笔记根目录>/MCP/System_Prompts.md`；命名租户绑定活动 scope 时为 `<笔记根目录>/scopes/` 下对应 scope 目录的 `MCP/System_Prompts.md`，否则为 `<笔记根目录>/MCP/System_Prompts.md`。
 
 ## 本地分类器规则
 
@@ -141,11 +142,11 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
 - `/usage/summary` 返回所选区间的输入、输出与缓存读取 token 汇总及请求计数，`days` 参数接受 1–90，默认 7。
-- MCP 工具 `usage_cost` 按天或回溯区间返回各上游模型的用量与计算费用，`date` 默认所选时区的今天，`timezone` 默认系统当前时区且可传 IANA 时区名，`days` 默认 `0` 仅查询截止日期当天、`N` 表示从截止日期往前数 `N` 天到截止日期（含首尾）；未配置公式的模型标记为未计价。
+- MCP 工具 `usage_cost` 按天或回溯区间返回各上游模型的用量与计算费用，`date` 默认所选时区的今天，`timezone` 默认系统当前时区且可传 IANA 时区名，`days` 默认 `0` 仅查询截止日期当天、`N` 表示从截止日期往前数 `N` 天到截止日期（含首尾）；未配置公式的模型标记为未计价；响应中附带请求归因，按请求类型、工具与会话给出请求数分布（各取前 10，其余合并为其他）；会话标识按租户、用户、scope 与 agent 区分。
 - `/usage/tools` 按 `days`（1–90，默认 7）统计工具调用次数，旧记录单独统计。
 - `/usage/layers` 按 `level`（`core`、`process`、`other`，默认 `core`）分页返回明细，支持 `limit` 与 `offset`。
 - 用量记录中的输入预览总长上限 1000 字符、核心轮次用户输入总长上限 2000 字符（单条消息仍按 200/500 字符截取，超限以 `…` 结尾）；只有核心完成轮次保存用户输入，其余轮次留空。历史记录可用 `agent-gateway usage cleanup` 幂等裁剪并回收空间。
-- 工具输出日志保留未过滤的原始工具输出（不做客户端标签或注入规则剥离）；目前没有过滤步骤，因此不会额外保存一份过滤前原文。
+- 工具输出日志保留未过滤的原始工具输出（不做客户端标签或注入规则剥离）；目前没有过滤步骤，因此不会额外保存一份过滤前原文；同时记录同一会话上一响应结束到本次请求到达的间隔（客户端工具执行加往返开销）。
 
 用量数据库位于租户根目录的 `token_usage.sqlite`，工具输出记录位于 `tool_output.sqlite`；位置、保留期与日志见[文件与日志](../reference/files-and-logs.md)。
 

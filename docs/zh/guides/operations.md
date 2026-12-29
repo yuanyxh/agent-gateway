@@ -143,7 +143,7 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
 | --- | --- | --- |
 | `reconcile_memory_projection.py` | 对账投影 outbox、tombstone 与全量扫描 | `--tenant-id`、`--dry-run`、`--apply`、`--scan`、`--limit`、`--cursor`、`--requeue-quarantine` |
 | `reconcile_memory_facts.py` | 清理被退休记忆或争议支撑的活跃 fact 边 | `--db`、`--dry-run`、`--limit`、`--cursor`、`--offset`、`--backup-dir` |
-| `repair_memory_graph.py` | 清理悬挂边并回填元数据来源 | `--db`、`--dry-run`、`--apply`、`--trash-dir` |
+| `repair_memory_graph.py` | 修复悬挂边、元数据来源、跨仓项目与争议退役；hot 退役与元数据/Qdrant 同步需 `--worker-socket`（`--skip-metadata` 仅做图内修复），保护阈值沿用 `memory.protectImportance` | `--db`、`--dry-run`、`--apply`、`--trash-dir`、`--worker-socket`、`--projects-file`、`--skip-metadata` |
 | `backfill_anchor_summaries.py` | 回填锚点画像摘要缓存 | `--db`、`--apply`、`--force`、`--limit`、`--cursor`、`--anchor`、`--status` |
 | `backfill_memory_anchors.py` | 回填锚点与事实嵌入 | `--db`、`--dry-run`、`--limit`、`--batch`、`--user-id`、`--embeddings-only`、`--force` |
 | `backfill_memory_facts.py` | 回填、分类、抽取并重判 fact 边 | `--db`、`--dry-run`、`--rejudge-anchors`、`--limit`、`--cursor`、`--offset`、`--concurrency`、`--force` |

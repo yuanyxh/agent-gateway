@@ -186,6 +186,11 @@ Service cards, message routing, peer forwarding, and security boundaries are cov
 | `memory.anchors.recall.maxAnchors` | `3` | Maximum anchors injected into recall; env `MEMORY_ANCHORS_RECALL_MAX_ANCHORS` |
 | `memory.anchors.recall.maxRelated` | `3` | Related profile count limit and profile character budget `maxChars` (default 2000); env `MEMORY_ANCHORS_RECALL_MAX_RELATED`, `MEMORY_ANCHORS_RECALL_MAX_CHARS` |
 | `memory.anchors.recall.maxFacts` | `8` | Maximum strong anchor facts injected into recall; env `MEMORY_ANCHORS_RECALL_MAX_FACTS` |
+| `memory.anchors.relevance.lexicalWeight` | `0.35` | Lexical weight in anchor fact coarse ranking; related keys `vectorWeight` (`0.45`), `profileWeight` (`0.20`), and `coreBoost` (`0.25`); `0` disables a signal |
+| `memory.anchors.relevance.coreSlots` | `[]` | Case-insensitive slot list for core boost and direct selection; empty disables the signal |
+| `memory.anchors.relevance.coreDirectLimit` | `3` | Direct-selection cap for core slot facts; `0` disables it |
+| `memory.anchors.relevance.maxCandidates` | `20` | Coarse candidate pool cap (at least 1) |
+| `memory.anchors.relevance.embedBatch` / `sqliteChunk` | `64` / `500` | Fact embedding batch size and SQLite query chunk size (at least 1) |
 
 Anchor validation, profile summaries, and recall injection are covered in [Memory anchors](guides/memory-anchors.md); the neural net and memory graph in [Memory graph](guides/memory-graph.md); memory lifecycle in [Memory](guides/memory.md).
 
@@ -257,6 +262,7 @@ Scoring input must be the original body text, and scores are computed programmat
 | `retrieval.pipeline.termVariants` | `3` | Variants expanded per query term |
 | `retrieval.pipeline.boost.enabled` | `true` | Enables field-hit boosting (step and limits in the contract) |
 | `retrieval.pipeline.rerankRescue.enabled` | `true` | Keeps lexical hits rejected by reranking |
+| `retrieval.rerank.minScore` | `0.0` | Reranker logit cutoff; scores at or below it count as non-relevant |
 | `retrieval.lexical.enabled` | `true` | Enables the lexical recall fallback |
 | `retrieval.recall.floorFallback.enabled` | `true` | Enables the relevance-floor fallback for recall |
 | `retrieval.recall.hotLiteralCoverage` | `0.5` | Hot-layer literal coverage threshold (other recall keys in the contract) |

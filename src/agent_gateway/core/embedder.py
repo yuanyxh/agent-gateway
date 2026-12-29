@@ -294,18 +294,12 @@ def _query_cache_size() -> int:
 
 
 def _query_scope_key() -> tuple[str, str]:
-    from agent_gateway.core.scope import current_scope_filter, current_scope_ref
+    from agent_gateway.core.scope import bound_scope_id
     from agent_gateway.core.tenant import current_tenant_context
 
     ctx = current_tenant_context()
-    scope_ref = current_scope_ref()
-    filt = current_scope_filter()
     tenant_id = str(ctx.tenant_id) if ctx is not None else "local"
-    scope_id = str(scope_ref.scope_id) if scope_ref is not None else ""
-    if not scope_id and filt is not None:
-        scope_id = str(filt.active_scope_id or "")
-    if not scope_id and ctx is not None:
-        scope_id = f"personal:{tenant_id}:{ctx.user_id}"
+    scope_id = bound_scope_id(ctx)
     return tenant_id, scope_id
 
 

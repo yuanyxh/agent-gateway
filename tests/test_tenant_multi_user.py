@@ -174,7 +174,7 @@ class RequestContextAndJwtTests(unittest.TestCase):
                     "/health", headers={"Authorization": f"Bearer {token}"}
                 )
                 self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json()["status"], "ok")
+                self.assertEqual(response.json()["status"], "degraded")
 
     def test_agent_id_comes_from_claims_not_argument(self) -> None:
         token = self._token(

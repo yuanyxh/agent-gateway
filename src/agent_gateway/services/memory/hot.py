@@ -587,9 +587,17 @@ def _level(value: Any) -> int:
 
 def _dimensions_of(src: dict[str, Any]) -> dict[str, str]:
     """Normalized dimension values; the single place a write is validated."""
+    source_files = [str(path) for path in (src.get("source_files") or []) if path]
     project = dimension_text(src.get("project")) or project_infer.infer_project(
-        src.get("source_files") or []
+        source_files
     )
+    single = project_infer.single_source_project(source_files)
+    if project and single and project != single:
+        logger.warning(
+            "project mismatch: explicit=%r inferred=%r from single-source files",
+            project,
+            single,
+        )
     return {
         "project": project,
         "subsystem": dimension_text(src.get("subsystem")),
@@ -679,9 +687,12 @@ def _build_metadata(
         "source_files": src.get("source_files") or [],
         "source_url": str(src.get("source_url") or ""),
         "importance": _importance(src.get("importance")),
-        "importance_source": str(
-            src.get("importance_source")
-            or ("scored" if src.get("importance") is not None else "default")
+        "importance_source": memory_projection.importance_source(
+            {
+                "importance": _importance(src.get("importance")),
+                "importance_source": src.get("importance_source")
+                or ("scored" if src.get("importance") is not None else ""),
+            }
         ),
         "protected": bool(src.get("protected", False)),
         "level": _level(src.get("level")),
@@ -1265,9 +1276,16 @@ def _write_memory(
             if item.get("generated_by"):
                 importance = max(importance, _importance(meta.get("importance")))
             meta["importance"] = importance
-            meta["importance_source"] = str(
-                item.get("importance_source")
-                or ("scored" if item.get("importance") is not None else "default")
+            meta["importance_source"] = memory_projection.importance_source(
+                {
+                    "importance": importance,
+                    "importance_source": item.get("importance_source")
+                    or (
+                        "scored"
+                        if item.get("importance") is not None
+                        else meta.get("importance_source")
+                    ),
+                }
             )
             changed = True
         if item.get("protected"):

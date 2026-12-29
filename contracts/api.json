@@ -645,6 +645,10 @@
           },
           "importance_source": {
             "type": "string"
+          },
+          "protected": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -1966,15 +1970,19 @@
       ],
       "service": "mcp",
       "kind": "health",
-      "handler": "health_check",
+      "handler": "health_route",
       "transport": "starlette",
       "auth": "none",
       "request": {},
       "response": {
         "format": "json",
         "fields": {
-          "status": "ok",
+          "status": "ok|degraded",
           "service": "string",
+          "ready": "boolean",
+          "components": "object",
+          "tenant_id": "string",
+          "auth_mode": "string",
           "memory_network": "object|{error:string}",
           "quality": {
             "enabled": "boolean",
@@ -1985,20 +1993,23 @@
             "store_error": "string|null",
             "circuit_open": "array<string>"
           },
+          "schedules": "object",
           "error": "string"
         },
         "health_status_enum": [
-          "ok"
+          "ok",
+          "degraded"
         ],
         "conventions_ref": "health"
       },
       "error_codes": [],
       "status_codes": [
-        200
+        200,
+        400
       ],
       "streaming": false,
       "sse": false,
-      "notes": "health always answers 200 even when memory or quality is degraded"
+      "notes": "health answers 200 when a tenant context is resolved (even when degraded), 400 on invalid tenant context"
     },
     {
       "path": "/health",

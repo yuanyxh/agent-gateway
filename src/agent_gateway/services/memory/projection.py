@@ -220,6 +220,14 @@ def _int(value: Any, default: int) -> int:
         return default
 
 
+def importance_source(meta: dict[str, Any]) -> str:
+    """Explicit provenance wins; a non-default score cannot be unscored."""
+    explicit = str(meta.get("importance_source") or "").strip()
+    if explicit and explicit != "default":
+        return explicit
+    return "default" if _int(meta.get("importance"), 5) == 5 else "scored"
+
+
 def _float(value: Any, default: float) -> float:
     try:
         return float(value)
@@ -376,7 +384,7 @@ def _project_hot(
             "generated_by": str(meta.get("generated_by") or ""),
             "level": _int(meta.get("level"), 0),
             "importance": _int(meta.get("importance"), 5),
-            "importance_source": str(meta.get("importance_source") or "default"),
+            "importance_source": importance_source(meta),
             "title_truncated": title_truncated,
             "protected": bool(meta.get("protected", False)),
             "tags": _tags(meta.get("tags")),
@@ -515,7 +523,8 @@ def _project_cold(
             COLD_SOURCE_MEMORY_IDS_FIELD: source_memory_ids,
             "source_memory_ids": source_memory_ids,
             "importance": _int(meta.get("importance"), 5),
-            "importance_source": str(meta.get("importance_source") or "default"),
+            "importance_source": importance_source(meta),
+            "protected": bool(meta.get("protected", False)),
             "title_truncated": title_truncated,
             OWNER_SCOPE_FIELD: owner_scope,
             VISIBILITY_SCOPE_FIELD: visibility_scope,

@@ -487,6 +487,7 @@
         "or",
         "with"
       ],
+      "rerank.minScore": 0.0,
       "lexical.enabled": true,
       "lexical.maxScore": 0.6,
       "lexical.baseScore": 0.4,
@@ -563,6 +564,7 @@
         "or",
         "with"
       ],
+      "retrieval.rerank.minScore": 0.0,
       "retrieval.lexical.enabled": true,
       "retrieval.lexical.maxScore": 0.6,
       "retrieval.lexical.baseScore": 0.4,

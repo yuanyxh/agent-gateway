@@ -426,6 +426,22 @@ def active_scope_id(context: Any, connection: sqlite3.Connection | None = None) 
     return scope_filter_for_context(context, connection).active_scope_id
 
 
+def bound_scope_id(context: Any = None) -> str:
+    """Scope bound to the current request for tenant-scoped files; local stays unscoped."""
+    from agent_gateway.core.tenant import LOCAL_TENANT_ID, current_tenant_context
+
+    resolved = context if context is not None else current_tenant_context()
+    if resolved is not None and getattr(resolved, "tenant_id", "") == LOCAL_TENANT_ID:
+        return ""
+    bound = current_scope_ref()
+    if bound is not None:
+        return "" if bound.tenant_id == LOCAL_TENANT_ID else bound.scope_id
+    filt = current_scope_filter()
+    if filt is not None:
+        return "" if filt.tenant_id == LOCAL_TENANT_ID else filt.active_scope_id
+    return ""
+
+
 def request_scope_id(
     context: Any = None,
     connection: sqlite3.Connection | None = None,

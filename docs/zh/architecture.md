@@ -34,7 +34,7 @@ flowchart TD
 
 - **Qdrant 是记忆主存储**：热层保存原始记忆条目，冷层保存整理后的知识与摘要，归档层是与热层同存储的 `<hot>_archive` collection；默认使用本地目录 `data/qdrant/`，也可配置远程 `QDRANT_URL`。元数据更新直接修改存储中的 payload，避免触发重嵌入。
 - **`memory_graph.sqlite` 是图投影**：实体、事实、锚点、摘要与神经元网络。写入意图进入 `data/memory_sync.sqlite` outbox，由后台任务或对账脚本投影；SQLite 备份统一使用 `VACUUM INTO`。
-- **笔记与摘要**：`notes/` 目录是笔记检索与摘要产出的输入输出位置，摘要错误追加写入 `pipeline_error_log.jsonl`。
+- **笔记与摘要**：`notes/` 目录是笔记检索、动态技能、规则注入与摘要产出的输入输出位置；本地租户直接使用该目录，命名租户在绑定活动 scope 时使用 `<笔记根目录>/scopes/` 下的对应目录；摘要错误追加写入 `pipeline_error_log.jsonl`。
 - **用量与质量**：`token_usage.sqlite`、`tool_output.sqlite` 记录模型代理用量与工具输出；质量与 trace 数据按租户隔离存储。
 
 ## 依赖方向与配置

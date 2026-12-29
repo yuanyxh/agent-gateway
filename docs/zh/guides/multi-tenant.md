@@ -20,6 +20,8 @@ scope 标识支持三类格式：
 
 主体（Principal）包含可读 scope 集合与可写 scope 集合；可写必须是可读子集。本地主体与带 `admin` 角色的主体拥有管理权限；跨租户 scope 组合返回 400，越权写入或提升到不可写目标返回 403。
 
+命名租户笔记按绑定的活动 scope 分目录：笔记检索、动态技能与模型代理规则注入使用 `<笔记根目录>/scopes/` 下对应 scope 的目录，不同 scope 互不读写。本地租户不追加 scope 目录，固定使用 `<笔记根目录>/`；命名租户未绑定 scope 的调用也使用 `<笔记根目录>/`，每日摘要进程不绑定活动 scope，因此其产出与错误日志位于 `<笔记根目录>/`。
+
 ## 租户配置与认证
 
 多租户列表通过 `GATEWAY_TENANTS` 以 JSON 数组提供，或使用单租户变量 `GATEWAY_TENANT_ID`、`GATEWAY_TENANT_ROOT`、`GATEWAY_USER_ID`：

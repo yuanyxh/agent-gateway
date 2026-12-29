@@ -27,7 +27,10 @@ from agent_gateway.services.classifier.rewrite import rewrite_classifier_request
 from agent_gateway.services.proxy.proxy_config import GATEWAY_ERROR_KEY, logger
 from agent_gateway.services.proxy.usage_constants import db_path
 from agent_gateway.services.proxy.usage_db import ensure_usage_db
-from agent_gateway.services.proxy.usage_extract import extract_request_context
+from agent_gateway.services.proxy.usage_extract import (
+    compute_session_key,
+    extract_request_context,
+)
 
 if TYPE_CHECKING:
     from agent_gateway.services.classifier.adapters import ClassifierAdapter
@@ -138,6 +141,7 @@ def _record_local_usage(
     from datetime import datetime, timezone
 
     now = datetime.now(timezone.utc).isoformat()
+    session_key = compute_session_key(state.record_request_body, context=ctx)
     try:
         with dbconn(db_path(ctx)) as conn:
             conn.execute(
@@ -148,8 +152,9 @@ def _record_local_usage(
                 "upstream_model, input_tokens, output_tokens, cache_read_tokens, "
                 "cache_write_tokens, latency_ms, api_format, request_level, tool_name, "
                 "tool_names, parent_id, route_tier, route_reason, route_detail, "
-                "error_message, trace_id, tenant_id, user_id, scope_id, agent_id) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "error_message, trace_id, tenant_id, user_id, scope_id, agent_id, "
+                "session_key) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     now,
                     req_ctx["request_type"],
@@ -184,6 +189,7 @@ def _record_local_usage(
                     ctx.user_id,
                     scope_id,
                     agent_id,
+                    session_key,
                 ),
             )
         try:

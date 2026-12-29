@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.core import trace_context
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.ipc.client import IpcClient
 from agent_gateway.services.ipc.errors import IpcError
@@ -31,6 +32,7 @@ class IpcTransportTests(unittest.IsolatedAsyncioTestCase):
         self.dispatcher = IpcDispatcher()
         self.dispatcher.register("echo", self._echo)
         self.dispatcher.register("slow", self._slow)
+        self.dispatcher.register("trace_probe", self._trace_probe)
         self.client: IpcClient | None = None
 
     async def asyncTearDown(self) -> None:
@@ -57,6 +59,31 @@ class IpcTransportTests(unittest.IsolatedAsyncioTestCase):
     ) -> dict[str, Any]:
         await asyncio.sleep(float(params.get("seconds", 1.0)))
         return {"ok": True}
+
+    async def _trace_probe(
+        self,
+        context: TenantContext,
+        params: dict[str, Any],
+        progress: Any,
+    ) -> dict[str, Any]:
+        return {"trace_id": trace_context.current()}
+
+    async def test_dispatch_binds_request_trace_id(self) -> None:
+        server = IpcServer(
+            self.dispatcher,
+            socket_path=self.socket_path,
+            contexts=[self.context],
+        )
+        await server.start()
+        try:
+            self.client = IpcClient(socket_path=self.socket_path)
+            trace_id = "rt_20261229_140000_abcdef"
+            result = await self.client.call(
+                "trace_probe", {}, self.context, trace_id=trace_id
+            )
+            self.assertEqual(result["trace_id"], trace_id)
+        finally:
+            await server.stop()
 
     async def test_uds_call_stream_progress_and_permissions(self) -> None:
         server = IpcServer(

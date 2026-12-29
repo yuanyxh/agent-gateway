@@ -14,6 +14,8 @@ from dataclasses import replace
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.paths import gateway_cache
+from agent_gateway.core.tenant import TenantContext
+from agent_gateway.services.retrieval import tuning
 from agent_gateway.services.retrieval.types import Query, RetrievedItem
 
 logger = setup_logging("server")
@@ -32,16 +34,17 @@ _failed_at = 0.0
 RETRY_SECONDS = 60.0
 
 
-#: The cross-encoder emits a relevance logit: negative means "not a passage for
-#: this query". Returning those buys tokens and nothing else, so they are cut.
-MIN_SCORE = 0.0
+def min_score(context: TenantContext | None = None) -> float:
+    """Reranker logit cutoff from `retrieval.rerank.minScore` (default 0)."""
+    return tuning.float_value("rerank.minScore", 0.0, context=context)
 
 
 def order_by_score(
     scores: list[float], items: list[RetrievedItem]
 ) -> list[RetrievedItem]:
-    """Highest score first, dropping everything the model scored non-positive."""
-    ranked = [(score, item) for score, item in zip(scores, items) if score > MIN_SCORE]
+    """Highest score first, dropping scores at or below the configured cutoff."""
+    threshold = min_score()
+    ranked = [(score, item) for score, item in zip(scores, items) if score > threshold]
     ranked.sort(key=lambda pair: -pair[0])
     return [
         replace(item, score=float(score), score_kind="rerank") for score, item in ranked
@@ -127,10 +130,10 @@ def get_reranker() -> CrossEncoderReranker | None:
 
 __all__ = [
     "MAX_TOKENS",
-    "MIN_SCORE",
     "MODEL_NAME",
     "CrossEncoderReranker",
     "get_reranker",
+    "min_score",
     "model_dir",
     "order_by_score",
 ]

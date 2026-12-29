@@ -608,8 +608,10 @@ def _node_importance(node: dict[str, Any]) -> int:
 
 
 def _node_importance_source(node: dict[str, Any]) -> str:
-    meta = node.get("metadata") or {}
-    return str(meta.get("importance_source") or "default")
+    from agent_gateway.services.memory import projection as memory_projection
+
+    meta = dict(node.get("metadata") or {})
+    return memory_projection.importance_source(meta)
 
 
 async def merge_summaries(

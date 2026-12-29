@@ -169,21 +169,21 @@ def extract_request_context(
     messages = body.get("messages", [])
     ctx["input_message_count"] = len(messages)
 
-    if body.get("tools"):
+    last_msg = messages[-1] if messages else {}
+    has_tool_result = False
+    if isinstance(last_msg, dict):
+        if last_msg.get("role") == "tool":
+            has_tool_result = True
+        elif isinstance(last_msg.get("content"), list):
+            has_tool_result = any(
+                isinstance(block, dict) and block.get("type") == "tool_result"
+                for block in last_msg["content"]
+            )
+    if has_tool_result:
+        ctx["has_tool_result"] = 1
+        ctx["request_type"] = "tool_result"
+    elif body.get("tools"):
         ctx["request_type"] = "tool_use"
-
-    # Check whether there is a tool_result (compatible with both formats)
-    for msg in messages:
-        if msg.get("role") == "tool":
-            ctx["has_tool_result"] = 1
-            ctx["request_type"] = "tool_result"
-            break
-        if isinstance(msg.get("content"), list):
-            for block in msg["content"]:
-                if isinstance(block, dict) and block.get("type") == "tool_result":
-                    ctx["has_tool_result"] = 1
-                    ctx["request_type"] = "tool_result"
-                    break
 
     # Extract the last user message as context_summary
     for msg in reversed(messages):
@@ -364,10 +364,8 @@ def extract_tool_outputs(
                         "output_text_raw": "",
                         "output_size": len(text.encode("utf-8")),
                         "output_lines": text.count("\n") + 1 if text else 0,
-                        # three states: True=failure / False=confirmed success / None=not provided by the protocol
-                        "is_error": (
-                            1 if is_err is True else (0 if is_err is False else None)
-                        ),
+                        # Anthropic protocol omits is_error for successful tool results.
+                        "is_error": 1 if is_err is True else 0,
                     }
                 )
             break  # only process the last user message containing tool_result

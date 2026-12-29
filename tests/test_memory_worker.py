@@ -65,6 +65,23 @@ class MemoryWorkerTests(unittest.IsolatedAsyncioTestCase):
         lock = self.root / "run" / "memory-worker.lock"
         self.assertFalse(lock.exists())
 
+    async def test_maintenance_patch_payload_method_is_registered(self) -> None:
+        worker = MemoryWorker([self.context])
+        await worker.start()
+        client = IpcClient(socket_path=socket_path(self.context, "memory-worker"))
+        try:
+            result = await client.call(
+                "maintenance.patch_memory_payload",
+                {"items": []},
+                self.context,
+                timeout_s=5,
+            )
+            self.assertIn("error", result)
+            self.assertEqual(result["updated"], 0)
+        finally:
+            await client.close()
+            await worker.stop()
+
     async def test_second_worker_same_tenant_rejected_other_tenant_allowed(
         self,
     ) -> None:

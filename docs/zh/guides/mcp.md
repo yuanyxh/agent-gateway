@@ -120,7 +120,7 @@ server:
 
 ## 动态技能工具
 
-`<notes.dir>/MCP/Skills/` 下的 `**/*.md` 与 `SKILL.md` 会注册为无参数动态工具：
+笔记目录的 `MCP/Skills/` 下的 `**/*.md` 与 `SKILL.md` 会注册为无参数动态工具；本地租户固定使用 `<notes.dir>/MCP/Skills/`，命名租户在绑定活动 scope 时使用 `<notes.dir>/scopes/` 下对应 scope 子目录的 `MCP/Skills/`：
 
 - 工具名取 front-matter 的 `name`（`-` 转为 `_`），缺省用文件名；描述取 `description`；仅显式 `enable: false` 时不注册。
 - 技能正文即工具返回值，每次调用重新读取文件；目录型技能只注册 `SKILL.md`，其 `references/`、`agents/` 与 `scripts/` 由 `tool_resource` 按路径读取。

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import storage
-from agent_gateway.core.db import durable_connection
+from agent_gateway.core.db import connect_readonly, durable_connection
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
@@ -1332,9 +1332,7 @@ def readonly_connection(path: str) -> sqlite3.Connection | None:
     target = Path(path)
     if not target.is_file():
         return None
-    connection = sqlite3.connect(
-        target.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0
-    )
+    connection = connect_readonly(str(target))
     connection.row_factory = sqlite3.Row
     return connection
 

@@ -155,6 +155,8 @@ class ColdScopeIsolationTest(unittest.TestCase):
         self.assertTrue(plan.changed)
         self.assertEqual(plan.payload["scope_id"], self.alice.scope_id)
         self.assertEqual(plan.payload["owner_scope_id"], self.alice.scope_id)
+        self.assertEqual(plan.payload["visibility_scope_id"], self.alice.scope_id)
+        self.assertIs(plan.payload["protected"], False)
         self.assertEqual(plan.payload["tenant_id"], "acme")
         self.assertEqual(
             plan.new_id,
@@ -165,11 +167,44 @@ class ColdScopeIsolationTest(unittest.TestCase):
             id="scoped",
             payload={"scope_id": self.bob.scope_id, "content": "x"},
         )
+        scoped_plan = cold_scope_migration.plan_point(
+            already, tenant_id="acme", default_user_id="alice"
+        )
+        self.assertTrue(scoped_plan.changed)
+        self.assertEqual(scoped_plan.new_id, "scoped")
+        self.assertEqual(scoped_plan.payload["owner_scope_id"], self.bob.scope_id)
+        self.assertEqual(scoped_plan.payload["visibility_scope_id"], self.bob.scope_id)
+        complete = SimpleNamespace(
+            id="complete",
+            payload={
+                "scope_id": self.bob.scope_id,
+                "owner_scope_id": self.bob.scope_id,
+                "visibility_scope_id": self.bob.scope_id,
+                "tenant_id": "acme",
+                "user_id": "bob",
+                "owner_user_id": "bob",
+                "protected": False,
+                "content": "x",
+            },
+        )
         self.assertFalse(
             cold_scope_migration.plan_point(
-                already, tenant_id="acme", default_user_id="alice"
+                complete, tenant_id="acme", default_user_id="alice"
             ).changed
         )
+        protected = SimpleNamespace(
+            id="protected",
+            payload={
+                "content": "x",
+                "user_id": "alice",
+                "metadata": {"protected": True},
+            },
+        )
+        protected_plan = cold_scope_migration.plan_point(
+            protected, tenant_id="acme", default_user_id="fallback"
+        )
+        self.assertTrue(protected_plan.payload["protected"])
+        self.assertTrue(protected_plan.payload["metadata"]["protected"])
 
     def test_cold_migration_apply_upserts_new_point_and_deletes_old(self) -> None:
         point = SimpleNamespace(
@@ -295,12 +330,13 @@ class ColdScopeIsolationTest(unittest.TestCase):
             "acme",
             "alice",
             db,
+            payload_map={"legacy-point": {"protected": True}},
         )
         self.assertEqual(updated, 1)
         with store.connect(db) as connection:
             row = connection.execute(
-                "SELECT node_id, owner_scope_id, visibility_scope_id, source_file "
-                "FROM memory_nodes WHERE node_id=?",
+                "SELECT node_id, owner_scope_id, visibility_scope_id, source_file, "
+                "metadata FROM memory_nodes WHERE node_id=?",
                 (old_node,),
             ).fetchone()
             self.assertIsNotNone(row)
@@ -308,6 +344,9 @@ class ColdScopeIsolationTest(unittest.TestCase):
             self.assertEqual(row[1], self.alice.scope_id)
             self.assertEqual(row[2], self.alice.scope_id)
             self.assertEqual(row[3], "notes/a.md")
+            metadata = json.loads(row[4])
+            self.assertIs(metadata.get("protected"), True)
+            self.assertIn("legacy-point", metadata.get("legacy_ids") or [])
             edges = {
                 r[0]: (r[1], r[2])
                 for r in connection.execute(
@@ -317,6 +356,43 @@ class ColdScopeIsolationTest(unittest.TestCase):
         self.assertEqual(edges["normal"], (self.alice.scope_id, 0))
         self.assertEqual(edges["cross"], (self.bob.scope_id, 1))
         self.assertEqual(edges["other"], (self.bob.scope_id, 0))
+
+    def test_rewrite_graph_keeps_previous_cold_node_id_resolvable(self) -> None:
+        db = str(self.root / "graph.sqlite")
+        with store.connect(db) as connection:
+            connection.execute(
+                "INSERT INTO memory_nodes (node_id, layer, type, status, "
+                "content_hash, title, source_file, created_at, updated_at, "
+                "metadata, owner_scope_id, visibility_scope_id) "
+                "VALUES (?, 'cold','','active',?,?,'notes/a.md',"
+                "'2026-01-01','2026-01-01',?, '', '')",
+                (
+                    "cold:old",
+                    "hash-a",
+                    "cold:old",
+                    json.dumps({"point_id": "old-point", "fact": "content"}),
+                ),
+            )
+        cold_scope_migration._rewrite_graph(
+            {"old-point": "new-point"},
+            {"old-point": self.alice.scope_id},
+            "acme",
+            "alice",
+            db,
+        )
+        new_node = store.cold_node_id("notes/a.md", "hash-a", self.alice.scope_id)
+        with store.connect(db) as connection:
+            row = connection.execute(
+                "SELECT metadata FROM memory_nodes WHERE node_id=?", (new_node,)
+            ).fetchone()
+        self.assertIsNotNone(row)
+        metadata = json.loads(row[0])
+        self.assertEqual(metadata["point_id"], "new-point")
+        self.assertIn("old-point", metadata["legacy_ids"])
+        self.assertIn("cold:old", metadata["legacy_ids"])
+        resolved = store.find_nodes_by_point_ids(["cold:old", "old-point"], db)
+        self.assertEqual(resolved["cold:old"]["node_id"], new_node)
+        self.assertEqual(resolved["old-point"]["node_id"], new_node)
 
     def test_cold_migration_uses_default_user_when_payload_lacks_user(self) -> None:
         point = SimpleNamespace(
@@ -329,6 +405,41 @@ class ColdScopeIsolationTest(unittest.TestCase):
         )
         self.assertEqual(plan.payload["scope_id"], self.bob.scope_id)
         self.assertEqual(plan.payload["owner_user_id"], "bob")
+
+    def test_find_nodes_by_point_ids_resolves_every_alias(self) -> None:
+        db = str(self.root / "memory_graph.sqlite")
+        with store.connect(db) as connection:
+            connection.execute(
+                "INSERT INTO memory_nodes (node_id, layer, type, status, "
+                "content_hash, title, source_file, created_at, updated_at, "
+                "metadata, owner_scope_id, visibility_scope_id) "
+                "VALUES (?, 'cold','','active',?,?,'notes/a.md',"
+                "'2026-01-01','2026-01-01',?,?,?)",
+                (
+                    "cold:canonical",
+                    "hash-a",
+                    "cold:canonical",
+                    json.dumps(
+                        {
+                            "point_id": "point-a",
+                            "legacy_id": "legacy-a",
+                            "legacy_ids": ["older-a"],
+                        }
+                    ),
+                    self.alice.scope_id,
+                    self.alice.scope_id,
+                ),
+            )
+        resolved = store.find_nodes_by_point_ids(
+            ["point-a", "legacy-a", "older-a", "cold:canonical", "other"],
+            db,
+            scope_filter=self.fa,
+        )
+        for alias in ("point-a", "legacy-a", "older-a", "cold:canonical"):
+            self.assertEqual(resolved[alias]["node_id"], "cold:canonical")
+        self.assertNotIn("other", resolved)
+        denied = store.find_nodes_by_point_ids(["point-a"], db, scope_filter=self.fb)
+        self.assertEqual(denied, {})
 
     def test_mcp_forget_cold_denies_other_scope(self) -> None:
         from agent_gateway.core.tenant import bind_tenant_context

@@ -111,6 +111,39 @@ class ProjectionMappingTest(unittest.TestCase):
             store.cold_node_id("a.md", body_hash, "personal:u1"),
         )
 
+    def test_missing_importance_source_is_derived_from_score(self) -> None:
+        hot = projection.project_payload(
+            self.ctx, "hot", _hot_payload("h9", "fact", importance=8), generation=1
+        )
+        self.assertEqual(hot.metadata["importance_source"], "scored")
+        unscored = projection.project_payload(
+            self.ctx, "hot", _hot_payload("h5", "fact", importance=5), generation=2
+        )
+        self.assertEqual(unscored.metadata["importance_source"], "default")
+        cold = projection.project_payload(
+            self.ctx, "cold", _cold_payload("c9", "fact"), generation=3
+        )
+        self.assertEqual(cold.metadata["importance_source"], "scored")
+
+    def test_explicit_default_source_cannot_hide_non_default_score(self) -> None:
+        record = projection.project_payload(
+            self.ctx,
+            "hot",
+            _hot_payload("h7", "fact", importance=7, importance_source="default"),
+            generation=4,
+        )
+        self.assertEqual(record.metadata["importance_source"], "scored")
+
+    def test_cold_projection_keeps_protected_flag(self) -> None:
+        payload = _cold_payload("p1", "body", "a.md")
+        payload["protected"] = True
+        record = projection.project_payload(self.ctx, "cold", payload, generation=1)
+        self.assertTrue(record.metadata["protected"])
+        default_record = projection.project_payload(
+            self.ctx, "cold", _cold_payload("p2", "body", "a.md"), generation=2
+        )
+        self.assertFalse(default_record.metadata["protected"])
+
 
 class ApplyProjectionTest(unittest.TestCase):
     def test_status_projection_persists_and_clears_superseded_by(self) -> None:

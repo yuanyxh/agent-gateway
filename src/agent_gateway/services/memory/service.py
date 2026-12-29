@@ -1800,20 +1800,33 @@ class MemoryService:
         vec = vec_array.tolist()
         source_file = str(body.get("source_file", ""))
         importance = max(1, min(10, _int_arg(body, "importance", 5)))
+        importance_source = memory_projection.importance_source(
+            {
+                "importance": importance,
+                "importance_source": body.get("importance_source"),
+            }
+        )
         now_iso = datetime.now().isoformat()
         point_id = memory_store.cold_point_id(
             self._scope_filter().active_scope_id, source_file, content
         )
+        scope_id = self._scope_filter().active_scope_id
         source_ids = body.get(COLD_SOURCE_MEMORY_IDS_FIELD, [])
         dimensions = await asyncio.to_thread(
             memory_link.inherit_source_dimensions, source_ids
         )
-        if not dimensions.get("project"):
-            from agent_gateway.services.memory.project_infer import infer_project
+        from agent_gateway.services.memory import project_infer
 
-            inferred = infer_project([source_file])
-            if inferred:
-                dimensions["project"] = inferred
+        inferred = project_infer.infer_project([source_file])
+        current = dimensions.get("project")
+        if inferred and current and current != inferred:
+            logger.warning(
+                "cold project mismatch: explicit=%r inferred=%r",
+                current,
+                inferred,
+            )
+        elif inferred and not current:
+            dimensions["project"] = inferred
         language = language_of(None, content)
         if language and not dimensions.get("language"):
             dimensions["language"] = language
@@ -1838,12 +1851,13 @@ class MemoryService:
             "user_id": ctx.user_id,
             "owner_user_id": ctx.user_id,
             "tenant_id": ctx.tenant_id,
-            "scope_id": self._scope_filter().active_scope_id,
+            "scope_id": scope_id,
+            "owner_scope_id": scope_id,
+            "visibility_scope_id": scope_id,
             "confidence": body.get("confidence", 1.0),
             "importance": importance,
-            "importance_source": (
-                "scored" if body.get("importance_source") == "scored" else "default"
-            ),
+            "importance_source": importance_source,
+            "protected": bool(body.get("protected", False)),
             COLD_SOURCE_MEMORY_IDS_FIELD: source_ids,
             EPISODE_FIELD: episode_id,
             **dimensions,
@@ -1883,9 +1897,8 @@ class MemoryService:
                 dimensions=dimensions,
                 created_at=str(body.get("created_at") or "") or now_iso,
                 importance=importance,
-                importance_source=(
-                    "scored" if body.get("importance_source") == "scored" else "default"
-                ),
+                importance_source=importance_source,
+                protected=bool(body.get("protected", False)),
                 context=ctx,
             )
         except Exception as exc:  # noqa: BLE001
@@ -2688,6 +2701,93 @@ class MemoryService:
                 page_size=512,
             )
         )
+
+    async def maintenance_patch_memory_payload(
+        self, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        repairable = frozenset(
+            {
+                "importance_source",
+                "project",
+                "disputed",
+                "disputed_by",
+                "dispute_reason",
+                "disputed_at",
+                "title_truncated",
+                "status",
+                "superseded_by",
+                "superseded_at",
+            }
+        )
+        items = body.get("items")
+        if not isinstance(items, list) or not items:
+            return {"error": "items must be a non-empty list", "updated": 0}
+        has_hot = any(
+            isinstance(raw, dict) and str(raw.get("layer") or "") == "hot"
+            for raw in items
+        )
+        if has_hot and not await ensure_hot_memory(self.context):
+            return {"error": ERR_HOT_LAYER_NOT_READY, "updated": 0}
+        hot = self.runtime.get_hot_memory()
+        hot_store = getattr(hot, "vector_store", None)
+        hot_client = getattr(hot_store, "client", None)
+        hot_collection = getattr(
+            hot_store, "collection_name", self.layout.hot_collection
+        )
+        cold_client = self.runtime.get_qdrant()
+        updated = 0
+        failed: list[dict[str, str]] = []
+        for raw in items:
+            if not isinstance(raw, dict):
+                failed.append({"id": "", "error": "item must be object"})
+                continue
+            layer = str(raw.get("layer") or "")
+            point_id = str(raw.get("point_id") or raw.get("id") or "").strip()
+            patch = raw.get("payload")
+            if (
+                layer not in ("hot", "cold")
+                or not point_id
+                or not isinstance(patch, dict)
+            ):
+                failed.append({"id": point_id, "error": "invalid item"})
+                continue
+            clean = {
+                str(key): value
+                for key, value in patch.items()
+                if str(key) in repairable
+            }
+            if not clean:
+                failed.append({"id": point_id, "error": "no repairable keys"})
+                continue
+            try:
+                if layer == "hot":
+                    if hot_client is None:
+                        raise RuntimeError(ERR_HOT_LAYER_NOT_READY)
+                    target_client = hot_client
+                    collection = hot_collection
+                else:
+                    target_client = cold_client
+                    collection = self.layout.cold_collection
+                found = await asyncio.to_thread(
+                    target_client.retrieve,
+                    collection_name=collection,
+                    ids=[point_id],
+                    with_payload=False,
+                    with_vectors=False,
+                )
+                if not found:
+                    failed.append({"id": point_id, "error": "point not found"})
+                    continue
+                await asyncio.to_thread(
+                    target_client.set_payload,
+                    collection_name=collection,
+                    payload=clean,
+                    points=[point_id],
+                )
+                updated += 1
+            except Exception as exc:  # noqa: BLE001 - report per point
+                failed.append({"id": point_id, "error": str(exc)})
+        return {"updated": updated, "failed": failed}
 
     async def maintenance_rss_sample(self) -> dict[str, Any]:
         from agent_gateway.services.runtime.scheduler_runtime import rss_peak_mb

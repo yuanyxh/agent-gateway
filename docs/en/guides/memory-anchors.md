@@ -82,6 +82,13 @@ The script is dry-run by default; `--apply` creates a backup first. It also supp
 | 3 | `memory.anchors.recall.maxRelated` | Maximum related anchors |
 | 2000 | `memory.anchors.recall.maxChars` | Character budget for injected profiles |
 | 8 | `memory.anchors.recall.maxFacts` | Maximum facts injected into recall (1 to 20) |
+| 0.35 | `memory.anchors.relevance.lexicalWeight` | Lexical weight (`0` disables); related keys `vectorWeight`, `profileWeight`, `coreBoost` |
+| `[]` | `memory.anchors.relevance.coreSlots` | Core slot list; core boost and direct selection stay disabled when empty |
+| 3 | `memory.anchors.relevance.coreDirectLimit` | Core slot direct cap (`0` disables) |
+| 20 | `memory.anchors.relevance.maxCandidates` | Coarse candidate pool cap |
+| 0.0 | `retrieval.rerank.minScore` | Reranker logit cutoff |
+
+Anchor fact relevance combines lexical, vector, and profile-prior signals with optional `coreSlots` core boost and direct selection, then an optional local reranker. Each signal weight can be set to `0` to disable it, and core slots are off by default. Before changing ranking parameters, compare top-hit rate and returned context length on the same evaluation set.
 
 For all keys and defaults see [Configuration](../configuration.md) and the [config contract](../../../contracts/config.json).
 

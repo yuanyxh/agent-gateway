@@ -108,6 +108,9 @@ BUILTIN_TYPES = frozenset(
 )
 
 
+_EXTERNAL_RECEIVER = "<expr>"
+
+
 def _call_receiver(node: Node, source: bytes) -> str | None:
     """Root receiver of a member call, e.g. facade in facade.run()."""
     if node.type != "attribute":
@@ -115,9 +118,15 @@ def _call_receiver(node: Node, source: bytes) -> str | None:
     value = node.child_by_field_name("object")
     while value is not None and value.type == "attribute":
         value = value.child_by_field_name("object")
-    if value is not None and value.type == "identifier":
+    if value is None:
+        return None
+    if value.type == "identifier":
         return _text(source, value)
-    return None
+    if value.type == "call":
+        func = value.child_by_field_name("function")
+        if func is not None and func.type == "identifier":
+            return _text(source, func)
+    return _EXTERNAL_RECEIVER
 
 
 def _last_name(node: Node, source: bytes) -> str | None:

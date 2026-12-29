@@ -41,6 +41,7 @@ from agent_gateway.services.graph import (
 from agent_gateway.services.graph.analysis import (
     MAX_FILE_BYTES,
     ProjectIndex,
+    line_count,
     sha1,
     skip_dir,
 )
@@ -212,6 +213,7 @@ def _write_file(
         size=len(data),
         mtime=mtime,
         content_hash=store.sha1(data),
+        line_count=line_count(data),
     )
     edges = project_scan._edge_rows(analysis, result.get("edges") or [])
     unresolved = project_scan._unresolved_rows(analysis, result.get("unresolved") or [])
@@ -279,7 +281,7 @@ def _index_file(req: dict[str, Any]) -> dict[str, Any]:
                 return {"ok": True, "path": rel_path, "unchanged": True}
     index.ensure_loaded()
     analysis, digest = _analyze(index, rel_path, lang, data)
-    index.apply(analysis, digest)
+    index.apply(analysis, digest, line_count(data))
     result = _result(index, analysis)
     with store.GraphStore(_store_path(index)) as db:
         _write_file(index, rel_path, lang, data, analysis, result, db=db)
@@ -335,8 +337,8 @@ def _index_batch(req: dict[str, Any]) -> dict[str, Any]:
                 "reason": ERROR_PARSE_FAILED,
             }
     # Apply the whole batch before resolving: bindings must not depend on input order.
-    for _, analysis, digest, _, _ in parsed:
-        index.apply(analysis, digest)
+    for _, analysis, digest, _, data in parsed:
+        index.apply(analysis, digest, line_count(data))
     with store.GraphStore(_store_path(index)) as db:
         for position, analysis, _, lang, data in parsed:
             result = _result(index, analysis)
@@ -374,6 +376,7 @@ def _remove_file(req: dict[str, Any]) -> dict[str, Any]:
     if os.path.isfile(db_path):
         with store.GraphStore(db_path) as db:
             db.delete_path_subtree(rel_path)
+            project_scan.stamp_freshness(db, index.root)
     return {"ok": True, "op": "remove_file", "path": rel_path}
 
 
@@ -456,6 +459,10 @@ def _log(
     for item in response.get("results", ()):
         edge_count += len(item.get("edges", ()))
         unresolved_count += len(item.get("unresolved", ()))
+    stats = response.get("stats")
+    if req.get("op") == "sync" and isinstance(stats, dict):
+        edge_count = int(stats.get("edges") or 0)
+        unresolved_count = int(stats.get("unresolved") or 0)
     logger.info(
         json.dumps(
             {

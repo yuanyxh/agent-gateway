@@ -226,7 +226,9 @@ class ConventionsHelperTest(unittest.TestCase):
 
     def test_health_status_enum(self) -> None:
         self.assertIn(conventions.HEALTH_STATUS_OK, conventions.HEALTH_STATUSES)
+        self.assertIn(conventions.HEALTH_STATUS_DEGRADED, conventions.HEALTH_STATUSES)
         self.assertEqual(conventions.HealthStatus.OK.value, "ok")
+        self.assertEqual(conventions.HealthStatus.DEGRADED.value, "degraded")
 
 
 if __name__ == "__main__":

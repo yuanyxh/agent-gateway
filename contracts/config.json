@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 377,
+  "key_count": 387,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -1038,6 +1038,179 @@
       "enum": null,
       "nullable": false,
       "constraints": {},
+      "description": ""
+    },
+    "memory.anchors.relevance.lexicalWeight": {
+      "path": "memory.anchors.relevance.lexicalWeight",
+      "type": "number",
+      "default": 0.35,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.vectorWeight": {
+      "path": "memory.anchors.relevance.vectorWeight",
+      "type": "number",
+      "default": 0.45,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.profileWeight": {
+      "path": "memory.anchors.relevance.profileWeight",
+      "type": "number",
+      "default": 0.2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.coreBoost": {
+      "path": "memory.anchors.relevance.coreBoost",
+      "type": "number",
+      "default": 0.25,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.0
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.coreSlots": {
+      "path": "memory.anchors.relevance.coreSlots",
+      "type": "array",
+      "default": [],
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.coreDirectLimit": {
+      "path": "memory.anchors.relevance.coreDirectLimit",
+      "type": "integer",
+      "default": 3,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.maxCandidates": {
+      "path": "memory.anchors.relevance.maxCandidates",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.embedBatch": {
+      "path": "memory.anchors.relevance.embedBatch",
+      "type": "integer",
+      "default": 64,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": ""
+    },
+    "memory.anchors.relevance.sqliteChunk": {
+      "path": "memory.anchors.relevance.sqliteChunk",
+      "type": "integer",
+      "default": 500,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
       "description": ""
     },
     "memory.rankSignal.recency": {
@@ -4900,6 +5073,23 @@
       "constraints": {},
       "description": ""
     },
+    "retrieval.rerank.minScore": {
+      "path": "retrieval.rerank.minScore",
+      "type": "number",
+      "default": 0.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
     "retrieval.lexical.enabled": {
       "path": "retrieval.lexical.enabled",
       "type": "boolean",
@@ -7345,10 +7535,19 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 220,
+      "count": 230,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
+        "memory.anchors.relevance.coreBoost",
+        "memory.anchors.relevance.coreDirectLimit",
+        "memory.anchors.relevance.coreSlots",
+        "memory.anchors.relevance.embedBatch",
+        "memory.anchors.relevance.lexicalWeight",
+        "memory.anchors.relevance.maxCandidates",
+        "memory.anchors.relevance.profileWeight",
+        "memory.anchors.relevance.sqliteChunk",
+        "memory.anchors.relevance.vectorWeight",
         "memory.anchors.score.degreeWeight",
         "memory.anchors.score.importanceWeight",
         "memory.anchors.score.mentionsWeight",
@@ -7508,6 +7707,7 @@
         "retrieval.recall.heatWeight",
         "retrieval.recall.hotLiteralCoverage",
         "retrieval.recall.notesSemanticCandidates",
+        "retrieval.rerank.minScore",
         "retrieval.search.candidateTarget",
         "retrieval.search.cjkMinScore",
         "retrieval.search.engineCooldown",

@@ -15,6 +15,7 @@ from unittest import mock
 
 from agent_gateway.services.graph import indexer
 from agent_gateway.services.graph.analysis import MAX_FILE_BYTES
+from agent_gateway.services.graph.constants import ENGINE_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src"
@@ -66,7 +67,7 @@ class ServiceProcessTest(unittest.TestCase):
         self.assertEqual(response["op"], "ping")
         self.assertIn("python", response["languages"])
         self.assertIn("swift", response["languages"])
-        self.assertEqual(response["engine_version"], "2")
+        self.assertEqual(response["engine_version"], ENGINE_VERSION)
 
     def test_index_file_in_gateway_repo(self) -> None:
         rel_path = "src/agent_gateway/services/graph/model.py"

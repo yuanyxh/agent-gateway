@@ -18,6 +18,7 @@ from agent_gateway.services.graph import resolver, store
 from agent_gateway.services.graph.analysis import (
     MAX_FILE_BYTES,
     ProjectIndex,
+    line_count,
     sha1,
     walk_files,
 )
@@ -236,6 +237,7 @@ def _parse(
         index.analyses[rel] = analysis
         index._hashes[rel] = sha1(data)
         index._langs[rel] = item.lang
+        index._line_counts[rel] = line_count(data)
         index._add_symbols(analysis)
         analyses.append(analysis)
     index._loaded = True
@@ -272,12 +274,15 @@ def _file_rows(
     rows: list[store.FileRow] = []
     for item in discovered.values():
         digest = index.content_hash(item.path)
-        if digest is None:
+        lines = index.file_line_count(item.path)
+        if digest is None or lines is None:
             try:
                 with open(item.full, "rb") as handle:
-                    digest = sha1(handle.read())
+                    data = handle.read()
             except OSError:
                 continue
+            digest = digest or sha1(data)
+            lines = line_count(data)
         rows.append(
             store.FileRow(
                 path=item.path,
@@ -285,6 +290,7 @@ def _file_rows(
                 size=item.size,
                 mtime=item.mtime,
                 content_hash=digest,
+                line_count=lines,
             )
         )
     return rows
@@ -333,12 +339,83 @@ def _git_head(root: str) -> str:
     return head
 
 
-def stamp_freshness(db: store.GraphStore, root: str) -> None:
-    """Record incremental writes: git_head plus updated_at, leaving built_at as full-build time."""
+_TREE_CACHE: dict[tuple[str, str], str] = {}
+
+
+def _git_tree(root: str) -> str:
+    """Tree object of HEAD; empty outside a git worktree."""
     head = _git_head(root)
-    if head:
-        db.set_meta("git_head", head)
+    if not head:
+        return ""
+    key = (root, head)
+    if key in _TREE_CACHE:
+        return _TREE_CACHE[key]
+    try:
+        out = subprocess.run(
+            ["git", "-C", root, "rev-parse", "HEAD^{tree}"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    tree = out.stdout.strip() if out.returncode == 0 else ""
+    if tree:
+        if len(_TREE_CACHE) >= 256:
+            _TREE_CACHE.clear()
+        _TREE_CACHE[key] = tree
+    return tree
+
+
+def _is_git_worktree(root: str) -> bool:
+    try:
+        out = subprocess.run(
+            ["git", "-C", root, "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def _worktree_clean(root: str) -> bool:
+    """True when the git worktree has no tracked or untracked changes."""
+    if not _is_git_worktree(root):
+        return True
+    try:
+        out = subprocess.run(
+            ["git", "-C", root, "status", "--porcelain", "--untracked-files=all"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and not out.stdout.strip()
+
+
+def head_matches(db: store.GraphStore, root: str) -> bool:
+    """Prove the graph equals a clean HEAD: same commit/tree and no later writes."""
+    meta = db.meta()
+    head = _git_head(root)
+    if not head or meta.get("git_head") != head:
+        return False
+    if meta.get("git_tree", "") != _git_tree(root):
+        return False
+    if meta.get("git_clean") != "1":
+        return False
+    return _worktree_clean(root)
+
+
+def stamp_freshness(db: store.GraphStore, root: str) -> None:
+    """Record an incremental write; the graph no longer proves a clean HEAD build."""
     db.set_meta("updated_at", format_utc_timestamp())
+    db.set_meta("git_clean", "0")
 
 
 def sync(root: str, engine: str, schema: str) -> dict[str, object]:
@@ -357,11 +434,14 @@ def sync(root: str, engine: str, schema: str) -> dict[str, object]:
         if db.is_up_to_date(root, engine, schema):
             meta = db.meta()
             known_head = meta.get("git_head", "")
+            current_tree = _git_tree(root) if current_head else ""
             head_changed = bool(
-                current_head and known_head and known_head != current_head
+                current_head
+                and (
+                    known_head != current_head
+                    or meta.get("git_tree", "") != current_tree
+                )
             )
-            if current_head and not known_head:
-                db.set_meta("git_head", current_head)
             if not head_changed:
                 changed = False
                 for rel, item in discovered.items():
@@ -395,6 +475,8 @@ def sync(root: str, engine: str, schema: str) -> dict[str, object]:
             "schema_version": schema,
             "root": root,
             "git_head": current_head,
+            "git_tree": _git_tree(root) if current_head else "",
+            "git_clean": "1" if _worktree_clean(root) else "0",
             "built_at": format_utc_timestamp(),
             "full_build_elapsed_ms": str(elapsed_ms),
         }

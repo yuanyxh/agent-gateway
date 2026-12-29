@@ -250,6 +250,10 @@ class TenantConfigIsolationTest(unittest.TestCase):
                 self.assertEqual(config.qdrant_path(a), f"{a.root}/qdrant-a")
                 self.assertEqual(config.qdrant_path(b), f"{b.root}/qdrant-b")
                 self.assertEqual(config.notes_dir(a), f"{a.root}/notes-a")
+                self.assertEqual(
+                    NotesSettings.from_config(a).notes_dir,
+                    f"{a.root}/notes-a",
+                )
                 self.assertEqual(NotesSettings.from_config(a).extensions, (".md", ".a"))
                 self.assertEqual(
                     NotesSettings.from_config(b).exclude_dirs, frozenset({"Archive-b"})

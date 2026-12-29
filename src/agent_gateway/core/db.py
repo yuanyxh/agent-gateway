@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import sqlite3
+import tempfile
 import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
@@ -26,6 +27,130 @@ _CORRUPT_MARKERS = (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _ReadonlyConnection(sqlite3.Connection):
+    _tmpdir: str | None = None
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            tmpdir = getattr(self, "_tmpdir", None)
+            if tmpdir:
+                shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _open_readonly_uri(
+    uri: str, *, timeout: float, check_same_thread: bool
+) -> _ReadonlyConnection:
+    return sqlite3.connect(
+        uri,
+        uri=True,
+        timeout=timeout,
+        check_same_thread=check_same_thread,
+        factory=_ReadonlyConnection,
+    )
+
+
+def _probe_readonly(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA query_only=ON")
+    connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+
+
+def _copy_wal_snapshot(resolved: Path) -> tuple[str, Path]:
+    tmpdir = tempfile.mkdtemp(prefix="gw-ro-")
+    try:
+        dest = Path(tmpdir) / resolved.name
+        shutil.copy2(resolved, dest)
+        wal = Path(f"{resolved}-wal")
+        if wal.is_file():
+            shutil.copy2(wal, Path(f"{dest}-wal"))
+        return tmpdir, dest
+    except OSError:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
+
+
+def _is_wal_format(resolved: Path) -> bool:
+    try:
+        with resolved.open("rb") as handle:
+            header = handle.read(20)
+    except OSError:
+        return False
+    return (
+        len(header) == 20
+        and header[:16] == b"SQLite format 3\x00"
+        and header[18] == 2
+        and header[19] == 2
+    )
+
+
+def connect_readonly(
+    path: str, *, timeout: float = 5.0, check_same_thread: bool = True
+) -> sqlite3.Connection:
+    """Open an existing SQLite database read-only, including WAL databases.
+
+    Probes the connection before returning so version-dependent lazy open
+    failures are handled here. Complete WAL databases without pending frames
+    use ``immutable=1`` when no sidecars exist; pending WAL snapshots without
+    usable sidecars are copied to a temporary directory instead of opening a
+    writable connection on the live file.
+    """
+    target = Path(path)
+    if not target.is_file():
+        raise FileNotFoundError(path)
+    resolved = target.resolve()
+    uri = resolved.as_uri()
+    wal = Path(f"{resolved}-wal")
+    shm = Path(f"{resolved}-shm")
+    pending_wal = wal.is_file() and wal.stat().st_size > 0
+    journal = Path(f"{resolved}-journal")
+    candidates = ["?mode=ro"]
+    if (
+        not pending_wal
+        and not wal.exists()
+        and not shm.exists()
+        and not journal.is_file()
+        and _is_wal_format(resolved)
+    ):
+        candidates = ["?mode=ro&immutable=1", "?mode=ro"]
+    last_error: sqlite3.Error | None = None
+    for suffix in candidates:
+        connection: _ReadonlyConnection | None = None
+        try:
+            connection = _open_readonly_uri(
+                uri + suffix, timeout=timeout, check_same_thread=check_same_thread
+            )
+            _probe_readonly(connection)
+            return connection
+        except sqlite3.Error as exc:
+            last_error = exc
+            if connection is not None:
+                connection.close()
+    if pending_wal:
+        try:
+            tmpdir, dest = _copy_wal_snapshot(resolved)
+        except OSError as exc:
+            raise sqlite3.OperationalError(str(exc)) from exc
+        connection = None
+        try:
+            connection = _open_readonly_uri(
+                dest.as_uri() + "?mode=ro",
+                timeout=timeout,
+                check_same_thread=check_same_thread,
+            )
+            connection._tmpdir = tmpdir
+            _probe_readonly(connection)
+            return connection
+        except (OSError, sqlite3.Error) as exc:
+            if connection is not None:
+                connection.close()
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            last_error = exc if isinstance(exc, sqlite3.Error) else last_error
+    if last_error is not None:
+        raise last_error
+    raise sqlite3.OperationalError(f"cannot open database read-only: {path}")
 
 
 @contextmanager

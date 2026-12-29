@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest import mock
 
-from agent_gateway.core import config
 from agent_gateway.core.memory_lifecycle import visible_to
 from agent_gateway.core.principal import (
     Principal,
@@ -269,6 +268,48 @@ class RetrievalScopeIsolationTest(unittest.TestCase):
             result = arm.retrieve(Query(text="cold"), 10)
         self.assertEqual([item.id for item in result.items], ["pa"])
 
+    def test_cold_arm_returns_canonical_node_id_and_heats_point(self) -> None:
+        from agent_gateway.services.retrieval.arms import recall as recall_arms
+
+        point = SimpleNamespace(
+            id="pa",
+            score=0.9,
+            payload={
+                "content": "alice cold",
+                "scope_id": self.alice.scope_id,
+                "archived": False,
+            },
+        )
+        qdrant = mock.Mock()
+        qdrant.query_points.return_value = SimpleNamespace(points=[point])
+        with (
+            mock.patch.object(recall_arms, "_qdrant_client", return_value=qdrant),
+            mock.patch.object(
+                recall_arms,
+                "_layout",
+                return_value=SimpleNamespace(cold_collection="cold"),
+                create=True,
+            ),
+            mock.patch(
+                "agent_gateway.core.embedder.embed_query",
+                return_value=SimpleNamespace(tolist=lambda: [0.1]),
+            ),
+            mock.patch.object(
+                recall_arms,
+                "_canonical_cold_ids",
+                return_value={"pa": "cold:canonical:pa"},
+            ),
+            mock.patch.object(recall_arms, "update_cold_heat") as heat,
+        ):
+            arm = ColdMemoryArm(
+                min_score=0.1,
+                context=TenantContext("acme", "alice", self._tmp.name),
+                scope_filter=self.fa,
+            )
+            result = arm.retrieve(Query(text="cold"), 10)
+        self.assertEqual([item.id for item in result.items], ["cold:canonical:pa"])
+        heat.assert_called_once_with("pa", arm._context)
+
     def test_episode_expansion_filters_scope_payloads(self) -> None:
         from agent_gateway.services.retrieval.arms import recall as recall_arms
 
@@ -443,10 +484,7 @@ class RetrievalScopeIsolationTest(unittest.TestCase):
         bob_dir.mkdir(parents=True)
         (alice_dir / "a.md").write_text("alpha beta", encoding="utf-8")
         (bob_dir / "b.md").write_text("alpha beta", encoding="utf-8")
-        with (
-            mock.patch.object(config, "notes_dir", return_value=str(root)),
-            bind_identity(jwt, self.alice, self.fa),
-        ):
+        with bind_identity(jwt, self.alice, self.fa):
             result = NotesArm(0.5, context=ctx).retrieve(Query(text="alpha"), 5)
         self.assertEqual([item.id for item in result.items], ["notes:a.md"])
 

@@ -1501,6 +1501,126 @@ class InjectionTests(unittest.TestCase):
         self.assertEqual(proxy_protocol.strip_injected_rules(text), "USER")
 
 
+class ScopedSystemPromptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._saved = (
+            proxy_protocol.SYSTEM_PROMPTS_FILE,
+            proxy_protocol._sys_prompt_content,
+            proxy_protocol._sys_prompt_mtime,
+            proxy_protocol._sys_prompt_path,
+            set(proxy_protocol._sys_prompt_missing_paths),
+        )
+        proxy_protocol.SYSTEM_PROMPTS_FILE = None
+        proxy_protocol._sys_prompt_content = None
+        proxy_protocol._sys_prompt_mtime = 0
+        proxy_protocol._sys_prompt_path = ""
+        proxy_protocol._sys_prompt_missing_paths.clear()
+
+    def tearDown(self) -> None:
+        (
+            proxy_protocol.SYSTEM_PROMPTS_FILE,
+            proxy_protocol._sys_prompt_content,
+            proxy_protocol._sys_prompt_mtime,
+            proxy_protocol._sys_prompt_path,
+            saved_missing,
+        ) = self._saved
+        proxy_protocol._sys_prompt_missing_paths.clear()
+        proxy_protocol._sys_prompt_missing_paths.update(saved_missing)
+
+    def test_local_context_uses_base_notes_prompt(self) -> None:
+        from agent_gateway.core import config_loader
+        from agent_gateway.core.tenant import TenantContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "agent-gateway.yaml").write_text(
+                f'notes:\n  dir: "{root}/notes"\n', encoding="utf-8"
+            )
+            base_dir = root / "notes" / "MCP"
+            base_dir.mkdir(parents=True)
+            (base_dir / "System_Prompts.md").write_text("LOCAL-RULE", encoding="utf-8")
+            scoped_dir = root / "notes" / "scopes" / "personal:alice" / "MCP"
+            scoped_dir.mkdir(parents=True)
+            (scoped_dir / "System_Prompts.md").write_text(
+                "SCOPED-RULE", encoding="utf-8"
+            )
+            ctx = TenantContext("local", "alice", str(root))
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("NOTES_DIR", None)
+                config_loader.reset_cache()
+                body = {"messages": [{"role": "user", "content": "hello"}]}
+                data, count = proxy_protocol._inject_system_prompt(body, ctx)
+        self.assertIsNotNone(data)
+        self.assertEqual(count, 1)
+        text = body["messages"][0]["content"]
+        self.assertTrue(text.startswith(proxy_protocol.RULE_START_MARK))
+        self.assertIn("LOCAL-RULE", text)
+        self.assertNotIn("SCOPED-RULE", text)
+
+    def test_notes_scope_resolves_for_jwt_bound_scope(self) -> None:
+        from agent_gateway.core import config_loader
+        from agent_gateway.core.principal import (
+            Principal,
+            ScopeFilter,
+            ScopeRef,
+        )
+        from agent_gateway.core.scope import bind_identity
+        from agent_gateway.core.tenant import TenantContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "agent-gateway.yaml").write_text(
+                f'notes:\n  dir: "{root}/notes"\n', encoding="utf-8"
+            )
+            scope = "personal:acme:alice"
+            prompt_dir = root / "notes" / "scopes" / scope / "MCP"
+            prompt_dir.mkdir(parents=True)
+            (prompt_dir / "System_Prompts.md").write_text(
+                "JWT-SCOPED-RULE", encoding="utf-8"
+            )
+            ctx = TenantContext("acme", "alice", str(root))
+            principal = Principal(
+                tenant_id="acme",
+                user_id="alice",
+                readable_scope_ids=(scope,),
+                active_scope_id=scope,
+                mode="jwt",
+            )
+            ref = ScopeRef("acme", scope, "alice")
+            filt = ScopeFilter("acme", (scope,), scope)
+            config_loader.reset_cache()
+            body = {"messages": [{"role": "user", "content": "hello"}]}
+            with bind_identity(principal, ref, filt):
+                _, count = proxy_protocol._inject_system_prompt(body, ctx)
+        self.assertEqual(count, 1)
+        self.assertIn("JWT-SCOPED-RULE", body["messages"][0]["content"])
+
+    def test_missing_local_prompt_logs_once(self) -> None:
+        from agent_gateway.core import config_loader
+        from agent_gateway.core.tenant import TenantContext
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "agent-gateway.yaml").write_text(
+                f'notes:\n  dir: "{root}/notes"\n', encoding="utf-8"
+            )
+            ctx = TenantContext("local", "alice", str(root))
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("NOTES_DIR", None)
+                config_loader.reset_cache()
+                with mock.patch.object(proxy_protocol.logger, "warning") as warning:
+                    first = proxy_protocol._inject_system_prompt(
+                        {"messages": [{"role": "user", "content": "a"}]}, ctx
+                    )
+                    second = proxy_protocol._inject_system_prompt(
+                        {"messages": [{"role": "user", "content": "b"}]}, ctx
+                    )
+        self.assertEqual(first, (None, 0))
+        self.assertEqual(second, (None, 0))
+        self.assertEqual(warning.call_count, 1)
+        self.assertIn("system_prompt_read_failed", warning.call_args[0][0])
+
+
 class EntryPathTests(unittest.TestCase):
     def test_entry_paths_are_normalized(self) -> None:
         for entry in ("/open", "/raw", ""):

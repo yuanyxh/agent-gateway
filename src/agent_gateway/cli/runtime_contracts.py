@@ -325,6 +325,8 @@ def graph_protocol_contract() -> dict[str, Any]:
                 "schema_version",
                 "root",
                 "git_head",
+                "git_tree",
+                "git_clean",
                 "built_at",
                 "updated_at",
                 "full_build_elapsed_ms",
@@ -421,7 +423,7 @@ def runtime_contract() -> dict[str, Any]:
                 "health_url_template": "http://127.0.0.1:{port}/health",
                 "health_methods": ["GET"],
                 "health_response_fields": {
-                    "status": "ok",
+                    "status": "|".join(HEALTH_STATUSES),
                     "service": "string",
                     "ready": "boolean",
                     "components": "object",

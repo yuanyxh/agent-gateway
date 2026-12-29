@@ -346,6 +346,7 @@ async def serve(
 
 
 def main() -> int:
+    os.environ["GATEWAY_LOG_ROLE"] = SERVICE_NAME
     try:
         contexts = load_tenant_contexts_strict()
         if len(contexts) > 1:
@@ -367,7 +368,6 @@ def main() -> int:
         )
         return 2
     try:
-        os.environ["GATEWAY_LOG_ROLE"] = SERVICE_NAME
         os.environ["GATEWAY_TENANT_ID"] = (
             contexts[0].tenant_id if len(contexts) == 1 else "multi"
         )

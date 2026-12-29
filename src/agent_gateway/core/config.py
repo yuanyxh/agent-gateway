@@ -31,6 +31,7 @@ from collections.abc import Callable
 from typing import overload
 
 from agent_gateway.core import config_loader, paths
+from agent_gateway.core.config_defaults import AnchorRelevanceConfig
 from agent_gateway.core.llm_contract import INTERNAL_TOKEN_ENV
 from agent_gateway.core.numbers import coerce_float, coerce_int
 from agent_gateway.core.tenant import (
@@ -389,22 +390,16 @@ def notes_dir(context: TenantContext | None = None) -> str:
     if not raw_value:
         return ""
     base = os.path.expanduser(raw_value)
-    scope_id = _notes_scope_id()
+    scope_id = _notes_scope_id(context)
     if not scope_id:
         return base
     return os.path.join(base, "scopes", scope_id)
 
 
-def _notes_scope_id() -> str:
-    from agent_gateway.core.scope import current_scope_filter, current_scope_ref
+def _notes_scope_id(context: TenantContext | None = None) -> str:
+    from agent_gateway.core.scope import bound_scope_id
 
-    bound = current_scope_ref()
-    if bound is not None:
-        return bound.scope_id
-    filt = current_scope_filter()
-    if filt is not None:
-        return filt.active_scope_id
-    return ""
+    return bound_scope_id(context)
 
 
 def data_dir(
@@ -1088,6 +1083,74 @@ def memory_anchors_recall_max_facts(context: TenantContext | None = None) -> int
             20,
             _int(get("MEMORY_ANCHORS_RECALL_MAX_FACTS", "", context=context), 8),
         ),
+    )
+
+
+def memory_anchors_relevance(
+    context: TenantContext | None = None,
+) -> AnchorRelevanceConfig:
+    """Anchor fact relevance weights, core-slot list and bounded limits."""
+    defaults = AnchorRelevanceConfig()
+    lexical = yaml_value(
+        "memory.anchors.relevance.lexicalWeight",
+        defaults.lexical_weight,
+        context=context,
+    )
+    vector = yaml_value(
+        "memory.anchors.relevance.vectorWeight",
+        defaults.vector_weight,
+        context=context,
+    )
+    profile = yaml_value(
+        "memory.anchors.relevance.profileWeight",
+        defaults.profile_weight,
+        context=context,
+    )
+    core_boost = yaml_value(
+        "memory.anchors.relevance.coreBoost",
+        defaults.core_boost,
+        context=context,
+    )
+    raw_slots = yaml_value(
+        "memory.anchors.relevance.coreSlots",
+        list(defaults.core_slots),
+        context=context,
+    )
+    core_direct_limit = yaml_value(
+        "memory.anchors.relevance.coreDirectLimit",
+        defaults.core_direct_limit,
+        context=context,
+    )
+    max_candidates = yaml_value(
+        "memory.anchors.relevance.maxCandidates",
+        defaults.max_candidates,
+        context=context,
+    )
+    embed_batch = yaml_value(
+        "memory.anchors.relevance.embedBatch",
+        defaults.embed_batch,
+        context=context,
+    )
+    sqlite_chunk = yaml_value(
+        "memory.anchors.relevance.sqliteChunk",
+        defaults.sqlite_chunk,
+        context=context,
+    )
+    slots: list[str] = []
+    for item in raw_slots if isinstance(raw_slots, list) else []:
+        name = str(item).strip().lower()
+        if name and name not in slots:
+            slots.append(name)
+    return AnchorRelevanceConfig(
+        lexical_weight=max(0.0, float(lexical)),
+        vector_weight=max(0.0, float(vector)),
+        profile_weight=max(0.0, float(profile)),
+        core_boost=max(0.0, float(core_boost)),
+        core_slots=tuple(slots),
+        core_direct_limit=max(0, int(core_direct_limit)),
+        max_candidates=max(1, int(max_candidates)),
+        embed_batch=max(1, int(embed_batch)),
+        sqlite_chunk=max(1, int(sqlite_chunk)),
     )
 
 

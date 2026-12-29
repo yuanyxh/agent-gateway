@@ -32,8 +32,8 @@
     }
   },
   "engine": {
-    "version": "2",
-    "schema_version": "1",
+    "version": "4",
+    "schema_version": "2",
     "languages": [
       "java",
       "javascript",
@@ -405,6 +405,8 @@
       "schema_version",
       "root",
       "git_head",
+      "git_tree",
+      "git_clean",
       "built_at",
       "updated_at",
       "full_build_elapsed_ms"

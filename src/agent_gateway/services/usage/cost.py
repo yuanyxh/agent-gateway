@@ -15,6 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from agent_gateway.core import storage
+from agent_gateway.core.db import connect_readonly
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.principal import Principal, ScopeFilter
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
@@ -88,6 +89,9 @@ class DayCost:
     total_cache_write_tokens: int
     start_date: str = ""
     days: int = 0
+    by_request_type: tuple[tuple[str, int], ...] = ()
+    by_tool: tuple[tuple[str, int], ...] = ()
+    by_session: tuple[tuple[str, int], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         unpriced_requests = sum(
@@ -109,6 +113,11 @@ class DayCost:
                 "cache_read_tokens": self.total_cache_read_tokens,
                 "cache_write_tokens": self.total_cache_write_tokens,
                 "unpriced_requests": unpriced_requests,
+            },
+            "attribution": {
+                "request_type": _attribution_dict(self.by_request_type),
+                "tool": _attribution_dict(self.by_tool),
+                "session": _attribution_dict(self.by_session),
             },
             "models": [
                 {
@@ -238,12 +247,11 @@ def _scope_filter_sql(
 def _open_readonly(path: str) -> sqlite3.Connection | None:
     if not os.path.isfile(path):
         return None
-    uri = Path(path).resolve().as_uri() + "?mode=ro"
     try:
-        connection = sqlite3.connect(uri, uri=True)
+        connection = connect_readonly(path)
         connection.row_factory = sqlite3.Row
         return connection
-    except sqlite3.Error:
+    except (OSError, sqlite3.Error):
         return None
 
 
@@ -271,6 +279,28 @@ def _int_value(row: sqlite3.Row, column: str) -> int:
         return int(row[column] or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _top_counts(counts: dict[str, int], limit: int = 10) -> tuple[tuple[str, int], ...]:
+    items = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    if len(items) <= limit:
+        return tuple(items)
+    head = items[:limit]
+    rest = sum(count for _, count in items[limit:])
+    label = "other"
+    suffix = 2
+    used = {key for key, _ in head}
+    while label in used:
+        label = f"other_{suffix}"
+        suffix += 1
+    return tuple(head + [(label, rest)])
+
+
+def _attribution_dict(items: tuple[tuple[str, int], ...]) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for key, count in items:
+        result[key] = result.get(key, 0) + count
+    return result
 
 
 def _empty_day(window: DayWindow, pricing: PricingConfig) -> DayCost:
@@ -356,6 +386,14 @@ def _aggregate(
             "cache_read_tokens",
             "cache_write_tokens",
             "route_reason" if "route_reason" in columns else "'' AS route_reason",
+            "request_type" if "request_type" in columns else "'' AS request_type",
+            "tool_name" if "tool_name" in columns else "'' AS tool_name",
+            "tool_names" if "tool_names" in columns else "'' AS tool_names",
+            "session_key" if "session_key" in columns else "'' AS session_key",
+            *[
+                f"{name}" if name in columns else f"'' AS {name}"
+                for name in ("tenant_id", "user_id", "scope_id", "agent_id")
+            ],
         ]
         scope_sql, scope_params = _scope_filter_sql(context, principal, scope_filter)
         where = "timestamp >= ? AND timestamp < ?"
@@ -378,8 +416,34 @@ def _aggregate(
         connection.close()
 
     grouped: dict[str, dict[str, Any]] = {}
+    request_types: dict[str, int] = {}
+    tools: dict[str, int] = {}
+    sessions: dict[str, int] = {}
     for row in rows:
         model = _billing_model(row, columns)
+        request_type = str(row["request_type"] or "unknown")
+        request_types[request_type] = request_types.get(request_type, 0) + 1
+        session = str(row["session_key"] or "unknown")
+        identity = [
+            str(row[name] or "")
+            for name in ("tenant_id", "user_id", "scope_id", "agent_id")
+        ]
+        if any(identity):
+            session = "|".join([*identity, session])
+        sessions[session] = sessions.get(session, 0) + 1
+        names: list[str] = []
+        raw_names = str(row["tool_names"] or "")
+        if raw_names:
+            try:
+                parsed_names = json.loads(raw_names)
+            except (TypeError, ValueError):
+                parsed_names = None
+            if isinstance(parsed_names, list):
+                names = [str(name) for name in parsed_names if name]
+        if not names and row["tool_name"]:
+            names = [str(row["tool_name"])]
+        for name in set(names):
+            tools[name] = tools.get(name, 0) + 1
         bucket = grouped.setdefault(
             model,
             {
@@ -467,6 +531,9 @@ def _aggregate(
         total_cache_write_tokens=sum(m.cache_write_tokens for m in models),
         start_date=window.start_date or window.date,
         days=window.days,
+        by_request_type=_top_counts(request_types),
+        by_tool=_top_counts(tools),
+        by_session=_top_counts(sessions),
     )
 
 

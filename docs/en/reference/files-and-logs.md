@@ -21,7 +21,7 @@ The local tenant root is `GATEWAY_HOME`; each named tenant root comes from the `
 | `projects.json`, `projects.lock` | Registered project table and file lock |
 | `prompts/<feature>.md` | User prompt overrides, language-independent |
 | `<GATEWAY_HOME>/classifier/` | Optional generic safety classifier rule directory (`commands/`, `shapes/`, `policy/`, `providers.yaml`, `rewrite.yaml`); see [Safety classifier rules](../guides/classifier-rules.md) |
-| `notes/` | Notes directory, default `<tenant root>/notes`, overridable with `NOTES_DIR` / `notes.dir` |
+| `notes/` | Notes directory, default `<tenant root>/notes`, overridable with `NOTES_DIR` / `notes.dir`; the local tenant uses it directly, named tenants with a bound active scope use the matching directory beneath `<notes root>/scopes/` |
 | `data/qdrant/` | Local Qdrant directory, overridable with `memory.qdrantPath` / `QDRANT_PATH`; set `QDRANT_URL` for shared Qdrant |
 | `memory_graph.sqlite` | Memory graph, entities, facts, anchors, summaries, and neuron network projection |
 | `consolidation_state.json` | Consolidation task progress |
@@ -29,8 +29,8 @@ The local tenant root is `GATEWAY_HOME`; each named tenant root comes from the `
 | `data/scheduler_state.sqlite` | Scheduler worker persisted task state |
 | `cold_sync.sqlite` | Cold-layer sync state |
 | `<GATEWAY_HOME>/summarize_last_run`, `summarize.lock` | Summary throttle timestamp and single-instance lock |
-| `token_usage.sqlite` | Model proxy usage records; 90-day retention; historical previews are trimmed to current limits |
-| `tool_output.sqlite` | Model proxy tool output records; 5-day retention; keeps the unfiltered raw output text |
+| `token_usage.sqlite` | Model proxy usage records (including session id); 90-day retention; historical previews are trimmed to current limits |
+| `tool_output.sqlite` | Model proxy tool output records (including tool round-trip latency); 5-day retention; keeps the unfiltered raw output text |
 | `retrieval_thresholds.json` | Calibrated retrieval relevance floors |
 | `mesh/` | Service cards and inboxes |
 | `runtime/<service>.json` | Live service state |

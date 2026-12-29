@@ -38,7 +38,7 @@ def run(
     apply: bool = False,
     force: bool = False,
     limit: int = 0,
-    batch_size: int = fact_relevance.EMBED_BATCH,
+    batch_size: int = 0,
 ) -> dict[str, Any]:
     path = db_path or os.environ.get("GATEWAY_DB") or str(store.graph_db_path())
     preview = fact_relevance.backfill_fact_embeddings(
@@ -73,7 +73,12 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--limit", type=int, default=0)
-    parser.add_argument("--batch-size", type=int, default=fact_relevance.EMBED_BATCH)
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=0,
+        help="0 uses memory.anchors.relevance.embedBatch",
+    )
     args = parser.parse_args()
     summary = run(
         args.db,

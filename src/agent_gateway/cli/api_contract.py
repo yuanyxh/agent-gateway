@@ -11,6 +11,7 @@ from agent_gateway.core.conventions import (
     ERROR_LLM_UNAVAILABLE,
     ERROR_NAMESPACES,
     ERROR_CONTRACT_VERSION_MISMATCH,
+    HEALTH_STATUSES,
 )
 
 READ_ERRORS = sorted(ERROR_NAMESPACES["read"])
@@ -350,6 +351,7 @@ def _routes() -> list[dict[str, Any]]:
                     "source_memory_ids": _field("array"),
                     "episode_id": _field("string", default=""),
                     "importance_source": _field("string"),
+                    "protected": _field("boolean", default=False),
                 }
             },
             response={
@@ -1140,12 +1142,16 @@ def _routes() -> list[dict[str, Any]]:
             ("GET",),
             service="mcp",
             kind="health",
-            handler="health_check",
+            handler="health_route",
             response={
                 "format": "json",
                 "fields": {
-                    "status": "ok",
+                    "status": "ok|degraded",
                     "service": "string",
+                    "ready": "boolean",
+                    "components": "object",
+                    "tenant_id": "string",
+                    "auth_mode": "string",
                     "memory_network": "object|{error:string}",
                     "quality": {
                         "enabled": "boolean",
@@ -1156,12 +1162,14 @@ def _routes() -> list[dict[str, Any]]:
                         "store_error": "string|null",
                         "circuit_open": "array<string>",
                     },
+                    "schedules": "object",
                     "error": "string",
                 },
-                "health_status_enum": ["ok"],
+                "health_status_enum": list(HEALTH_STATUSES),
                 "conventions_ref": "health",
             },
-            notes="health always answers 200 even when memory or quality is degraded",
+            status_codes=[200, 400],
+            notes="health answers 200 when a tenant context is resolved (even when degraded), 400 on invalid tenant context",
         )
     )
 
