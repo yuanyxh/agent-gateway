@@ -1,6 +1,8 @@
 # REST API Reference
 
-This page lists the HTTP interfaces of agent-gateway: `gateway-edge` (default `http://127.0.0.1:9001`) serves MCP, `/api/*`, Mesh, and health routes, while `token-proxy` (default `http://127.0.0.1:8613`) serves model proxy and usage routes. Response examples below are trimmed; actual fields depend on configuration and data.
+This page lists the HTTP interfaces of agent-gateway: `gateway-edge` (default `http://127.0.0.1:9001`) serves MCP, `/api/*`, Mesh, and health routes, while `token-proxy` (default `http://127.0.0.1:8613`) serves model proxy and usage routes.
+
+Response examples below are trimmed; actual fields depend on configuration and data.
 
 ## Conventions
 
@@ -15,7 +17,18 @@ This page lists the HTTP interfaces of agent-gateway: `gateway-edge` (default `h
 
 - Single-tenant or local tenants use `GATEWAY_TENANT_ID`, `GATEWAY_TENANT_ROOT`, and `GATEWAY_USER_ID` for the tenant id, root, and user; multi-tenant mode uses a `GATEWAY_TENANTS` JSON array whose items have `tenant_id`, `user_id`, and `root`.
 - `local` mode accepts loopback requests only and no `Authorization` header; `jwt` mode requires `Authorization: Bearer <token>` and verifies signature, issuer, audience, expiry, and clock skew.
-- Public JWT claims: `tenant_id` (tenant; claim name configurable via `server.auth.jwt.tenantClaim`), `sub` (user; configurable via `server.auth.jwt.userClaim`), `agent_id` (optional; configurable via `server.auth.jwt.agentClaim`), `scope_ids` (readable scopes; array or comma/whitespace-separated string; configurable via `server.auth.jwt.scopeClaim`), `writable_scope_ids` (writable scopes; defaults to the personal scope only and must be a readable subset; an empty array means read-only), `active_scope_id` (must be readable), and `roles` (`admin` grants administrator rights).
+- Public JWT claims:
+
+  | Claim | Purpose |
+  | --- | --- |
+  | `tenant_id` | Tenant; name via `server.auth.jwt.tenantClaim` |
+  | `sub` | User; name via `server.auth.jwt.userClaim` |
+  | `agent_id` | Optional; name via `server.auth.jwt.agentClaim` |
+  | `scope_ids` | Readable scopes (array or comma/whitespace-separated string); name via `server.auth.jwt.scopeClaim` |
+  | `writable_scope_ids` | Writable scopes; defaults to the personal scope only, must be a readable subset; an empty array means read-only |
+  | `active_scope_id` | Active scope; must be readable |
+  | `roles` | `admin` grants administrator rights |
+
 - When the `x-tenant-id` header is present it must match the token tenant claim; authentication failure, invalid token, permission denial, and rate limiting return 401, 401, 403, and 429 respectively.
 
 ## Route Index
@@ -136,7 +149,13 @@ Response: `{"ok": true, "text": "The release adds cursor pagination and fixes sn
 curl -sS -X POST http://127.0.0.1:9001/api/read -H 'Content-Type: application/json' -d '{"url": "https://example.com/article", "max_chars": 4000}'
 ```
 
-The response carries `ok`, `id`, `requested_url`, `url`, `title`, `markdown`, `chars`, `truncated`, `tier`, and `attempts`, for example `{"ok": true, "id": "0a1b2c3d4e5f6071", "requested_url": "https://example.com/article", "url": "https://example.com/article", "title": "Example Article", "markdown": "# Example Article\n\n...", "chars": 4000, "truncated": true, "tier": "local", "attempts": [{"tier": "local", "status": "ok", "chars": 5200}]}`. Failures return `ok: false`, `error_code`, `failure_kind`, `attempts`, and `hint`, such as `paywall` or `blocked`.
+The response carries `ok`, `id`, `requested_url`, `url`, `title`, `markdown`, `chars`, `truncated`, `tier`, and `attempts`:
+
+```json
+{"ok": true, "id": "0a1b2c3d4e5f6071", "requested_url": "https://example.com/article", "url": "https://example.com/article", "title": "Example Article", "markdown": "# Example Article\n\n...", "chars": 4000, "truncated": true, "tier": "local", "attempts": [{"tier": "local", "status": "ok", "chars": 5200}]}
+```
+
+Failures return `ok: false`, `error_code`, `failure_kind`, `attempts`, and `hint`, such as `paywall` or `blocked`.
 
 ### Run consolidation: `POST /api/consolidation/run`
 
@@ -152,7 +171,11 @@ The response includes `job`, `now`, and job results: `{"job": "daily", "now": "2
 curl -sS -X POST http://127.0.0.1:9001/api/retrieval/diagnose -H 'Content-Type: application/json' -d '{"query": "cursor pagination"}'
 ```
 
-The response includes `query`, `hot_ready`, `collection`, `points`, `embed_len`, `store_search`, `keyword`, `mem0_search`, `rows`, `floors_path`, and `floors`, for example `{"query": "cursor pagination", "hot_ready": true, "collection": "mem0", "points": 120, "embed_len": 384, "store_search": {"hits": 10, "scores": [0.9, 0.8]}, "keyword": {"enabled": true, "hits": 3}, "mem0_search": 10, "rows": [{"score": 0.9, "semantic": 0.8, "archived": false, "status": "active"}], "floors_path": "/path/to/floors.json", "floors": {}}`.
+The response includes `query`, `hot_ready`, `collection`, `points`, `embed_len`, `store_search`, `keyword`, `mem0_search`, `rows`, `floors_path`, and `floors`:
+
+```json
+{"query": "cursor pagination", "hot_ready": true, "collection": "mem0", "points": 120, "embed_len": 384, "store_search": {"hits": 10, "scores": [0.9, 0.8]}, "keyword": {"enabled": true, "hits": 3}, "mem0_search": 10, "rows": [{"score": 0.9, "semantic": 0.8, "archived": false, "status": "active"}], "floors_path": "/path/to/floors.json", "floors": {}}
+```
 
 ### Snapshot export and restore
 

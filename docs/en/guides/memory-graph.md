@@ -1,6 +1,8 @@
 # Memory Graph and Neural Network
 
-Alongside the vector store, the memory service keeps a relational graph in SQLite with version chains, episode groups, contradictions, sources, fact edges, and synapses. It lets `memory_graph` inspect relationships, `memory_expand` expand associations, and gives `recall` context beyond semantic similarity. Make sure the memory system is available (see [Memory](memory.md)).
+Alongside the vector store, the memory service keeps a relational graph in SQLite with version chains, episode groups, contradictions, sources, fact edges, and synapses.
+
+It lets `memory_graph` inspect relationships, `memory_expand` expand associations, and gives `recall` context beyond semantic similarity. Make sure the memory system is available (see [Memory](memory.md)).
 
 ## What it is for
 
@@ -67,7 +69,9 @@ Main switches and parameters (see [Configuration](../configuration.md) for all k
 
 When the neural network is disabled, `memory_graph` relationship queries still work, associative spreading and network jobs stop, and `recall` returns only semantic and lexical results.
 
-Weekly maintenance (outside preview mode) also removes isolated entities no longer referenced by any mention, anchor, alias, or merge record; entities referenced by merge records are always kept, and database space is reclaimed after cleanup. Upgrades automatically carry scope information from old anchors and aliases into the new fields and remove the old fields; no manual step is needed.
+Weekly maintenance (outside preview mode) also removes isolated entities no longer referenced by any mention, anchor, alias, or merge record. Entities referenced by merge records are always kept, and database space is reclaimed after cleanup.
+
+Upgrades automatically carry scope information from old anchors and aliases into the new fields and remove the old fields; no manual step is needed.
 
 ## Common maintenance operations
 

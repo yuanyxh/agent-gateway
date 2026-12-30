@@ -43,7 +43,9 @@ The anchor-worthiness check asks whether the source directly states a stable, cr
 - It should be a direct, stable statement about the subject. Example: `The user lives in Shanghai long term.`
 - It should not be a one-off situation, a task instruction, or an environment record. Example: `Back up the database before this release.`
 
-Candidates judged true on first pass go through independent review. Missing source text, an empty reason, or an unavailable review leaves the fact unjudged. Unjudged facts are re-judged automatically in bounded background batches, so no manual script is required; failures stay unjudged and retry with backoff.
+Candidates judged true on first pass go through independent review. Missing source text, an empty reason, or an unavailable review leaves the fact unjudged.
+
+Unjudged facts are re-judged automatically in bounded background batches, so no manual script is required; failures stay unjudged and retry with backoff.
 
 ## Summaries and refresh
 
@@ -88,7 +90,9 @@ The script is dry-run by default; `--apply` creates a backup first. It also supp
 | 20 | `memory.anchors.relevance.maxCandidates` | Coarse candidate pool cap |
 | 0.0 | `retrieval.rerank.minScore` | Reranker logit cutoff |
 
-Anchor fact relevance combines lexical, vector, and profile-prior signals with optional `coreSlots` core boost and direct selection, then an optional local reranker. Each signal weight can be set to `0` to disable it, and core slots are off by default. Before changing ranking parameters, compare top-hit rate and returned context length on the same evaluation set.
+Anchor fact relevance combines lexical, vector, and profile-prior signals with optional `coreSlots` core boost and direct selection, then an optional local reranker.
+
+Each signal weight can be set to `0` to disable it, and core slots are off by default. Before changing ranking parameters, compare top-hit rate and returned context length on the same evaluation set.
 
 For all keys and defaults see [Configuration](../configuration.md) and the [config contract](../../../contracts/config.json).
 

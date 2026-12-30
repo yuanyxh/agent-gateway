@@ -9,7 +9,9 @@ agent-gateway runtime status --json
 curl -sS http://127.0.0.1:9001/api/runtime/status
 ```
 
-State files live in `<tenant root>/runtime/` and logs in `GATEWAY_CACHE`; see [Files and Logs](reference/files-and-logs.md) for locations and naming. In multi-tenant or JWT mode, diagnostic requests need `Authorization: Bearer <token>` and a matching `X-Tenant-Id`. See [Operations](guides/operations.md) for startup, stop, and backup procedures.
+State files live in `<tenant root>/runtime/` and logs in `GATEWAY_CACHE`; see [Files and Logs](reference/files-and-logs.md) for locations and naming.
+
+In multi-tenant or JWT mode, diagnostic requests need `Authorization: Bearer <token>` and a matching `X-Tenant-Id`. See [Operations](guides/operations.md) for startup, stop, and backup procedures.
 
 ## Startup and Health
 

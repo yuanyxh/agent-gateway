@@ -1,6 +1,8 @@
 # Multi-tenancy and authentication
 
-Agent Gateway can serve multiple tenants in one process: each tenant has its own root directory, configuration, memory store, and runtime state; requests resolve a tenant context and use `local` or `jwt` authentication. In multi-tenant deployments, `gateway-edge` and `token-proxy` read the strict tenant table, while memory and scheduler workers are launched per tenant by the supervisor.
+Agent Gateway can serve multiple tenants in one process. Each tenant has its own root directory, configuration, memory store, and runtime state; requests resolve a tenant context and use `local` or `jwt` authentication.
+
+In multi-tenant deployments, `gateway-edge` and `token-proxy` read the strict tenant table, while memory and scheduler workers are launched per tenant by the supervisor.
 
 ## Concepts
 
@@ -20,7 +22,9 @@ Scope ids use three formats:
 
 A principal carries readable and writable scope sets; writable scopes must be a subset of readable scopes. Local principals and principals with the `admin` role are administrators; cross-tenant scope combinations return 400, and unauthorized writes or promotion into an unwritable target return 403.
 
-Named-tenant notes are stored per bound active scope: note retrieval, dynamic skills, and model-proxy rule injection use the matching scope directory beneath `<notes root>/scopes/`, and scopes never read or write each other's files. The local tenant never adds a scope directory and always uses `<notes root>/`; named-tenant calls without a bound scope also use `<notes root>/`, and the daily summarize process binds no active scope, so its output and error log live in `<notes root>/`.
+Named-tenant notes are stored per bound active scope. Note retrieval, dynamic skills, and model-proxy rule injection use the matching scope directory beneath `<notes root>/scopes/`, and scopes never read or write each other's files.
+
+The local tenant never adds a scope directory and always uses `<notes root>/`. Named-tenant calls without a bound scope also use `<notes root>/`; the daily summarize process binds no active scope, so its output and error log live in `<notes root>/`.
 
 ## Tenant configuration and authentication
 
@@ -56,7 +60,17 @@ server:
 | `local` | Default for the local tenant; accepts loopback origins only and no `Authorization` header; non-loopback requests or any non-empty `Authorization` return 401; the principal automatically owns all available scopes and is an administrator |
 | `jwt` | Requires `Authorization: Bearer <token>`; verifies `issuer`, `audience`, signature, expiry, and algorithm; the user must appear in `server.auth.members`, and all requests are rejected if the list is missing or empty |
 
-JWT claims: the tenant claim must match the resolved tenant; the readable-scope claim (name configured by `server.auth.jwt.scopeClaim`, default shown below) accepts an array or a comma/whitespace-separated string; the writable-scope claim defaults to the personal scope only and must be a readable subset, with an explicit empty array meaning read-only; the active-scope claim must be readable; a `roles` claim containing `admin` grants administrator rights. Claim names are listed in the [REST API reference](../reference/rest-api.md). If the `x-tenant-id` header disagrees with the token tenant claim, the request returns 401.
+JWT claims enforce tenant and scope boundaries:
+
+| Claim | Rule |
+| --- | --- |
+| Tenant | Must match the resolved tenant |
+| Readable scope | Name configured by `server.auth.jwt.scopeClaim`; accepts an array or a comma/whitespace-separated string |
+| Writable scope | Defaults to the personal scope only, must be a readable subset; an explicit empty array means read-only |
+| Active scope | Must be readable |
+| `roles` | Containing `admin` grants administrator rights |
+
+Claim names are listed in the [REST API reference](../reference/rest-api.md). If the `x-tenant-id` header disagrees with the token tenant claim, the request returns 401.
 
 | Configuration key | Default | Description |
 | --- | --- | --- |
@@ -68,7 +82,11 @@ JWT claims: the tenant claim must match the resolved tenant; the readable-scope 
 
 ## Members and process roles
 
-`server.auth.members` accepts a YAML list, a comma-separated string, or a mapping keyed by tenant id with `*` as fallback; `["*"]` allows any user. `tenants validate` checks the tenant table, named tenant configuration, and JWT members, printing each tenant's id, root, and member count, with exit code 2 on failure. `members add`/`remove` atomically update `server.auth.members` in the tenant YAML while preserving its existing form, back up the file as `agent-gateway.yaml.bak` before writing, clear config caches on success, and log the member update.
+`server.auth.members` accepts a YAML list, a comma-separated string, or a mapping keyed by tenant id with `*` as fallback; `["*"]` allows any user.
+
+`tenants validate` checks the tenant table, named tenant configuration, and JWT members, printing each tenant's id, root, and member count, with exit code 2 on failure.
+
+`members add`/`remove` atomically update `server.auth.members` in the tenant YAML while preserving its existing form, back up the file as `agent-gateway.yaml.bak` before writing, clear config caches on success, and log the member update.
 
 ```bash
 agent-gateway tenants validate
@@ -89,7 +107,9 @@ Process roles:
 agent-gateway supervisor run --interval 0.5
 ```
 
-The supervisor launches `memory-worker` and `scheduler-worker` per tenant, injects single-tenant variables and removes `GATEWAY_TENANTS` from child environments, restarts failed children with exponential backoff (0.5 to 30 seconds) without affecting other tenants, and writes runtime state to `<tenant root>/runtime/<role>.json`.
+The supervisor launches `memory-worker` and `scheduler-worker` per tenant, injects single-tenant variables, and removes `GATEWAY_TENANTS` from child environments.
+
+Failed children restart with exponential backoff (0.5 to 30 seconds) without affecting other tenants. Runtime state is written to `<tenant root>/runtime/<role>.json`.
 
 ## Projects and scopes
 
@@ -110,7 +130,9 @@ The project declaration config is fixed at `<project root>/.agent-gateway/config
 
 Promotion copies memories across scopes while preserving audit records and source relations. The source scope must be readable and the target scope writable; promoting into tenant-shared or public read-only scopes is allowed only for administrators or local principals:
 
-The REST request body provides the source scope, target scope, memory id list to promote, and a reason; fields are shown in the [REST API reference](../reference/rest-api.md). The response returns the promoted count, promoted and skipped memories, audit record ids, relations, and source records. The equivalent CLI entry uses a local administrator identity:
+The REST request body provides the source scope, target scope, memory id list to promote, and a reason; fields are shown in the [REST API reference](../reference/rest-api.md).
+
+The response returns the promoted count, promoted and skipped memories, audit record ids, relations, and source records. The equivalent CLI entry uses a local administrator identity:
 
 ```bash
 agent-gateway memories promote --source-scope personal:team-a:alice \
@@ -125,7 +147,10 @@ agent-gateway memories promote --source-scope personal:team-a:alice \
 
 Common failure cases:
 
-- Missing or invalid authentication (non-loopback origin, `Authorization` sent in local mode, named tenant missing `server.auth.mode`, JWT missing a Bearer token) returns 401; failed JWT signature, expiry, issuer, audience, algorithm, or claim verification also returns 401; an `x-tenant-id` header disagreeing with the token tenant claim returns 401.
+- Missing or invalid authentication returns 401: non-loopback origin, `Authorization` sent in local mode, named tenant missing `server.auth.mode`, or JWT missing a Bearer token.
+
+  Failed JWT signature, expiry, issuer, audience, algorithm, or claim verification also returns 401, as does an `x-tenant-id` header disagreeing with the token tenant claim.
+
 - Writing an unwritable scope or an unauthorized operation returns 403; non-admin promotion or calling an admin interface returns 403.
 - Cross-tenant scope combinations return 400.
 - Requests exceeding the rate limit return 429 with a `Retry-After` header.

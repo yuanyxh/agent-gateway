@@ -44,7 +44,11 @@
 - 默认只返回当前有效记忆；`include_superseded` 与 `include_archived` 为真时包含被替代版本与已归档记忆，已删除记忆永不返回。
 - 结果超出预算或条数时会被裁剪，并告知剩余条数与裁剪原因。结果状态与排序见[检索指南](retrieval.md)。
 - 返回结果中的 id 是稳定的节点 id，冷层历史条目也可直接传给 `memory_get` 读取。
-- `catch_up` 支持 `since_days`（默认 3）、`limit`（默认 50）、`offset`、`max_chars` 与 `include_superseded`，例如 `{"since_days": 7, "limit": 20}`；`memory_get` 传 `{"node_id": "<memory-id>"}`；`forget` 传 `{"memory_id": "<memory-id>", "layer": "hot"}`（冷层用 `point_id`）；`set_memory_processed` 传 `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`。
+- `catch_up` 支持 `since_days`（默认 3）、`limit`（默认 50）、`offset`、`max_chars` 与 `include_superseded`，例如 `{"since_days": 7, "limit": 20}`。
+
+  - `memory_get` 传 `{"node_id": "<memory-id>"}`。
+  - `forget` 传 `{"memory_id": "<memory-id>", "layer": "hot"}`（冷层用 `point_id`）。
+  - `set_memory_processed` 传 `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`。
 
 ## 生命周期与状态
 

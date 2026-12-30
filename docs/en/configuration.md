@@ -11,9 +11,14 @@ This guide covers config file locations, precedence, the main configuration sect
 | Named tenant config | `<tenant root>/agent-gateway.yaml` | Uses the root from the tenant table or `GATEWAY_TENANT_ROOT` and resolves per tenant |
 | Project declaration | `<project root>/.agent-gateway/config.json` | Read-only v2 config with `version: 2` and only `graph.*`, `project`, `ownership`, `memory` |
 
-- The project declaration is a read-only source: credential-like keys (token, secret, password, authorization, api_key, and similar) are rejected, unknown fields are kept, and changes take effect on the next read. Project runtime state lives under `<tenant root>/projects/<hash>/`, not in the project directory; see [Project graph](guides/project-graph.md) for registration and path checks.
+- The project declaration is a read-only source: credential-like keys (token, secret, password, authorization, api_key, and similar) are rejected, unknown fields are kept, and changes take effect on the next read.
+
+  Project runtime state lives under `<tenant root>/projects/<hash>/`, not in the project directory; see [Project graph](guides/project-graph.md) for registration and path checks.
+
 - Tenant tables, named tenant environment variables, auth modes, and membership are covered in [Multi-tenant and auth](guides/multi-tenant.md).
-- On Windows, when `GATEWAY_HOME` and `GATEWAY_CACHE` are unset, the `agent-gateway` subdirectory of the user configuration and local cache directories is used; the trash directory is `.trash` under application data. macOS and Linux keep the defaults shown above; on Linux, `XDG_DATA_HOME` overrides the XDG data root used for the trash directory.
+- On Windows, when `GATEWAY_HOME` and `GATEWAY_CACHE` are unset, the `agent-gateway` subdirectory of the user configuration and local cache directories is used; the trash directory is `.trash` under application data.
+
+  macOS and Linux keep the defaults shown above; on Linux, `XDG_DATA_HOME` overrides the XDG data root used for the trash directory.
 
 ## Precedence and loading
 
@@ -56,7 +61,9 @@ agent-gateway --check-contracts
 | `logging.maxSize` | `10485760` | Log rotation size in bytes; env `GATEWAY_LOG_MAX_SIZE` |
 | `logging.backupCount` | `3` | Rotated backups kept per log; env `GATEWAY_LOG_BACKUP_COUNT` |
 
-Built-in LLM calls configure only a model name and are routed by that name through the local model proxy; enable `server.proxy` and add the model to a `server.proxy.providers` entry's `models` or `aliases`. Provider addresses and keys belong only in `server.proxy.providers`; an unmatched model fails instead of falling back to another provider. Model calls, failure classes, and prompts are covered in [LLM and prompts](guides/llm-and-prompts.md).
+Built-in LLM calls configure only a model name and are routed by that name through the local model proxy. Enable `server.proxy` and add the model to a `server.proxy.providers` entry's `models` or `aliases`.
+
+Provider addresses and keys belong only in `server.proxy.providers`; an unmatched model fails instead of falling back to another provider. Model calls, failure classes, and prompts are covered in [LLM and prompts](guides/llm-and-prompts.md).
 
 ## MCP service
 
@@ -97,7 +104,26 @@ Fields of each `server.proxy.providers` item:
 | `models` | Models supported by this provider |
 | `aliases` | Optional alias-to-real-model map; targets must exist in `models` |
 
-- `classifierAdapters` entry fields: `id`, `name`, `builtin`, `enabled`, `apiFormat` (`anthropic` or `openai`), `clients` (`name`, `userAgentContains`, `headerPresent`), `request` (`bypassRewrites`, `rewritePrompt`, `localOnly`, `disableThinking`, `minMaxTokens`, `temperature`, `maxMessages`, `allowStream`, `allowTools`), `extract` (`messageRole`, `textBlockType`, `transcriptStartTag`, `transcriptEndTag`, `skipKeys`), `response` (`severityTag`, `categoryTag`, `thinkingTag`, `threshold`, `maxSeverity`, `categoryPattern`, `passStopReasons`, `refusalStopReason`, `defaultBlockCategory`), and optional `rewriteInstruction`. When `rewritePrompt` is `false`, escalation sends the client's original request without the compact rewrite; `temperature` sets classifier sampling temperature (0 to 1, default 0); when `localOnly` is `true`, the local rule engine handles every matched request and unmatched, escalate/ask, unparseable, or engine-error cases return a blocking verdict with the default block category without calling an upstream model (default `false`). All adapters share the generic rule directory `<GATEWAY_HOME>/classifier/`.
+- `classifierAdapters` entry fields:
+
+  | Group | Fields |
+  | --- | --- |
+  | Identity | `id`, `name`, `builtin`, `enabled`, `apiFormat` (`anthropic` or `openai`) |
+  | Matching | `clients` (`name`, `userAgentContains`, `headerPresent`) |
+  | Request | `bypassRewrites`, `rewritePrompt`, `localOnly`, `disableThinking`, `minMaxTokens`, `temperature`, `maxMessages`, `allowStream`, `allowTools` |
+  | Extraction | `extract` (`messageRole`, `textBlockType`, `transcriptStartTag`, `transcriptEndTag`, `skipKeys`) |
+  | Verdict | `response` (`severityTag`, `categoryTag`, `thinkingTag`, `threshold`, `maxSeverity`, `categoryPattern`, `passStopReasons`, `refusalStopReason`, `defaultBlockCategory`) |
+  | Optional | `rewriteInstruction` |
+
+  Key behaviors:
+
+  - `rewritePrompt: false` sends the client's original request on escalation without the compact rewrite.
+  - `temperature` sets classifier sampling temperature (0 to 1, default `0`).
+  - `localOnly: true` lets the local rule engine handle every matched request; unmatched, escalate/ask, unparseable, or engine-error cases return a blocking verdict with the default block category without calling an upstream model (default `false`).
+
+
+  All adapters share the generic rule directory `<GATEWAY_HOME>/classifier/`.
+
 - `clientText` fields: `continuationPrefixes`, `summaryPrefixes`, `injectedTags`, and `replaceDefaults`; when `true`, only configured values are used without built-in lists.
 - `outputFilter` fields: `enabled` (default `true`), `maxBytes` (default `0`, using the built-in limit), `formatCompress` (default `true`), `foldRepeatedLines` (default `false`), `bypassTools`, `shellTools`, and `rules`.
 - JSON environment variables use lowercase underscore fields (such as `api_format`, `api_key`); client rewrite settings accept both `replaceDefaults` and `replace_defaults`.
@@ -274,7 +300,9 @@ Scoring input must be the original body text, and scores are computed programmat
 | `retrieval.search.timeout` | `12` | Per-engine request timeout in seconds; failure threshold and cooldown in the contract |
 | `retrieval.associative.*` / `attractor.*` / `network.*` | see config template | Associative expansion, attractor diffusion, and neural network recall parameters |
 
-Retrieval tracing and several switches also honor environment variables (such as `RETRIEVAL_TRACE`, `RETRIEVAL_TRACE_DAYS`, `RECALL_RERANK`, and `RECALL_FLOOR_FALLBACK`); see [contracts/env.json](../../contracts/env.json) for the full list. The pipeline, reranking, relevance floors, and diagnostics are covered in [Retrieval](guides/retrieval.md).
+Retrieval tracing and several switches also honor environment variables (such as `RETRIEVAL_TRACE`, `RETRIEVAL_TRACE_DAYS`, `RECALL_RERANK`, and `RECALL_FLOOR_FALLBACK`); see [contracts/env.json](../../contracts/env.json) for the full list.
+
+The pipeline, reranking, relevance floors, and diagnostics are covered in [Retrieval](guides/retrieval.md).
 
 ## Web reading
 

@@ -45,7 +45,9 @@ curl -s http://127.0.0.1:9001/api/llm/chat \
   }'
 ```
 
-A successful response returns the generated text. Failures still return HTTP 200 with a readable error and failure reason. The request carries the user prompt and an optional system prompt, plus options such as output length limit, thinking toggle, timeout, and background retry; see the [REST API reference](../reference/rest-api.md) for public fields.
+A successful response returns the generated text. Failures still return HTTP 200 with a readable error and failure reason.
+
+The request carries the user prompt and an optional system prompt, plus options such as output length limit, thinking toggle, timeout, and background retry; see the [REST API reference](../reference/rest-api.md) for public fields.
 
 System prompt folding: every call sends a single `role: user` message and never sends `role: system`. When `system` is non-empty, it is folded with the prompt into one message:
 

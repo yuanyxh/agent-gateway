@@ -1,6 +1,8 @@
 # Cross-Repository Contracts
 
-`contracts/` defines the protocols and data structures `agent-gateway` promises to external consumers. This page is for gateway maintainers and host developers who consume the contracts. It covers the contract list, export and verification commands, single sources of truth, and the change synchronization workflow.
+`contracts/` defines the protocols and data structures `agent-gateway` promises to external consumers.
+
+This page is for gateway maintainers and host developers who consume the contracts. It covers the contract list, export and verification commands, single sources of truth, and the change synchronization workflow.
 
 ## Who Reads Contracts and Why
 
@@ -83,7 +85,9 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
 | Schema migration | Migration table and backup semantics in `core/storage.py`; `services/memory/store.py`; migration scripts | Re-export `data.json`, `memory.json`; migration and backup tests |
 | Project config and graph protocol | `core/project_config.py`, `core/project_registry.py`, `core/project_paths.py`, graph parsers, and constants | Re-export `graph-protocol.json`, `conventions.json`, `graph.json`; project config tests |
 
-Shared gate: when external contracts, config keys, failure kinds, prompts, or error codes change, update README in both languages, `docs/{zh,en}`, `CLAUDE.md`, and affected contracts in the same change, and pass `ruff`, `mypy`, the full test suite, `check_overfitting.py`, `check_docs.py`, `--check-contracts`, `--check-config-schema`, and the isolated `--check`.
+**Shared gate:** when external contracts, config keys, failure kinds, prompts, or error codes change, update README in both languages, `docs/{zh,en}`, `CLAUDE.md`, and affected contracts in the same change.
+
+Pass `ruff`, `mypy`, the full test suite, `check_overfitting.py`, `check_docs.py`, `--check-contracts`, `--check-config-schema`, and the isolated `--check`.
 
 ## Documentation Check Script
 

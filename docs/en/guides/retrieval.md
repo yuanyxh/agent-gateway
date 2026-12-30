@@ -1,6 +1,8 @@
 # Retrieval
 
-Behind `recall` is a hybrid retrieval pipeline that works out of the box: it fuses hot and cold semantic search, lexical fallback, notes, entity aliases, and associative spreading, then deduplicates and reranks the results. This guide covers recall parameters, tuning entry points, diagnosis, and calibration. Make sure the memory system is available (see [Memory](memory.md)).
+Behind `recall` is a hybrid retrieval pipeline that works out of the box: it fuses hot and cold semantic search, lexical fallback, notes, entity aliases, and associative spreading, then deduplicates and reranks the results.
+
+This guide covers recall parameters, tuning entry points, diagnosis, and calibration. Make sure the memory system is available (see [Memory](memory.md)).
 
 ## How hybrid retrieval works
 
@@ -101,11 +103,15 @@ curl -sS -X POST http://127.0.0.1:9001/api/retrieval/rebuild -H 'Content-Type: a
 curl -sS http://127.0.0.1:9001/api/retrieval/rebuild/status
 ```
 
-`target` is `hot`, `cold`, or `all` (default); optional `model` overrides the configured model. The status endpoint reports whether the rebuild is running, its target scope, current stage, completed and total counts, and an error message when present. In shared Qdrant mode only the current tenant's collections are rebuilt. If the memory neural network is enabled, also recompute centroids as described in [Memory graph](memory-graph.md).
+`target` is `hot`, `cold`, or `all` (default); optional `model` overrides the configured model. The status endpoint reports whether the rebuild is running, its target scope, current stage, completed and total counts, and an error message when present.
+
+In shared Qdrant mode only the current tenant's collections are rebuilt. If the memory neural network is enabled, also recompute centroids as described in [Memory graph](memory-graph.md).
 
 ### Relevance calibration
 
-Relevance score distributions change with the embedding model, and each model (tag) has its own relevance floors. Recalibrate after switching models, otherwise results are over-rejected or over-accepted. Calibrated values live in `retrieval_thresholds.json` in the tenant data directory and take effect on read without a restart. When a model is first used and the file is missing, a background task calibrates automatically from sampled data.
+Relevance score distributions change with the embedding model, and each model (tag) has its own relevance floors. Recalibrate after switching models, otherwise results are over-rejected or over-accepted.
+
+Calibrated values live in `retrieval_thresholds.json` in the tenant data directory and take effect on read without a restart. When a model is first used and the file is missing, a background task calibrates automatically from sampled data.
 
 Trigger calibration manually (`write: false` measures without writing):
 

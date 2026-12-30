@@ -15,7 +15,18 @@
 
 - 单租户或本地租户通过 `GATEWAY_TENANT_ID`、`GATEWAY_TENANT_ROOT`、`GATEWAY_USER_ID` 提供租户标识、根目录与用户；多租户通过 `GATEWAY_TENANTS` JSON 数组提供每项的 `tenant_id`、`user_id` 与 `root`。
 - `local` 模式只接受回环请求且不携带 `Authorization`；`jwt` 模式要求 `Authorization: Bearer <token>` 并校验签名、签发者、受众、过期与时钟偏差。
-- JWT 公开声明：`tenant_id`（租户，声明名可由 `server.auth.jwt.tenantClaim` 配置）、`sub`（用户，可由 `server.auth.jwt.userClaim` 配置）、`agent_id`（可选，可由 `server.auth.jwt.agentClaim` 配置）、`scope_ids`（可读 scope，数组或逗号/空白分隔字符串，可由 `server.auth.jwt.scopeClaim` 配置）、`writable_scope_ids`（可写 scope，缺省仅个人 scope 且必须是可读子集，空数组表示只读）、`active_scope_id`（活动 scope，必须可读）与 `roles`（包含 `admin` 时为管理员）。
+- JWT 公开声明：
+
+  | 声明 | 用途 |
+  | --- | --- |
+  | `tenant_id` | 租户，声明名可由 `server.auth.jwt.tenantClaim` 配置 |
+  | `sub` | 用户，可由 `server.auth.jwt.userClaim` 配置 |
+  | `agent_id` | 可选，可由 `server.auth.jwt.agentClaim` 配置 |
+  | `scope_ids` | 可读 scope，数组或逗号/空白分隔字符串，可由 `server.auth.jwt.scopeClaim` 配置 |
+  | `writable_scope_ids` | 可写 scope，缺省仅个人 scope 且必须是可读子集，空数组表示只读 |
+  | `active_scope_id` | 活动 scope，必须可读 |
+  | `roles` | 包含 `admin` 时为管理员 |
+
 - `x-tenant-id` 请求头存在时必须与令牌中的租户声明一致；认证失败、令牌无效、越权与限流分别返回 401、401、403 与 429。
 
 ## 路由索引
@@ -136,7 +147,13 @@ curl -sS -X POST http://127.0.0.1:9001/api/llm/chat -H 'Content-Type: applicatio
 curl -sS -X POST http://127.0.0.1:9001/api/read -H 'Content-Type: application/json' -d '{"url": "https://example.com/article", "max_chars": 4000}'
 ```
 
-响应包含 `ok`、`id`、`requested_url`、`url`、`title`、`markdown`、`chars`、`truncated`、`tier` 与 `attempts`，例如 `{"ok": true, "id": "0a1b2c3d4e5f6071", "requested_url": "https://example.com/article", "url": "https://example.com/article", "title": "Example Article", "markdown": "# Example Article\n\n...", "chars": 4000, "truncated": true, "tier": "local", "attempts": [{"tier": "local", "status": "ok", "chars": 5200}]}`。失败时返回 `ok: false`、`error_code`、`failure_kind`、`attempts` 与 `hint`，例如 `paywall` 或 `blocked`。
+响应包含 `ok`、`id`、`requested_url`、`url`、`title`、`markdown`、`chars`、`truncated`、`tier` 与 `attempts`：
+
+```json
+{"ok": true, "id": "0a1b2c3d4e5f6071", "requested_url": "https://example.com/article", "url": "https://example.com/article", "title": "Example Article", "markdown": "# Example Article\n\n...", "chars": 4000, "truncated": true, "tier": "local", "attempts": [{"tier": "local", "status": "ok", "chars": 5200}]}
+```
+
+失败时返回 `ok: false`、`error_code`、`failure_kind`、`attempts` 与 `hint`，例如 `paywall` 或 `blocked`。
 
 ### 手动整理：`POST /api/consolidation/run`
 
@@ -152,7 +169,11 @@ curl -sS -X POST http://127.0.0.1:9001/api/consolidation/run -H 'Content-Type: a
 curl -sS -X POST http://127.0.0.1:9001/api/retrieval/diagnose -H 'Content-Type: application/json' -d '{"query": "cursor pagination"}'
 ```
 
-响应包含 `query`、`hot_ready`、`collection`、`points`、`embed_len`、`store_search`、`keyword`、`mem0_search`、`rows`、`floors_path` 与 `floors`，例如 `{"query": "cursor pagination", "hot_ready": true, "collection": "mem0", "points": 120, "embed_len": 384, "store_search": {"hits": 10, "scores": [0.9, 0.8]}, "keyword": {"enabled": true, "hits": 3}, "mem0_search": 10, "rows": [{"score": 0.9, "semantic": 0.8, "archived": false, "status": "active"}], "floors_path": "/path/to/floors.json", "floors": {}}`。
+响应包含 `query`、`hot_ready`、`collection`、`points`、`embed_len`、`store_search`、`keyword`、`mem0_search`、`rows`、`floors_path` 与 `floors`：
+
+```json
+{"query": "cursor pagination", "hot_ready": true, "collection": "mem0", "points": 120, "embed_len": 384, "store_search": {"hits": 10, "scores": [0.9, 0.8]}, "keyword": {"enabled": true, "hits": 3}, "mem0_search": 10, "rows": [{"score": 0.9, "semantic": 0.8, "archived": false, "status": "active"}], "floors_path": "/path/to/floors.json", "floors": {}}
+```
 
 ### 快照导出与恢复
 

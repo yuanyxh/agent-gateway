@@ -96,7 +96,11 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | 客户端分类器请求 | 由 `classifierAdapters` 按适配器识别；未命中本地规则时跳过内容改写，把模型覆盖为 `classifierModel`，按适配器配置关闭思考、调整 `max_tokens` 下限并按 `response` 解析裁决，异常时重试一次，仍无法得到有效裁决时按保守策略返回拦截裁决 |
 | 客户端文本识别 | `clientText` 声明续写前缀、摘要前缀与注入标签，用于用量解析 |
 
-响应注记不会追加在工具调用轮、错误响应、`/raw`、分类器请求以及本身就是单个 JSON 对象的回复上。`clientText` 的 `replaceDefaults`（环境变量中为 `replace_defaults`）默认为 `false`，把自定义条目追加到内置列表；设为 `true` 时替换内置列表。规则文件按请求对应笔记目录解析：本地租户为 `<笔记根目录>/MCP/System_Prompts.md`；命名租户绑定活动 scope 时为 `<笔记根目录>/scopes/` 下对应 scope 目录的 `MCP/System_Prompts.md`，否则为 `<笔记根目录>/MCP/System_Prompts.md`。
+响应注记不会追加在工具调用轮、错误响应、`/raw`、分类器请求以及本身就是单个 JSON 对象的回复上。
+
+`clientText` 的 `replaceDefaults`（环境变量中为 `replace_defaults`）默认为 `false`，把自定义条目追加到内置列表；设为 `true` 时替换内置列表。
+
+规则文件按请求对应笔记目录解析：本地租户为 `<笔记根目录>/MCP/System_Prompts.md`；命名租户绑定活动 scope 时为 `<笔记根目录>/scopes/` 下对应 scope 目录的 `MCP/System_Prompts.md`，否则为 `<笔记根目录>/MCP/System_Prompts.md`。
 
 ## 本地分类器规则
 
@@ -167,4 +171,6 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ## 限制与相关文档
 
 - 代理只监听回环地址 `127.0.0.1`，不要暴露到公网；未配置 `apiKey` 时不会注入鉴权头；用量统计依赖上游可解析的 usage 字段。
-- 多租户与鉴权遵循 `server.auth.*`。相关文档：[配置](../configuration.md)、[LLM 与提示词](llm-and-prompts.md)、[REST API 参考](../reference/rest-api.md)、[文件与日志](../reference/files-and-logs.md)、[排查](../troubleshooting.md)、[`contracts/proxy.json`](../../../contracts/proxy.json)。
+- 多租户与鉴权遵循 `server.auth.*`。
+
+相关文档：[配置](../configuration.md)、[LLM 与提示词](llm-and-prompts.md)、[REST API 参考](../reference/rest-api.md)、[文件与日志](../reference/files-and-logs.md)、[排查](../troubleshooting.md)、[`contracts/proxy.json`](../../../contracts/proxy.json)。

@@ -1,6 +1,8 @@
 # Project graph
 
-The project graph statically parses code repositories with tree-sitter and stores symbol definitions and call relationships in SQLite. Through the MCP tools `project_lookup` and `project_impact`, agents can find definitions, callers, and callees and assess change impact instead of relying only on text search.
+The project graph statically parses code repositories with tree-sitter and stores symbol definitions and call relationships in SQLite.
+
+Through the MCP tools `project_lookup` and `project_impact`, agents can find definitions, callers, and callees and assess change impact instead of relying only on text search.
 
 ## Get started
 
@@ -13,7 +15,9 @@ agent-gateway projects register --project-id sample-app --root /tmp/sample-app
 agent-gateway projects list
 ```
 
-Registration prints the registered project details. The registry lives in `projects.json` in the tenant root; registering the same `project_id` again replaces its root. You can also declare read-only entries through the `projects` list in the tenant's `agent-gateway.yaml`. Requests for unregistered projects, relative paths, paths containing `..`, symlink escapes, or a mismatched named-tenant owner are rejected.
+Registration prints the registered project details. The registry lives in `projects.json` in the tenant root; registering the same `project_id` again replaces its root. You can also declare read-only entries through the `projects` list in the tenant's `agent-gateway.yaml`.
+
+Requests for unregistered projects, relative paths, paths containing `..`, symlink escapes, or a mismatched named-tenant owner are rejected.
 
 ### Build the index
 
@@ -58,7 +62,11 @@ Create `.agent-gateway/config.json` in the project root to scope indexing, restr
 
 ### State directory
 
-The graph database, logs, and locks live under the tenant root, by default at `<tenant root>/projects/<first 16 chars of project root hash>/`, containing `graph.sqlite`, `graph.log` (JSON Lines), and `refresh.lock`. The legacy location `<project root>/.agent-gateway/graph.sqlite` is neither read nor migrated; rebuild the graph after upgrading. The `.agent-gateway/` directory in a project root only holds the declaration config `config.json`. See [Files and logs](../reference/files-and-logs.md) for more file details.
+The graph database, logs, and locks live under the tenant root, by default at `<tenant root>/projects/<first 16 chars of project root hash>/`, containing `graph.sqlite`, `graph.log` (JSON Lines), and `refresh.lock`.
+
+The legacy location `<project root>/.agent-gateway/graph.sqlite` is neither read nor migrated; rebuild the graph after upgrading.
+
+The `.agent-gateway/` directory in a project root only holds the declaration config `config.json`. See [Files and logs](../reference/files-and-logs.md) for more file details.
 
 ## Supported languages
 
@@ -119,7 +127,9 @@ Find callers and callees of a symbol, method, or file to assess change impact:
 - `target` accepts a symbol name, `Class.method`, a file path, or `file:<path>`; `direction` is `callers` (default, incoming edges), `callees` (outgoing edges), or `both`; `depth` is the maximum hop count, default 2.
 - Set `includeStale` to `true` to include edges marked stale after their source file changed.
 
-Returns impact groups, totals, truncation and stale flags, coverage, and build time; groups are ranked by resolver confidence, truncated results include a hint, and same-name candidates are listed alongside. MCP queries schedule one background refresh for registered projects (starting after about 30 seconds) without blocking; for immediate results after editing files, run `agent-gateway graph index --root <path>`.
+Returns impact groups, totals, truncation and stale flags, coverage, and build time. Groups are ranked by resolver confidence, truncated results include a hint, and same-name candidates are listed alongside.
+
+MCP queries schedule one background refresh for registered projects (starting after about 30 seconds) without blocking. For immediate results after editing files, run `agent-gateway graph index --root <path>`.
 
 ## Configuration
 

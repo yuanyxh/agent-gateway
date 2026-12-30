@@ -129,7 +129,9 @@ Mesh 工具返回 `ok`、`error_code` 与 `detail`；服务未启用时固定返
 
 ## 动态技能工具
 
-笔记目录 `MCP/Skills/` 下的 `**/*.md` 与 `SKILL.md` 会注册为无参数动态工具，不进入 [contracts/tools.json](../../../contracts/tools.json) 的静态清单；本地租户使用 `<笔记根目录>/MCP/Skills/`，命名租户绑定活动 scope 时使用 `<笔记根目录>/scopes/` 下的对应目录。工具名取 front-matter `name`（`-` 转为 `_`），描述取 `description`，仅显式 `enable: false` 时跳过；调用返回技能正文，目录型技能附带文件经 `tool_resource` 读取。文件日志与排障见 [文件与日志](files-and-logs.md)。
+笔记目录 `MCP/Skills/` 下的 `**/*.md` 与 `SKILL.md` 会注册为无参数动态工具，不进入 [contracts/tools.json](../../../contracts/tools.json) 的静态清单；本地租户使用 `<笔记根目录>/MCP/Skills/`，命名租户绑定活动 scope 时使用 `<笔记根目录>/scopes/` 下的对应目录。
+
+工具名取 front-matter `name`（`-` 转为 `_`），描述取 `description`，仅显式 `enable: false` 时跳过；调用返回技能正文，目录型技能附带文件经 `tool_resource` 读取。文件日志与排障见 [文件与日志](files-and-logs.md)。
 
 ## 相关文档
 

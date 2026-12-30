@@ -1,6 +1,8 @@
 # Agent Mesh
 
-Agent Mesh lets agents and workspaces collaborate within one gateway or across gateways through service cards and messages: sending tasks, returning results, checking status, and requesting that a target service be started. The registry and inboxes are file directories with no database. The protocol uses a gateway-as-proxy model: agents connect only to their own gateway, and cross-machine delivery is forwarded by the gateway according to `server.mesh.peers`.
+Agent Mesh lets agents and workspaces collaborate within one gateway or across gateways through service cards and messages: sending tasks, returning results, checking status, and requesting that a target service be started. The registry and inboxes are file directories with no database.
+
+The protocol uses a gateway-as-proxy model: agents connect only to their own gateway, and cross-machine delivery is forwarded by the gateway according to `server.mesh.peers`.
 
 ## Enable Mesh
 
@@ -67,7 +69,9 @@ Messages to a local directory target are written as inbox files and set the targ
 curl -sS http://127.0.0.1:9001/mesh/services
 ```
 
-Heartbeat and probing are also available as MCP tools: `service_heartbeat` (`{"service_id":"demo-agent","status":"ready"}`) and `service_probe` (`{"service_id":"demo-agent"}`). For cross-gateway forwarding, calling `/mesh/send` on gateway B for a service on gateway A makes the gateway look up the target on peers and forward; the response marks it as forwarded. Gateway-to-gateway calls time out after 3 seconds and return an error when unreachable.
+Heartbeat and probing are also available as MCP tools: `service_heartbeat` (`{"service_id":"demo-agent","status":"ready"}`) and `service_probe` (`{"service_id":"demo-agent"}`).
+
+For cross-gateway forwarding, calling `/mesh/send` on gateway B for a service on gateway A makes the gateway look up the target on peers and forward; the response marks it as forwarded. Gateway-to-gateway calls time out after 3 seconds and return an error when unreachable.
 
 ## Tools, messages, and status
 
@@ -90,7 +94,17 @@ Services are offline, starting, ready, pending, busy, or blocked. Expired cards 
 
 ## Service cards and routes
 
-A service card must provide a unique id (matching `^[A-Za-z0-9._-]{1,64}$`) and a display name. It may declare the service kind (`workspace`, `agent`, `gateway`, or `custom`; defaults to `agent`), transport (`directory` for an inbox subdirectory or `http` for a same-origin address on a configured peer; defaults to `directory`), delivery endpoint, capability tags, initial status (default `ready`), whether `service_start` may start it (default `false`), and heartbeat TTL in seconds (default `120`).
+A service card must provide a unique id (matching `^[A-Za-z0-9._-]{1,64}$`) and a display name. Optional fields:
+
+| Field | Values and default |
+| --- | --- |
+| `kind` | `workspace`, `agent`, `gateway`, `custom`; default `agent` |
+| `transport` | `directory` (inbox subdirectory) or `http` (same-origin address on a configured peer); default `directory` |
+| `endpoint` | Delivery endpoint |
+| `capabilities` | Capability tags |
+| `status` | Initial status; default `ready` |
+| `startable` | Whether `service_start` may start it; default `false` |
+| Heartbeat TTL | Seconds before a silent service is considered stale; default `120` |
 
 Routes:
 

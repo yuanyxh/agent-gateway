@@ -137,7 +137,12 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
 
 ## 维护脚本速查表
 
-以下脚本位于 `scripts/`，在仓库根目录用 `PYTHONPATH=src .venv/bin/python scripts/<name>` 运行。写库前先执行只读或 `--dry-run` 模式并完成备份；操作本地 Qdrant 的脚本需先停服务。`calibrate_thresholds.py` 的 `--write` 写入 `<GATEWAY_HOME>/retrieval_thresholds.json`，必须与运行服务使用同一 `GATEWAY_HOME`；`memory_network_migrate.py` 默认只报告，`--apply` 才写入；删除类操作优先移入废纸篓或 `.trash`。完整参数可用 `--help` 查看。
+以下脚本位于 `scripts/`，在仓库根目录用 `PYTHONPATH=src .venv/bin/python scripts/<name>` 运行。写库前先执行只读或 `--dry-run` 模式并完成备份；操作本地 Qdrant 的脚本需先停服务。
+
+- `calibrate_thresholds.py` 的 `--write` 写入 `<GATEWAY_HOME>/retrieval_thresholds.json`，必须与运行服务使用同一 `GATEWAY_HOME`。
+- `memory_network_migrate.py` 默认只报告，`--apply` 才写入；删除类操作优先移入废纸篓或 `.trash`。
+
+完整参数可用 `--help` 查看。
 
 | 脚本 | 用途 | 常用参数 |
 | --- | --- | --- |

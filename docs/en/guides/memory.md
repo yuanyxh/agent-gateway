@@ -1,6 +1,8 @@
 # Memory
 
-The memory system gives agents persistent memory across sessions: write facts, retrieve them by relevance, update or retire old entries, consolidate and archive, and export or restore snapshots. Make sure the service is running as described in [Getting started](../getting-started.md) and that an embedding model is available.
+The memory system gives agents persistent memory across sessions: write facts, retrieve them by relevance, update or retire old entries, consolidate and archive, and export or restore snapshots.
+
+Make sure the service is running as described in [Getting started](../getting-started.md) and that an embedding model is available.
 
 ## Memory tiers
 
@@ -44,7 +46,11 @@ Example `recall` arguments:
 - Only current memories are returned by default. `include_superseded` and `include_archived` add superseded history and archived entries respectively; deleted memories are never returned.
 - Results cut by budget or count report how many remain and why they were trimmed. See [Retrieval](retrieval.md) for statuses and ranking.
 - Result ids are stable node ids; cold-tier historical entries can be passed directly to `memory_get`.
-- `catch_up` takes `since_days` (default 3), `limit` (default 50), `offset`, `max_chars`, and `include_superseded`, for example `{"since_days": 7, "limit": 20}`; `memory_get` takes `{"node_id": "<memory-id>"}`; `forget` takes `{"memory_id": "<memory-id>", "layer": "hot"}` (or `point_id` for cold); `set_memory_processed` takes `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`.
+- `catch_up` takes `since_days` (default 3), `limit` (default 50), `offset`, `max_chars`, and `include_superseded`, for example `{"since_days": 7, "limit": 20}`.
+
+  - `memory_get` takes `{"node_id": "<memory-id>"}`.
+  - `forget` takes `{"memory_id": "<memory-id>", "layer": "hot"}` (or `point_id` for cold).
+  - `set_memory_processed` takes `{"memory_ids": ["<memory-id>"], "bit": 0, "value": 1}`.
 
 ## Lifecycle and status
 
@@ -107,7 +113,9 @@ python -m agent_gateway.services.memory.snapshot restore --source-dir snapshots/
 
 Validation checks embedder identity, dimensions, and point counts; a failed check does not overwrite existing data. See [Operations](operations.md) for the full procedure and error handling.
 
-Database migrations and maintenance scripts create timestamped snapshots through the shared backup helper. Program-created backups older than 5 days are cleaned up daily, moving into the system trash (`~/.Trash`) or falling back to `.trash` under the data directory when unavailable; manual backups and active databases are left untouched.
+Database migrations and maintenance scripts create timestamped snapshots through the shared backup helper.
+
+Program-created backups older than 5 days are cleaned up daily, moving into the system trash (`~/.Trash`) or falling back to `.trash` under the data directory when unavailable. Manual backups and active databases are left untouched.
 
 ## Common configuration
 

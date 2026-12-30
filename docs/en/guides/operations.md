@@ -1,6 +1,10 @@
 # Operations
 
-This guide is for people who deploy, operate, back up, and upgrade `agent-gateway`. Every command is ready to copy. Before starting, complete installation as described in [Getting Started](../getting-started.md) and prepare the tenant root and `agent-gateway.yaml`. Script commands assume the repository root; if the CLI is installed, use `agent-gateway` directly. See [Files and Logs](../reference/files-and-logs.md) for file and log locations.
+This guide is for people who deploy, operate, back up, and upgrade `agent-gateway`. Every command is ready to copy.
+
+Before starting, complete installation as described in [Getting Started](../getting-started.md) and prepare the tenant root and `agent-gateway.yaml`.
+
+Script commands assume the repository root; if the CLI is installed, use `agent-gateway` directly. See [Files and Logs](../reference/files-and-logs.md) for file and log locations.
 
 ## Start and Stop
 
@@ -16,7 +20,13 @@ agent-gateway --serve --service proxy
 - Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge` → `proxy`, waiting up to 90 seconds for each role. Default ports are 9001 (`server.mcp.port` / `MCP_PORT`) and 8613 (`server.proxy.port` / `MODEL_PROXY_PORT`); a busy port exits 1.
 - Send `SIGTERM`, `SIGINT`, or `SIGHUP` to the launcher to stop; it waits up to 10 seconds, then kills children and clears `runtime/` state files. `--serve` is a foreground launcher without a daemon; production supervision is handled by the host or the supervisor below.
 
-Exit codes: 0 for a normal stop or command success; 1 for port in use, health timeout, no enabled service, proxy without providers, or non-loopback bind without a token; 2 for tenant or argument errors (invalid tenant table, named tenant without an auth mode, starting a single worker with a multi-tenant table).
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Normal stop or command success |
+| `1` | Port in use, health timeout, no enabled service, proxy without providers, or non-loopback bind without a token |
+| `2` | Tenant or argument errors: invalid tenant table, named tenant without an auth mode, starting a single worker with a multi-tenant table |
 
 ### Multi-Tenant Startup
 
@@ -27,7 +37,9 @@ agent-gateway tenants validate
 agent-gateway members list --tenant tenant-a
 ```
 
-`supervisor run` starts a separate `memory-worker` and `scheduler-worker` per tenant and restarts them with exponential backoff (starting at 0.5 seconds, capped at 30 seconds); starting a worker directly while a multi-tenant table is configured exits 2. Named tenants must configure `server.auth.mode` (`local` or `jwt`). `tenants validate` checks the tenant table, auth mode, and members; `members add|remove --tenant <id> --user <id>` maintains JWT members atomically. See the [Multi-Tenant Guide](multi-tenant.md) for details.
+`supervisor run` starts a separate `memory-worker` and `scheduler-worker` per tenant and restarts them with exponential backoff (starting at 0.5 seconds, capped at 30 seconds); starting a worker directly while a multi-tenant table is configured exits 2.
+
+Named tenants must configure `server.auth.mode` (`local` or `jwt`). `tenants validate` checks the tenant table, auth mode, and members; `members add|remove --tenant <id> --user <id>` maintains JWT members atomically. See the [Multi-Tenant Guide](multi-tenant.md) for details.
 
 ## Health Checks and Observability
 
@@ -39,7 +51,9 @@ curl -sS http://127.0.0.1:9001/api/runtime/status
 curl -sS http://127.0.0.1:9001/metrics
 ```
 
-`runtime` subcommands accept `--url`, `--port`, `--tenant-id`, and `--token`. Without `--token` they use the current tenant's `server.mesh.token`; `--tenant-id` adds `X-Tenant-Id` when it differs from the local tenant. The command exits 0 when the service is available or partially available, but partial availability does not mean ready; trust the readiness flag in the response.
+`runtime` subcommands accept `--url`, `--port`, `--tenant-id`, and `--token`. Without `--token` they use the current tenant's `server.mesh.token`; `--tenant-id` adds `X-Tenant-Id` when it differs from the local tenant.
+
+The command exits 0 when the service is available or partially available, but partial availability does not mean ready; trust the readiness flag in the response.
 
 | Endpoint | Description |
 | --- | --- |
@@ -68,8 +82,13 @@ Export and restore through REST while the service is running:
 
 While the service is running, use `POST /api/memory/snapshot/export` to export and `POST /api/memory/snapshot/restore` to restore; request-body fields are listed in the [REST API reference](../reference/rest-api.md).
 
-- Export can limit the maximum points, time budget, specific scopes, or the whole tenant; the snapshot directory must stay inside the current tenant root. Restore requires an admin or local identity and validates the manifest, embedder identity and dimensions, shard checksums, and point counts. Shared Qdrant mode accepts only the current tenant's collections, and a successful restore triggers projection reconciliation.
-- Local mode writes to a staging directory and swaps atomically, moving the old directory to `.trash`. Common failures include the snapshot being locked, an incomplete snapshot, an embedder mismatch, a point-count mismatch, or timeout; a timeout keeps shards and progress, so rerun export with the same target directory to resume.
+- Export can limit the maximum points, time budget, specific scopes, or the whole tenant; the snapshot directory must stay inside the current tenant root.
+
+  Restore requires an admin or local identity and validates the manifest, embedder identity and dimensions, shard checksums, and point counts. Shared Qdrant mode accepts only the current tenant's collections, and a successful restore triggers projection reconciliation.
+
+- Local mode writes to a staging directory and swaps atomically, moving the old directory to `.trash`.
+
+  Common failures include the snapshot being locked, an incomplete snapshot, an embedder mismatch, a point-count mismatch, or timeout. A timeout keeps shards and progress, so rerun export with the same target directory to resume.
 
 Offline export, validation, and restore use the `memorySnapshot` module entry:
 
@@ -121,11 +140,16 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
 ```
 
-All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--apply` they only report. Writes create a backup first, and an interrupted run resumes from the cursor in the previous output. `migrate_cold_scope.py` needs `--apply` to write, requires `--tenant-root` for named tenants, and expects services stopped first.
+All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--apply` they only report. Writes create a backup first, and an interrupted run resumes from the cursor in the previous output.
+
+`migrate_cold_scope.py` needs `--apply` to write, requires `--tenant-root` for named tenants, and expects services stopped first.
 
 ### History cleanup and space reclamation
 
-- Usage history: `agent-gateway usage cleanup --dry-run` only reports; without `--dry-run` it trims request previews and user input to current limits, then compacts the tenant usage database by default. Use `--no-vacuum` to skip compaction and `--tenant <id>` for a named tenant. Repeated runs are idempotent and print cleanup stats as JSON.
+- Usage history: `agent-gateway usage cleanup --dry-run` only reports; without `--dry-run` it trims request previews and user input to current limits, then compacts the tenant usage database by default.
+
+  Use `--no-vacuum` to skip compaction and `--tenant <id>` for a named tenant. Repeated runs are idempotent and print cleanup stats as JSON.
+
 - Memory graph: manually running the weekly consolidation job (not in preview mode) removes entities with no remaining references and reclaims space; trigger it manually as described in [Memory](memory.md), previewing first.
 - Sync database: completed projection scan records, details, and sync records older than 5 days are removed automatically by the projection finalization flow, which then compacts the current tenant database.
 
@@ -137,7 +161,12 @@ All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--app
 
 ## Maintenance Script Cheat Sheet
 
-Scripts live in `scripts/` and run from the repository root with `PYTHONPATH=src .venv/bin/python scripts/<name>`. Always run read-only or `--dry-run` first and take a backup; stop services before scripts touching local Qdrant. `calibrate_thresholds.py --write` writes `<GATEWAY_HOME>/retrieval_thresholds.json`, so it must share the service's `GATEWAY_HOME`. `memory_network_migrate.py` only reports unless `--apply` is given; prefer moving deletions to the trash or `.trash`. Use `--help` for the full option list.
+Scripts live in `scripts/` and run from the repository root with `PYTHONPATH=src .venv/bin/python scripts/<name>`. Always run read-only or `--dry-run` first and take a backup; stop services before scripts touching local Qdrant.
+
+- `calibrate_thresholds.py --write` writes `<GATEWAY_HOME>/retrieval_thresholds.json`, so it must share the service's `GATEWAY_HOME`.
+- `memory_network_migrate.py` only reports unless `--apply` is given; prefer moving deletions to the trash or `.trash`.
+
+Use `--help` for the full option list.
 
 | Script | Purpose | Common options |
 | --- | --- | --- |

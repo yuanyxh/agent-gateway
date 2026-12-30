@@ -45,12 +45,17 @@ env -u GATEWAY_CONFIG GATEWAY_HOME="$TMP" GATEWAY_CACHE="$TMP/cache" QDRANT_PATH
 
 After enabling `git config core.hooksPath .githooks`, commits run:
 
-- `pre-commit`: calls `.githooks/run_checks.py`, running `ruff format --check src tests scripts`, `ruff check src tests scripts`, `mypy`, `scripts/check_overfitting.py`, `scripts/check_docs.py`, `tests/test_platform_guard.py`, `--check-contracts`, and `--check-config-schema`; it prefers tools under `.venv/bin/` and falls back to system commands.
+- `pre-commit`: calls `.githooks/run_checks.py`, running `ruff format --check src tests scripts`, `ruff check src tests scripts`, `mypy`, `scripts/check_overfitting.py`, `scripts/check_docs.py`, `tests/test_platform_guard.py`, `--check-contracts`, and `--check-config-schema`.
+
+  It prefers tools under `.venv/bin/` and falls back to system commands.
+
 - `commit-msg`: calls `.githooks/run_checks.py --commit-msg`, checking that the first line matches `type(scope): summary`, with allowed types `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, and `build`; `Merge ...`, `Revert ...`, `fixup! ...`, and `squash! ...` are allowed as-is.
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs the same entry point `python .githooks/run_checks.py --all --build` on `ubuntu-latest`, `macos-latest`, and `windows-latest` (formatting, lint, type check, overfitting check, docs check, platform guard, contracts and config schema checks, full `unittest discover`, and `python -m build`). Windows jobs do not rely on bash hooks.
+`.github/workflows/ci.yml` runs the same entry point `python .githooks/run_checks.py --all --build` on `ubuntu-latest`, `macos-latest`, and `windows-latest`.
+
+It covers formatting, lint, type check, overfitting check, docs check, platform guard, contracts and config schema checks, full `unittest discover`, and `python -m build`. Windows jobs do not rely on bash hooks.
 
 GitHub Actions may be disabled by the maintainer; the same local command is the source of truth.
 
@@ -72,7 +77,15 @@ PYTHONPATH=src .venv/bin/python -m unittest tests.test_architecture tests.test_c
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests/graph -t .
 ```
 
-Never run `python tests/test_x.py` directly: tests rely on `unittest` discovery and `PYTHONPATH=src`, and running bare files fails imports or uses the wrong workspace. `tests/test_architecture.py` uses AST checks for dependency direction and config access boundaries, `tests/test_config_reload_guard.py` forbids module-level config/tenant/path snapshots and config values as default arguments, and `tests/test_packaging_deps.py` guards wheel extras and mypy configuration.
+Never run `python tests/test_x.py` directly: tests rely on `unittest` discovery and `PYTHONPATH=src`, and running bare files fails imports or uses the wrong workspace.
+
+Three guard suites protect architecture and packaging:
+
+| Suite | Guard |
+| --- | --- |
+| `tests/test_architecture.py` | AST checks for dependency direction and config access boundaries |
+| `tests/test_config_reload_guard.py` | Forbids module-level config/tenant/path snapshots and config values as default arguments |
+| `tests/test_packaging_deps.py` | Guards wheel extras and mypy configuration |
 
 ## Contract Sync Workflow
 
@@ -95,7 +108,21 @@ See the change synchronization table in [Cross-Repository Contracts](contracts.m
 - **Prompt rules**: prompts live in `src/agent_gateway/prompts/<lang>/` with a `group` in front-matter; after edits or additions, re-export `contracts/prompts.json` and sync host copies.
 - **Credentials and privacy**: keys come only from `agent-gateway.yaml` or controlled env vars and never enter source, logs, or commits; real private data must not be committed; prefer moving deletions to the trash.
 - **Documentation rules**: one H1 per page, no skipped heading levels, language-tagged code fences, valid links, directory symmetry, and typography rules; sync README, `docs/{zh,en}`, `CLAUDE.md`, and contracts with relevant changes.
-- **Internal-field check for human docs (DOC-20)**: `scripts/check_docs.py` scans `README.md`, `README.zh.md`, `docs/zh/`, and `docs/en/` for lowercase identifiers with underscores. The allowlist is derived only from public contracts: tool names and input parameters in `contracts/tools.json`; prompt keys, groups, placeholders, and public front-matter keys in `contracts/prompts.json`; config keys, environment variables, and field aliases in `contracts/config.json`. `reference/mcp-tools.md` and `reference/rest-api.md` additionally allow public interface fields, error codes, and status values from `contracts/api.json`, `contracts/tools.json`, and `contracts/conventions.json`. Filenames and paths are skipped by shape. It also rejects non-reference pages whose response or status text (such as "response contains/returns" or "status returns") lists multiple backticked field names in a row, reporting `DOC-20`; any violation reports `path:line` with a `DOC-20` hint and a non-zero exit code. Implementation details belong in Agent docs or code comments.
+- **Internal-field check for human docs (DOC-20)**: `scripts/check_docs.py` scans `README.md`, `README.zh.md`, `docs/zh/`, and `docs/en/` for lowercase identifiers with underscores.
+
+  The allowlist is derived only from public contracts:
+
+  | Contract | Allowed identifiers |
+  | --- | --- |
+  | `contracts/tools.json` | Tool names and input parameters |
+  | `contracts/prompts.json` | Prompt keys, groups, placeholders, public front-matter keys |
+  | `contracts/config.json` | Config keys, environment variables, field aliases |
+
+  `reference/mcp-tools.md` and `reference/rest-api.md` additionally allow public interface fields, error codes, and status values from `contracts/api.json`, `contracts/tools.json`, and `contracts/conventions.json`. Filenames and paths are skipped by shape.
+
+  It also rejects non-reference pages whose response or status text (such as "response contains/returns" or "status returns") lists multiple backticked field names in a row, reporting `DOC-20`.
+
+Any violation reports `path:line` with a `DOC-20` hint and a non-zero exit code. Implementation details belong in Agent docs or code comments.
 
 ## Contribution Workflow and Checklist
 

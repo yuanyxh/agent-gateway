@@ -51,7 +51,11 @@ Prerequisites:
 
 - `llm.model` (environment variable `SUMMARY_MODEL`); LLM calls are routed through the local model proxy, so enable `server.proxy` and configure a provider matching that model.
 - `MEMORY_SERVER_URL` points to a reachable gateway REST endpoint such as `http://127.0.0.1:9001`.
-- `NOTES_DIR` or `notes.dir` selects the notes directory (default `<GATEWAY_HOME>/notes`); the process binds tenant identity from `GATEWAY_HOME`, `GATEWAY_USER_ID`, `GATEWAY_TENANT_ID`, `GATEWAY_TENANT_ROOT`, and related variables without binding an active scope, so it always uses `<notes root>/` (never a `scopes/` subdirectory); the directory should be a git repository, otherwise commit errors are written to the error log.
+- `NOTES_DIR` or `notes.dir` selects the notes directory (default `<GATEWAY_HOME>/notes`).
+
+  The process binds tenant identity from `GATEWAY_HOME`, `GATEWAY_USER_ID`, `GATEWAY_TENANT_ID`, `GATEWAY_TENANT_ROOT`, and related variables without binding an active scope, so it always uses `<notes root>/` (never a `scopes/` subdirectory).
+
+  The directory should be a git repository, otherwise commit errors are written to the error log.
 
 Pipeline:
 

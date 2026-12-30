@@ -1,6 +1,10 @@
 # Safety classifier rules
 
-This guide explains how to write local classifier rule files for safety-classifier requests. Generic-layer rules are shared by every adapter: adapters are declared under `server.proxy.classifierAdapters` (or `MODEL_PROXY_CLASSIFIER_ADAPTERS`), the default host configuration provides a built-in Claude Code entry, and entries can be enabled, disabled, or added as custom adapters. Evaluation runs locally without an extra model; default rules ship with the package and can be overridden or extended in the user directory.
+This guide explains how to write local classifier rule files for safety-classifier requests. Rules are shared by every adapter and evaluated locally without an extra model.
+
+Adapters are declared under `server.proxy.classifierAdapters` (or `MODEL_PROXY_CLASSIFIER_ADAPTERS`). The default host configuration provides a built-in Claude Code entry; entries can be enabled, disabled, or added as custom adapters.
+
+Default rules ship with the package and can be overridden or extended in the user directory.
 
 The rule directory is `<GATEWAY_HOME>/classifier/`, which defaults to `~/.config/agent-gateway/classifier/`. Create it as needed; when it is missing, built-in rules are used.
 
@@ -9,9 +13,18 @@ The rule directory is `<GATEWAY_HOME>/classifier/`, which defaults to `~/.config
 The adapter layer decides which requests are safety-classifier requests and how to parse them; the generic layer only evaluates the action against rules:
 
 - `clients`: client matching; any `userAgentContains` and all `headerPresent` must match.
-- `request`: request shape and adjustments (`bypassRewrites`, `rewritePrompt`, `localOnly`, `disableThinking`, `minMaxTokens`, `temperature`, `maxMessages`, `allowStream`, `allowTools`); when `rewritePrompt` is `false`, escalation sends the client's original request without the compact rewrite; `temperature` sets classifier sampling temperature (0 to 1, default 0); when `localOnly` is `true`, the local rule engine handles every matched request and unmatched, `escalate`/`ask`, missing-action, or engine-error cases return a block verdict with the default block category without calling the upstream model (default `false`).
+- `request`: request shape and adjustments (`bypassRewrites`, `rewritePrompt`, `localOnly`, `disableThinking`, `minMaxTokens`, `temperature`, `maxMessages`, `allowStream`, `allowTools`).
+
+  - `rewritePrompt: false` sends the client's original request on escalation without the compact rewrite.
+  - `temperature` sets classifier sampling temperature (0 to 1, default `0`).
+  - `localOnly: true` lets the local rule engine handle every matched request; unmatched, `escalate`/`ask`, missing-action, or engine-error cases return a block verdict with the default block category without calling the upstream model (default `false`).
 - `extract`: reads transcript text from `messageRole` content blocks between `transcriptStartTag`/`transcriptEndTag`, skips `skipKeys`, and takes the last action entry.
-- `response`: verdict tags, threshold, `categoryPattern`, `passStopReasons`, `refusalStopReason`, and default block category; `apiFormat` (`anthropic` or `openai`) selects local response and rewritten request format. Anthropic responses may carry native `thinking` blocks alongside a single `text` block: the guard parses the verdict from the `text` block and checks native thinking with the same rules as inline `<thinking>` (a severity above threshold inside thinking is unrepairable and falls back to block); other block types or multiple `text` blocks remain non-text responses.
+- `response`: verdict tags, threshold, `categoryPattern`, `passStopReasons`, `refusalStopReason`, and default block category; `apiFormat` (`anthropic` or `openai`) selects local response and rewritten request format.
+
+  Anthropic responses may carry native `thinking` blocks alongside a single `text` block. The guard parses the verdict from the `text` block and checks native thinking with the same rules as inline `<thinking>`; a severity above threshold inside thinking is unrepairable and falls back to block.
+
+Other block types or multiple `text` blocks remain non-text responses.
+
 - `rewriteInstruction`: optional override for the shared `rewrite.yaml` escalation prompt.
 
 Every adapter shares this directory's `commands`, `shapes`, `policy`, `providers.yaml`, and `rewrite.yaml`; rules are client-agnostic.
@@ -53,7 +66,9 @@ A `policy` rule returns one of four decisions:
 | `escalate` | Hands off to the upstream classifier; uses a compact prompt unless the request uses `/raw` |
 | `ask` | Hands off to upstream like `escalate`, but ranks below `escalate` in severity |
 
-Every rule is evaluated for an action. When several rules match, the strictest decision wins in the order `block > escalate > ask > allow`. Within the same severity, the higher `priority` wins; remaining ties break by `id`. If nothing matches, the result is `escalate`. When both `allow` and `block` match, `block` wins and a conflict warning is logged to help diagnose contradictory rules.
+Every rule is evaluated for an action. When several rules match, the strictest decision wins in the order `block > escalate > ask > allow`. Within the same severity, the higher `priority` wins; remaining ties break by `id`.
+
+If nothing matches, the result is `escalate`. When both `allow` and `block` match, `block` wins and a conflict warning is logged to help diagnose contradictory rules.
 
 ## Policy rules
 
@@ -241,7 +256,9 @@ providers:
 
 Absolute path prefixes in `allowed_write_prefixes` permit script reads and writes; relative paths must stay inside the working directory, and absolute paths outside the listed prefixes are treated as unsafe. Set `enabled` to `false` to disable the plugin.
 
-To register a custom plugin in `providers.yaml`, point `module` at a module that provides `extract(action, options)` and produces a key-value mapping; match its keys by name in a policy `provider` condition. A plugin that fails to load or run only logs a warning, and the remaining rules keep working. For example, escalate to upstream when the plugin cannot prove a heredoc safe:
+To register a custom plugin in `providers.yaml`, point `module` at a module that provides `extract(action, options)` and produces a key-value mapping. Match its keys by name in a policy `provider` condition.
+
+A plugin that fails to load or run only logs a warning; the remaining rules keep working. For example, escalate to upstream when the plugin cannot prove a heredoc safe:
 
 ```yaml
 # <GATEWAY_HOME>/classifier/policy/26-custom-provider.yaml

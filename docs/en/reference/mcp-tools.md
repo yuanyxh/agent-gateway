@@ -58,7 +58,9 @@ Common fields for `remember`:
 | `protected` | No | Default `false`; `true` keeps the memory from archiving or weekly retirement |
 | `disputed_by` | No | IDs of memories that dispute this fact |
 
-Other dimension fields `episode_id`, `project`, `project_id`, `project_path`, `task`, `subsystem`, `task_type`, `ticket`, `language`, `interaction`, `session_id`, and `role` drive grouping, filtering, and ranking; `project_id` and `project_path` must refer to a registered project. `recall` accepts the same dimension fields: `project_path` and `project_id` set the retrieval scope, while the rest rank results.
+Other dimension fields `episode_id`, `project`, `project_id`, `project_path`, `task`, `subsystem`, `task_type`, `ticket`, `language`, `interaction`, `session_id`, and `role` drive grouping, filtering, and ranking; `project_id` and `project_path` must refer to a registered project.
+
+`recall` accepts the same dimension fields: `project_path` and `project_id` set the retrieval scope, while the rest rank results.
 
 ## Anchor and Memory Graph Tools
 
@@ -129,7 +131,14 @@ Common error codes by area; see [contracts/conventions.json](../../../contracts/
 
 ## Dynamic Skill Tools
 
-Every `**/*.md` file and `SKILL.md` under the notes directory's `MCP/Skills/` registers as a parameterless dynamic tool and is excluded from the static list in [contracts/tools.json](../../../contracts/tools.json); the local tenant uses `<notes root>/MCP/Skills/`, named tenants with a bound active scope use the matching directory beneath `<notes root>/scopes/`. The tool name comes from front-matter `name` (`-` becomes `_`), the description from `description`, and only an explicit `enable: false` skips registration. Calls return the skill body; companion files of a directory skill are read through `tool_resource`. For logs and troubleshooting, see [Files and logs](files-and-logs.md).
+Every `**/*.md` file and `SKILL.md` under the notes directory's `MCP/Skills/` registers as a parameterless dynamic tool and is excluded from the static list in [contracts/tools.json](../../../contracts/tools.json).
+
+- **Local tenant**: `<notes root>/MCP/Skills/`
+- **Named tenant with a bound active scope**: the matching directory beneath `<notes root>/scopes/`
+
+The tool name comes from front-matter `name` (`-` becomes `_`), the description from `description`, and only an explicit `enable: false` skips registration.
+
+Calls return the skill body; companion files of a directory skill are read through `tool_resource`. For logs and troubleshooting, see [Files and logs](files-and-logs.md).
 
 ## Related
 

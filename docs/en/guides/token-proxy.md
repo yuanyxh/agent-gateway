@@ -66,7 +66,9 @@ curl -s http://127.0.0.1:8613/v1/messages \
   }'
 ```
 
-Model discovery `GET /v1/models` (or `/open/v1/models`) returns every model declared by configured providers. The response shape follows the request headers: `anthropic-version` selects the Anthropic shape, `Authorization: Bearer ...` selects the OpenAI shape, and the Anthropic shape is the fallback. With no configured models it returns the placeholder model `unknown`.
+Model discovery `GET /v1/models` (or `/open/v1/models`) returns every model declared by configured providers.
+
+The response shape follows the request headers: `anthropic-version` selects the Anthropic shape, `Authorization: Bearer ...` selects the OpenAI shape, and the Anthropic shape is the fallback. With no configured models it returns the placeholder model `unknown`.
 
 ## Routing rules
 
@@ -87,16 +89,30 @@ The proxy routes by `model` in the request body:
 | Capability | Behavior |
 | --- | --- |
 | Rule injection | When `MCP/System_Prompts.md` exists in the request's notes directory, the rule block is inserted into every real user message; `/raw` and rewrite-skipped requests are not injected; a missing file logs a warning and skips injection |
-| Protocol conversion | When client protocol and provider `apiFormat` differ, convert requests and responses in both directions, including SSE streams; supports `anthropic`, `openai` and `responses` (OpenAI Responses API), mapping paths among `v1/messages`, `v1/chat/completions`, `v1/completions` and `v1/responses`; across protocols, non-text tool result content (such as deferred tool references) is degraded to explanatory text, images map to the target protocol, output limits and thinking settings map to target protocol fields, and capabilities without a target equivalent (such as part of the thinking blocks, ranking sampling parameters and stop sequences) are omitted |
+| Protocol conversion | Converts requests and responses (including SSE streams) in both directions when client protocol and provider `apiFormat` differ; see [Protocol details](#protocol-details) |
 | Streaming | `stream: true` responses are forwarded as SSE; event lines are converted when protocol conversion is active |
-| Error responses | Upstream HTTP >=400 is passed through unchanged and never converted; when a converted streaming response receives an upstream error event or ends without any content or usage, the client receives an explicit error event instead of an empty reply; when an OpenAI upstream rejects function tools combined with a non-none reasoning strength, the proxy retries once with the reasoning strength set to none |
+| Error responses | Upstream HTTP >=400 is passed through unchanged; see [Protocol details](#protocol-details) |
 | Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
 | Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
-| Response annotation | Appends one line with the model and rewrite summary to the final text reply; when context tokens exceed `contextWarnTokens`, it suggests a new session; with `pricing` configured it shows the actual upstream model's cost for today after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); the line is stripped from the next request |
-| Client classifier requests | Matched by `classifierAdapters`; unmatched local rules skip content rewrites, override the model with `classifierModel`, apply adapter thinking/max_tokens settings, parse verdicts via `response`, retry once on malformed replies, and fall back to a blocking verdict when no valid verdict can be obtained |
+| Response annotation | Appends one line with the model and rewrite summary to the final text reply, plus context warning and today's cost when configured; the line is stripped from the next request |
+| Client classifier requests | Matched by `classifierAdapters`; overrides the model with `classifierModel`, applies adapter settings, parses verdicts, retries malformed replies once, and falls back to a blocking verdict |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
 
-Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object. For `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists. The rule file follows the request's notes directory: the local tenant uses `<notes root>/MCP/System_Prompts.md`; named tenants with a bound active scope use `MCP/System_Prompts.md` inside the matching scope directory beneath `<notes root>/scopes/`, otherwise `<notes root>/MCP/System_Prompts.md`.
+### Protocol details
+
+Protocol conversion supports `anthropic`, `openai`, and `responses` (OpenAI Responses API), mapping paths among `v1/messages`, `v1/chat/completions`, `v1/completions`, and `v1/responses`.
+
+- Non-text tool result content (such as deferred tool references) is degraded to explanatory text, and images map to the target protocol.
+- Output limits and thinking settings map to target protocol fields; capabilities without a target equivalent (such as part of the thinking blocks, ranking sampling parameters, and stop sequences) are omitted.
+- Upstream HTTP >=400 is passed through unchanged and never converted. A converted streaming response that receives an upstream error event or ends without content or usage sends an explicit error event instead of an empty reply.
+- When an OpenAI upstream rejects function tools combined with a non-none reasoning strength, the proxy retries once with the reasoning strength set to none.
+- With `pricing` configured, the annotation shows the actual upstream model's cost for today after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); when context tokens exceed `contextWarnTokens`, it suggests a new session.
+
+Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object.
+
+For `clientText`, `replaceDefaults` (`replace_defaults` in environment JSON) defaults to `false`, appending custom entries to built-in lists; `true` replaces the built-in lists.
+
+The rule file follows the request's notes directory: the local tenant uses `<notes root>/MCP/System_Prompts.md`; named tenants with a bound active scope use `MCP/System_Prompts.md` inside the matching scope directory beneath `<notes root>/scopes/`, otherwise `<notes root>/MCP/System_Prompts.md`.
 
 ## Local classifier rules
 
@@ -104,11 +120,20 @@ Client classifier requests (identified by adapters; the bundled host config incl
 
 - Clearly safe read-only actions return an allow result directly with no upstream request and no token usage.
 - Clearly dangerous actions (such as recursive removal of a root or home directory, raw writes to block devices, or a fork bomb) return a block result and category directly.
-- Everything else has the request rewritten into a short prompt for the upstream model: the client's large configuration prompt is removed, only the action under review and a few recent context lines remain, and the output limit is reduced; when the adapter sets `request.rewritePrompt` to `false`, the compact rewrite is skipped and the client's original request is sent instead; when `request.localOnly` is `true`, the local rule engine handles every matched request and unmatched, escalate/ask, missing-action, or engine-error cases return a block verdict with the default block category without calling the upstream model (default `false`); classifier requests use the adapter `request.temperature` sampling temperature (default 0).
-- If the upstream verdict remains unparseable, is refused, or yields no valid result after retry, the gateway returns a conservative blocking verdict (maximum severity and the adapter's default block category) instead of passing the invalid response through; a blocking verdict with a missing or invalid category falls back to the default block category.
+- Everything else is rewritten into a short prompt for the upstream model: the client's large configuration prompt is removed, only the action under review and a few recent context lines remain, and the output limit is reduced.
+
+  - `request.rewritePrompt: false` skips the compact rewrite and sends the client's original request instead.
+  - `request.localOnly: true` lets the local rule engine handle every matched request; unmatched, escalate/ask, missing-action, or engine-error cases return a block verdict with the default block category without calling the upstream model (default `false`).
+  - `request.temperature` sets classifier sampling temperature (default `0`).
+- If the upstream verdict remains unparseable, is refused, or yields no valid result after retry, the gateway returns a conservative blocking verdict (maximum severity and the adapter's default block category) instead of passing the invalid response through.
+
+  A blocking verdict with a missing or invalid category falls back to the default block category.
+
 - If local rules or plugins fail, the original request is forwarded unchanged.
 
-Built-in rules ship with the package and can be overridden or extended in the user directory `<GATEWAY_HOME>/classifier/`. Changes reload automatically; invalid configuration keeps the previous version and reports the reason in the log. Requests allowed or blocked locally are recorded with 0 tokens and zero cost and are not counted as unpriced. Logs keep only metadata such as decision, rule, and policy version, never command text, conversation content, or secrets.
+Built-in rules ship with the package and can be overridden or extended in the user directory `<GATEWAY_HOME>/classifier/`. Changes reload automatically; invalid configuration keeps the previous version and reports the reason in the log.
+
+Requests allowed or blocked locally are recorded with 0 tokens and zero cost and are not counted as unpriced. Logs keep only metadata such as decision, rule, and policy version, never command text, conversation content, or secrets.
 
 See [Safety classifier rules](classifier-rules.md) for adapter fields, directory layout, conditions, priority rules, and example configuration, and the [CLI reference](../cli.md) for validate, explain, and replay commands.
 
@@ -143,11 +168,21 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
 - `/usage/summary` returns input, output, and cache-read token totals plus request counts for the selected range; the `days` parameter accepts 1–90 and defaults to 7.
-- The `usage_cost` MCP tool returns daily or lookback-range usage and computed cost per upstream model; `date` defaults to today in the selected timezone, `timezone` defaults to the current system timezone with an optional IANA name, and `days` defaults to `0` for the end date only while `N` counts back `N` days from the end date inclusive; models without a formula are marked unpriced; the tool also reports request counts grouped by request type, tool, and session (top 10 each, remaining grouped as other); session identity includes tenant, user, scope, and agent dimensions.
+- The `usage_cost` MCP tool returns daily or lookback-range usage and computed cost per upstream model.
+
+  - `date` defaults to today in the selected timezone; `timezone` defaults to the current system timezone with an optional IANA name.
+  - `days` defaults to `0` for the end date only; `N` counts back `N` days from the end date inclusive.
+  - Models without a formula are marked unpriced.
+  - Request counts are grouped by request type, tool, and session (top 10 each, remaining grouped as other); session identity includes tenant, user, scope, and agent dimensions.
 - `/usage/tools` counts tool calls over `days` (1–90, default 7); older records are counted separately.
 - `/usage/layers` pages through detail records by `level` (`core`, `process`, or `other`; default `core`) with `limit` and `offset`.
-- Usage records cap the input preview at 1000 characters and core-turn user input at 2000 characters in total (per-message caps stay 200/500; over-limit values end with `…`). Only completed core turns store user input; other turns leave it empty. Historical rows are trimmed idempotently by `agent-gateway usage cleanup`, which also reclaims space.
-- The tool output log keeps the unfiltered raw tool output (no client-tag or injected-rule stripping); there is currently no filtering step, so no separate pre-filter copy is stored; it also records the gap from the previous response end to this request arrival in the same session (client tool execution plus round-trip overhead).
+- Usage records cap the input preview at 1000 characters and core-turn user input at 2000 characters in total (per-message caps stay 200/500; over-limit values end with `…`).
+
+  Only completed core turns store user input; other turns leave it empty. Historical rows are trimmed idempotently by `agent-gateway usage cleanup`, which also reclaims space.
+
+- The tool output log keeps the unfiltered raw tool output (no client-tag or injected-rule stripping); there is currently no filtering step, so no separate pre-filter copy is stored.
+
+  It also records the gap from the previous response end to this request arrival in the same session (client tool execution plus round-trip overhead).
 
 Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `tool_output.sqlite`. See [Files and logs](../reference/files-and-logs.md) for locations, retention, and logs.
 
@@ -167,4 +202,6 @@ Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `
 ## Limits and related docs
 
 - The proxy binds loopback `127.0.0.1` only; do not expose it publicly. Without a provider `apiKey` no auth header is injected; usage accounting relies on parseable usage fields in upstream responses.
-- Multi-tenant auth follows `server.auth.*`. Related docs: [Configuration](../configuration.md), [LLM and prompts](llm-and-prompts.md), [REST API reference](../reference/rest-api.md), [Files and logs](../reference/files-and-logs.md), [Troubleshooting](../troubleshooting.md), [`contracts/proxy.json`](../../../contracts/proxy.json).
+- Multi-tenant auth follows `server.auth.*`.
+
+Related docs: [Configuration](../configuration.md), [LLM and prompts](llm-and-prompts.md), [REST API reference](../reference/rest-api.md), [Files and logs](../reference/files-and-logs.md), [Troubleshooting](../troubleshooting.md), [`contracts/proxy.json`](../../../contracts/proxy.json).

@@ -31,7 +31,9 @@ curl -s http://127.0.0.1:9001/api/read \
   -d '{"url": "https://example.com/article", "max_chars": 4000}'
 ```
 
-Success returns the converted Markdown and title, says whether the result was truncated, identifies the winning tier (`local`, `defuddle`, `jina`, or `render`) with per-tier attempts, and includes optional warnings; failure returns a readable error, the failure reason, per-tier attempts, and an optional hint.
+Success returns the converted Markdown and title, says whether the result was truncated, identifies the winning tier (`local`, `defuddle`, `jina`, or `render`) with per-tier attempts, and includes optional warnings.
+
+Failure returns a readable error, the failure reason, per-tier attempts, and an optional hint.
 
 ### Tiered fallback
 
@@ -50,11 +52,22 @@ Renderer configuration example:
 export GATEWAY_RENDER_PROVIDER='{"command": ["/usr/local/bin/your-renderer", "--url", "{url}", "--timeout", "{timeout}"], "timeout": 30}'
 ```
 
-The renderer must print a JSON object with a success flag, HTML, and optional final URL on the last stdout line (see the renderer command notes in the Configuration guide); `timeout` has a floor of 5 seconds. When the variable is unset or the command is missing, the attempt records that rendering was unavailable and earlier results are used; reading itself does not fail.
+The renderer must print a JSON object with a success flag, HTML, and optional final URL on the last stdout line (see the renderer command notes in the Configuration guide); `timeout` has a floor of 5 seconds.
+
+When the variable is unset or the command is missing, the attempt records that rendering was unavailable and earlier results are used; reading itself does not fail.
 
 ### Paywall and block classification
 
-Converted pages are classified in order: empty content → `empty`; paywall markers hit → `paywall`; the first `read.headChars` characters match `read.shellMarkers` → `shell`; page shorter than `read.shortPageChars` and matching `read.shortLoginMarkers` → `shell`; page shorter than `read.minChars` or with fewer non-empty lines than `read.minLines` → `thin`; otherwise `ok`.
+Converted pages are classified in order:
+
+| Condition | Result |
+| --- | --- |
+| Empty content | `empty` |
+| Paywall markers hit | `paywall` |
+| First `read.headChars` characters match `read.shellMarkers` | `shell` |
+| Shorter than `read.shortPageChars` and matches `read.shortLoginMarkers` | `shell` |
+| Shorter than `read.minChars` or fewer non-empty lines than `read.minLines` | `thin` |
+| Otherwise | `ok` |
 
 - On HTTP 401, 402, or 403 the proxy inspects the decompressed response body; when paywall markers hit or the status is 402, the local tier stops immediately with `paywall` and skips proxy and render tiers.
 - Paywall detection checks the first 20000 characters: pages shorter than 1500 characters trigger on any strong or weak marker hit; otherwise it requires at least 2 strong markers, or at least 1 strong and 2 weak markers.
@@ -112,7 +125,11 @@ Configured marker lists replace the defaults; `paywallStrongMarkers`, `paywallWe
 }
 ```
 
-Search flow: queries containing CJK characters use `search.order.cjk`, others use `search.order.latin`; an explicit `engines` argument overrides the order. Engines in cooldown and unknown engines are skipped. The cascade stops once enough candidates are collected, or fans out with `parallel` and `concurrency` until `timeoutSeconds` when enabled. Results are deduplicated, redirect URLs resolved, relevance-ranked, and truncated to `limit`; with `fetch_top` above 0, top pages are fetched, very short pages are skipped, and total page text is capped at 16000 characters.
+Search flow: queries containing CJK characters use `search.order.cjk`, others use `search.order.latin`; an explicit `engines` argument overrides the order. Engines in cooldown and unknown engines are skipped.
+
+The cascade stops once enough candidates are collected, or fans out with `parallel` and `concurrency` until `timeoutSeconds` when enabled.
+
+Results are deduplicated, redirect URLs resolved, relevance-ranked, and truncated to `limit`. With `fetch_top` above 0, top pages are fetched, very short pages are skipped, and total page text is capped at 16000 characters.
 
 Returns the query, search results (title, URL, snippet, engine, score, and optional date), fetched pages (title, URL, Markdown, and character count), and total elapsed time; fetch failures and reasons for empty results are reported separately.
 

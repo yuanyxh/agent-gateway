@@ -43,14 +43,19 @@ The authoritative list of persistent files, owners, and archive flags is `contra
 ## Maintenance and cleanup
 
 - `data/memory_sync.sqlite`: history pruning after projection scans removes completed scans, scan details, and completed sync records older than 5 days. When rows are deleted, it attempts to compact the current tenant database; a lock conflict skips that pass and logs it.
-- `token_usage.sqlite`: new writes cap request previews at 1000 characters and user input at 2000 characters (truncated with an appended `…`), and only normally completed core turns store user input. Historical rows are cleaned idempotently by `agent-gateway usage cleanup [--tenant <id>] [--dry-run] [--no-vacuum]` using the same rules, and the database is compacted by default (on its own connection; lock conflicts are skipped without raising). It prints cleanup statistics as JSON.
+- `token_usage.sqlite`: new writes cap request previews at 1000 characters and user input at 2000 characters (truncated with an appended `…`), and only normally completed core turns store user input.
+
+  Historical rows are cleaned idempotently by `agent-gateway usage cleanup [--tenant <id>] [--dry-run] [--no-vacuum]` using the same rules. The database is compacted by default on its own connection; lock conflicts are skipped without raising. It prints cleanup statistics as JSON.
+
 - `tool_output.sqlite`: keeps the unfiltered raw tool output (no client-tag or injected-rule stripping, preserving fidelity for shape analysis); there is currently no filtering path.
 - `memory_graph.sqlite`: weekly maintenance (not in preview mode) deletes unreferenced entities and reclaims space in the current graph database; entities referenced by merge records are never deleted. Opening an old graph performs the data upgrade automatically and writes a backup first.
 
 ## Caches and Logs
 
 - Embedding model cache defaults to `<GATEWAY_CACHE>/fastembed`, overridable with `FASTEMBED_CACHE_PATH` / `memory.embedder.cacheDir`; deleting it re-downloads models on demand.
-- Logs live in `GATEWAY_CACHE` and follow `<logger>-<role>-<tenant>.log`: `<role>` comes from the process-injected `GATEWAY_LOG_ROLE` (`gateway-edge`, `memory-worker`, `scheduler-worker`, `token-proxy`) and `<tenant>` is `local` or the tenant id. Without an injected role the suffix is omitted, as in `summarize.log`.
+- Logs live in `GATEWAY_CACHE` and follow `<logger>-<role>-<tenant>.log`: `<role>` comes from the process-injected `GATEWAY_LOG_ROLE` (`gateway-edge`, `memory-worker`, `scheduler-worker`, `token-proxy`) and `<tenant>` is `local` or the tenant id.
+
+  Without an injected role the suffix is omitted, as in `summarize.log`.
 
 | File | Source |
 | --- | --- |

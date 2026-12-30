@@ -132,7 +132,9 @@ After writing, search with `recall` using keywords such as `["sample-app", "pagi
 
 ## Enable the model proxy and LLM (optional)
 
-Memory summaries, anchor summaries, and quality scoring need an LLM. Override the model name and timeout with `SUMMARY_MODEL` and `AI_LLM_TIMEOUT`, or write `llm.model` and `llm.timeout`. LLM calls are routed through the local model proxy, so enable `server.proxy` and configure at least one provider whose `models` or `aliases` contains `llm.model`:
+Memory summaries, anchor summaries, and quality scoring need an LLM. Override the model name and timeout with `SUMMARY_MODEL` and `AI_LLM_TIMEOUT`, or write `llm.model` and `llm.timeout`.
+
+LLM calls are routed through the local model proxy, so enable `server.proxy` and configure at least one provider whose `models` or `aliases` contains `llm.model`:
 
 ```yaml
 llm:

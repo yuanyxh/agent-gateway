@@ -1,6 +1,8 @@
 # Content quality scoring
 
-Quality scoring gives raw text a score from 0 to 100: the `rules` engine checks structural and prose hard gates first, the `llm` engine scores dimensions for the chosen profile, and the final score is computed by the program. The endpoints live under `/api/quality/*` on `gateway-edge` and are intended for hosts or workflows judging articles and digests.
+Quality scoring gives raw text a score from 0 to 100. The `rules` engine checks structural and prose hard gates first, the `llm` engine scores dimensions for the chosen profile, and the final score is computed by the program.
+
+The endpoints live under `/api/quality/*` on `gateway-edge` and are intended for hosts or workflows judging articles and digests.
 
 ## Calling the API
 
@@ -15,20 +17,31 @@ curl -sS -X POST http://127.0.0.1:9001/api/quality/score \
   }'
 ```
 
-Success returns a final score from 0 to 100, per-dimension scores and weights, reasons and deduction notes, hint signals, content form and category, gate and type verification results, the engine used plus degraded/cached/truncated flags, the original character count, elapsed time, and a trace ID (also sent as the `X-Trace-Id` header). Failures usually still return HTTP 200 with a readable error reason.
+Success returns a final score from 0 to 100 with per-dimension scores and weights, reasons and deduction notes, hint signals, content form and category, and gate and type verification results.
+
+It also reports the engine used plus degraded/cached/truncated flags, the original character count, elapsed time, and a trace ID (also sent as the `X-Trace-Id` header).
+
+Failures usually still return HTTP 200 with a readable error reason.
 
 The request must provide the raw text (do not strip code blocks, links, or paragraphs first); title, source, profile, reason language, character limit, timeout, and custom type labels are optional. See the [REST API reference](../reference/rest-api.md) for public fields.
 
-Batch scoring: `POST /api/quality/score_batch` accepts at most 50 items and 600000 total characters after truncation, rejecting the whole batch when exceeded; batch timeout and concurrency can be configured. The stats endpoint `GET /api/quality/stats?days=7` (1 to 90 days) reports totals, success/failure/cache/degraded counts, average score and score buckets, latency, failure categories, and breakdowns by profile and dimension for the current tenant and readable scopes.
+Batch scoring: `POST /api/quality/score_batch` accepts at most 50 items and 600000 total characters after truncation, rejecting the whole batch when exceeded; batch timeout and concurrency can be configured.
+
+The stats endpoint `GET /api/quality/stats?days=7` (1 to 90 days) reports totals, success/failure/cache/degraded counts, average score and score buckets, latency, failure categories, and breakdowns by profile and dimension for the current tenant and readable scopes.
 
 ## Scoring rules
 
 - The `rules` engine checks three hard gates first: short text, reference pages, and too little prose. Any hit returns score 0 and short-circuits without calling the LLM; heavy linking and repeated lines are passed to the LLM as hint signals.
-- The `llm` engine scores profile dimensions through the configured prompt (default `quality_score`). The model must supply per-dimension scores, reasons, and deduction notes, with verbatim quotes for gates and type hits. Gate and type hits must include verbatim quotes verified against the text; otherwise the gate does not hold or the response is retried as invalid.
+- The `llm` engine scores profile dimensions through the configured prompt (default `quality_score`). The model must supply per-dimension scores, reasons, and deduction notes, with verbatim quotes for gates and type hits.
+
+  Gate and type hits must include verbatim quotes verified against the text; otherwise the gate does not hold or the response is retried as invalid.
+
 - The program computes the weighted score; it does not trust a model-supplied total. Non-`article` forms are capped by `nonArticleCap`; articles with fewer than 3 verified gates are capped by `gateDeficientCap`; fewer than 4 gates adds a hint signal.
 - Content form defaults to `article`, and unknown categories and forms fall back to `other`. Custom type labels are entirely request-defined; a matched label counts only with a verified quote from the text.
 - Input longer than the character limit is truncated and marked truncated; truncation is part of signals and the cache key, and the model is told not to deduct for truncation. Raise the limit or split the text for a complete evaluation.
-- Pipeline order comes from `quality.pipeline` (default `["rules", "llm"]`) and can be overridden per profile with `engines`. A failing or short-circuiting engine stops later engines, and the final score comes from the last successful engine. The cache key covers profile, prompt fingerprint, model, dimensions, engines, truncation flag, reason language, title, source, type labels, and text.
+- Pipeline order comes from `quality.pipeline` (default `["rules", "llm"]`) and can be overridden per profile with `engines`. A failing or short-circuiting engine stops later engines, and the final score comes from the last successful engine.
+
+  The cache key covers profile, prompt fingerprint, model, dimensions, engines, truncation flag, reason language, title, source, type labels, and text.
 
 ## Configuration
 
@@ -93,7 +106,9 @@ For a custom engine, implement the scoring engine protocol in code, register it,
 - The `llm` engine retries up to the configured maximum attempts; each profile has its own circuit breaker that pauses after consecutive failures and resumes after the cooldown.
 - Invalid-response warnings log only the reason and attempt count, never the text or raw model response.
 - Health checks report whether scoring is enabled, profile count, LLM configuration, cache, storage, and circuit-breaker status.
-- Common failures include scoring disabled, empty text or batch items, unknown profile, batch count or character limit exceeded, no usable engine, LLM unconfigured or timed out, truncated output, response validation failure, open circuit, total deadline exceeded, and internal errors; the readable error explains the specific cause.
+- Common failures include scoring disabled, empty text or batch items, unknown profile, batch count or character limit exceeded, no usable engine, LLM unconfigured or timed out, truncated output, response validation failure, open circuit, total deadline exceeded, and internal errors.
+
+  The readable error explains the specific cause.
 
 ## Related
 

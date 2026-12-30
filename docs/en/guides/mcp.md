@@ -116,18 +116,25 @@ server:
         max_chars: 16000
 ```
 
-The equivalent environment form is `MCP_TOOL_DEFAULTS='{"recall":{"limit":8},"read_url":{"max_chars":12000}}'`. Built-in defaults are listed in the [MCP tools reference](../reference/mcp-tools.md). Restart `gateway-edge` after changing the setting; invalid JSON or non-integer values are ignored and logged.
+The equivalent environment form is `MCP_TOOL_DEFAULTS='{"recall":{"limit":8},"read_url":{"max_chars":12000}}'`. Built-in defaults are listed in the [MCP tools reference](../reference/mcp-tools.md).
+
+Restart `gateway-edge` after changing the setting; invalid JSON or non-integer values are ignored and logged.
 
 ## Dynamic Skill Tools
 
-Every `**/*.md` file and `SKILL.md` under the notes directory's `MCP/Skills/` registers as a parameterless dynamic tool; the local tenant always uses `<notes.dir>/MCP/Skills/`, while named tenants with a bound active scope use `MCP/Skills/` inside the matching scope directory beneath `<notes.dir>/scopes/`:
+Every `**/*.md` file and `SKILL.md` under the notes directory's `MCP/Skills/` registers as a parameterless dynamic tool.
+
+- **Local tenant**: `<notes.dir>/MCP/Skills/`
+- **Named tenant with a bound active scope**: `MCP/Skills/` inside the matching scope directory beneath `<notes.dir>/scopes/`
 
 - The tool name comes from front-matter `name` (`-` becomes `_`), falling back to the filename; the description comes from `description`; only an explicit `enable: false` skips registration.
 - The skill body is the tool result and is re-read on each call. A directory skill registers only `SKILL.md`; its `references/`, `agents/`, and `scripts/` files are read through `tool_resource` by path.
 
 ## Authentication and Network
 
-Loopback access needs no token. Non-loopback deployments must set `server.mesh.token` or the service refuses to start, and non-local requests to `/mcp`, REST, and `/mesh/*` must send `Authorization: Bearer <token>`. For `local` and JWT modes in multi-tenant deployments, see [Multi-tenant and authentication](multi-tenant.md).
+Loopback access needs no token. Non-loopback deployments must set `server.mesh.token` or the service refuses to start.
+
+Non-local requests to `/mcp`, REST, and `/mesh/*` must send `Authorization: Bearer <token>`. For `local` and JWT modes in multi-tenant deployments, see [Multi-tenant and authentication](multi-tenant.md).
 
 ## Related
 
