@@ -6,7 +6,7 @@ json_keys: [candidates, norms]
 ---
 You are extracting norms from a batch of "already-aggregated long-term memories". The aggregated content mixes two kinds: "a single incident / one-off handling" and "a long-term applicable norm / principle".
 
-**Extract only "long-term applicable norms / principles"**.
+**Extract only "long-term applicable norms / principles / valuable content"**.
 
 Aggregated memories of this period:
 {facts_text}
@@ -22,6 +22,7 @@ Aggregated memories of this period:
 - One-off remedies tied to a specific error, version or environment
 - A single experience that did not recur across scenarios
 - Pure step-by-step operational records
+- The more concrete the content, the more it is tied to a specific form, format or environment
 
 ### How to tell
 - Ask yourself: without that particular incident, would I still state this rule on my own? — No → it is a case lesson, not a norm
@@ -29,7 +30,7 @@ Aggregated memories of this period:
 
 ### Extraction requirements
 1. Extract the number of norms that genuinely hold in the input; prefer omission and return an empty array when nothing qualifies
-2. Each norm states one thing clearly and actionably, **bound to no concrete technical detail**
+2. Each norm states one thing clearly and actionably, **bound to no concrete technical detail / environment / form**
 3. Each norm carries trigger keywords / scenarios (covering the applicable domain, action, subject and other trigger surfaces), so the tool description can generate a trigger signal
 4. Choose `level` from the list below; use `global` when it cannot be decided:
 {level_labels}

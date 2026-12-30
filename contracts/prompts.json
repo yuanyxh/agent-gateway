@@ -218,8 +218,8 @@
         "en"
       ],
       "file_sha256": {
-        "zh-Hans": "494ae707fc521e61519a95fb26e96bcd910da43202a175073dc8d6cd98adecfb",
-        "en": "2de7312393b84d11f2e6bb5efff7d4602e0404f4701c76a95aa6320588e2ed20"
+        "zh-Hans": "11d1990b2e94288e2d88afcd8eca0ab1761500a5030f1025f247989841373247",
+        "en": "6e0a2d8450553194bbbc054d88b4306bb84a768250af980334616facbd2bdece"
       }
     },
     {
@@ -677,12 +677,12 @@
     {
       "key": "extract_rules",
       "language": "en",
-      "sha256": "2de7312393b84d11f2e6bb5efff7d4602e0404f4701c76a95aa6320588e2ed20"
+      "sha256": "6e0a2d8450553194bbbc054d88b4306bb84a768250af980334616facbd2bdece"
     },
     {
       "key": "extract_rules",
       "language": "zh-Hans",
-      "sha256": "494ae707fc521e61519a95fb26e96bcd910da43202a175073dc8d6cd98adecfb"
+      "sha256": "11d1990b2e94288e2d88afcd8eca0ab1761500a5030f1025f247989841373247"
     },
     {
       "key": "gen_merge",
