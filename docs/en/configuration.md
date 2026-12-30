@@ -13,6 +13,7 @@ This guide covers config file locations, precedence, the main configuration sect
 
 - The project declaration is a read-only source: credential-like keys (token, secret, password, authorization, api_key, and similar) are rejected, unknown fields are kept, and changes take effect on the next read. Project runtime state lives under `<tenant root>/projects/<hash>/`, not in the project directory; see [Project graph](guides/project-graph.md) for registration and path checks.
 - Tenant tables, named tenant environment variables, auth modes, and membership are covered in [Multi-tenant and auth](guides/multi-tenant.md).
+- On Windows, when `GATEWAY_HOME` and `GATEWAY_CACHE` are unset, the `agent-gateway` subdirectory of the user configuration and local cache directories is used; the trash directory is `.trash` under application data. macOS and Linux keep the defaults shown above; on Linux, `XDG_DATA_HOME` overrides the XDG data root used for the trash directory.
 
 ## Precedence and loading
 
@@ -91,7 +92,7 @@ Fields of each `server.proxy.providers` item:
 | --- | --- |
 | `name` | Provider name used in logs and model listing |
 | `url` | Upstream base URL, without a trailing `/` |
-| `apiFormat` | `anthropic` or `openai`; defaults to `anthropic` |
+| `apiFormat` | `anthropic`, `openai` or `responses` (OpenAI Responses API); defaults to `anthropic` |
 | `apiKey` | Key substituted when forwarding; empty passes through the client key |
 | `models` | Models supported by this provider |
 | `aliases` | Optional alias-to-real-model map; targets must exist in `models` |

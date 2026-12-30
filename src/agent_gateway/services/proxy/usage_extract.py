@@ -9,10 +9,8 @@ from typing import Any
 
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.proxy.proxy_normalize import _result_text as result_text
-from agent_gateway.services.proxy.proxy_protocol import (
-    FINISH_REASON_MAP,
-    strip_injected_rules,
-)
+from agent_gateway.services.proxy.protocols import FINISH_REASON_MAP, get_protocol
+from agent_gateway.services.proxy.proxy_rule_injection import strip_injected_rules
 
 
 from agent_gateway.services.proxy.usage_constants import (
@@ -35,7 +33,8 @@ def _extract_user_text(content: object, context: TenantContext | None = None) ->
         text_parts = [
             b.get("text", "")
             for b in content
-            if isinstance(b, dict) and b.get("type") == "text"
+            if isinstance(b, dict)
+            and b.get("type") in ("text", "input_text", "output_text")
         ]
         content = " ".join(text_parts) if text_parts else ""
     content_str = strip_injected_rules(str(content))
@@ -85,6 +84,111 @@ SESSION_SYSTEM_LIMIT = 4096
 SESSION_FIRST_USER_LIMIT = 2048
 
 
+def _responses_content_blocks(content: object) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}] if content else []
+    if not isinstance(content, list):
+        return []
+    blocks: list[dict[str, Any]] = []
+    for block in content:
+        if isinstance(block, str):
+            blocks.append({"type": "text", "text": block})
+            continue
+        if not isinstance(block, dict):
+            continue
+        btype = str(block.get("type") or "")
+        if btype in ("input_text", "output_text", "text"):
+            blocks.append({"type": "text", "text": str(block.get("text") or "")})
+        elif btype == "refusal":
+            blocks.append({"type": "text", "text": str(block.get("refusal") or "")})
+    return blocks
+
+
+def _responses_output_text(output: object) -> str:
+    if isinstance(output, str):
+        return output
+    if isinstance(output, dict):
+        output = [output]
+    if isinstance(output, list):
+        return "\n".join(
+            block["text"]
+            for block in _responses_content_blocks(output)
+            if isinstance(block.get("text"), str)
+        )
+    return ""
+
+
+def _responses_messages(body: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = body.get("input")
+    if isinstance(raw, str):
+        return [{"role": "user", "content": [{"type": "text", "text": raw}]}]
+    if not isinstance(raw, list):
+        return []
+    messages: list[dict[str, Any]] = []
+    for item in raw:
+        if isinstance(item, str):
+            messages.append(
+                {"role": "user", "content": [{"type": "text", "text": item}]}
+            )
+            continue
+        if not isinstance(item, dict):
+            continue
+        itype = str(item.get("type") or "")
+        if itype == "function_call":
+            block = {
+                "type": "tool_use",
+                "id": str(item.get("call_id") or item.get("id") or ""),
+                "name": str(item.get("name") or ""),
+                "input": {},
+            }
+            if messages and messages[-1]["role"] == "assistant":
+                messages[-1]["content"].append(block)
+            else:
+                messages.append({"role": "assistant", "content": [block]})
+            continue
+        if itype == "function_call_output":
+            block = {
+                "type": "tool_result",
+                "tool_use_id": str(item.get("call_id") or ""),
+                "content": _responses_output_text(item.get("output")),
+            }
+            last = messages[-1] if messages else None
+            if (
+                last is not None
+                and last.get("role") == "user"
+                and isinstance(last.get("content"), list)
+                and last["content"]
+                and all(
+                    isinstance(b, dict) and b.get("type") == "tool_result"
+                    for b in last["content"]
+                )
+            ):
+                last["content"].append(block)
+            else:
+                messages.append({"role": "user", "content": [block]})
+            continue
+        if itype == "reasoning":
+            continue
+        role = str(item.get("role") or "user")
+        blocks = _responses_content_blocks(item.get("content"))
+        if role in ("system", "developer"):
+            messages.append({"role": "system", "content": blocks})
+        elif role == "assistant":
+            messages.append({"role": "assistant", "content": blocks})
+        else:
+            messages.append({"role": "user", "content": blocks})
+    return messages
+
+
+def _request_messages(body: dict[str, Any]) -> list[dict[str, Any]]:
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        return messages
+    if "input" in body:
+        return _responses_messages(body)
+    return []
+
+
 def compute_session_key(
     body: dict[str, Any], *, context: TenantContext | None = None
 ) -> str:
@@ -98,17 +202,19 @@ def compute_session_key(
     # messages[0]. Reading only the top level makes the system of an OpenAI request
     # always empty — session keys of different agents (the main/sub agent's system
     # differs) degenerate into the same one, and aggregate analysis is directly distorted.
-    system = body.get("system", "")
+    messages = _request_messages(body)
+    system = body.get("system", "") or body.get("instructions", "")
     if not system:
-        for msg in body.get("messages", []):
-            if isinstance(msg, dict) and msg.get("role") == "system":
+        for msg in messages:
+            if isinstance(msg, dict) and msg.get("role") in ("system", "developer"):
                 system = msg.get("content", "")
                 break
     if isinstance(system, list):
         system = "\n".join(
             b.get("text", "")
             for b in system
-            if isinstance(b, dict) and b.get("type") == "text"
+            if isinstance(b, dict)
+            and b.get("type") in ("text", "input_text", "output_text")
         )
     if system:
         parts.append(str(system)[:SESSION_SYSTEM_LIMIT])
@@ -126,7 +232,7 @@ def compute_session_key(
     parts.append("\x01".join(sorted(n for n in tool_names if n)))
 
     # first_user: skip the continuation prompt (its body is the previous turn's summary, not a user instruction)
-    for msg in body.get("messages", []):
+    for msg in messages:
         if not isinstance(msg, dict) or msg.get("role") != "user":
             continue
         text = _extract_user_text(msg.get("content", ""), context)
@@ -166,7 +272,7 @@ def extract_request_context(
         "has_tool_result": 0,
     }
 
-    messages = body.get("messages", [])
+    messages = _request_messages(body)
     ctx["input_message_count"] = len(messages)
 
     last_msg = messages[-1] if messages else {}
@@ -237,6 +343,27 @@ def extract_response_context(usage_data: dict[str, Any]) -> dict[str, Any]:
             finish = choices[0].get("finish_reason")
             if isinstance(finish, str) and finish:
                 stop_reason = FINISH_REASON_MAP.get(finish, finish)
+    if not stop_reason and usage_data.get("object") == "response":
+        status = str(usage_data.get("status") or "")
+        if status in ("failed", "cancelled"):
+            stop_reason = "error"
+        elif status == "incomplete":
+            details = usage_data.get("incomplete_details")
+            reason = details.get("reason") if isinstance(details, dict) else ""
+            stop_reason = (
+                "max_tokens"
+                if reason == "max_output_tokens"
+                else "content_filter"
+                if reason == "content_filter"
+                else "end_turn"
+            )
+        else:
+            output = usage_data.get("output")
+            has_tool = isinstance(output, list) and any(
+                isinstance(item, dict) and item.get("type") == "function_call"
+                for item in output
+            )
+            stop_reason = "tool_use" if has_tool else "end_turn"
     # Only error and empty responses count as invalid; max_tokens/end_turn/stop_sequence are all normal
     response_valid = 0 if stop_reason == "error" else 1
 
@@ -266,29 +393,8 @@ def extract_response_context(usage_data: dict[str, Any]) -> dict[str, Any]:
 def extract_response_tool_names(
     body: dict[str, Any], api_format: str = "anthropic"
 ) -> list[str]:
-    """Return every tool name invoked by one non-streaming response, in order.
-
-    A single response can contain several tool_use blocks (parallel calls). Reading only
-    the first one undercounts usage; reading the request body instead attributes the
-    previous turn's call to this response.
-    """
-    names: list[str] = []
-    if api_format == "openai":
-        for choice in body.get("choices") or []:
-            message = choice.get("message") or {}
-            for call in message.get("tool_calls") or []:
-                fn = call.get("function") or {}
-                name = fn.get("name", "")
-                if name:
-                    names.append(name)
-        return names
-
-    for block in body.get("content") or []:
-        if isinstance(block, dict) and block.get("type") == "tool_use":
-            name = block.get("name", "")
-            if name:
-                names.append(name)
-    return names
+    """Return every tool name invoked by one non-streaming response, in order."""
+    return get_protocol(api_format).response_tool_names(body)
 
 
 def extract_tool_outputs(
@@ -311,7 +417,7 @@ def extract_tool_outputs(
     Returns a list; each item contains: tool_name, tool_call_id, output_text,
     output_text_raw, output_size, output_lines, is_error.
     """
-    messages = body.get("messages", [])
+    messages = _request_messages(body)
     if not messages:
         return []
 

@@ -1,7 +1,7 @@
 """Protocol text extraction utilities for token_proxy.
 
 Reads the `system` field and message `content` as plain text under both the
-Anthropic and OpenAI protocols. Rule injection (proxy_protocol.py) and tool
+Anthropic and OpenAI protocols. Rule injection (proxy_rule_injection.py) and tool
 output extraction (proxy_usage.py) both reuse this module, avoiding deriving
 "how to read these two fields" at each of the two call sites.
 """
@@ -14,13 +14,14 @@ from typing import Any
 
 API_ANTHROPIC = "anthropic"
 API_OPENAI = "openai"
+API_RESPONSES = "responses"
 
 
 def system_to_text(system: object) -> str:
     """Anthropic system (string or array of text blocks) → plain text.
 
     This function is the **single authoritative implementation** of "how to read
-    the system field" — the rule injection in `proxy_protocol.py` must reuse it,
+    the system field" — the rule injection in `proxy_rule_injection.py` must reuse it,
     avoiding deriving the same fact twice.
     """
     if isinstance(system, str):

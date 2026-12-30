@@ -87,8 +87,9 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | 能力 | 行为 |
 | --- | --- |
 | 规则注入 | 请求对应笔记目录的 `MCP/System_Prompts.md` 存在时，把规则块写入每条真实用户消息；`/raw` 与跳过改写的请求不注入；文件缺失时记录告警且不注入 |
-| 协议转换 | 客户端协议与 provider 的 `apiFormat` 不一致时双向转换请求与响应（含 SSE 流）；路径在 `v1/messages` 与 `v1/chat/completions` 间互转，`v1/completions` 转 `v1/messages` |
+| 协议转换 | 客户端协议与 provider 的 `apiFormat` 不一致时双向转换请求与响应（含 SSE 流）；支持 `anthropic`、`openai` 与 `responses`（OpenAI Responses API），路径在 `v1/messages`、`v1/chat/completions`、`v1/completions` 与 `v1/responses` 间互转；跨协议时工具结果中的非文本内容（如延迟加载工具引用）降级为文本说明，图片按目标协议映射，生成上限与思考配置按目标协议字段转换，目标协议没有等价能力的内容（如部分思考块、排序采样参数、停止序列）在转换中省略 |
 | 流式响应 | 请求 `stream: true` 时以 SSE 转发；协议转换开启时按行转换事件 |
+| 错误响应 | 上游 HTTP ≥400 原样透传，不参与协议转换；协议转换的流式响应若上游返回错误事件或流在没有任何内容与用量时结束，向客户端返回明确的错误事件而不是空回复；OpenAI 上游因工具调用与推理强度参数不兼容而拒绝时，单次重试并将推理强度降为 none |
 | 工具输出去重 | 同一会话中内容字节完全相同的工具结果，第二次起替换为短提示并指向首次调用，保留第一份；由 `toolOutputDedup` 控制 |
 | Shell 输出瘦身 | 仅作用于 shell 类工具输出：超长内容保留头尾并插入截断标记、无损压缩 JSON、折叠重复行、按命令规则裁剪；由 `outputFilter` 控制 |
 | 响应注记 | 在最终文本回复末尾追加一行改写摘要与模型名；上下文 token 超过 `contextWarnTokens` 时提示新开会话；配置 `pricing` 后在首段模型名后显示当前上游模型的当天费用（如 `deepseek-flash - 已使用 33.51¥`）；下一轮请求自动剥离该行 |

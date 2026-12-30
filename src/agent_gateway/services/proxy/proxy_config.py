@@ -195,14 +195,8 @@ def _match_provider(
 _logged_first_body: bool = False
 
 
-#: Mapping prefixes of entry path → protocol format (compared after `_upstream_path`
-#: normalization). **The entry path is the authoritative declaration of the protocol**, more
-#: reliable than guessing from the request body: the heuristic necessarily falls to the
-#: fallback branch on a "single-turn request with no system and no tools" (see
-#: `_detect_api_format`), misjudging an OpenAI-protocol request as anthropic and performing a
-#: wrong conversion.
-ANTHROPIC_PATH_PREFIXES: tuple[str, ...] = ("v1/messages",)
-OPENAI_PATH_PREFIXES: tuple[str, ...] = ("v1/chat/completions", "v1/completions")
+#: Entry paths are normalized by `_upstream_path` before protocol detection in
+#: `services/proxy/protocols` (adapters own their path prefixes and conversions).
 
 
 def _upstream_path(request_path: str) -> str:
@@ -220,30 +214,5 @@ def _upstream_path(request_path: str) -> str:
     return request_path.lstrip("/")
 
 
-#: Client entry path → provider entry path, keyed by the provider's protocol. Only
-#: unambiguous pairs are mapped; `v1/messages/count_tokens` has no OpenAI equivalent and
-#: is forwarded unchanged (the upstream decides).
-PROVIDER_PATH_MAP: dict[tuple[str, str], str] = {
-    ("v1/messages", "openai"): "v1/chat/completions",
-    ("v1/chat/completions", "anthropic"): "v1/messages",
-    ("v1/completions", "anthropic"): "v1/messages",
-}
-
 #: Anthropic API requires this header; clients of the other protocol do not send it.
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
-
-
-def _provider_path(path: str, provider_format: str) -> str:
-    """Map the client endpoint path to the provider's protocol endpoint."""
-    return PROVIDER_PATH_MAP.get((path, provider_format), path)
-
-
-def _api_format_from_path(upstream_path: str) -> str | None:
-    """Determine the protocol format by the entry path; returns None when the path does not indicate the protocol (falls back to the heuristic)."""
-    for prefix in ANTHROPIC_PATH_PREFIXES:
-        if upstream_path.startswith(prefix):
-            return "anthropic"
-    for prefix in OPENAI_PATH_PREFIXES:
-        if upstream_path.startswith(prefix):
-            return "openai"
-    return None

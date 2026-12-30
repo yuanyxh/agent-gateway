@@ -79,7 +79,7 @@ Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge`; `tok
 | `services/memory/` | Hot/cold/archive memory, projection, anchors and facts, summary cache, snapshots, worker, and runtime | [Memory](guides/memory.md), [Memory Anchors](guides/memory-anchors.md) |
 | `services/retrieval/` | Retrieval pipeline, rerank, tracing, rebuild, and floor calibration | [Memory](guides/memory.md) |
 | `services/scheduler/`, `services/runtime/` | Scheduler worker, leases, scheduled tasks, and runtime helpers | [Operations](guides/operations.md) |
-| `services/proxy/` | Model proxy, protocol conversion, provider routing, output handling, and usage | [Model Proxy](guides/token-proxy.md) |
+| `services/proxy/` | Model proxy, protocol adapters and conversion (`protocols/` isolates protocols behind a neutral IR), provider routing, output handling, and usage | [Model Proxy](guides/token-proxy.md) |
 | `services/usage/` | Configurable pricing formula evaluation and daily usage/cost aggregation (shared by proxy and edge) | [Model Proxy](guides/token-proxy.md) |
 | `services/quality/` | Quality engines, service, cache, and statistics | [Configuration Guide](configuration.md) |
 | `services/summarize/` | Daily summary pipeline, lock, and throttle | [Operations](guides/operations.md) |

@@ -203,13 +203,13 @@ class UsageFieldResolver:
 
         # Standard response shapes are authoritative and may change when the same
         # model name is routed through a provider with a different protocol.
-        if all(v == 0 for v in usage.values()):
-            detected = self._standard_paths(response_body)
-            if detected is not None:
-                usage = self._extract_with_paths(response_body, detected)
-                if any(v > 0 for v in usage.values()):
-                    self._cache[key] = detected
-                    self._save_to_db(provider, model, detected, context)
+        detected = self._standard_paths(response_body)
+        if detected is not None:
+            detected_usage = self._extract_with_paths(response_body, detected)
+            if any(v > 0 for v in detected_usage.values()) and detected_usage != usage:
+                usage = detected_usage
+                self._cache[key] = detected
+                self._save_to_db(provider, model, detected, context)
 
         return usage
 
@@ -219,6 +219,13 @@ class UsageFieldResolver:
         if not isinstance(usage_data, dict):
             return None
         if "input_tokens" in usage_data:
+            if "input_tokens_details" in usage_data:
+                return {
+                    "input_path": "usage.input_tokens",
+                    "output_path": "usage.output_tokens",
+                    "cache_read_path": "usage.input_tokens_details.cached_tokens",
+                    "cache_write_path": "",
+                }
             return {
                 "input_path": "usage.input_tokens",
                 "output_path": "usage.output_tokens",

@@ -14,6 +14,10 @@
 | DOC-05 / DOC-06 / DOC-07 / DOC-09 文档结构、链接与双语对称 | script:scripts/check_docs.py | hook:.githooks/pre-commit | 2026-12-27 |
 | DOC-14 检查进流水线 | script:scripts/check_docs.py | ci:.github/workflows/ci.yml | 2026-12-27 |
 | DOC-17 配置键与对外契约同步 | script:scripts/check_docs.py | ci:.github/workflows/ci.yml | 2026-12-27 |
+| PLT-01 平台差异单一收束 | script:tests/test_platform_guard.py | hook:.githooks/run_checks.py | 2026-12-30 |
+| PLT-02 目标平台与统一验证 | script:.githooks/run_checks.py | ci:.github/workflows/ci.yml | 2026-12-30 |
+| PLT-03 路径与安全语义跨平台一致 | script:tests/platform/test_platform_paths.py | hook:.githooks/run_checks.py | 2026-12-30 |
+| PLT-04 依赖与契约平台中立 | script:scripts/check_docs.py | ci:.github/workflows/ci.yml | 2026-12-30 |
 
 ## 纯文本例外
 

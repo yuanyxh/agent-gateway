@@ -33,9 +33,10 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.proxy.proxy_config import ProxyConfig  # noqa: E402
 from agent_gateway.services.proxy import (  # noqa: E402
+    protocols,
     proxy_config,
     proxy_models,
-    proxy_protocol,
+    proxy_rule_injection,
     proxy_request_profiles,
     proxy_response_note,
     proxy_rewrite,
@@ -814,19 +815,19 @@ class ClassifierInjectionTests(ProxyTestBase):
         with open(self.prompt_path, "w", encoding="utf-8") as fh:
             fh.write("RULE-BODY")
         self._orig_prompt = (
-            proxy_protocol.SYSTEM_PROMPTS_FILE,
-            proxy_protocol._sys_prompt_content,
-            proxy_protocol._sys_prompt_mtime,
+            proxy_rule_injection.SYSTEM_PROMPTS_FILE,
+            proxy_rule_injection._sys_prompt_content,
+            proxy_rule_injection._sys_prompt_mtime,
         )
-        proxy_protocol.SYSTEM_PROMPTS_FILE = self.prompt_path
-        proxy_protocol._sys_prompt_content = None
-        proxy_protocol._sys_prompt_mtime = 0
+        proxy_rule_injection.SYSTEM_PROMPTS_FILE = self.prompt_path
+        proxy_rule_injection._sys_prompt_content = None
+        proxy_rule_injection._sys_prompt_mtime = 0
 
     async def asyncTearDown(self) -> None:
         (
-            proxy_protocol.SYSTEM_PROMPTS_FILE,
-            proxy_protocol._sys_prompt_content,
-            proxy_protocol._sys_prompt_mtime,
+            proxy_rule_injection.SYSTEM_PROMPTS_FILE,
+            proxy_rule_injection._sys_prompt_content,
+            proxy_rule_injection._sys_prompt_mtime,
         ) = self._orig_prompt
         os.unlink(self.prompt_path)
         await super().asyncTearDown()
@@ -1216,21 +1217,17 @@ class OutputPreviewExtractionTests(unittest.TestCase):
             {"content": [{"type": "text", "text": "hello <severity>5</severity>"}]}
         ).encode()
         self.assertEqual(
-            proxy_protocol._extract_output_from_sse(raw, "anthropic"),
+            protocols.extract_output_from_sse(raw, "anthropic"),
             "hello <severity>5</severity>",
         )
 
     def test_openai_non_stream_json(self) -> None:
         raw = json.dumps({"choices": [{"message": {"content": "hello"}}]}).encode()
-        self.assertEqual(
-            proxy_protocol._extract_output_from_sse(raw, "openai"), "hello"
-        )
+        self.assertEqual(protocols.extract_output_from_sse(raw, "openai"), "hello")
 
     def test_sse_stream_still_extracts(self) -> None:
         raw = b'data: {"delta": {"text": "hi"}}\n\n'
-        self.assertEqual(
-            proxy_protocol._extract_output_from_sse(raw, "anthropic"), "hi"
-        )
+        self.assertEqual(protocols.extract_output_from_sse(raw, "anthropic"), "hi")
 
 
 class RequestProfileUnitTests(unittest.TestCase):
@@ -1359,19 +1356,19 @@ class InjectionTests(unittest.TestCase):
         with open(self.prompt_path, "w", encoding="utf-8") as fh:
             fh.write("RULE-BODY")
         self._orig = (
-            proxy_protocol.SYSTEM_PROMPTS_FILE,
-            proxy_protocol._sys_prompt_content,
-            proxy_protocol._sys_prompt_mtime,
+            proxy_rule_injection.SYSTEM_PROMPTS_FILE,
+            proxy_rule_injection._sys_prompt_content,
+            proxy_rule_injection._sys_prompt_mtime,
         )
-        proxy_protocol.SYSTEM_PROMPTS_FILE = self.prompt_path
-        proxy_protocol._sys_prompt_content = None
-        proxy_protocol._sys_prompt_mtime = 0
+        proxy_rule_injection.SYSTEM_PROMPTS_FILE = self.prompt_path
+        proxy_rule_injection._sys_prompt_content = None
+        proxy_rule_injection._sys_prompt_mtime = 0
 
     def tearDown(self) -> None:
         (
-            proxy_protocol.SYSTEM_PROMPTS_FILE,
-            proxy_protocol._sys_prompt_content,
-            proxy_protocol._sys_prompt_mtime,
+            proxy_rule_injection.SYSTEM_PROMPTS_FILE,
+            proxy_rule_injection._sys_prompt_content,
+            proxy_rule_injection._sys_prompt_mtime,
         ) = self._orig
         os.unlink(self.prompt_path)
 
@@ -1387,16 +1384,16 @@ class InjectionTests(unittest.TestCase):
 
     def test_every_message_gets_the_full_block(self) -> None:
         body = self._conversation()
-        _, count = proxy_protocol._inject_system_prompt(body)
+        _, count = proxy_rule_injection._inject_system_prompt(body)
         self.assertEqual(count, 2)
         for index in (0, 2):
             text = body["messages"][index]["content"]
-            self.assertTrue(text.startswith(proxy_protocol.RULE_START_MARK))
+            self.assertTrue(text.startswith(proxy_rule_injection.RULE_START_MARK))
             self.assertIn("RULE-BODY", text)
 
     def test_injection_is_byte_stable_across_requests(self) -> None:
         def injected() -> bytes:
-            data, _ = proxy_protocol._inject_system_prompt(self._conversation())
+            data, _ = proxy_rule_injection._inject_system_prompt(self._conversation())
             assert data is not None
             return data
 
@@ -1410,7 +1407,7 @@ class InjectionTests(unittest.TestCase):
                 {"role": "user", "content": "next"},
             ]
         }
-        _, count = proxy_protocol._inject_system_prompt(body)
+        _, count = proxy_rule_injection._inject_system_prompt(body)
         self.assertEqual(count, 2)
         for index in (0, 2):
             self.assertIn("RULE-BODY", body["messages"][index]["content"])
@@ -1422,7 +1419,7 @@ class InjectionTests(unittest.TestCase):
                 {"role": "user", "content": "u2"},
             ]
         }
-        _, count = proxy_protocol._inject_system_prompt(body)
+        _, count = proxy_rule_injection._inject_system_prompt(body)
         self.assertEqual(count, 1)
         self.assertEqual(body["messages"][0]["content"].count("--rule_start"), 1)
         self.assertIn("RULE-BODY", body["messages"][1]["content"])
@@ -1436,7 +1433,7 @@ class InjectionTests(unittest.TestCase):
                 }
             ]
         }
-        _, count = proxy_protocol._inject_system_prompt(body)
+        _, count = proxy_rule_injection._inject_system_prompt(body)
         self.assertEqual(count, 1)
         self.assertTrue(body["messages"][0]["content"].startswith("--rule_start"))
 
@@ -1449,7 +1446,7 @@ class InjectionTests(unittest.TestCase):
                 }
             ]
         }
-        _, count = proxy_protocol._inject_system_prompt(body)
+        _, count = proxy_rule_injection._inject_system_prompt(body)
         self.assertEqual(count, 1)
 
     def test_existing_block_in_array_is_detected(self) -> None:
@@ -1467,7 +1464,7 @@ class InjectionTests(unittest.TestCase):
                 {"role": "user", "content": "u2"},
             ]
         }
-        _, count = proxy_protocol._inject_system_prompt(body)
+        _, count = proxy_rule_injection._inject_system_prompt(body)
         self.assertEqual(count, 1)
 
     def test_rule_goes_after_the_last_tool_result(self) -> None:
@@ -1482,7 +1479,7 @@ class InjectionTests(unittest.TestCase):
                 }
             ]
         }
-        _, count = proxy_protocol._inject_system_prompt(body)
+        _, count = proxy_rule_injection._inject_system_prompt(body)
         self.assertEqual(count, 1)
         blocks = body["messages"][0]["content"]
         self.assertEqual(
@@ -1498,34 +1495,34 @@ class InjectionTests(unittest.TestCase):
             "--short_rule_start\nSHORT\n--short_rule_end\n"
             "USER"
         )
-        self.assertEqual(proxy_protocol.strip_injected_rules(text), "USER")
+        self.assertEqual(proxy_rule_injection.strip_injected_rules(text), "USER")
 
 
 class ScopedSystemPromptTests(unittest.TestCase):
     def setUp(self) -> None:
         self._saved = (
-            proxy_protocol.SYSTEM_PROMPTS_FILE,
-            proxy_protocol._sys_prompt_content,
-            proxy_protocol._sys_prompt_mtime,
-            proxy_protocol._sys_prompt_path,
-            set(proxy_protocol._sys_prompt_missing_paths),
+            proxy_rule_injection.SYSTEM_PROMPTS_FILE,
+            proxy_rule_injection._sys_prompt_content,
+            proxy_rule_injection._sys_prompt_mtime,
+            proxy_rule_injection._sys_prompt_path,
+            set(proxy_rule_injection._sys_prompt_missing_paths),
         )
-        proxy_protocol.SYSTEM_PROMPTS_FILE = None
-        proxy_protocol._sys_prompt_content = None
-        proxy_protocol._sys_prompt_mtime = 0
-        proxy_protocol._sys_prompt_path = ""
-        proxy_protocol._sys_prompt_missing_paths.clear()
+        proxy_rule_injection.SYSTEM_PROMPTS_FILE = None
+        proxy_rule_injection._sys_prompt_content = None
+        proxy_rule_injection._sys_prompt_mtime = 0
+        proxy_rule_injection._sys_prompt_path = ""
+        proxy_rule_injection._sys_prompt_missing_paths.clear()
 
     def tearDown(self) -> None:
         (
-            proxy_protocol.SYSTEM_PROMPTS_FILE,
-            proxy_protocol._sys_prompt_content,
-            proxy_protocol._sys_prompt_mtime,
-            proxy_protocol._sys_prompt_path,
+            proxy_rule_injection.SYSTEM_PROMPTS_FILE,
+            proxy_rule_injection._sys_prompt_content,
+            proxy_rule_injection._sys_prompt_mtime,
+            proxy_rule_injection._sys_prompt_path,
             saved_missing,
         ) = self._saved
-        proxy_protocol._sys_prompt_missing_paths.clear()
-        proxy_protocol._sys_prompt_missing_paths.update(saved_missing)
+        proxy_rule_injection._sys_prompt_missing_paths.clear()
+        proxy_rule_injection._sys_prompt_missing_paths.update(saved_missing)
 
     def test_local_context_uses_base_notes_prompt(self) -> None:
         from agent_gateway.core import config_loader
@@ -1549,11 +1546,11 @@ class ScopedSystemPromptTests(unittest.TestCase):
                 os.environ.pop("NOTES_DIR", None)
                 config_loader.reset_cache()
                 body = {"messages": [{"role": "user", "content": "hello"}]}
-                data, count = proxy_protocol._inject_system_prompt(body, ctx)
+                data, count = proxy_rule_injection._inject_system_prompt(body, ctx)
         self.assertIsNotNone(data)
         self.assertEqual(count, 1)
         text = body["messages"][0]["content"]
-        self.assertTrue(text.startswith(proxy_protocol.RULE_START_MARK))
+        self.assertTrue(text.startswith(proxy_rule_injection.RULE_START_MARK))
         self.assertIn("LOCAL-RULE", text)
         self.assertNotIn("SCOPED-RULE", text)
 
@@ -1591,7 +1588,7 @@ class ScopedSystemPromptTests(unittest.TestCase):
             config_loader.reset_cache()
             body = {"messages": [{"role": "user", "content": "hello"}]}
             with bind_identity(principal, ref, filt):
-                _, count = proxy_protocol._inject_system_prompt(body, ctx)
+                _, count = proxy_rule_injection._inject_system_prompt(body, ctx)
         self.assertEqual(count, 1)
         self.assertIn("JWT-SCOPED-RULE", body["messages"][0]["content"])
 
@@ -1608,11 +1605,13 @@ class ScopedSystemPromptTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("NOTES_DIR", None)
                 config_loader.reset_cache()
-                with mock.patch.object(proxy_protocol.logger, "warning") as warning:
-                    first = proxy_protocol._inject_system_prompt(
+                with mock.patch.object(
+                    proxy_rule_injection.logger, "warning"
+                ) as warning:
+                    first = proxy_rule_injection._inject_system_prompt(
                         {"messages": [{"role": "user", "content": "a"}]}, ctx
                     )
-                    second = proxy_protocol._inject_system_prompt(
+                    second = proxy_rule_injection._inject_system_prompt(
                         {"messages": [{"role": "user", "content": "b"}]}, ctx
                     )
         self.assertEqual(first, (None, 0))
@@ -1641,15 +1640,15 @@ class RawEntryTests(ProxyTestBase):
         ) as fh:
             fh.write("RAW-TEST-RULE")
             self.prompt_path = fh.name
-        self._original_prompt_path = proxy_protocol.SYSTEM_PROMPTS_FILE
-        proxy_protocol.SYSTEM_PROMPTS_FILE = self.prompt_path
-        proxy_protocol._sys_prompt_content = None
-        proxy_protocol._sys_prompt_mtime = 0
+        self._original_prompt_path = proxy_rule_injection.SYSTEM_PROMPTS_FILE
+        proxy_rule_injection.SYSTEM_PROMPTS_FILE = self.prompt_path
+        proxy_rule_injection._sys_prompt_content = None
+        proxy_rule_injection._sys_prompt_mtime = 0
 
     async def asyncTearDown(self) -> None:
-        proxy_protocol.SYSTEM_PROMPTS_FILE = self._original_prompt_path
-        proxy_protocol._sys_prompt_content = None
-        proxy_protocol._sys_prompt_mtime = 0
+        proxy_rule_injection.SYSTEM_PROMPTS_FILE = self._original_prompt_path
+        proxy_rule_injection._sys_prompt_content = None
+        proxy_rule_injection._sys_prompt_mtime = 0
         os.unlink(self.prompt_path)
         await super().asyncTearDown()
 
@@ -1854,6 +1853,467 @@ class BalanceAlertTests(unittest.TestCase):
         self.assertEqual(log.call_count, 2)
 
 
+class ConversionCompatibilityTests(ProxyTestBase):
+    provider_format = "openai"
+
+    async def test_tool_reference_is_degraded_for_openai_upstream(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-compat",
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 16,
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": "toolu_1",
+                                "name": "ToolSearch",
+                                "input": {},
+                            }
+                        ],
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": "toolu_1",
+                                "content": [
+                                    {
+                                        "type": "tool_reference",
+                                        "tool_name": "mcp__mino-brain__recall",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        upstream = self.upstream.requests[0]
+        self.assertEqual(upstream["path"], "/v1/chat/completions")
+        body = upstream["body"]
+        self.assertEqual(body["max_completion_tokens"], 16)
+        self.assertNotIn("max_tokens", body)
+        self.assertNotIn("tool_reference", json.dumps(body))
+        tool_messages = [m for m in body["messages"] if m.get("role") == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertIn(
+            "[tool loaded: mcp__mino-brain__recall]", tool_messages[0]["content"]
+        )
+
+    async def _assert_error_passthrough(self, *, stream: bool) -> None:
+        self.upstream.enqueue_json(
+            {"error": {"message": "rate limited", "type": "rate_limit"}},
+            status=429,
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 16,
+                "stream": stream,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 429)
+        data = await resp.json()
+        self.assertEqual(data["error"]["message"], "rate limited")
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            row = conn.execute(
+                "SELECT error_message FROM gateway_log "
+                "WHERE path='/v1/messages' AND status_code=429 "
+                "ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertIsNotNone(row)
+        self.assertIn("rate limited", row[0])
+
+    async def test_converted_stream_error_body_passes_through(self) -> None:
+        await self._assert_error_passthrough(stream=True)
+
+    async def test_converted_nonstream_error_body_passes_through(self) -> None:
+        await self._assert_error_passthrough(stream=False)
+
+    async def test_tools_conflict_retries_when_effort_omitted(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "error": {
+                    "code": "provider_invalid_request",
+                    "message": (
+                        "Function tools with reasoning_effort are not supported."
+                    ),
+                }
+            },
+            status=400,
+        )
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-1",
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 32,
+                "tools": [
+                    {
+                        "name": "noop",
+                        "description": "no-op",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                ],
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(len(self.upstream.requests), 2)
+        first = self.upstream.requests[0]["body"]
+        second = self.upstream.requests[1]["body"]
+        self.assertNotIn("reasoning_effort", first)
+        self.assertEqual(second["reasoning_effort"], "none")
+
+    async def test_tools_reasoning_conflict_retries_with_effort_none(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "error": {
+                    "code": "provider_invalid_request",
+                    "message": (
+                        "Function tools with reasoning_effort are not supported "
+                        "in /v1/chat/completions. Use /v1/responses or set "
+                        "reasoning_effort to 'none'."
+                    ),
+                }
+            },
+            status=400,
+        )
+        self.upstream.enqueue_sse(
+            'data: {"id":"c1","model":"test-model","choices":[{"index":0,'
+            '"delta":{"content":"ok"},"finish_reason":null}]}\n\n'
+            'data: {"id":"c1","model":"test-model","choices":[{"index":0,'
+            '"delta":{},"finish_reason":"stop"}]}\n\n'
+            'data: {"id":"c1","model":"test-model","choices":[],'
+            '"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n'
+            "data: [DONE]\n\n"
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 64,
+                "stream": True,
+                "thinking": {"type": "enabled", "budget_tokens": 2048},
+                "tools": [
+                    {
+                        "name": "get_weather",
+                        "description": "weather",
+                        "input_schema": {"type": "object"},
+                    }
+                ],
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("ok", text)
+        self.assertEqual(len(self.upstream.requests), 2)
+        first = self.upstream.requests[0]["body"]
+        second = self.upstream.requests[1]["body"]
+        self.assertEqual(first["reasoning_effort"], "medium")
+        self.assertEqual(second["reasoning_effort"], "none")
+
+
+class ResponsesProviderTests(ProxyTestBase):
+    provider_format = "responses"
+
+    async def test_anthropic_request_uses_responses_endpoint(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "id": "resp_1",
+                "object": "response",
+                "status": "completed",
+                "model": "test-model",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "hi"}],
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 10,
+                    "input_tokens_details": {"cached_tokens": 60},
+                },
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 32,
+                "thinking": {"type": "enabled", "budget_tokens": 2048},
+                "tools": [
+                    {
+                        "name": "noop",
+                        "description": "no-op",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                ],
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertEqual(data["content"][0]["text"], "hi")
+        self.assertEqual(data["usage"]["input_tokens"], 40)
+        self.assertEqual(data["usage"]["cache_read_input_tokens"], 60)
+        upstream = self.upstream.requests[0]
+        self.assertEqual(upstream["path"], "/v1/responses")
+        body = upstream["body"]
+        self.assertEqual(body["max_output_tokens"], 32)
+        self.assertEqual(body["reasoning"], {"effort": "medium", "summary": "auto"})
+        self.assertIs(body["store"], False)
+        self.assertNotIn("reasoning_effort", body)
+        self.assertEqual(body["tools"][0]["name"], "noop")
+        self.assertEqual(body["input"][0]["role"], "user")
+
+    async def test_anthropic_stream_from_responses(self) -> None:
+        self.upstream.enqueue_sse(
+            'event: response.created\ndata: {"type":"response.created","response":'
+            '{"id":"resp_1","model":"test-model","output":[]}}\n\n'
+            'event: response.output_item.added\ndata: {"type":'
+            '"response.output_item.added","output_index":0,"item":'
+            '{"id":"msg_1","type":"message","role":"assistant","content":[]}}\n\n'
+            'event: response.output_text.delta\ndata: {"type":'
+            '"response.output_text.delta","item_id":"msg_1","output_index":0,'
+            '"delta":"hello"}\n\n'
+            'event: response.completed\ndata: {"type":"response.completed",'
+            '"response":{"id":"resp_1","model":"test-model","status":"completed",'
+            '"output":[{"type":"message","content":[{"type":"output_text",'
+            '"text":"hello"}]}],"usage":{"input_tokens":100,'
+            '"output_tokens":10,"input_tokens_details":{"cached_tokens":60}}}}\n\n'
+        )
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            before = conn.execute(
+                "SELECT COUNT(*) FROM gateway_log WHERE path='/v1/messages'"
+            ).fetchone()[0]
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 32,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("event: message_start", text)
+        self.assertIn('"text": "hello"', text)
+        self.assertIn('"stop_reason": "end_turn"', text)
+        self.assertIn("event: message_stop", text)
+        self.assertGreaterEqual(await self._wait_for_usage(1), 1)
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            row = conn.execute(
+                "SELECT input_tokens, output_tokens, cache_read_tokens, "
+                "stop_reason FROM api_usage ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row, (100, 10, 60, "end_turn"))
+        with sqlite3.connect(usage_constants.db_path()) as conn:
+            after = conn.execute(
+                "SELECT COUNT(*) FROM gateway_log WHERE path='/v1/messages'"
+            ).fetchone()[0]
+        self.assertEqual(after, before)
+
+    async def test_empty_upstream_stream_returns_error_event(self) -> None:
+        self.upstream.enqueue_sse("")
+        with mock.patch.object(proxy_config.logger, "warning") as log:
+            resp = await self.proxy.post(
+                "/v1/messages",
+                json={
+                    "model": "test-model",
+                    "max_tokens": 32,
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+            )
+            text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("event: error", text)
+        self.assertIn("upstream returned an empty response stream", text)
+        self.assertNotIn("event: message_stop", text)
+        self.assertTrue(
+            any("UpstreamEmptyStream" in call.args[0] for call in log.call_args_list)
+        )
+        row = await self._wait_gateway_error("UpstreamEmptyStream")
+        self.assertEqual(
+            row,
+            ("UpstreamEmptyStream", "upstream stream ended without content or usage"),
+        )
+
+    async def test_failed_upstream_stream_returns_error_event(self) -> None:
+        self.upstream.enqueue_sse(
+            'event: response.failed\ndata: {"type":"response.failed","response":'
+            '{"id":"resp_1","model":"test-model","status":"failed","output":[],'
+            '"error":{"type":"server_error","message":"upstream boom"}}}\n\n'
+        )
+        with mock.patch.object(proxy_config.logger, "warning") as log:
+            resp = await self.proxy.post(
+                "/v1/messages",
+                json={
+                    "model": "test-model",
+                    "max_tokens": 32,
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+            )
+            text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("event: error", text)
+        self.assertIn('"message": "upstream boom"', text)
+        self.assertNotIn("event: message_stop", text)
+        self.assertNotIn("event: message_start", text)
+        self.assertTrue(
+            any("UpstreamStreamError" in call.args[0] for call in log.call_args_list)
+        )
+        row = await self._wait_gateway_error("UpstreamStreamError")
+        self.assertEqual(row, ("UpstreamStreamError", "upstream boom"))
+
+    async def _wait_gateway_error(self, expected: str) -> tuple[Any, ...] | None:
+        row: tuple[Any, ...] | None = None
+        for _ in range(40):
+            with sqlite3.connect(usage_constants.db_path()) as conn:
+                fetched: Any = conn.execute(
+                    "SELECT error_type, error_message FROM gateway_log "
+                    "WHERE path='/v1/messages' AND error_type IS NOT NULL "
+                    "ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+            row = fetched if isinstance(fetched, tuple) else None
+            if row and row[0] == expected:
+                return row
+            await asyncio.sleep(0.05)
+        return row
+
+    async def test_responses_client_via_openai_provider(self) -> None:
+        providers = [
+            {
+                "name": "fake",
+                "url": f"http://127.0.0.1:{self.upstream_server.port}",
+                "api_format": "openai",
+                "api_key": "",
+                "models": ["test-model"],
+            }
+        ]
+        self._proxy_config = replace(
+            self._proxy_config,
+            providers_json=json.dumps(providers),
+            providers=tuple(providers),
+        )
+        self.upstream.enqueue_sse(
+            'data: {"id":"c1","model":"test-model","choices":[{"index":0,'
+            '"delta":{"content":"yo"},"finish_reason":null}]}\n\n'
+            'data: {"id":"c1","model":"test-model","choices":[{"index":0,'
+            '"delta":{},"finish_reason":"stop"}]}\n\n'
+            'data: {"id":"c1","model":"test-model","choices":[],'
+            '"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n'
+            "data: [DONE]\n\n"
+        )
+        resp = await self.proxy.post(
+            "/v1/responses",
+            json={
+                "model": "test-model",
+                "input": "hi",
+                "stream": True,
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("event: response.created", text)
+        self.assertIn('"delta": "yo"', text)
+        self.assertIn("event: response.completed", text)
+        self.assertEqual(self.upstream.requests[0]["path"], "/v1/chat/completions")
+
+    async def test_tools_reasoning_conflict_retries_with_effort_none(self) -> None:
+        self.upstream.enqueue_json(
+            {
+                "error": {
+                    "code": "provider_invalid_request",
+                    "message": (
+                        "Function tools with reasoning are not supported "
+                        "for this route."
+                    ),
+                }
+            },
+            status=400,
+        )
+        self.upstream.enqueue_json(
+            {
+                "id": "resp_1",
+                "object": "response",
+                "status": "completed",
+                "model": "test-model",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "ok"}],
+                    }
+                ],
+                "usage": {"input_tokens": 5, "output_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 32,
+                "thinking": {"type": "enabled", "budget_tokens": 2048},
+                "tools": [
+                    {
+                        "name": "noop",
+                        "description": "no-op",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                ],
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(len(self.upstream.requests), 2)
+        first = self.upstream.requests[0]["body"]
+        second = self.upstream.requests[1]["body"]
+        self.assertEqual(first["reasoning"]["effort"], "medium")
+        self.assertEqual(second["reasoning"], {"effort": "none"})
+
+
 class ConversionUsageAccountingTests(ProxyTestBase):
     provider_format = "openai"
 
@@ -1998,13 +2458,15 @@ class ReverseConversionUsageAccountingTests(ProxyTestBase):
 
 class ProtocolConversionFieldTests(unittest.TestCase):
     def test_openai_thinking_maps_to_anthropic_and_defaults_max_tokens(self) -> None:
-        converted = proxy_protocol.ProtocolConverter.request_openai_to_anthropic(
+        converted = protocols.convert_request(
             {
                 "model": "m",
                 "messages": [{"role": "user", "content": "hi"}],
                 "thinking": {"type": "enabled"},
                 "reasoning_effort": "low",
-            }
+            },
+            "openai",
+            "anthropic",
         )
         self.assertEqual(converted["max_tokens"], 4096)
         self.assertEqual(
@@ -2013,43 +2475,50 @@ class ProtocolConversionFieldTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", converted)
 
     def test_openai_disabled_thinking_maps_to_anthropic(self) -> None:
-        converted = proxy_protocol.ProtocolConverter.request_openai_to_anthropic(
+        converted = protocols.convert_request(
             {
                 "model": "m",
                 "messages": [{"role": "user", "content": "hi"}],
                 "max_tokens": 128,
                 "thinking": {"type": "disabled"},
                 "reasoning_effort": "none",
-            }
+            },
+            "openai",
+            "anthropic",
         )
         self.assertEqual(converted["thinking"], {"type": "disabled"})
         self.assertNotIn("reasoning_effort", converted)
         self.assertEqual(converted["max_tokens"], 128)
 
     def test_anthropic_thinking_maps_to_openai(self) -> None:
-        enabled = proxy_protocol.ProtocolConverter.request_anthropic_to_openai(
+        enabled = protocols.convert_request(
             {
                 "model": "m",
                 "max_tokens": 2048,
                 "messages": [{"role": "user", "content": "hi"}],
                 "thinking": {"type": "enabled", "budget_tokens": 1024},
-            }
+            },
+            "anthropic",
+            "openai",
         )
-        self.assertEqual(enabled["thinking"], {"type": "enabled"})
+        self.assertNotIn("thinking", enabled)
         self.assertEqual(enabled["reasoning_effort"], "low")
-        disabled = proxy_protocol.ProtocolConverter.request_anthropic_to_openai(
+        self.assertEqual(enabled["max_completion_tokens"], 2048)
+        disabled = protocols.convert_request(
             {
                 "model": "m",
                 "max_tokens": 2048,
                 "messages": [{"role": "user", "content": "hi"}],
                 "thinking": {"type": "disabled"},
-            }
+            },
+            "anthropic",
+            "openai",
         )
-        self.assertEqual(disabled["thinking"], {"type": "disabled"})
+        self.assertNotIn("thinking", disabled)
         self.assertEqual(disabled["reasoning_effort"], "none")
 
     def test_sse_usage_merges_anthropic_start_and_delta(self) -> None:
-        merged = proxy_protocol._extract_usage_from_sse(
+        merged = protocols.extract_usage_from_sse(
             ReverseConversionUsageAccountingTests.ANTHROPIC_SSE.encode(),
             api_format="anthropic",
         )

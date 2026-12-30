@@ -15,6 +15,7 @@ from agent_gateway.core.conventions import (
 )
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.proxy import proxy_config, proxy_provider
+from agent_gateway.services.proxy.protocols import get_protocol, protocol_names
 from agent_gateway.services.proxy.proxy_routes_spec import PROXY_ROUTE_SPECS
 
 __all__ = ["proxy_contract"]
@@ -132,6 +133,28 @@ _ROUTE_META: dict[str, dict[str, Any]] = {
 }
 
 
+def _provider_path_map() -> dict[str, str]:
+    """Derive client-path → provider-path entries from the adapters' convert_path."""
+    mapping: dict[str, str] = {}
+    sample_paths = (
+        "v1/messages",
+        "v1/chat/completions",
+        "v1/completions",
+        "v1/responses",
+    )
+    formats = protocol_names()
+    for name in formats:
+        adapter = get_protocol(name)
+        for path in sample_paths:
+            for target in formats:
+                if target == name:
+                    continue
+                converted = adapter.convert_path(path, target)
+                if converted != path:
+                    mapping[f"{path}->{target}"] = converted
+    return mapping
+
+
 def proxy_contract() -> dict[str, Any]:
     routes = []
     for spec in PROXY_ROUTE_SPECS:
@@ -158,7 +181,7 @@ def proxy_contract() -> dict[str, Any]:
                 "method": "client method forwarded",
                 "path": "path normalized into upstream",
                 "headers": "client headers forwarded except host/content-length/transfer-encoding/accept-encoding",
-                "body": "anthropic|openai JSON; /raw bypasses content rewrites",
+                "body": "anthropic|openai|responses JSON; /raw bypasses content rewrites",
             }
             route["response"] = {
                 "format": "streaming pass-through or JSON",
@@ -194,12 +217,10 @@ def proxy_contract() -> dict[str, Any]:
         "path_normalization": {
             "strip_prefixes": ["/open/", "/raw/"],
             "leading_slash_removed": True,
-            "anthropic_prefixes": list(proxy_config.ANTHROPIC_PATH_PREFIXES),
-            "openai_prefixes": list(proxy_config.OPENAI_PATH_PREFIXES),
-            "provider_path_map": {
-                f"{src}->{fmt}": dst
-                for (src, fmt), dst in proxy_config.PROVIDER_PATH_MAP.items()
-            },
+            "anthropic_prefixes": list(get_protocol("anthropic").path_prefixes),
+            "openai_prefixes": list(get_protocol("openai").path_prefixes),
+            "responses_prefixes": list(get_protocol("responses").path_prefixes),
+            "provider_path_map": _provider_path_map(),
         },
         "models_discovery": {
             "path": "/v1/models",
@@ -222,8 +243,11 @@ def proxy_contract() -> dict[str, Any]:
             },
         },
         "request": {
-            "protocols": ["anthropic", "openai"],
-            "body": "JSON object (anthropic messages or openai chat/completions)",
+            "protocols": list(protocol_names()),
+            "body": (
+                "JSON object (anthropic messages, openai chat/completions "
+                "or openai responses)"
+            ),
             "streaming": {
                 "requested_by": "body.stream",
                 "response_content_type": "text/event-stream",
@@ -236,6 +260,7 @@ def proxy_contract() -> dict[str, Any]:
                 "anthropic_version_default": proxy_config.DEFAULT_ANTHROPIC_VERSION,
                 "provider_auth": {
                     "openai": "Authorization: Bearer <provider api_key>",
+                    "responses": "Authorization: Bearer <provider api_key>",
                     "anthropic": "x-api-key: <provider api_key>",
                 },
                 "trace_header": TRACE_ID_HEADER,
@@ -306,7 +331,7 @@ def proxy_contract() -> dict[str, Any]:
                 proxy_provider.KEY_URL: {"type": "string", "required": True},
                 proxy_provider.KEY_API_FORMAT: {
                     "type": "string",
-                    "enum": ["anthropic", "openai"],
+                    "enum": list(protocol_names()),
                     "default": "anthropic",
                 },
                 proxy_provider.KEY_API_KEY: {

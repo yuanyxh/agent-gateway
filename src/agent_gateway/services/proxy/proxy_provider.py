@@ -19,7 +19,11 @@ import json
 from typing import Any
 
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.services.proxy.proxy_normalize import API_ANTHROPIC, API_OPENAI
+from agent_gateway.services.proxy.proxy_normalize import (
+    API_ANTHROPIC,
+    API_OPENAI,
+    API_RESPONSES,
+)
 
 logger = setup_logging("token_proxy", json_format=True)
 
@@ -37,7 +41,7 @@ REQUIRED_KEYS = (KEY_NAME, KEY_URL, KEY_MODELS)
 
 
 def api_format_of(provider: dict[str, Any]) -> str:
-    """The provider's protocol format: `anthropic` or `openai` (unknown/missing falls back to anthropic).
+    """The provider's protocol format: `anthropic`, `openai` or `responses` (unknown falls back to anthropic).
 
     Falling back to anthropic is the conservative choice (most providers use
     anthropic-compatible endpoints), but it **must leave a trace**: an illegal
@@ -47,7 +51,7 @@ def api_format_of(provider: dict[str, Any]) -> str:
     hardest class of failure to troubleshoot.
     """
     value = provider.get(KEY_API_FORMAT)
-    if isinstance(value, str) and value in (API_ANTHROPIC, API_OPENAI):
+    if isinstance(value, str) and value in (API_ANTHROPIC, API_OPENAI, API_RESPONSES):
         return value
     if value:
         logger.warning(

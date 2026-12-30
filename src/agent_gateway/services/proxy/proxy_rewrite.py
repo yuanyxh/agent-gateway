@@ -17,13 +17,13 @@ from agent_gateway.core.config import ui_language
 from agent_gateway.services.proxy.proxy_output_filter import (
     filter_tool_outputs,
 )
-from agent_gateway.services.proxy.proxy_protocol import (
-    AnthropicToOpenAIStream,
-    OpenAIToAnthropicStream,
-    ProtocolConverter,
-    _extract_output_from_sse,
-    _extract_tool_names_from_sse,
-    _extract_usage_from_sse,
+from agent_gateway.services.proxy.protocols import (
+    convert_request,
+    convert_response,
+    create_stream_converter,
+    extract_output_from_sse,
+    extract_tool_names_from_sse,
+    extract_usage_from_sse,
 )
 from agent_gateway.services.proxy.proxy_provider import (
     api_key_of,
@@ -150,33 +150,18 @@ def _apply_rewrites(state: _ProxyState) -> None:
                 )
             )
 
-    # Request protocol conversion: client anthropic ↔ provider openai (standard gateway mapping)
-    if state.api_format == "anthropic" and state.provider_format == "openai":
+    # Request protocol conversion through the protocol adapter layer.
+    if state.api_format != state.provider_format:
         state.request_body = json.loads(state.body_bytes)
-        state.request_body = ProtocolConverter.request_anthropic_to_openai(
-            state.request_body
+        state.request_body = convert_request(
+            state.request_body, state.api_format, state.provider_format
         )
         state.body_bytes = json.dumps(state.request_body).encode()
         logger.info(
             json.dumps(
                 {
                     "msg": Event.REQUEST_CONVERTED,
-                    "direction": "anthropic_to_openai",
-                    "provider": state.provider.get("name", ""),
-                }
-            )
-        )
-    elif state.api_format == "openai" and state.provider_format == "anthropic":
-        state.request_body = json.loads(state.body_bytes)
-        state.request_body = ProtocolConverter.request_openai_to_anthropic(
-            state.request_body
-        )
-        state.body_bytes = json.dumps(state.request_body).encode()
-        logger.info(
-            json.dumps(
-                {
-                    "msg": Event.REQUEST_CONVERTED,
-                    "direction": "openai_to_anthropic",
+                    "direction": f"{state.api_format}_to_{state.provider_format}",
                     "provider": state.provider.get("name", ""),
                 }
             )
@@ -212,6 +197,15 @@ def _note_balance_exhausted(state: _ProxyState, status: int, body: bytes) -> Non
                 "truncated": len(message) > _BALANCE_BODY_CHARS,
             }
         )
+    )
+
+
+def _reasoning_tools_unsupported(body: bytes) -> bool:
+    text = body.decode("utf-8", errors="replace").lower()
+    return (
+        "function tools" in text
+        and "reasoning" in text
+        and ("not supported" in text or "not allowed" in text)
     )
 
 
@@ -255,7 +249,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
     if api_key:
         headers.pop("x-api-key", None)
         headers.pop("authorization", None)
-        if state.provider_format == "openai":
+        if state.provider_format in ("openai", "responses"):
             headers["Authorization"] = f"Bearer {api_key}"
         else:
             headers["x-api-key"] = api_key
@@ -273,6 +267,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
     retry_delay = llm_client.DEFAULT_RETRY_503_DELAY
     transient_retries = 0
     response_retry_used = False
+    reasoning_retry_used = False
     for _attempt in range(retry_max + 2):
         # Diagnostic (temporary): record the stage where the exception occurs, to locate the
         # first scene of a stream interruption. Must be assigned inside try, at the first
@@ -294,6 +289,46 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     ),
                 ) as upstream_resp:
                     latency_ms = int((time.monotonic() - start_time) * 1000)
+
+                    reasoning_body: dict[str, Any] | None = None
+                    if state.provider_format == "openai":
+                        effort = state.request_body.get("reasoning_effort")
+                        if effort != "none":
+                            reasoning_body = {"reasoning_effort": "none"}
+                    elif state.provider_format == "responses":
+                        reasoning = state.request_body.get("reasoning")
+                        if isinstance(reasoning, dict):
+                            effort = str(reasoning.get("effort") or "").lower()
+                            if effort not in ("", "none"):
+                                reasoning_body = {"reasoning": {"effort": "none"}}
+                        elif reasoning is None:
+                            reasoning_body = {"reasoning": {"effort": "none"}}
+                    if (
+                        upstream_resp.status == 400
+                        and not reasoning_retry_used
+                        and state.request_body.get("tools")
+                        and reasoning_body is not None
+                    ):
+                        error_body = await upstream_resp.read()
+                        if _reasoning_tools_unsupported(error_body):
+                            reasoning_retry_used = True
+                            patched = dict(state.request_body)
+                            patched.update(reasoning_body)
+                            state.request_body = patched
+                            state.body_bytes = json.dumps(patched).encode()
+                            logger.warning(
+                                json.dumps(
+                                    {
+                                        "msg": Event.PROXY_RETRY,
+                                        "reason": "reasoning_effort_tools",
+                                        "attempt": 1,
+                                        "latency_ms": latency_ms,
+                                        "path": state.request.path,
+                                        "model": state.request_body.get("model", ""),
+                                    }
+                                )
+                            )
+                            continue
 
                     # Upstream transient 503: abandon this connection, wait and retry
                     if upstream_resp.status == 503 and transient_retries < retry_max:
@@ -384,11 +419,9 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     converter = None
                     # Raw upstream response kept for usage accounting after conversion.
                     upstream_usage_body: dict[str, Any] | None = None
-                    if convert_resp and is_sse:
-                        converter = (
-                            OpenAIToAnthropicStream()
-                            if state.provider_format == "openai"
-                            else AnthropicToOpenAIStream()
+                    if convert_resp and is_sse and upstream_resp.status < 400:
+                        converter = create_stream_converter(
+                            state.provider_format, state.api_format
                         )
 
                     try:
@@ -422,6 +455,60 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                     # The response-side note is not wired into this branch yet (no
                                     # rewrite stats are collected for the converted format).
                                     await response.write(raw)
+                            # A converted stream that reported an upstream error or ended
+                            # without content/usage must not be wrapped up as an empty success.
+                            if not stream_error and converter.error is not None:
+                                stream_error = (
+                                    f"upstream_stream_error: {converter.error.message}"
+                                )
+                                logger.warning(
+                                    json.dumps(
+                                        {
+                                            "msg": Event.PROXY_ERROR,
+                                            "path": state.request.path,
+                                            "error": converter.error.message,
+                                            "error_type": "UpstreamStreamError",
+                                            "stage": "convert",
+                                            "latency_ms": int(
+                                                (time.monotonic() - start_time) * 1000
+                                            ),
+                                        }
+                                    )
+                                )
+                                state.request[GATEWAY_ERROR_KEY] = {
+                                    "error_type": "UpstreamStreamError",
+                                    "error_message": converter.error.message,
+                                    "upstream": _safe_upstream(state.upstream),
+                                }
+                            elif not stream_error and not converter.has_output:
+                                stream_error = "upstream_empty_stream"
+                                logger.warning(
+                                    json.dumps(
+                                        {
+                                            "msg": Event.PROXY_ERROR,
+                                            "path": state.request.path,
+                                            "error": "upstream stream ended without content or usage",
+                                            "error_type": "UpstreamEmptyStream",
+                                            "stage": "convert",
+                                            "latency_ms": int(
+                                                (time.monotonic() - start_time) * 1000
+                                            ),
+                                        }
+                                    )
+                                )
+                                state.request[GATEWAY_ERROR_KEY] = {
+                                    "error_type": "UpstreamEmptyStream",
+                                    "error_message": "upstream stream ended without content or usage",
+                                    "upstream": _safe_upstream(state.upstream),
+                                }
+                                fail = "".join(
+                                    converter.fail(
+                                        "upstream returned an empty response stream"
+                                    )
+                                ).encode()
+                                if fail:
+                                    collected_body.extend(fail)
+                                    await response.write(fail)
                             # Wrap up: content_block_stop / message_delta / message_stop
                             if not stream_error:
                                 tail = converter.finish()
@@ -443,23 +530,22 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                     ),
                                     "upstream": _safe_upstream(state.upstream),
                                 }
-                            try:
-                                resp_json = json.loads(bytes(raw_body))
-                                if isinstance(resp_json, dict):
-                                    upstream_usage_body = resp_json
-                                converted = (
-                                    ProtocolConverter.response_openai_to_anthropic(
-                                        resp_json
-                                    )
-                                    if state.provider_format == "openai"
-                                    else ProtocolConverter.response_anthropic_to_openai(
-                                        resp_json
-                                    )
-                                )
-                                payload = json.dumps(converted).encode()
-                            except Exception as e:  # noqa: BLE001
-                                stream_error = f"convert_error: {e}"
+                            if upstream_resp.status >= 400:
                                 payload = bytes(raw_body)
+                            else:
+                                try:
+                                    resp_json = json.loads(bytes(raw_body))
+                                    if isinstance(resp_json, dict):
+                                        upstream_usage_body = resp_json
+                                    converted = convert_response(
+                                        resp_json,
+                                        state.provider_format,
+                                        state.api_format,
+                                    )
+                                    payload = json.dumps(converted).encode()
+                                except Exception as e:  # noqa: BLE001
+                                    stream_error = f"convert_error: {e}"
+                                    payload = bytes(raw_body)
                             if (
                                 upstream_resp.status < 400
                                 and not stream_error
@@ -484,7 +570,11 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             # no new failure path.
                             note_sink: SSENoteInjector | NoteBodyBuffer | None = None
                             cfg = state.proxy_config
-                            if cfg.response_note_enabled and not state.skip_rewrites:
+                            if (
+                                cfg.response_note_enabled
+                                and not state.skip_rewrites
+                                and upstream_resp.status < 400
+                            ):
                                 lang = ui_language(context=cfg.context)
                                 billing_model = getattr(
                                     state, "upstream_model", ""
@@ -656,7 +746,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         out_format = state.api_format
                     else:
                         if is_sse and sse_bytes:
-                            usage_data = _extract_usage_from_sse(
+                            usage_data = extract_usage_from_sse(
                                 sse_bytes, api_format=state.api_format
                             )
                         elif sse_bytes:
@@ -679,14 +769,14 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 "model", "unknown"
                             )
                         output_preview = (
-                            _extract_output_from_sse(sse_bytes, api_format=out_format)
+                            extract_output_from_sse(sse_bytes, api_format=out_format)
                             if sse_bytes
                             else ""
                         )
                         tool_names: list[str] = []
                         if sse_bytes:
                             if is_sse:
-                                tool_names = _extract_tool_names_from_sse(
+                                tool_names = extract_tool_names_from_sse(
                                     sse_bytes, api_format=out_format
                                 )
                             else:

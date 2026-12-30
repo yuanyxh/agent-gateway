@@ -519,9 +519,13 @@ def record_gateway_log(
     scope_id: str = "",
     agent_id: str = "",
 ) -> None:
-    """Write the gateway log for non-2xx responses and oversized requests."""
+    """Write the gateway log for non-2xx responses, oversized requests and recorded stream errors."""
     global _gateway_log_write_count
-    if status_code < 400 and (content_length or 0) < GATEWAY_LOG_SIZE_THRESHOLD:
+    if (
+        status_code < 400
+        and (content_length or 0) < GATEWAY_LOG_SIZE_THRESHOLD
+        and not error_type
+    ):
         return
     ctx = context if context is not None else TenantContext.default_local()
     try:

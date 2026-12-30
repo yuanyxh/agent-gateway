@@ -19,7 +19,7 @@ from agent_gateway.core.db import conn as dbconn
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_client import load_client_text
 from agent_gateway.services.proxy.proxy_normalize import _result_text as result_text
-from agent_gateway.services.proxy.proxy_protocol import strip_injected_rules
+from agent_gateway.services.proxy.proxy_rule_injection import strip_injected_rules
 
 
 from agent_gateway.services.proxy.usage_constants import (

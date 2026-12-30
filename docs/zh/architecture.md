@@ -79,7 +79,7 @@ flowchart TD
 | `services/memory/` | 记忆热/冷/归档、投影、锚点与事实、摘要缓存、快照、worker 与运行时 | [记忆系统](guides/memory.md)、[记忆锚点](guides/memory-anchors.md) |
 | `services/retrieval/` | 检索管线、重排、追踪、重建与下限校准 | [记忆系统](guides/memory.md) |
 | `services/scheduler/`、`services/runtime/` | 调度 worker、租约、定时任务与运行态辅助 | [运维操作](guides/operations.md) |
-| `services/proxy/` | 模型代理、协议转换、provider 路由、输出处理与用量 | [模型代理](guides/token-proxy.md) |
+| `services/proxy/` | 模型代理、协议适配与转换（`protocols/` 以协议无关中间表示隔离各协议）、provider 路由、输出处理与用量 | [模型代理](guides/token-proxy.md) |
 | `services/usage/` | 可配置计价公式求值与按天用量费用聚合（proxy 与 edge 共用） | [模型代理](guides/token-proxy.md) |
 | `services/quality/` | 质量评分引擎、服务、缓存与统计 | [配置指南](configuration.md) |
 | `services/summarize/` | 每日摘要流水线、锁与节流 | [运维操作](guides/operations.md) |

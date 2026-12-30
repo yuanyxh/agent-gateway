@@ -170,7 +170,7 @@
         "method": "client method forwarded",
         "path": "path normalized into upstream",
         "headers": "client headers forwarded except host/content-length/transfer-encoding/accept-encoding",
-        "body": "anthropic|openai JSON; /raw bypasses content rewrites"
+        "body": "anthropic|openai|responses JSON; /raw bypasses content rewrites"
       },
       "response": {
         "format": "streaming pass-through or JSON",
@@ -194,7 +194,7 @@
         "method": "client method forwarded",
         "path": "path normalized into upstream",
         "headers": "client headers forwarded except host/content-length/transfer-encoding/accept-encoding",
-        "body": "anthropic|openai JSON; /raw bypasses content rewrites"
+        "body": "anthropic|openai|responses JSON; /raw bypasses content rewrites"
       },
       "response": {
         "format": "streaming pass-through or JSON",
@@ -218,7 +218,7 @@
         "method": "client method forwarded",
         "path": "path normalized into upstream",
         "headers": "client headers forwarded except host/content-length/transfer-encoding/accept-encoding",
-        "body": "anthropic|openai JSON; /raw bypasses content rewrites"
+        "body": "anthropic|openai|responses JSON; /raw bypasses content rewrites"
       },
       "response": {
         "format": "streaming pass-through or JSON",
@@ -255,10 +255,18 @@
       "v1/chat/completions",
       "v1/completions"
     ],
+    "responses_prefixes": [
+      "v1/responses"
+    ],
     "provider_path_map": {
       "v1/messages->openai": "v1/chat/completions",
+      "v1/messages->responses": "v1/responses",
       "v1/chat/completions->anthropic": "v1/messages",
-      "v1/completions->anthropic": "v1/messages"
+      "v1/chat/completions->responses": "v1/responses",
+      "v1/completions->anthropic": "v1/messages",
+      "v1/completions->responses": "v1/responses",
+      "v1/responses->anthropic": "v1/messages",
+      "v1/responses->openai": "v1/chat/completions"
     }
   },
   "models_discovery": {
@@ -304,9 +312,10 @@
   "request": {
     "protocols": [
       "anthropic",
-      "openai"
+      "openai",
+      "responses"
     ],
-    "body": "JSON object (anthropic messages or openai chat/completions)",
+    "body": "JSON object (anthropic messages, openai chat/completions or openai responses)",
     "streaming": {
       "requested_by": "body.stream",
       "response_content_type": "text/event-stream",
@@ -321,6 +330,7 @@
       "anthropic_version_default": "2023-06-01",
       "provider_auth": {
         "openai": "Authorization: Bearer <provider api_key>",
+        "responses": "Authorization: Bearer <provider api_key>",
         "anthropic": "x-api-key: <provider api_key>"
       },
       "trace_header": "X-Trace-Id"
@@ -436,7 +446,8 @@
         "type": "string",
         "enum": [
           "anthropic",
-          "openai"
+          "openai",
+          "responses"
         ],
         "default": "anthropic"
       },

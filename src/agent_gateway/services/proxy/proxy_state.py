@@ -8,10 +8,12 @@ from typing import Any
 from aiohttp import web
 from agent_gateway.core.observability import Event
 from agent_gateway.core import llm_contract
-from agent_gateway.services.proxy.proxy_protocol import (
-    _detect_api_format,
-    _inject_system_prompt,
+from agent_gateway.services.proxy.protocols import (
+    detect_format,
+    format_from_path,
+    provider_path,
 )
+from agent_gateway.services.proxy.proxy_rule_injection import _inject_system_prompt
 from agent_gateway.services.proxy.proxy_provider import (
     api_format_of,
 )
@@ -23,10 +25,8 @@ from agent_gateway.services.proxy.proxy_request_profiles import (
 from agent_gateway.services.proxy.proxy_config import (
     GATEWAY_ERROR_KEY,
     ProxyConfig,
-    _api_format_from_path,
     _logged_first_body,
     _match_provider,
-    _provider_path,
     _upstream_path,
     get_proxy_config,
     logger,
@@ -68,8 +68,12 @@ class _ProxyState:
 
     @property
     def skip_rewrites(self) -> bool:
-        """True when content rewrites are bypassed (`/raw/*` or a request policy)."""
-        return self.raw or bool(self.policy and self.policy.bypass_rewrites)
+        """True when content rewrites are bypassed."""
+        return (
+            self.raw
+            or self.api_format == "responses"
+            or bool(self.policy and self.policy.bypass_rewrites)
+        )
 
 
 async def handle_proxy(request: web.Request) -> web.StreamResponse:
@@ -140,11 +144,11 @@ async def _prepare_request(
     # When the two disagree, log format_mismatch and **do not silently trust either** — the
     # disagreement itself is a signal (the client used a non-standard path, or the heuristic
     # misjudged), and silence would make the wrong conversion unattributable.
-    api_format = _api_format_from_path(path)
+    api_format = format_from_path(path)
     if api_format is None:
-        api_format = _detect_api_format(request_body)
+        api_format = detect_format(request_body)
     else:
-        by_body = _detect_api_format(request_body)
+        by_body = detect_format(request_body)
         if by_body != api_format:
             logger.warning(
                 json.dumps(
@@ -192,13 +196,15 @@ async def _prepare_request(
     # provider's protocol differs, the endpoint path must follow the provider (a converted
     # body sent to the client protocol's path hits a non-existent endpoint upstream).
     # e.g. client anthropic "v1/messages" + openai provider → provider.url/v1/chat/completions
-    upstream = f"{provider['url']}/{_provider_path(path, provider_format)}"
+    upstream = f"{provider['url']}/{provider_path(path, provider_format)}"
     if request.query_string:
         upstream += f"?{request.query_string}"
 
     # Rules: full block on every real user input when rewrites are allowed.
     rule_count = 0
-    skip_rewrites = raw or bool(policy and policy.bypass_rewrites)
+    skip_rewrites = (
+        raw or api_format == "responses" or bool(policy and policy.bypass_rewrites)
+    )
     if not skip_rewrites:
         injected, rule_count = _inject_system_prompt(request_body, cfg.context)
         if injected is not None:

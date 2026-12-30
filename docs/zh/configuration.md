@@ -13,6 +13,7 @@
 
 - 项目声明配置是只读来源：凭据类键（token、secret、password、authorization、api_key 等）会被拒绝，未知字段保留，文件变化后下次读取生效。项目运行状态位于 `<租户根目录>/projects/<hash>/`，不写入项目目录；注册与路径校验见[项目图](guides/project-graph.md)。
 - 多租户的租户表、命名租户环境变量、认证模式与成员管理见[多租户与鉴权](guides/multi-tenant.md)。
+- Windows 上 `GATEWAY_HOME` 与 `GATEWAY_CACHE` 未显式设置时，分别使用用户配置目录与本地缓存目录下的 `agent-gateway` 子目录；回收站使用应用数据目录下的 `.trash`。macOS 与 Linux 的默认路径与上表一致；Linux 上 `XDG_DATA_HOME` 可覆写回收站所在的 XDG 数据根目录。
 
 ## 优先级与加载规则
 
@@ -91,7 +92,7 @@ agent-gateway --check-contracts
 | --- | --- |
 | `name` | 提供方名称，用于日志与模型列表 |
 | `url` | 上游基础地址，末尾不加 `/` |
-| `apiFormat` | `anthropic` 或 `openai`，缺省为 `anthropic` |
+| `apiFormat` | `anthropic`、`openai` 或 `responses`（OpenAI Responses API），缺省为 `anthropic` |
 | `apiKey` | 转发时替换的密钥；留空则透传客户端密钥 |
 | `models` | 该提供方支持的模型列表 |
 | `aliases` | 可选，别名到真实模型名的映射，真实模型必须在 `models` 中 |
