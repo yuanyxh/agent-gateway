@@ -793,6 +793,8 @@ def authenticate_request_with_context(
         _emit(
             Event.SCOPE_RESOLVED,
             tenant_id=principal.tenant_id,
+            user_id=principal.user_id,
+            agent_id=principal.agent_id,
             scope_id=principal.active_scope_id,
             scope_count=len(principal.readable_scope_ids),
         )
@@ -820,6 +822,8 @@ def authenticate_request_with_context(
     _emit(
         Event.SCOPE_RESOLVED,
         tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        agent_id=principal.agent_id,
         scope_id=principal.active_scope_id,
         scope_count=len(principal.readable_scope_ids),
     )

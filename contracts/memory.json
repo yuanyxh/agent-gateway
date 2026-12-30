@@ -975,7 +975,11 @@
       "started_at",
       "ended_at",
       "elapsed_ms",
-      "error"
+      "error",
+      "tenant_id",
+      "user_id",
+      "scope_id",
+      "agent_id"
     ],
     "conventions_ref": "conventions.json"
   },

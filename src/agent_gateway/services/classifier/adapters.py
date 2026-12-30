@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.identity import current_identity
 from agent_gateway.core.observability import Event
 
 logger = setup_logging("token_proxy", json_format=True)
@@ -347,6 +348,7 @@ def load_adapters(raw: str) -> tuple[ClassifierAdapter, ...]:
         logger.warning(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_ADAPTERS_JSON_INVALID,
                     "effect": "disable all safety-classifier adapters",
                 }
@@ -357,6 +359,7 @@ def load_adapters(raw: str) -> tuple[ClassifierAdapter, ...]:
         logger.warning(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_ADAPTERS_NOT_LIST,
                     "effect": "disable all safety-classifier adapters",
                 }
@@ -378,6 +381,7 @@ def load_adapters(raw: str) -> tuple[ClassifierAdapter, ...]:
             logger.warning(
                 json.dumps(
                     {
+                        **current_identity(),
                         "msg": Event.CLASSIFIER_ADAPTER_CONFIG_INVALID,
                         "index": index,
                         "id": adapter_id,

@@ -14,6 +14,7 @@ from typing import Any
 from bash_classify.database import CommandDatabase, get_default_commands_dir
 
 from agent_gateway.core import trace_context
+from agent_gateway.core.identity import current_identity
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
 from agent_gateway.core.paths import gateway_home
@@ -186,6 +187,7 @@ def _load_bundle(paths: _BundlePaths) -> _Bundle:
         logger.warning(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_LOCAL_ERROR,
                     "error": "provider_load_failed",
                     "reason": f"{provider_error.name}:{provider_error.reason}",
@@ -288,6 +290,7 @@ class ClassifierEngine:
         logger.warning(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_POLICY_INVALID,
                     "source": exc.source,
                     "file": exc.file,
@@ -304,6 +307,7 @@ class ClassifierEngine:
         logger.info(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_POLICY_LOADED,
                     "source": source,
                     "policy_version": bundle.version,
@@ -391,6 +395,7 @@ class ClassifierEngine:
                 logger.warning(
                     json.dumps(
                         {
+                            **current_identity(),
                             "msg": Event.CLASSIFIER_LOCAL_ERROR,
                             "error": "provider_error",
                             "reason": f"{name}:{values.get('reason', '')}",
@@ -413,6 +418,7 @@ class ClassifierEngine:
             logger.warning(
                 json.dumps(
                     {
+                        **current_identity(),
                         "msg": Event.CLASSIFIER_LOCAL_CONFLICT,
                         "policy_version": bundle.version,
                         "decision": chosen.decision.value,

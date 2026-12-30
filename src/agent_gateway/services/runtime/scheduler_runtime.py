@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, Protocol
 
+from agent_gateway.core.identity import current_identity
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.platform import process_rss_mb
 from agent_gateway.core.tenant import TenantContext
@@ -87,12 +88,14 @@ class SchedulerRuntime:
         self.started = False
 
     def _log(self, event: str, **fields: object) -> None:
+        identity = current_identity()
+        identity["tenant_id"] = self.context.tenant_id
         logger.info(
             json.dumps(
                 {
                     "role": ROLE_SCHEDULER,
                     "event": event,
-                    "tenant_id": self.context.tenant_id,
+                    **identity,
                     **fields,
                 },
                 ensure_ascii=False,

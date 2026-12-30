@@ -10,7 +10,44 @@ from typing import Any
 
 from agent_gateway.core.conventions import format_utc_timestamp
 from agent_gateway.core.config import log_backup_count, log_max_size
+from agent_gateway.core.identity import IDENTITY_FIELDS, identity_for_payload
 from agent_gateway.core.paths import gateway_cache
+
+
+EMPTY_IDENTITY: dict[str, str] = {key: "" for key in IDENTITY_FIELDS}
+
+
+def log_unattributed(logger: logging.Logger, level: int, message: str) -> None:
+    """Emit a log line with explicit empty identity for unresolvable requests."""
+    logger.log(level, message, extra={"explicit_identity": EMPTY_IDENTITY})
+
+
+class _IdentityFormatter(logging.Formatter):
+    """Attach bound tenant/user/scope/agent identity to each log line."""
+
+    def __init__(self, *, json_format: bool, fmt: str) -> None:
+        super().__init__(fmt=fmt)
+        self._json_format = json_format
+
+    def format(self, record: logging.LogRecord) -> str:
+        message = record.getMessage()
+        identity = getattr(record, "explicit_identity", None) or identity_for_payload()
+        if self._json_format:
+            try:
+                payload = json.loads(message)
+            except (ValueError, TypeError):
+                payload = None
+            if isinstance(payload, dict):
+                merged = {**payload, **identity}
+                if record.exc_info:
+                    merged["exc_info"] = self.formatException(record.exc_info)
+                return json.dumps(merged, ensure_ascii=False)
+            row = {**identity, "msg": message}
+            if record.exc_info:
+                row["exc_info"] = self.formatException(record.exc_info)
+            return json.dumps(row, ensure_ascii=False)
+        prefix = " ".join(f"{key}={identity[key]}" for key in IDENTITY_FIELDS)
+        return f"{prefix} {super().format(record)}"
 
 
 class _LazyRotatingHandler(logging.Handler):
@@ -37,12 +74,12 @@ class _LazyRotatingHandler(logging.Handler):
             encoding="utf-8",
             delay=True,
         )
-        if self._json_format:
-            handler.setFormatter(logging.Formatter("%(message)s"))
-        else:
-            handler.setFormatter(
-                logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-            )
+        fmt = (
+            "%(message)s"
+            if self._json_format
+            else "%(asctime)s [%(levelname)s] %(message)s"
+        )
+        handler.setFormatter(_IdentityFormatter(json_format=self._json_format, fmt=fmt))
         return handler
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -75,6 +112,9 @@ def setup_logging(
 
 def write_error_log(log_path: str, entry: dict[str, Any]) -> None:
     entry["timestamp"] = format_utc_timestamp()
+    identity = identity_for_payload()
+    for key in IDENTITY_FIELDS:
+        entry[key] = identity[key]
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
     with open(log_path, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")

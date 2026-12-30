@@ -143,6 +143,7 @@ agent-gateway memories promote --source-scope personal:team-a:alice \
 
 - `GET /health` returns the tenant id, authentication mode, service status, readiness, components, and quality-scoring status when a tenant resolves.
 - `GET /metrics` is filtered to the current tenant and includes authentication denials, JWKS age, rate limiting, remaining scope backfill, and component readiness and queue metrics; it exposes no tenant or user high-cardinality labels.
+- Log lines, retrieval traces, usage, and cost records carry tenant, user, active scope, and agent attribution; users within one tenant can be filtered by identity. The local tenant is attributed to `local` without user-level filtering; historical rows without tenant attribution are backfilled to `local` on migration, and other unattributed rows are excluded from every tenant's usage report.
 - Expensive REST endpoints (summarize, web read, LLM chat, quality scoring, and similar) and MCP methods are rate-limited per principal (120 requests per minute by default); excess requests return 429 with a `Retry-After` header.
 
 Common failure cases:

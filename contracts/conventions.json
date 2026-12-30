@@ -571,14 +571,18 @@
     "recoverable_delete": "mesh deregister/stale cards and stale qdrant locks move via os.replace into .trash or .stale-* backups"
   },
   "logging": {
-    "text_format": "%(asctime)s [%(levelname)s] %(message)s",
+    "text_format": "tenant_id=<id> user_id=<id> scope_id=<id> agent_id=<id> %(asctime)s [%(levelname)s] %(message)s",
     "jsonl": "one JSON object per line with ensure_ascii=false",
     "fields": {
       "tool_call": [
         "name",
         "ok",
         "elapsed_ms",
-        "trace_id"
+        "trace_id",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
       ],
       "quality_score": [
         "msg",
@@ -595,7 +599,9 @@
         "error_code",
         "elapsed_ms",
         "tenant_id",
-        "scope_id"
+        "user_id",
+        "scope_id",
+        "agent_id"
       ],
       "quality_batch": [
         "msg",
@@ -607,7 +613,9 @@
         "failed",
         "elapsed_ms",
         "tenant_id",
-        "scope_id"
+        "user_id",
+        "scope_id",
+        "agent_id"
       ],
       "graph_indexer": [
         "ts",
@@ -618,14 +626,22 @@
         "file",
         "elapsed_ms",
         "edge_count",
-        "unresolved_count"
+        "unresolved_count",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
       ],
       "graph_partial_parse": [
         "ts",
         "msg",
         "op",
         "file",
-        "error"
+        "error",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
       ],
       "gateway_log": [
         "timestamp",
@@ -642,7 +658,11 @@
       "error_log": [
         "timestamp",
         "code",
-        "message"
+        "message",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
       ],
       "retrieval_trace": [
         "trace_id",
@@ -652,6 +672,10 @@
         "returned",
         "lead",
         "latency_ms",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id",
         "profile",
         "semantic_query",
         "query_lang",
@@ -684,6 +708,10 @@
         "status",
         "elapsed_ms",
         "error_code",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id",
         "collections",
         "point_count",
         "payload_count",
@@ -697,7 +725,11 @@
         "started_at",
         "ended_at",
         "elapsed_ms",
-        "error"
+        "error",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
       ]
     }
   },

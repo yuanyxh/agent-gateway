@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import web
 
 from agent_gateway.core import trace_context
+from agent_gateway.core.identity import current_identity
 from agent_gateway.core.db import conn as dbconn
 from agent_gateway.core.observability import Event
 from agent_gateway.core.scope import current_principal, current_scope_ref
@@ -84,6 +85,7 @@ def _local_only_evaluation(
 def _log_decided(evaluation: LocalEvaluation, adapter: ClassifierAdapter) -> None:
     facts = evaluation.facts
     fields: dict[str, Any] = {
+        **current_identity(),
         "msg": Event.CLASSIFIER_LOCAL_DECIDED,
         "adapter": adapter.id,
         "decision": evaluation.decision.value,
@@ -107,6 +109,7 @@ def _log_escalated(evaluation: LocalEvaluation, adapter: ClassifierAdapter) -> N
     logger.info(
         json.dumps(
             {
+                **current_identity(),
                 "msg": Event.CLASSIFIER_LOCAL_ESCALATED,
                 "adapter": adapter.id,
                 "reason": _decision_reason(evaluation),
@@ -202,6 +205,7 @@ def _record_local_usage(
         logger.error(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_LOCAL_ERROR,
                     "adapter": adapter.id,
                     "error": "usage_record_failed",
@@ -284,6 +288,7 @@ def _rewrite_if_possible(
         logger.warning(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_LOCAL_ERROR,
                     "adapter": adapter.id,
                     "error": "rewrite_action_truncated",
@@ -299,6 +304,7 @@ def _rewrite_if_possible(
     logger.info(
         json.dumps(
             {
+                **current_identity(),
                 "msg": Event.CLASSIFIER_LOCAL_REWRITE,
                 "adapter": adapter.id,
                 "policy_version": evaluation.policy_version,
@@ -336,6 +342,7 @@ def handle_local_classifier(state: _ProxyState) -> web.Response | None:
             logger.info(
                 json.dumps(
                     {
+                        **current_identity(),
                         "msg": Event.CLASSIFIER_LOCAL_SHORT_CIRCUIT,
                         "adapter": adapter.id,
                         "decision": evaluation.decision.value,
@@ -357,6 +364,7 @@ def handle_local_classifier(state: _ProxyState) -> web.Response | None:
         logger.warning(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_LOCAL_ERROR,
                     "adapter": adapter.id,
                     "error": "local_engine_failed",
@@ -387,6 +395,7 @@ def handle_local_classifier(state: _ProxyState) -> web.Response | None:
         logger.info(
             json.dumps(
                 {
+                    **current_identity(),
                     "msg": Event.CLASSIFIER_LOCAL_SHORT_CIRCUIT,
                     "adapter": adapter.id,
                     "decision": evaluation.decision.value,

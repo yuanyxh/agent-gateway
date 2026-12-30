@@ -27,7 +27,11 @@
         "file",
         "elapsed_ms",
         "edge_count",
-        "unresolved_count"
+        "unresolved_count",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
       ]
     }
   },

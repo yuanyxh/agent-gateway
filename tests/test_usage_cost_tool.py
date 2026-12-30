@@ -36,8 +36,8 @@ class UsageCostToolTests(unittest.TestCase):
         with sqlite3.connect(db_path(self.ctx)) as conn:
             conn.execute(
                 "INSERT INTO api_usage (timestamp, model, requested_model, upstream_model, "
-                "input_tokens, output_tokens) VALUES (?,?,?,?,?,?)",
-                (timestamp, model, "alias-x", model, input_tokens, 0),
+                "input_tokens, output_tokens, tenant_id) VALUES (?,?,?,?,?,?,?)",
+                (timestamp, model, "alias-x", model, input_tokens, 0, "local"),
             )
             conn.commit()
 

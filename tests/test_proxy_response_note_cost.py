@@ -126,7 +126,7 @@ class ProxyNoteCostIntegrationTests(ProxyTestBase):
         with sqlite3.connect(usage_constants.db_path()) as conn:
             conn.execute(
                 "INSERT INTO api_usage (timestamp, model, requested_model, upstream_model, "
-                "input_tokens, output_tokens) VALUES (?,?,?,?,?,?)",
+                "input_tokens, output_tokens, tenant_id) VALUES (?,?,?,?,?,?,?)",
                 (
                     datetime.now(timezone.utc).isoformat(),
                     "note-up-a",
@@ -134,6 +134,7 @@ class ProxyNoteCostIntegrationTests(ProxyTestBase):
                     "note-up-a",
                     3351,
                     0,
+                    "local",
                 ),
             )
             conn.commit()

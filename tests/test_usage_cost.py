@@ -58,7 +58,7 @@ def _insert(
                 output_tokens,
                 cache_read_tokens,
                 cache_write_tokens,
-                tenant_id,
+                tenant_id or "local",
                 user_id,
                 scope_id,
                 route_reason or None,
@@ -182,7 +182,9 @@ class UsageCostTest(unittest.TestCase):
             {"tool_result": 1, "tool_use": 1, "conversation": 1},
         )
         self.assertEqual(attribution["tool"], {"Read": 2, "Bash": 1})
-        self.assertEqual(attribution["session"], {"sess-a": 2, "sess-b": 1})
+        self.assertEqual(
+            attribution["session"], {"local||||sess-a": 2, "local||||sess-b": 1}
+        )
 
     def test_days_lookback_includes_from_n_days_ago_through_end_date(self) -> None:
         pricing = pricing_from_payload(

@@ -544,7 +544,9 @@
           "error_code",
           "elapsed_ms",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ]
       },
       "quality_batch": {
@@ -558,7 +560,9 @@
           "failed",
           "elapsed_ms",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ]
       },
       "quality_warning": {
@@ -568,7 +572,9 @@
           "operation",
           "error",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ]
       }
     },

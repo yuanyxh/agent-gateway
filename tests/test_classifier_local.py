@@ -783,9 +783,16 @@ class LocalClassifierEventTests(unittest.TestCase):
                 },
             ),
         ]
+        from agent_gateway.core.identity import current_identity
+
         for name, fields in samples:
             with self.subTest(event=name):
-                self.assertEqual(validate_event("token_proxy", name, fields), [])
+                self.assertEqual(
+                    validate_event(
+                        "token_proxy", name, {**fields, **current_identity()}
+                    ),
+                    [],
+                )
 
     def test_logs_never_contain_command_text(self) -> None:
         tmp = tempfile.TemporaryDirectory()

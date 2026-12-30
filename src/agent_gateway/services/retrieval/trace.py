@@ -61,12 +61,10 @@ def trace_dir(context: Any = None) -> str:
 
 
 def _scope_key() -> tuple[str, str]:
-    from agent_gateway.core.scope import bound_scope_id
-    from agent_gateway.core.tenant import current_tenant_context
+    from agent_gateway.core.identity import current_identity
 
-    ctx = current_tenant_context()
-    tenant_id = str(ctx.tenant_id) if ctx is not None else ""
-    return tenant_id, bound_scope_id(ctx)
+    identity = current_identity()
+    return identity["tenant_id"], identity["scope_id"]
 
 
 def _allowed_scopes(scope_filter: Any) -> set[str] | None:
@@ -117,12 +115,11 @@ def record(payload: dict[str, Any]) -> None:
         current = trace_context.current()
         if current:
             payload["trace_id"] = current
-    tenant_id, scope_id = _scope_key()
-    if tenant_id:
-        payload.setdefault("tenant_id", tenant_id)
-    if scope_id:
-        payload.setdefault("scope_id", scope_id)
-    shard = tenant_id or ""
+    from agent_gateway.core.identity import current_identity
+
+    identity = current_identity()
+    payload.update(identity)
+    shard = identity["tenant_id"]
     with _lock:
         _ring_for(shard).append(payload)
     if not _ENABLED:
@@ -146,7 +143,7 @@ def recent(limit: int = 50, scope_filter: Any = None) -> list[dict[str, Any]]:
     tenant_id, _ = _scope_key()
     scopes = _allowed_scopes(scope_filter)
     with _lock:
-        ring = _rings.get(tenant_id or "")
+        ring = _rings.get(tenant_id or "local")
         entries = [
             entry
             for entry in (ring or ())
@@ -172,7 +169,7 @@ def stats(scope_filter: Any = None) -> dict[str, Any]:
     tenant_id, _ = _scope_key()
     scopes = _allowed_scopes(scope_filter)
     with _lock:
-        ring = _rings.get(tenant_id or "")
+        ring = _rings.get(tenant_id or "local")
         entries = [
             entry
             for entry in (ring or ())
@@ -203,5 +200,5 @@ def stats(scope_filter: Any = None) -> dict[str, Any]:
         "by_tool": by_tool,
         "latency_p50": pct(0.5),
         "latency_p95": pct(0.95),
-        "write_errors": _write_errors.get(tenant_id or "", 0),
+        "write_errors": _write_errors.get(tenant_id or "local", 0),
     }

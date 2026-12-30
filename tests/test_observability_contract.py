@@ -29,12 +29,15 @@ from agent_gateway.cli.memory_contract import memory_contract  # noqa: E402
 from agent_gateway.cli.proxy_contract import proxy_contract  # noqa: E402
 from agent_gateway.cli.quality_contract import quality_contract  # noqa: E402
 from agent_gateway.cli.runtime_contracts import graph_protocol_contract  # noqa: E402
+from agent_gateway.core.identity import IDENTITY_FIELDS  # noqa: E402
+from agent_gateway.core.log_utils import _IdentityFormatter  # noqa: E402
 from agent_gateway.core.conventions import (  # noqa: E402
     DOMAIN_STATUSES,
     TIMESTAMP_PATTERN,
     TRACE_ID_PATTERN,
     conventions_contract,
 )
+
 from agent_gateway.core.observability import (  # noqa: E402
     CHANNELS,
     EVENTS,
@@ -65,6 +68,20 @@ def _capture(logger: logging.Logger) -> Iterator[list[logging.LogRecord]]:
 
     class _Handler(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
+            from agent_gateway.core.identity import identity_for_payload
+
+            message = record.getMessage()
+            identity = getattr(record, "explicit_identity", None)
+            if identity is None:
+                identity = identity_for_payload()
+            if message.startswith("{"):
+                line = _IdentityFormatter(json_format=True, fmt="%(message)s").format(
+                    record
+                )
+            else:
+                line = f"{' '.join(f'{k}={identity[k]}' for k in IDENTITY_FIELDS)} {message}"
+            record.msg = line
+            record.args = ()
             records.append(record)
 
     handler = _Handler()
@@ -80,6 +97,12 @@ def _capture(logger: logging.Logger) -> Iterator[list[logging.LogRecord]]:
         logger.handlers = old_handlers
         logger.propagate = old_propagate
         logger.setLevel(old_level)
+
+
+def _with_identity(payload: dict[str, Any]) -> dict[str, Any]:
+    from agent_gateway.core.identity import identity_for_payload
+
+    return {**payload, **identity_for_payload()}
 
 
 def _json_records(records: list[logging.LogRecord]) -> list[dict[str, Any]]:
@@ -137,6 +160,7 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "scope_resolved",
                 "agent_id_unverified",
                 "scope_invalid",
+                "tenant_resolution_failed",
                 "cross_scope_denied",
                 "migration_started",
                 "migration_progress",
@@ -240,9 +264,9 @@ class ObservabilityValidationTest(unittest.TestCase):
             "elapsed_ms": 3,
             "trace_id": "rt_20261223_120000_abcdef",
         }
-        self.assertEqual(validate_event("server", "tool_call", ok), [])
+        self.assertEqual(validate_event("server", "tool_call", _with_identity(ok)), [])
         missing = {key: value for key, value in ok.items() if key != "trace_id"}
-        errors = validate_event("server", "tool_call", missing)
+        errors = validate_event("server", "tool_call", _with_identity(missing))
         self.assertTrue(any("missing required field 'trace_id'" in e for e in errors))
         self.assertEqual(
             validate_event("server", "unknown_event", {}),
@@ -313,7 +337,10 @@ class ObservabilityValidationTest(unittest.TestCase):
             "status": "ok",
             "latency_ms": {"total": 1.2},
         }
-        self.assertEqual(validate_event("retrieval_trace", "retrieval_trace", row), [])
+        self.assertEqual(
+            validate_event("retrieval_trace", "retrieval_trace", _with_identity(row)),
+            [],
+        )
         bad = {**row, "extra_content": "x"}
         errors = validate_event("retrieval_trace", "retrieval_trace", bad)
         self.assertTrue(any("unknown field 'extra_content'" in e for e in errors))
@@ -323,7 +350,10 @@ class ObservabilityValidationTest(unittest.TestCase):
             "body_debug": "synthetic prompt",
         }
         self.assertEqual(
-            validate_event("token_proxy", "first_request_body", proxy_body), []
+            validate_event(
+                "token_proxy", "first_request_body", _with_identity(proxy_body)
+            ),
+            [],
         )
         proxy_bad = {**proxy_body, "content": "x"}
         errors = validate_event("token_proxy", "first_request_body", proxy_bad)
@@ -357,7 +387,10 @@ class ObservabilityValidationTest(unittest.TestCase):
         started = time.perf_counter()
         for _ in range(50):
             self.assertEqual(
-                validate_event("retrieval_trace", "retrieval_trace", row), []
+                validate_event(
+                    "retrieval_trace", "retrieval_trace", _with_identity(row)
+                ),
+                [],
             )
         elapsed = (time.perf_counter() - started) / 50
         self.assertLess(elapsed, 0.01)
@@ -651,14 +684,16 @@ class ServerEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             with _capture(edge_routes.logger) as records:
                 await dispatcher.dispatch("obs_probe", {})
         lines = [
-            record.getMessage()
+            record.getMessage().split("agent_id= ", 1)[-1]
             for record in records
-            if record.getMessage().startswith("tool_call ")
+            if "agent_id= tool_call " in record.getMessage()
         ]
         self.assertEqual(len(lines), 1)
         fields: dict[str, str] = {}
         _apply_env_kv(fields, lines[0], "tool_call")
-        self.assertEqual(validate_event("server", "tool_call", fields), [])
+        self.assertEqual(
+            validate_event("server", "tool_call", _with_identity(fields)), []
+        )
         self.assertRegex(fields["trace_id"], TRACE_ID_PATTERN)
 
     def test_anchor_summary_and_relevance_events(self) -> None:
@@ -695,18 +730,25 @@ class ServerEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                     "latency_ms": 1.2,
                 }
             )
-        messages = [record.getMessage() for record in records]
+        messages = [
+            record.getMessage().split("agent_id= ", 1)[-1] for record in records
+        ]
         refresh = next(
             msg for msg in messages if msg.startswith("[anchor_summary] refresh")
         )
         fields: dict[str, str] = {}
         _apply_env_kv(fields, refresh, "[anchor_summary] refresh")
-        self.assertEqual(validate_event("server", "anchor_summary_refresh", fields), [])
+        self.assertEqual(
+            validate_event("server", "anchor_summary_refresh", _with_identity(fields)),
+            [],
+        )
         relevance = next(
             msg for msg in messages if msg.startswith("[anchors] relevance")
         )
         payload = json.loads(relevance.split("[anchors] relevance", 1)[1])
-        self.assertEqual(validate_event("server", "anchors_relevance", payload), [])
+        self.assertEqual(
+            validate_event("server", "anchors_relevance", _with_identity(payload)), []
+        )
 
     def test_schedule_run_event(self) -> None:
         from agent_gateway.services.memory import schedule_status
@@ -744,13 +786,16 @@ class ServerEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(result["embedded"], 1)
         line = next(
-            record.getMessage()
+            record.getMessage().split("agent_id= ", 1)[-1]
             for record in records
-            if record.getMessage().startswith("[anchors] fact embedding backfill")
+            if "agent_id= [anchors] fact embedding backfill" in record.getMessage()
         )
         payload = json.loads(line.split("[anchors] fact embedding backfill", 1)[1])
         self.assertEqual(
-            validate_event("server", "fact_embedding_backfill", payload), []
+            validate_event(
+                "server", "fact_embedding_backfill", _with_identity(payload)
+            ),
+            [],
         )
         with (
             mock.patch.object(fact_relevance, "_db_fact_rows", return_value=[]),
@@ -763,14 +808,17 @@ class ServerEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             )
         self.assertTrue(dry["dry_run"])
         line = next(
-            record.getMessage()
+            record.getMessage().split("agent_id= ", 1)[-1]
             for record in records
-            if record.getMessage().startswith("[anchors] fact embedding backfill")
+            if "agent_id= [anchors] fact embedding backfill" in record.getMessage()
         )
         payload = json.loads(line.split("[anchors] fact embedding backfill", 1)[1])
         self.assertIs(payload["dry_run"], True)
         self.assertEqual(
-            validate_event("server", "fact_embedding_backfill", payload), []
+            validate_event(
+                "server", "fact_embedding_backfill", _with_identity(payload)
+            ),
+            [],
         )
 
     def test_snapshot_error_event_and_schedule_run(self) -> None:
@@ -812,8 +860,11 @@ class LLMClientCaptureTest(unittest.TestCase):
         )
 
     def _logs(self, log_mock: mock.MagicMock) -> list[tuple[int, dict[str, Any]]]:
+        from agent_gateway.core.identity import identity_for_payload
+
+        identity = identity_for_payload()
         return [
-            (int(call.args[0]), json.loads(call.args[1]))
+            (int(call.args[0]), {**json.loads(call.args[1]), **identity})
             for call in log_mock.call_args_list
         ]
 
@@ -975,7 +1026,10 @@ class ProxyEventCaptureTest(unittest.IsolatedAsyncioTestCase):
             "body": "synthetic body",
         }
         self.assertEqual(
-            validate_event("token_proxy", "proxy_http_error_body", controlled), []
+            validate_event(
+                "token_proxy", "proxy_http_error_body", _with_identity(controlled)
+            ),
+            [],
         )
         self.assertTrue(
             validate_event(
@@ -1082,7 +1136,7 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
                     parsers._log_parser_unavailable(
                         "python", RuntimeError("synthetic grammar")
                     )
-            graph_messages = [json.loads(record.getMessage()) for record in records]
+            graph_messages = _json_records(records)
         names = {row.get("msg") for row in graph_messages}
         self.assertEqual(
             names,
@@ -1180,7 +1234,10 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
             "recall",
         )
         self.assertEqual(
-            validate_event("retrieval_trace", "retrieval_trace", payload), []
+            validate_event(
+                "retrieval_trace", "retrieval_trace", _with_identity(payload)
+            ),
+            [],
         )
         layered = {
             **payload,
@@ -1194,7 +1251,10 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
             "promoted_lead": False,
         }
         self.assertEqual(
-            validate_event("retrieval_trace", "retrieval_trace", layered), []
+            validate_event(
+                "retrieval_trace", "retrieval_trace", _with_identity(layered)
+            ),
+            [],
         )
 
     def test_retrieval_stats_api_hides_controlled_fields(self) -> None:

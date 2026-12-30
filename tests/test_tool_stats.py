@@ -172,15 +172,15 @@ class UsageToolsEndpointTest(unittest.TestCase):
                 now = datetime.now(timezone.utc).isoformat()
                 conn.execute(
                     "INSERT INTO api_usage "
-                    "(timestamp, stop_reason, tool_name, tool_names) "
-                    "VALUES (?,?,?,?)",
-                    (now, "tool_use", "Read", json.dumps(["Read", "Grep"])),
+                    "(timestamp, stop_reason, tool_name, tool_names, tenant_id) "
+                    "VALUES (?,?,?,?,?)",
+                    (now, "tool_use", "Read", json.dumps(["Read", "Grep"]), "local"),
                 )
                 conn.execute(
                     "INSERT INTO api_usage "
-                    "(timestamp, stop_reason, tool_name, tool_names) "
-                    "VALUES (?,?,?,?)",
-                    (now, "tool_use", "Grep", None),
+                    "(timestamp, stop_reason, tool_name, tool_names, tenant_id) "
+                    "VALUES (?,?,?,?,?)",
+                    (now, "tool_use", "Grep", None, "local"),
                 )
                 conn.commit()
                 conn.close()

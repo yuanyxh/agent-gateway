@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import Any
 
 from agent_gateway.core import trace_context
+from agent_gateway.core.identity import current_identity
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
 from agent_gateway.services.classifier.adapters import (
@@ -369,7 +370,7 @@ def _log_unrepairable(
         payload["stop_reason"] = stop_reason
     if shape:
         payload.update(shape)
-    logger.info(json.dumps(payload))
+    logger.info(json.dumps({**payload, **current_identity()}))
 
 
 def _log_final_verdict(
@@ -402,7 +403,7 @@ def _log_final_verdict(
     trace_id = trace_context.current()
     if trace_id:
         payload["trace_id"] = trace_id
-    logger.info(json.dumps(payload))
+    logger.info(json.dumps({**payload, **current_identity()}))
 
 
 def _fallback_text(config: AdapterResponseConfig) -> str:
@@ -572,6 +573,7 @@ def guard_classifier_response(payload: bytes, adapter: ClassifierAdapter) -> byt
             logger.info(
                 json.dumps(
                     {
+                        **current_identity(),
                         "msg": Event.CLASSIFIER_VERDICT_REPAIRED,
                         "adapter": adapter.id,
                         "reason": "category_fallback",
@@ -645,6 +647,7 @@ def guard_classifier_response(payload: bytes, adapter: ClassifierAdapter) -> byt
     logger.info(
         json.dumps(
             {
+                **current_identity(),
                 "msg": Event.CLASSIFIER_VERDICT_REPAIRED,
                 "adapter": adapter.id,
                 "reason": reason,
@@ -705,6 +708,7 @@ def should_retry_classifier_response(
     logger.info(
         json.dumps(
             {
+                **current_identity(),
                 "msg": Event.CLASSIFIER_RESPONSE_RETRY,
                 "adapter": adapter.id,
                 "reason": reason,

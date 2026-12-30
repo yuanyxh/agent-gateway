@@ -13,6 +13,7 @@ from agent_gateway.core.conventions import (
     format_utc_timestamp,
     new_trace_id,
 )
+from agent_gateway.core.identity import current_identity
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
@@ -123,6 +124,9 @@ def finish(
         if trace_id:
             entry["last_trace_id"] = trace_id
         snapshot = {k: v for k, v in entry.items() if not k.startswith("_")}
+        identity = current_identity()
+        if context is not None:
+            identity["tenant_id"] = context.tenant_id
     logger.info(
         json.dumps(
             {
@@ -134,6 +138,7 @@ def finish(
                 "ended_at": snapshot.get("last_finished_at"),
                 "elapsed_ms": snapshot.get("last_duration_ms"),
                 "error": snapshot.get("last_error"),
+                **identity,
             },
             ensure_ascii=False,
         )

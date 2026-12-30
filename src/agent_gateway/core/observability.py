@@ -17,6 +17,7 @@ from agent_gateway.core.conventions import (
     TRACE_ID_PATTERN,
     TRACE_ID_PREFIX,
 )
+from agent_gateway.core.identity import IDENTITY_FIELDS
 from agent_gateway.core.llm_contract import (
     LLM_FAILURE_KINDS as LLM_FAILURE_KINDS,
     RETRYABLE_KINDS,
@@ -51,8 +52,16 @@ class EventSpec:
         return bool(self.controlled_fields)
 
     @property
+    def contract_required_fields(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys([*self.required_fields, *IDENTITY_FIELDS]))
+
+    @property
     def all_fields(self) -> tuple[str, ...]:
-        merged = [*self.required_fields, *self.optional_fields, *self.controlled_fields]
+        merged = [
+            *self.contract_required_fields,
+            *self.optional_fields,
+            *self.controlled_fields,
+        ]
         return tuple(dict.fromkeys(merged))
 
 
@@ -175,6 +184,7 @@ class Event(StrEnum):
     JWKS_STALE = "jwks_stale"
     SCOPE_RESOLVED = "scope_resolved"
     SCOPE_INVALID = "scope_invalid"
+    TENANT_RESOLUTION_FAILED = "tenant_resolution_failed"
     CROSS_SCOPE_DENIED = "cross_scope_denied"
     MIGRATION_STARTED = "migration_started"
     MIGRATION_PROGRESS = "migration_progress"
@@ -1107,7 +1117,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "providers",
                 "tool_output_db",
             ],
-            optional_fields=["tenant_id"],
+            optional_fields=[],
             controlled_fields=[],
         )
     )
@@ -1241,7 +1251,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "tool_name",
                 "tool_names",
             ],
-            optional_fields=["tenant_id", "trace_id"],
+            optional_fields=["trace_id"],
             controlled_fields=[],
         )
     )
@@ -1299,7 +1309,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "error_code",
                 "elapsed_ms",
             ],
-            optional_fields=["tenant_id", "scope_id"],
+            optional_fields=[],
             controlled_fields=[],
         )
     )
@@ -1319,7 +1329,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "failed",
                 "elapsed_ms",
             ],
-            optional_fields=["tenant_id", "scope_id"],
+            optional_fields=[],
             controlled_fields=[],
         )
     )
@@ -1330,7 +1340,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["msg", "component", "operation", "error"],
-            optional_fields=["tenant_id", "scope_id"],
+            optional_fields=[],
             controlled_fields=[],
         )
     )
@@ -1472,13 +1482,13 @@ def _build_specs() -> tuple[EventSpec, ...]:
             format="json",
             marker="",
             required_fields=["ts", "msg", "event", "reason"],
-            optional_fields=["request_id", "tenant_id"],
+            optional_fields=["request_id"],
             controlled_fields=[],
         )
     )
     for name, required, optional in (
-        ("auth_denied", ["ts", "msg", "event", "reason"], ["tenant_id"]),
-        ("invalid_token", ["ts", "msg", "event", "reason"], ["tenant_id"]),
+        ("auth_denied", ["ts", "msg", "event", "reason"], []),
+        ("invalid_token", ["ts", "msg", "event", "reason"], []),
         (
             "jwks_refresh",
             ["ts", "msg", "event", "source", "key_count"],
@@ -1496,23 +1506,24 @@ def _build_specs() -> tuple[EventSpec, ...]:
         ),
         (
             "scope_resolved",
-            ["ts", "msg", "event", "tenant_id", "scope_id", "scope_count"],
+            ["ts", "msg", "event", "scope_count"],
             [],
         ),
         (
             "agent_id_unverified",
-            ["ts", "msg", "event", "agent_id"],
-            ["tenant_id"],
+            ["ts", "msg", "event"],
+            [],
         ),
-        ("scope_invalid", ["ts", "msg", "event", "reason"], ["tenant_id"]),
+        ("scope_invalid", ["ts", "msg", "event", "reason"], []),
+        ("tenant_resolution_failed", ["ts", "msg", "event", "error"], []),
         (
             "cross_scope_denied",
             ["ts", "msg", "event", "reason"],
-            ["tenant_id", "scope_id"],
+            [],
         ),
         (
             "migration_started",
-            ["ts", "msg", "event", "tenant_id", "mode"],
+            ["ts", "msg", "event", "mode"],
             [],
         ),
         (
@@ -1529,52 +1540,52 @@ def _build_specs() -> tuple[EventSpec, ...]:
         (
             "legacy_scope_backfill",
             ["ts", "msg", "event", "updated"],
-            ["tenant_id", "scope_id"],
+            [],
         ),
         (
             "entity_merge_blocked_cross_scope",
             ["ts", "msg", "event", "reason"],
-            ["tenant_id", "scope_id"],
+            [],
         ),
         (
             "promotion_started",
-            ["ts", "msg", "event", "scope_id"],
-            ["tenant_id", "target_scope_id"],
+            ["ts", "msg", "event"],
+            ["target_scope_id"],
         ),
         (
             "promotion_completed",
-            ["ts", "msg", "event", "scope_id"],
-            ["tenant_id", "target_scope_id", "count"],
+            ["ts", "msg", "event"],
+            ["target_scope_id", "count"],
         ),
         (
             "promotion_denied",
-            ["ts", "msg", "event", "scope_id", "reason"],
-            ["tenant_id"],
+            ["ts", "msg", "event", "reason"],
+            [],
         ),
         (
             "consolidate_truncated",
             ["ts", "msg", "event", "remaining"],
-            ["tenant_id", "scope_id"],
+            [],
         ),
         (
             "network_build_truncated",
             ["ts", "msg", "event", "remaining"],
-            ["tenant_id", "scope_id"],
+            [],
         ),
         (
             "proxy_auth_denied",
             ["ts", "msg", "event", "reason"],
-            ["tenant_id"],
+            [],
         ),
         (
             "usage_scope_missing",
             ["ts", "msg", "event", "reason"],
-            ["tenant_id"],
+            [],
         ),
         (
             "scope_rebuild",
-            ["ts", "msg", "event", "scope_id"],
-            ["tenant_id"],
+            ["ts", "msg", "event"],
+            [],
         ),
     ):
         specs.append(
@@ -1675,6 +1686,7 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "scope_resolved",
             "agent_id_unverified",
             "scope_invalid",
+            "tenant_resolution_failed",
             "cross_scope_denied",
             "migration_started",
             "migration_progress",
@@ -1920,8 +1932,9 @@ def validate_event(channel: str, name: str, fields: Mapping[str, Any]) -> list[s
         return [f"unknown event {name!r} for channel {channel!r}"]
     if not isinstance(fields, Mapping):
         return [f"{channel}.{name}: fields must be a mapping"]
-    for field in spec.required_fields:
-        if field not in fields:
+    fields = {key: value for key, value in fields.items()}
+    for field in spec.contract_required_fields:
+        if field not in fields or (field in IDENTITY_FIELDS and fields[field] is None):
             errors.append(f"{channel}.{name}: missing required field {field!r}")
     allowed = frozenset(spec.all_fields)
     for field in fields:
@@ -1949,7 +1962,7 @@ def observability_contract() -> dict[str, Any]:
             spec.name: {
                 "format": spec.format,
                 "marker": spec.marker,
-                "required_fields": list(spec.required_fields),
+                "required_fields": list(spec.contract_required_fields),
                 "optional_fields": list(spec.optional_fields),
                 "controlled_fields": list(spec.controlled_fields),
                 "internal_trace": spec.internal_trace,

@@ -13,6 +13,7 @@ from typing import Any
 
 from agent_gateway.core import daemon, storage
 from agent_gateway.core.conventions import HEALTH_STATUS_OK, PACKAGE_NAME
+from agent_gateway.core.identity import current_identity
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.platform import (
     install_async_stop_handlers,
@@ -298,6 +299,7 @@ async def serve(
                     "role": SERVICE_NAME,
                     "error_code": exc.code,
                     "error": str(exc),
+                    **current_identity(),
                 }
             )
         )
@@ -310,12 +312,18 @@ async def serve(
                     "role": SERVICE_NAME,
                     "error_code": getattr(exc, "error_code", type(exc).__name__),
                     "error": str(exc),
+                    **current_identity(),
                 }
             )
         )
         return 1
     ready_line = json.dumps(
-        {"event": "memory_worker_ready", "role": SERVICE_NAME, "ready": True}
+        {
+            "event": "memory_worker_ready",
+            "role": SERVICE_NAME,
+            "ready": True,
+            **current_identity(),
+        }
     )
     logger.info(ready_line)
     print(ready_line, file=sys.stderr, flush=True)

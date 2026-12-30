@@ -1193,8 +1193,15 @@ class TraceStatsTest(unittest.TestCase):
         self.assertEqual(captured[0]["rerank_rejected_ids"], ["s"])
         self.assertEqual(captured[0]["promoted_count"], 1)
         self.assertEqual(captured[0]["promoted_ids"], ["w"])
+        from agent_gateway.core.identity import current_identity
+
         self.assertEqual(
-            validate_event("retrieval_trace", "retrieval_trace", captured[0]), []
+            validate_event(
+                "retrieval_trace",
+                "retrieval_trace",
+                {**captured[0], **current_identity()},
+            ),
+            [],
         )
 
     def test_layered_trace_status_matches_every_state(self) -> None:

@@ -21,6 +21,7 @@
         "scope_resolved",
         "agent_id_unverified",
         "scope_invalid",
+        "tenant_resolution_failed",
         "cross_scope_denied",
         "migration_started",
         "migration_progress",
@@ -184,7 +185,11 @@
           "name",
           "ok",
           "elapsed_ms",
-          "trace_id"
+          "trace_id",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -206,7 +211,11 @@
           "chunks",
           "llm_calls",
           "latency_ms",
-          "error_code"
+          "error_code",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -226,7 +235,11 @@
           "vector_missing",
           "vector_embedded",
           "rerank_scored",
-          "latency_ms"
+          "latency_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -243,7 +256,11 @@
           "embedded",
           "failed",
           "dry_run",
-          "identity"
+          "identity",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -260,7 +277,11 @@
           "started_at",
           "ended_at",
           "elapsed_ms",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -275,7 +296,11 @@
           "trace_id",
           "status",
           "elapsed_ms",
-          "error_code"
+          "error_code",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "collections",
@@ -308,7 +333,11 @@
           "truncated",
           "remaining",
           "llm_errors",
-          "latency_ms"
+          "latency_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -321,11 +350,13 @@
           "ts",
           "msg",
           "event",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -336,11 +367,13 @@
           "ts",
           "msg",
           "event",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -352,7 +385,11 @@
           "msg",
           "event",
           "source",
-          "key_count"
+          "key_count",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "forced"
@@ -368,7 +405,11 @@
           "msg",
           "event",
           "source",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -382,7 +423,11 @@
           "msg",
           "event",
           "source",
-          "age_seconds"
+          "age_seconds",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -395,9 +440,11 @@
           "ts",
           "msg",
           "event",
+          "scope_count",
           "tenant_id",
+          "user_id",
           "scope_id",
-          "scope_count"
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -410,11 +457,12 @@
           "ts",
           "msg",
           "event",
+          "tenant_id",
+          "user_id",
+          "scope_id",
           "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -425,11 +473,30 @@
           "ts",
           "msg",
           "event",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "tenant_resolution_failed": {
+        "format": "json",
+        "marker": "",
+        "required_fields": [
+          "ts",
+          "msg",
+          "event",
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -440,12 +507,13 @@
           "ts",
           "msg",
           "event",
-          "reason"
-        ],
-        "optional_fields": [
+          "reason",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -456,8 +524,11 @@
           "ts",
           "msg",
           "event",
+          "mode",
           "tenant_id",
-          "mode"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -472,7 +543,11 @@
           "event",
           "updated",
           "remaining",
-          "truncated"
+          "truncated",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -486,7 +561,11 @@
           "msg",
           "event",
           "updated",
-          "remaining"
+          "remaining",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -499,7 +578,11 @@
           "ts",
           "msg",
           "event",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -512,12 +595,13 @@
           "ts",
           "msg",
           "event",
-          "updated"
-        ],
-        "optional_fields": [
+          "updated",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -528,12 +612,13 @@
           "ts",
           "msg",
           "event",
-          "reason"
-        ],
-        "optional_fields": [
+          "reason",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -544,10 +629,12 @@
           "ts",
           "msg",
           "event",
-          "scope_id"
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
-          "tenant_id",
           "target_scope_id"
         ],
         "controlled_fields": [],
@@ -560,10 +647,12 @@
           "ts",
           "msg",
           "event",
-          "scope_id"
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
-          "tenant_id",
           "target_scope_id",
           "count"
         ],
@@ -577,12 +666,13 @@
           "ts",
           "msg",
           "event",
+          "reason",
+          "tenant_id",
+          "user_id",
           "scope_id",
-          "reason"
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -593,12 +683,13 @@
           "ts",
           "msg",
           "event",
-          "remaining"
-        ],
-        "optional_fields": [
+          "remaining",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -609,12 +700,13 @@
           "ts",
           "msg",
           "event",
-          "remaining"
-        ],
-        "optional_fields": [
+          "remaining",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -625,11 +717,13 @@
           "ts",
           "msg",
           "event",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -640,11 +734,13 @@
           "ts",
           "msg",
           "event",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -655,11 +751,12 @@
           "ts",
           "msg",
           "event",
-          "scope_id"
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       }
@@ -674,7 +771,11 @@
           "label",
           "attempt",
           "attempts",
-          "duration_ms"
+          "duration_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -693,7 +794,11 @@
           "duration_ms",
           "error",
           "delay_ms",
-          "retryable"
+          "retryable",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "status"
@@ -713,7 +818,11 @@
           "attempts",
           "duration_ms",
           "error",
-          "retryable"
+          "retryable",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "status"
@@ -728,7 +837,11 @@
           "timestamp",
           "msg",
           "label",
-          "kind"
+          "kind",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -745,7 +858,11 @@
           "model",
           "msg",
           "stream",
-          "tools"
+          "tools",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter"
@@ -758,7 +875,11 @@
         "marker": "",
         "required_fields": [
           "msg",
-          "user_agent"
+          "user_agent",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter"
@@ -773,7 +894,11 @@
           "client",
           "messages",
           "model",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter"
@@ -791,7 +916,11 @@
           "threshold",
           "repaired",
           "fallback",
-          "stop_reason"
+          "stop_reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -809,7 +938,11 @@
           "msg",
           "old_stop_reason",
           "reason",
-          "severity"
+          "severity",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter"
@@ -822,7 +955,11 @@
         "marker": "",
         "required_fields": [
           "msg",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -842,7 +979,11 @@
         "marker": "",
         "required_fields": [
           "msg",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -865,7 +1006,11 @@
           "policy_version",
           "duration_ms",
           "invocation_count",
-          "parse_status"
+          "parse_status",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -881,7 +1026,11 @@
         "required_fields": [
           "msg",
           "reason",
-          "policy_version"
+          "policy_version",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -901,7 +1050,11 @@
           "severity",
           "rule_id",
           "policy_version",
-          "latency_ms"
+          "latency_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -920,7 +1073,11 @@
           "original_chars",
           "rewritten_chars",
           "transcript_lines",
-          "truncated"
+          "truncated",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -939,7 +1096,11 @@
           "rules",
           "shapes",
           "providers",
-          "duration_ms"
+          "duration_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "trace_id"
@@ -954,7 +1115,11 @@
           "msg",
           "source",
           "file",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "trace_id"
@@ -969,7 +1134,11 @@
           "msg",
           "error",
           "reason",
-          "fallback"
+          "fallback",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "adapter",
@@ -986,7 +1155,11 @@
           "policy_version",
           "decision",
           "rule_id",
-          "conflicting"
+          "conflicting",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "trace_id"
@@ -999,7 +1172,11 @@
         "marker": "",
         "required_fields": [
           "effect",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1010,7 +1187,11 @@
         "marker": "",
         "required_fields": [
           "effect",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1024,7 +1205,11 @@
           "id",
           "index",
           "msg",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1037,7 +1222,11 @@
           "effect",
           "keys",
           "msg",
-          "scope"
+          "scope",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1048,7 +1237,11 @@
         "marker": "",
         "required_fields": [
           "effect",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1060,7 +1253,11 @@
         "required_fields": [
           "length",
           "msg",
-          "sample"
+          "sample",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [
@@ -1073,7 +1270,11 @@
         "marker": "",
         "required_fields": [
           "effect",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1084,7 +1285,11 @@
         "marker": "",
         "required_fields": [
           "error",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1096,7 +1301,11 @@
         "required_fields": [
           "api_format",
           "body_debug",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [
@@ -1112,7 +1321,11 @@
           "by_path",
           "effect",
           "msg",
-          "path"
+          "path",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1126,7 +1339,11 @@
           "msg",
           "path",
           "status",
-          "upstream"
+          "upstream",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1138,7 +1355,11 @@
         "required_fields": [
           "msg",
           "path",
-          "schema"
+          "schema",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1150,7 +1371,11 @@
         "required_fields": [
           "api_format",
           "msg",
-          "removed"
+          "removed",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1161,7 +1386,11 @@
         "marker": "",
         "required_fields": [
           "api_format",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "folded",
@@ -1180,7 +1409,11 @@
           "from",
           "msg",
           "profile",
-          "to"
+          "to",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1193,7 +1426,11 @@
           "effect",
           "msg",
           "provider",
-          "value"
+          "value",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1206,7 +1443,11 @@
           "effect",
           "keys",
           "msg",
-          "provider"
+          "provider",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1217,7 +1458,11 @@
         "marker": "",
         "required_fields": [
           "error",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1232,7 +1477,11 @@
           "latency_ms",
           "msg",
           "path",
-          "stage"
+          "stage",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1246,7 +1495,11 @@
           "latency_ms",
           "model",
           "msg",
-          "status"
+          "status",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [
@@ -1263,7 +1516,11 @@
           "model",
           "msg",
           "path",
-          "status"
+          "status",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "requested_model"
@@ -1278,7 +1535,11 @@
           "attempt",
           "latency_ms",
           "msg",
-          "path"
+          "path",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "error_type",
@@ -1294,7 +1555,11 @@
         "required_fields": [
           "direction",
           "msg",
-          "provider"
+          "provider",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1307,7 +1572,11 @@
           "msg",
           "provider",
           "requested",
-          "upstream_model"
+          "upstream_model",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1318,7 +1587,11 @@
         "marker": "",
         "required_fields": [
           "msg",
-          "user_messages"
+          "user_messages",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1332,11 +1605,13 @@
           "msg",
           "port",
           "providers",
-          "tool_output_db"
+          "tool_output_db",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
-        "optional_fields": [
-          "tenant_id"
-        ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -1345,7 +1620,11 @@
         "marker": "",
         "required_fields": [
           "error",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1362,7 +1641,11 @@
           "received",
           "since_last_chunk_ms",
           "stage",
-          "ts"
+          "ts",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1375,7 +1658,11 @@
           "count",
           "model",
           "msg",
-          "path"
+          "path",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1385,7 +1672,11 @@
         "format": "json",
         "marker": "",
         "required_fields": [
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1396,7 +1687,11 @@
         "marker": "",
         "required_fields": [
           "error",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1408,7 +1703,11 @@
         "required_fields": [
           "api_format",
           "msg",
-          "replaced"
+          "replaced",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1419,7 +1718,11 @@
         "marker": "",
         "required_fields": [
           "error",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1433,7 +1736,11 @@
           "msg",
           "provider",
           "truncated",
-          "upstream"
+          "upstream",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1444,7 +1751,11 @@
         "marker": "",
         "required_fields": [
           "error",
-          "msg"
+          "msg",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1461,10 +1772,13 @@
           "output_tokens",
           "request_level",
           "tool_name",
-          "tool_names"
+          "tool_names",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
-          "tenant_id",
           "trace_id"
         ],
         "controlled_fields": [],
@@ -1476,7 +1790,11 @@
         "required_fields": [
           "model",
           "msg",
-          "paths"
+          "paths",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1488,7 +1806,11 @@
         "required_fields": [
           "model",
           "msg",
-          "new_paths"
+          "new_paths",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1502,7 +1824,11 @@
           "error_type",
           "msg",
           "received",
-          "stream_error"
+          "stream_error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1526,12 +1852,13 @@
           "cached",
           "truncated",
           "error_code",
-          "elapsed_ms"
-        ],
-        "optional_fields": [
+          "elapsed_ms",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -1546,12 +1873,13 @@
           "total",
           "ok",
           "failed",
-          "elapsed_ms"
-        ],
-        "optional_fields": [
+          "elapsed_ms",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       },
@@ -1562,12 +1890,13 @@
           "msg",
           "component",
           "operation",
-          "error"
-        ],
-        "optional_fields": [
+          "error",
           "tenant_id",
-          "scope_id"
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
+        "optional_fields": [],
         "controlled_fields": [],
         "internal_trace": false
       }
@@ -1585,7 +1914,11 @@
           "file",
           "elapsed_ms",
           "edge_count",
-          "unresolved_count"
+          "unresolved_count",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1599,7 +1932,11 @@
           "msg",
           "op",
           "file",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1613,7 +1950,11 @@
           "msg",
           "event",
           "file",
-          "size"
+          "size",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1626,7 +1967,11 @@
           "ts",
           "msg",
           "event",
-          "dir"
+          "dir",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1640,7 +1985,11 @@
           "msg",
           "event",
           "file",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1653,7 +2002,11 @@
           "ts",
           "msg",
           "phase",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1666,7 +2019,11 @@
           "ts",
           "msg",
           "language",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1678,7 +2035,11 @@
         "required_fields": [
           "ts",
           "msg",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1691,7 +2052,11 @@
           "ts",
           "msg",
           "event",
-          "error"
+          "error",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1704,7 +2069,11 @@
           "ts",
           "msg",
           "event",
-          "key"
+          "key",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1717,7 +2086,11 @@
           "ts",
           "msg",
           "event",
-          "version"
+          "version",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "project_id",
@@ -1734,11 +2107,14 @@
           "ts",
           "msg",
           "event",
-          "reason"
+          "reason",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
-          "request_id",
-          "tenant_id"
+          "request_id"
         ],
         "controlled_fields": [],
         "internal_trace": false
@@ -1751,7 +2127,11 @@
         "required_fields": [
           "timestamp",
           "code",
-          "message"
+          "message",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1769,7 +2149,11 @@
           "status",
           "returned",
           "lead",
-          "latency_ms"
+          "latency_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "profile",
@@ -1817,7 +2201,11 @@
           "label",
           "attempt",
           "attempts",
-          "duration_ms"
+          "duration_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [],
         "controlled_fields": [],
@@ -1836,7 +2224,11 @@
           "duration_ms",
           "error",
           "delay_ms",
-          "retryable"
+          "retryable",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "status"
@@ -1856,7 +2248,11 @@
           "attempts",
           "duration_ms",
           "error",
-          "retryable"
+          "retryable",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
         ],
         "optional_fields": [
           "status"

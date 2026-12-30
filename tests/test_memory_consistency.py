@@ -238,7 +238,14 @@ class ConsistencyApplyTest(_GraphCase):
         self.assertEqual(event["skipped_low_confidence"], 1)
         self.assertEqual(event["batches"], 1)
         self.assertFalse(event["truncated"])
-        self.assertEqual(validate_event("server", "memory_consistency", event), [])
+        from agent_gateway.core.identity import current_identity
+
+        self.assertEqual(
+            validate_event(
+                "server", "memory_consistency", {**event, **current_identity()}
+            ),
+            [],
+        )
 
     def test_contradiction_marks_dispute_and_retires_older(self) -> None:
         with (

@@ -47,8 +47,9 @@ def ensure_usage_db(context: TenantContext | None = None) -> None:
 
 
 def init_db(context: TenantContext | None = None) -> None:
-    os.makedirs(db_dir(context), exist_ok=True)
-    conn = sqlite3.connect(db_path(context))
+    ctx = context if context is not None else TenantContext.default_local()
+    os.makedirs(db_dir(ctx), exist_ok=True)
+    conn = sqlite3.connect(db_path(ctx))
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS api_usage (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -206,6 +207,11 @@ def init_db(context: TenantContext | None = None) -> None:
         if tenant_column not in columns:
             conn.execute(f"ALTER TABLE api_usage ADD COLUMN {tenant_column} TEXT")
             conn.commit()
+    conn.execute(
+        "UPDATE api_usage SET tenant_id = ? WHERE COALESCE(tenant_id, '') = ''",
+        (ctx.tenant_id,),
+    )
+    conn.commit()
     for scope_column in ("scope_id", "agent_id"):
         if scope_column not in columns:
             conn.execute(f"ALTER TABLE api_usage ADD COLUMN {scope_column} TEXT")

@@ -18,6 +18,8 @@
 | PLT-02 目标平台与统一验证 | script:.githooks/run_checks.py | ci:.github/workflows/ci.yml | 2026-12-30 |
 | PLT-03 路径与安全语义跨平台一致 | script:tests/platform/test_platform_paths.py | hook:.githooks/run_checks.py | 2026-12-30 |
 | PLT-04 依赖与契约平台中立 | script:scripts/check_docs.py | ci:.github/workflows/ci.yml | 2026-12-30 |
+| OBS-07 可观测性按身份维度可归属 | script:tests/test_observability_identity.py | hook:.githooks/run_checks.py | 2026-12-30 |
+| OBS-08 用量与成本按身份归因 | script:tests/test_observability_identity.py | hook:.githooks/run_checks.py | 2026-12-30 |
 
 ## 纯文本例外
 

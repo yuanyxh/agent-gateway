@@ -721,7 +721,10 @@ def conventions_contract() -> dict[str, object]:
             ),
         },
         "logging": {
-            "text_format": "%(asctime)s [%(levelname)s] %(message)s",
+            "text_format": (
+                "tenant_id=<id> user_id=<id> scope_id=<id> agent_id=<id> "
+                "%(asctime)s [%(levelname)s] %(message)s"
+            ),
             "jsonl": "one JSON object per line with ensure_ascii=false",
             "fields": legacy_logging_fields(),
         },

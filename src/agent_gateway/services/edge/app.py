@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 from typing import Any
 
 from mcp.server.transport_security import TransportSecuritySettings
@@ -22,8 +24,10 @@ from agent_gateway.core.conventions import (
     HEALTH_STATUS_OK,
     MCP_SERVICE_NAME,
     error_envelope,
+    format_utc_timestamp,
 )
-from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.log_utils import log_unattributed, setup_logging
+from agent_gateway.core.observability import Event
 from agent_gateway.core.principal import Principal, ScopeError
 from agent_gateway.core.scope import bind_identity, resolve_scope, scope_filter_for
 from agent_gateway.core.tenant import (
@@ -318,7 +322,23 @@ class EdgeApplication:
                 return
             raise
         except Exception as exc:  # noqa: BLE001
-            logger.warning("tenant resolution failed: %s", type(exc).__name__)
+            log_unattributed(
+                logger,
+                logging.WARNING,
+                json.dumps(
+                    {
+                        "ts": format_utc_timestamp(),
+                        "msg": Event.TENANT_RESOLUTION_FAILED,
+                        "event": Event.TENANT_RESOLUTION_FAILED,
+                        "error": type(exc).__name__,
+                        "tenant_id": "",
+                        "user_id": "",
+                        "scope_id": "",
+                        "agent_id": "",
+                    },
+                    ensure_ascii=False,
+                ),
+            )
             if kind in ("http", "websocket"):
                 response = JSONResponse(
                     error_envelope("tenant_invalid"), status_code=400
