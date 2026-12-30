@@ -610,6 +610,8 @@ def git_commit(message: str, stage: str = "") -> bool:
             capture_output=True,
             timeout=sum_constants.summary_git_timeout(),
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if r_add.returncode != 0:
             err = (r_add.stderr or "").strip()
@@ -620,6 +622,8 @@ def git_commit(message: str, stage: str = "") -> bool:
             capture_output=True,
             timeout=sum_constants.summary_git_timeout(),
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         out = ((r_cmt.stdout or "") + (r_cmt.stderr or "")).strip()
         if r_cmt.returncode == 0:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import shutil
 import sqlite3
 import tempfile
@@ -12,6 +11,8 @@ from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+from agent_gateway.core.platform import trash_dir as _platform_trash_dir
 
 DURABLE_BUSY_TIMEOUT_MS = 5000
 OPEN_ATTEMPTS = 5
@@ -172,7 +173,7 @@ def conn(
 def trash_dir(explicit: str | Path | None = None) -> Path:
     if explicit:
         return Path(explicit).expanduser()
-    return Path(os.path.expanduser("~")) / ".Trash"
+    return _platform_trash_dir()
 
 
 def _unique(path: Path) -> Path:

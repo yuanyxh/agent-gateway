@@ -12,6 +12,7 @@
 2. 读一次 `.agent/status.md` 的当前目标与阻塞；有活动计划时读 `.agent/plans/` 对应文件，未排期事项读 `.agent/backlog.md`；不要遍历 `.agent/`。
 3. 按下方加载策略取用本次任务命中的内容，未命中的不读。
 4. 做技术选型、升级、引入新依赖或新增技能前，读 `.agent/research.md` 的对应结论与来源；依赖升级另读 `.agent/upgrades.md`。
+5. 涉及平台差异（路径、锁、权限、进程、时区、命令、信号）时先读 `.agent/rules/platform.md`，改动统一收束到 `core/platform.py` 与 `services/ipc/transport.py`。
 
 ## 常驻约束
 

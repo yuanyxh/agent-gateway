@@ -12,6 +12,7 @@ from typing import Any
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.platform import private_dir
 from agent_gateway.core.principal import Principal, ScopeError, ScopeRef
 from agent_gateway.core.scope import (
     bind_identity,
@@ -33,6 +34,8 @@ from agent_gateway.services.ipc.protocol import (
     DEFAULT_RETRY_AFTER_MS,
     FRAME_CANCEL,
     FRAME_REQUEST,
+    HEALTH_LIGHT_CONCURRENCY,
+    LIGHT_METHODS,
     MAX_CONCURRENCY,
     MAX_HEAVY_PER_TENANT,
     MAX_QUEUE,
@@ -44,8 +47,10 @@ from agent_gateway.services.ipc.protocol import (
     parse_request,
 )
 from agent_gateway.services.ipc.transport import (
+    probe_endpoint,
     read_frame,
-    secure_socket,
+    start_listener,
+    stop_listener,
     write_frame,
 )
 
@@ -217,9 +222,13 @@ class IpcServer:
         heavy_per_tenant: int = MAX_HEAVY_PER_TENANT,
         queue_limit: int = MAX_QUEUE,
         service_name: str = "ipc",
+        context: TenantContext | None = None,
+        role: str = "",
     ) -> None:
         self.dispatcher = dispatcher
         self.socket_path = socket_path
+        self.context = context
+        self.role = role
         self.service_name = service_name
         self._allowed: dict[str, TenantContext] | None = (
             {context.tenant_id: context for context in contexts}
@@ -227,6 +236,11 @@ class IpcServer:
             else None
         )
         self._budget = _Budget(max_concurrency, heavy_per_tenant, queue_limit)
+        self._light_budget = _Budget(
+            HEALTH_LIGHT_CONCURRENCY,
+            HEALTH_LIGHT_CONCURRENCY,
+            queue_limit,
+        )
         self._server: asyncio.AbstractServer | None = None
         self._connections: set[_Connection] = set()
         self._tasks: dict[str, asyncio.Task[Any]] = {}
@@ -302,16 +316,21 @@ class IpcServer:
                 )
             )
             return
+        budget = self._light_budget if request.method in LIGHT_METHODS else self._budget
+        try:
+            await budget.acquire(request.tenant.tenant_id, registered.heavy)
+        except IpcError as exc:
+            await send(error_frame(request.request_id, exc))
+            return
         try:
             self._validate_tenant(request.tenant, request.principal, request.scope)
         except IpcError as exc:
+            budget.release(request.tenant.tenant_id, registered.heavy)
             await send(error_frame(request.request_id, exc))
             return
-        try:
-            await self._budget.acquire(request.tenant.tenant_id, registered.heavy)
-        except IpcError as exc:
-            await send(error_frame(request.request_id, exc))
-            return
+        except BaseException:
+            budget.release(request.tenant.tenant_id, registered.heavy)
+            raise
         cancelled = False
 
         async def on_progress(value: int, total: int, message: str) -> None:
@@ -417,7 +436,7 @@ class IpcServer:
                 )
             )
         finally:
-            self._budget.release(request.tenant.tenant_id, registered.heavy)
+            budget.release(request.tenant.tenant_id, registered.heavy)
 
     async def _read_connection(self, conn: _Connection) -> None:
         while not self._stopping:
@@ -486,33 +505,33 @@ class IpcServer:
         if self.socket_path is None:
             raise ValueError("socket_path is required")
         self._stopping = False
-        directory = os.path.dirname(os.path.abspath(self.socket_path))
-        if directory and not os.path.isdir(directory):
-            os.makedirs(directory, mode=0o700, exist_ok=True)
-            try:
-                os.chmod(directory, 0o700)
-            except OSError:
-                pass
-        if os.path.exists(self.socket_path):
-            probe = asyncio.open_unix_connection(self.socket_path)
-            try:
-                probe_reader, probe_writer = await asyncio.wait_for(probe, 0.5)
-            except Exception:
+        if not self.socket_path.startswith("tcp:"):
+            directory = os.path.dirname(os.path.abspath(self.socket_path))
+            if directory and not os.path.isdir(directory):
+                os.makedirs(directory, exist_ok=True)
+                private_dir(directory)
+            if os.path.exists(self.socket_path):
+                probe = probe_endpoint(self.socket_path)
                 try:
-                    os.unlink(self.socket_path)
-                except OSError:
-                    pass
-            else:
-                probe_writer.close()
-                try:
-                    await probe_writer.wait_closed()
+                    probe_reader, probe_writer = await asyncio.wait_for(probe, 0.5)
                 except Exception:
-                    pass
-                raise RuntimeError(f"ipc socket already in use: {self.socket_path}")
-        self._server = await asyncio.start_unix_server(
-            self._handle_connection, path=self.socket_path
+                    try:
+                        os.unlink(self.socket_path)
+                    except OSError:
+                        pass
+                else:
+                    probe_writer.close()
+                    try:
+                        await probe_writer.wait_closed()
+                    except Exception:
+                        pass
+                    raise RuntimeError(f"ipc socket already in use: {self.socket_path}")
+        self._server = await start_listener(
+            self.socket_path,
+            self._handle_connection,
+            context=self.context,
+            role=self.role,
         )
-        secure_socket(self.socket_path)
         self.started = True
 
     async def stop(self, *, cleanup_socket: bool = True) -> None:
@@ -534,13 +553,13 @@ class IpcServer:
         for conn in connections:
             await conn.close()
         self._connections.clear()
-        if server is not None:
-            await server.wait_closed()
-        if cleanup_socket and self.socket_path:
-            try:
-                os.unlink(self.socket_path)
-            except OSError:
-                pass
+        if cleanup_socket and self.socket_path and server is not None:
+            await stop_listener(
+                server,
+                self.socket_path,
+                context=self.context,
+                role=self.role,
+            )
         self._stop_event.set()
         self.started = False
 

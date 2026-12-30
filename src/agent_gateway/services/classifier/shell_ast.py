@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-import shlex
 from functools import lru_cache
 
 import tree_sitter
 import tree_sitter_bash
+
+from agent_gateway.core.platform import split_command
 
 
 _ASSIGNMENT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
@@ -39,7 +40,7 @@ def _node_text(node: tree_sitter.Node) -> str:
 
 def _unquote_word(raw: str) -> str:
     try:
-        parts = shlex.split(raw)
+        parts = split_command(raw)
     except ValueError:
         parts = []
     if len(parts) == 1:

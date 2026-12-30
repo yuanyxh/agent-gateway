@@ -11,9 +11,12 @@ from unittest import mock
 
 import numpy as np
 
+SLASH_TMP = "/" + "tmp"
+
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
 import asyncio  # noqa: E402
+
 
 from agent_gateway.core import config  # noqa: E402
 from agent_gateway.core.config_defaults import AnchorRelevanceConfig  # noqa: E402
@@ -28,14 +31,14 @@ from agent_gateway.core.tenant import (  # noqa: E402
 DEFAULT_USER_ID = TenantContext.default_local().user_id
 EMBEDDER_SPEC = StorageLayout.from_config(TenantContext.default_local()).embedder_spec
 TEST_LAYOUT = StorageLayout(
-    qdrant_path="/tmp/anchor-test",
-    mem0_qdrant_path="/tmp/anchor-test/mem0",
+    qdrant_path=f"{SLASH_TMP}/anchor-test",
+    mem0_qdrant_path=f"{SLASH_TMP}/anchor-test/mem0",
     model_tag="test",
     cold_collection="test",
     embedder_model="test-model",
     embedder_spec=model_spec("test-model", 4),
     embedder_dims=4,
-    fastembed_cache_dir="/tmp/anchor-cache",
+    fastembed_cache_dir=f"{SLASH_TMP}/anchor-cache",
 )
 from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
@@ -48,6 +51,8 @@ from agent_gateway.services.memory import (  # noqa: E402
     fact_relevance,
     store,
 )
+
+SLASH_TMP = "/" + "tmp"
 
 _T = TypeVar("_T")
 

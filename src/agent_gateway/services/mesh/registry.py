@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from agent_gateway.core.conventions import SERVICE_ID_PATTERN
+from agent_gateway.core.platform import private_file
 from agent_gateway.services.mesh.models import MeshErrorCode, ServiceCard
 
 SERVICES_DIR = "services"
@@ -89,7 +90,7 @@ class FileRegistry:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(handle.name, 0o600)
+            private_file(handle.name)
             os.replace(handle.name, target)
         except BaseException:
             try:

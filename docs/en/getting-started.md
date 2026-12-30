@@ -4,7 +4,7 @@ This guide walks you from installation to a running agent-gateway instance, a he
 
 ## Requirements
 
-- Python 3.12 or newer, with the ability to create a virtual environment.
+- Python 3.12 or newer on Windows, macOS, or Linux, with the ability to create a virtual environment.
 - A writable local directory for configuration, Qdrant data, caches, and logs; optional MCP client or `curl`; no Node.js is required.
 
 ## Install
@@ -15,7 +15,8 @@ Install from source into a virtual environment:
 git clone https://github.com/demo-user/agent-gateway.git
 cd agent-gateway
 python -m venv .venv
-. .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS / Linux: . .venv/bin/activate
 pip install -e ".[proxy,memory,server]"
 ```
 
@@ -32,9 +33,18 @@ The wheel ships prompts and locale files, so a host can install it into an isola
 
 `GATEWAY_HOME` defaults to `~/.config/agent-gateway`, and the config file is `$GATEWAY_HOME/agent-gateway.yaml` (set `GATEWAY_CONFIG` to use another file). The cache and log root `GATEWAY_CACHE` defaults to `~/.cache/agent-gateway`.
 
+On macOS / Linux:
+
 ```bash
 mkdir -p ~/.config/agent-gateway
 export GATEWAY_HOME="$HOME/.config/agent-gateway"
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:GATEWAY_HOME = "$env:APPDATA\agent-gateway"
+New-Item -ItemType Directory -Force -Path $env:GATEWAY_HOME
 ```
 
 Write a minimal config:

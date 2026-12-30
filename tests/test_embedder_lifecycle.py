@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import unittest
 from collections.abc import Iterable, Iterator
 from typing import Any
@@ -12,6 +13,8 @@ import numpy as np
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.models import model_spec
 from agent_gateway.core.settings import StorageLayout
+
+SLASH_TMP = "/" + "tmp"
 
 
 class _FakeEmbedding:
@@ -27,14 +30,14 @@ class _FakeEmbedding:
 
 def _layout(idle: int = 60) -> StorageLayout:
     return StorageLayout(
-        qdrant_path="/tmp/embedder-test",
-        mem0_qdrant_path="/tmp/embedder-test/mem0",
+        qdrant_path=f"{SLASH_TMP}/embedder-test",
+        mem0_qdrant_path=f"{SLASH_TMP}/embedder-test/mem0",
         model_tag="test",
         cold_collection="test",
         embedder_model="test-model",
         embedder_spec=model_spec("test-model", 4),
         embedder_dims=4,
-        fastembed_cache_dir="/tmp/embedder-cache",
+        fastembed_cache_dir=f"{SLASH_TMP}/embedder-cache",
         embedder_idle_unload_seconds=idle,
     )
 

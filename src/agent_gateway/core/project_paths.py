@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.platform import is_absolute_path, path_within
 from agent_gateway.core.principal import ScopeError
 
 DEFAULT_STATE_DIR = ".agent-gateway"
@@ -57,19 +58,15 @@ def project_state_dir(project_root: str, context: Any = None) -> Path:
     raw = _name(ctx)
     if raw:
         expanded = os.path.expanduser(raw)
-        if os.path.isabs(expanded):
+        if is_absolute_path(expanded):
             raise ScopeError(
                 "project state dir must be relative", code="project_path_denied"
             )
         candidate = os.path.abspath(os.path.join(tenant_root, expanded))
         resolved = os.path.realpath(candidate)
-        try:
-            inside = (
-                os.path.commonpath([candidate, tenant_root]) == tenant_root
-                and os.path.commonpath([resolved, tenant_root]) == tenant_root
-            )
-        except ValueError:
-            inside = False
+        inside = path_within(tenant_root, candidate) and path_within(
+            tenant_root, resolved
+        )
         if not inside or candidate == tenant_root or resolved == tenant_root:
             raise ScopeError(
                 "project state dir escapes tenant root", code="project_path_denied"

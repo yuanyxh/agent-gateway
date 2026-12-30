@@ -26,11 +26,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shlex
 from dataclasses import dataclass
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.platform import split_command
 from agent_gateway.core.config_defaults import (
     SEARCH_ENGINE_DEFAULTS,
     SEARCH_ORDER_DEFAULTS,
@@ -114,7 +114,7 @@ def _merge_providers(base: dict[str, ProviderSpec], overrides: dict[str, Any]) -
             continue
         command = raw.get("command", ())
         if isinstance(command, str):
-            command = shlex.split(command)
+            command = split_command(command)
         if not command:
             base.pop(str(name), None)
             continue

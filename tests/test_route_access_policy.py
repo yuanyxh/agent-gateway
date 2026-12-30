@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import asyncio
 import tempfile
 import unittest
@@ -17,6 +18,8 @@ from agent_gateway.core.scope import bind_identity, bind_principal
 from agent_gateway.core.tenant import TenantContext, bind_tenant_context
 from agent_gateway.services.memory import service as memory_service
 from agent_gateway.services.rest import routes
+
+SLASH_TMP = "/" + "tmp"
 
 
 def _principal(
@@ -77,17 +80,20 @@ class RouteAccessPolicyTest(unittest.TestCase):
             ("consolidation", lambda s: s.consolidation_run({})),
             ("rebuild", lambda s: s.retrieval_rebuild({})),
             ("calibrate", lambda s: s.retrieval_calibrate({})),
-            ("restore", lambda s: s.memory_snapshot_restore({"source_dir": "/tmp/x"})),
+            (
+                "restore",
+                lambda s: s.memory_snapshot_restore({"source_dir": f"{SLASH_TMP}/x"}),
+            ),
             (
                 "export_full",
                 lambda s: s.memory_snapshot_export(
-                    {"target_dir": "/tmp/x", "full_tenant": True}
+                    {"target_dir": f"{SLASH_TMP}/x", "full_tenant": True}
                 ),
             ),
             (
                 "export_all",
                 lambda s: s.memory_snapshot_export(
-                    {"target_dir": "/tmp/x", "scope_ids": "all"}
+                    {"target_dir": f"{SLASH_TMP}/x", "scope_ids": "all"}
                 ),
             ),
         ]

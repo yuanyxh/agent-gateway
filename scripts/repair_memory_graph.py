@@ -1064,17 +1064,21 @@ def run(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", default=None)
-    parser.add_argument("--trash-dir", default=str(Path.home() / ".Trash"))
+    parser.add_argument("--trash-dir", default=None)
     parser.add_argument("--projects-file", default=None)
     parser.add_argument("--worker-socket", default="")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-metadata", action="store_true")
+    from agent_gateway.core.platform import trash_dir as _platform_trash_dir
+
     args = parser.parse_args()
     report = run(
         Path(args.db or default_db()).expanduser(),
         apply=args.apply and not args.dry_run,
-        trash_dir=Path(args.trash_dir).expanduser(),
+        trash_dir=Path(args.trash_dir).expanduser()
+        if args.trash_dir
+        else _platform_trash_dir(),
         worker_socket=args.worker_socket,
         projects_file=(
             args.projects_file if args.projects_file is not None else default_projects()

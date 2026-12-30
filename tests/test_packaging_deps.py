@@ -41,7 +41,8 @@ class PackagingDependencyTest(unittest.TestCase):
             for module in item["module"]
         ]
         self.assertEqual(
-            sorted(missing), sorted(["yaml", "mem0", "mem0.*", "jieba", "onnxruntime"])
+            sorted(missing),
+            sorted(["yaml", "mem0", "mem0.*", "jieba", "onnxruntime", "psutil"]),
         )
 
 

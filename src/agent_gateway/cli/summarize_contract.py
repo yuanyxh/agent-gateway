@@ -95,8 +95,8 @@ def summarize_contract() -> dict[str, Any]:
             "single_instance": {
                 "file": storage.SUMMARIZE_LOCK_FILE,
                 "path": "<GATEWAY_HOME>/summarize.lock",
-                "mechanism": "fcntl.flock",
-                "mode": "LOCK_EX|LOCK_NB",
+                "mechanism": "advisory_file_lock",
+                "mode": "exclusive|non_blocking",
                 "busy_behavior": "returns early with skip message",
             },
             "throttle": {

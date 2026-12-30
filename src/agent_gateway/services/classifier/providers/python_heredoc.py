@@ -7,11 +7,17 @@ the decision is made by YAML policy rules.
 from __future__ import annotations
 
 import ast
-import posixpath
-import shlex
 import warnings
 from collections.abc import Mapping
 
+from agent_gateway.core.platform import (
+    is_absolute_path,
+    logical_join,
+    logical_normpath,
+    normalize_separators,
+    path_within,
+    split_command,
+)
 from agent_gateway.core.types import JsonValue
 from agent_gateway.services.classifier.models import ActionInput
 from agent_gateway.services.classifier.shell_ast import collect_heredoc_details
@@ -77,7 +83,7 @@ _REJECTED_PATH_METHODS = frozenset(
 
 def _is_plain_python_heredoc_command(command: str) -> bool:
     try:
-        argv = shlex.split(command)
+        argv = split_command(command)
     except ValueError:
         return False
     if not argv:
@@ -104,7 +110,7 @@ def _literal_path(node: ast.AST) -> str | None:
         left = _literal_path(node.left)
         right = _literal_path(node.right)
         if left is not None and right is not None:
-            return posixpath.join(left, right)
+            return logical_join(left, right)
     return None
 
 
@@ -123,17 +129,14 @@ def _path_is_safe(target: str, allowed_prefixes: tuple[str, ...]) -> bool:
         return False
     if target.startswith("~"):
         return False
-    if target.startswith("/"):
-        normalized = posixpath.normpath(target)
-        for prefix in allowed_prefixes:
-            base = posixpath.normpath(prefix)
-            if base == "/":
-                continue
-            if normalized == base or normalized.startswith(base.rstrip("/") + "/"):
-                return True
-        return False
-    normalized = posixpath.normpath(target)
-    return normalized != ".." and not normalized.startswith("../")
+    normalized = normalize_separators(target)
+    if is_absolute_path(target):
+        return any(
+            is_absolute_path(prefix) and path_within(prefix, normalized)
+            for prefix in allowed_prefixes
+        )
+    logical = logical_normpath(normalized)
+    return logical != ".." and not logical.startswith("../")
 
 
 def _constant_mode(node: ast.AST | None) -> str:

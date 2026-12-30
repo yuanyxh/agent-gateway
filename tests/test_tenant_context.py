@@ -155,6 +155,22 @@ class TenantValidationTest(unittest.TestCase):
             with self.assertRaises(TenantError):
                 validate_tenant_root(root + "/missing/..")
 
+    def test_windows_root_and_boundary_semantics(self) -> None:
+        from agent_gateway.core import platform as plat
+
+        with mock.patch.object(plat, "WINDOWS", True):
+            self.assertEqual(
+                validate_tenant_root(r"C:\Users\demo\notes"), "C:/Users/demo/notes"
+            )
+            self.assertEqual(
+                ensure_within_root(r"C:\Users\demo\notes", r"sub\file.md"),
+                "C:/Users/demo/notes/sub/file.md",
+            )
+            with self.assertRaises(TenantError):
+                ensure_within_root(r"C:\Users\demo\notes", r"..\notes2\x")
+            with self.assertRaises(TenantError):
+                validate_tenant_root("C:" + chr(92))
+
     def test_resolvers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             local = TenantContext("local", "u", tmp)

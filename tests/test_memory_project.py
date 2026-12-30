@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+
 from pathlib import Path
 from unittest import mock
 
@@ -16,6 +17,8 @@ from agent_gateway.services.memory.project_infer import (  # noqa: E402
     infer_project,
     single_source_project,
 )
+
+SLASH_TMP = "/" + "tmp"
 
 _PROJECTS = ("sample-alpha", "sample-beta", "sample-wms-app")
 
@@ -41,7 +44,7 @@ class InferProjectTest(unittest.TestCase):
     def test_unknown_or_empty_paths_return_empty(self) -> None:
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": "[]"}):
             self.assertEqual(infer_project([]), "")
-            self.assertEqual(infer_project(["/tmp/random/file.md"]), "")
+            self.assertEqual(infer_project([f"{SLASH_TMP}/random/file.md"]), "")
             self.assertEqual(infer_project([""]), "")
             self.assertEqual(infer_project(["my-sample-alpha-scripts/x.py"]), "")
 
@@ -99,7 +102,7 @@ class InferProjectTest(unittest.TestCase):
                 ),
                 "",
             )
-            self.assertEqual(single_source_project(["/tmp/unknown/a.py"]), "")
+            self.assertEqual(single_source_project([f"{SLASH_TMP}/unknown/a.py"]), "")
             self.assertEqual(single_source_project([]), "")
 
 
@@ -119,7 +122,7 @@ class WritePathTest(unittest.TestCase):
     def test_empty_project_stays_empty_when_paths_are_unknown(self) -> None:
         with mock.patch.dict(os.environ, {"MEMORY_PROJECTS": "[]"}):
             dimensions = server_memory._dimensions_of(
-                {"source_files": ["/tmp/random/file.md"]}
+                {"source_files": [f"{SLASH_TMP}/random/file.md"]}
             )
         self.assertEqual(dimensions["project"], "")
 

@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import subprocess
 import urllib.error
 import urllib.parse
@@ -22,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.platform import split_command
 from agent_gateway.core.conventions import (
     ERROR_ALL_TIERS_FAILED,
     ERROR_BLOCKED,
@@ -352,7 +352,7 @@ def _renderer_spec() -> RendererSpec | None:
                 raw = parsed
     command = raw.get("command", ())
     if isinstance(command, str):
-        command = shlex.split(command)
+        command = split_command(command)
     if not command:
         return None
     try:
@@ -376,6 +376,8 @@ def _fetch_rendered(url: str) -> tuple[str, str]:
             command,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=spec.timeout + 5,
         )
     except subprocess.TimeoutExpired as exc:

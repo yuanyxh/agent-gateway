@@ -5,15 +5,23 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import signal
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import daemon, storage
 from agent_gateway.core.conventions import HEALTH_STATUS_OK, PACKAGE_NAME
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.platform import (
+    install_async_stop_handlers,
+    remove_async_stop_handlers,
+    PlatformLockBusy,
+    file_lock,
+    private_dir,
+    private_file,
+)
 from agent_gateway.core.tenant import (
     TenantContext,
     TenantError,
@@ -43,44 +51,30 @@ class WorkerLockError(RuntimeError):
 class _TenantLock:
     def __init__(self, context: TenantContext) -> None:
         self.path = context.path(storage.RUN_DIR, f"{ROLE_SCHEDULER_WORKER}.lock")
-        self._handle: Any = None
+        self._lock: Any = None
 
     def acquire(self) -> None:
-        import fcntl
-
-        os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
-        handle = open(self.path, "a+", encoding="utf-8")
+        private_dir(os.path.dirname(self.path))
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            handle.close()
+            self._lock = file_lock(self.path, blocking=False)
+            self._lock.__enter__()
+        except PlatformLockBusy as exc:
             raise WorkerLockError(
                 f"scheduler-worker already active for tenant at {self.path}"
             ) from exc
-        handle.seek(0)
-        handle.truncate()
-        handle.write(json.dumps({"pid": os.getpid(), "started_at": time.time()}))
-        handle.flush()
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
-        self._handle = handle
+        Path(self.path).write_text(
+            json.dumps({"pid": os.getpid(), "started_at": time.time()}),
+            encoding="utf-8",
+        )
+        private_file(self.path)
 
     def release(self) -> None:
-        if self._handle is None:
-            return
-        try:
-            import fcntl
-
-            fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
-        except Exception:
-            pass
-        try:
-            self._handle.close()
-        except Exception:
-            pass
-        self._handle = None
+        if self._lock is not None:
+            try:
+                self._lock.__exit__(None, None, None)
+            except Exception:
+                pass
+            self._lock = None
         try:
             os.unlink(self.path)
         except OSError:
@@ -190,6 +184,8 @@ class SchedulerWorker:
                     socket_path=state.socket_path,
                     contexts=[state.context],
                     service_name=SERVICE_NAME,
+                    context=state.context,
+                    role=ROLE_SCHEDULER_WORKER,
                 )
                 await server.start()
                 state.server = server
@@ -297,17 +293,9 @@ async def serve(
         else [context or TenantContext.default_local()]
     )
     stop = stop_event or asyncio.Event()
-    loop = asyncio.get_running_loop()
     registered_signals: list[int] = []
     if stop_event is None:
-        for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", None)):
-            if sig is None:
-                continue
-            try:
-                loop.add_signal_handler(sig, stop.set)
-                registered_signals.append(int(sig))
-            except (NotImplementedError, RuntimeError):
-                pass
+        registered_signals = install_async_stop_handlers(stop)
     worker = SchedulerWorker(
         selected_contexts,
         memory_client=memory_client,
@@ -354,11 +342,7 @@ async def serve(
         await worker.wait()
     finally:
         await worker.stop()
-        for sig in registered_signals:
-            try:
-                loop.remove_signal_handler(sig)
-            except Exception:
-                pass
+        remove_async_stop_handlers(registered_signals)
     return 0
 
 

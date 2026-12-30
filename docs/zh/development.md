@@ -45,14 +45,14 @@ env -u GATEWAY_CONFIG GATEWAY_HOME="$TMP" GATEWAY_CACHE="$TMP/cache" QDRANT_PATH
 
 启用 `git config core.hooksPath .githooks` 后，提交前自动执行：
 
-- `pre-commit`：依次运行 `ruff format --check src tests scripts`、`ruff check src tests scripts`、`mypy`、`scripts/check_overfitting.py` 与 `scripts/check_docs.py`；优先使用 `.venv/bin/` 下的工具，不存在时回退系统命令。
-- `commit-msg`：校验首行符合 `类型(范围): 摘要`，允许类型为 `feat`、`fix`、`refactor`、`test`、`docs`、`chore`、`perf`、`build`；`Merge ...`、`Revert ...`、`fixup! ...`、`squash! ...` 直接放行。
+- `pre-commit`：调用 `.githooks/run_checks.py`，依次执行 `ruff format --check src tests scripts`、`ruff check src tests scripts`、`mypy`、`scripts/check_overfitting.py`、`scripts/check_docs.py`、`tests/test_platform_guard.py`、`--check-contracts` 与 `--check-config-schema`；优先使用 `.venv/bin/` 下的工具，不存在时回退系统命令。
+- `commit-msg`：调用 `.githooks/run_checks.py --commit-msg`，校验首行符合 `类型(范围): 摘要`，允许类型为 `feat`、`fix`、`refactor`、`test`、`docs`、`chore`、`perf`、`build`；`Merge ...`、`Revert ...`、`fixup! ...`、`squash! ...` 直接放行。
 
 ## 持续集成
 
-`.github/workflows/ci.yml` 在推送与拉取请求时运行，步骤为：检出代码并安装 Python 3.12 → 升级 pip、安装 ruff → `pip install -e ".[dev,proxy,memory,server]"` → `ruff format --check` 与 `ruff check` → `mypy` → `scripts/check_overfitting.py` 与 `scripts/check_docs.py` → 全量 `unittest discover` → `python -m build`。
+`.github/workflows/ci.yml` 在 `ubuntu-latest`、`macos-latest`、`windows-latest` 三平台运行同一入口 `python .githooks/run_checks.py --all --build`（包含格式化、静态检查、类型检查、反过拟合、文档检查、平台门禁、契约与配置校验、全量 `unittest discover` 与 `python -m build`）。Windows 作业不依赖 bash 钩子。
 
-GitHub Actions 可能由维护者关闭，此时以本地质量门命令为准。CI 当前不包含 `--check-contracts` 与 `--check-config-schema`，提交前请在本地完整执行。
+GitHub Actions 可能由维护者关闭，此时以本地同一命令为准。
 
 ## 测试布局与运行
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
 import tempfile
 import unittest
@@ -10,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from agent_gateway.core import config_loader
+from agent_gateway.core.platform import PlatformLockBusy
 from agent_gateway.services.graph import indexer_marker, project_scan, refresh
 
 
@@ -121,7 +121,9 @@ class RefreshTest(unittest.TestCase):
         with (
             mock.patch.object(indexer_marker, "has_active", side_effect=[False, False]),
             mock.patch.object(project_scan, "sync") as sync,
-            mock.patch.object(fcntl, "flock", side_effect=BlockingIOError),
+            mock.patch.object(
+                refresh, "file_lock", side_effect=PlatformLockBusy("busy")
+            ),
         ):
             refresh._run_refresh(str(self.root))
         sync.assert_not_called()

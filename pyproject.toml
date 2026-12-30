@@ -16,6 +16,7 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
@@ -28,6 +29,11 @@ dependencies = [
     "cryptography>=42",
     "pathspec>=1.1",
     "PyYAML>=6.0.3",
+    "filelock>=4.7",
+    "platformdirs>=4.16",
+    "psutil>=6.1",
+    "portalocker>=2.8",
+    "tzdata>=2025.2; sys_platform == 'win32'",
     "tree-sitter>=0.27,<0.28",
     "tree-sitter-python>=0.25,<0.26",
     # Graph parsers pin their own grammars; none ship in the language pack.
@@ -97,5 +103,5 @@ files = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["yaml", "mem0", "mem0.*", "jieba", "onnxruntime"]
+module = ["yaml", "mem0", "mem0.*", "jieba", "onnxruntime", "psutil"]
 ignore_missing_imports = true

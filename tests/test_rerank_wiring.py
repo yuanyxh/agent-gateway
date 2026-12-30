@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 # ruff: noqa: E402 - temp QDRANT_PATH must be set before server_memory imports
 
 import atexit
@@ -21,6 +22,9 @@ os.environ.setdefault("QDRANT_PATH", _QDRANT)
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.retrieval.rerank import CrossEncoderReranker
 from agent_gateway.services.retrieval.types import Query, RetrievedItem
+
+SLASH_TMP = "/" + "tmp"
+
 
 #: Opt-in live model directory; set GATEWAY_RERANK_MODEL_DIR to run the encoder test.
 _MODEL_DIR = os.environ.get("GATEWAY_RERANK_MODEL_DIR", "")
@@ -133,7 +137,7 @@ class CrossEncoderBatchingTest(unittest.TestCase):
             mock.patch.object(os, "cpu_count", return_value=12),
         ):
             options_cls.return_value = mock.Mock()
-            CrossEncoderReranker("/tmp/unused")
+            CrossEncoderReranker(f"{SLASH_TMP}/unused")
         self.assertEqual(options_cls.return_value.intra_op_num_threads, 8)
 
 

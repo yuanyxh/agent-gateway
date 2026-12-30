@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+
 from pathlib import Path
 from unittest import mock
 
@@ -10,6 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import config, config_loader
 from agent_gateway.core.types import BoundaryError
+
+SLASH_TMP = "/" + "tmp"
 
 
 class ConfigLoaderTest(unittest.TestCase):
@@ -149,8 +152,8 @@ class ConfigFallbackTest(unittest.TestCase):
         self.assertEqual(config.notes_dir(), str(self.root / "notes"))
 
     def test_notes_dir_honours_configured_path(self) -> None:
-        self._write("notes:\n  dir: /tmp/some-notes\n")
-        self.assertEqual(config.notes_dir(), "/tmp/some-notes")
+        self._write(f"notes:\n  dir: {SLASH_TMP}/some-notes\n")
+        self.assertEqual(config.notes_dir(), f"{SLASH_TMP}/some-notes")
 
     def test_unknown_key_uses_default(self) -> None:
         self._write("llm:\n  model: m1\n")

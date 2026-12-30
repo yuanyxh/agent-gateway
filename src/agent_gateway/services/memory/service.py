@@ -27,6 +27,7 @@ from agent_gateway.core.conventions import (
 )
 from agent_gateway.core.embedder import embed_doc, embed_query
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.platform import path_within
 from agent_gateway.core.memory_lifecycle import visible_to
 from agent_gateway.core.observability import Event, event_fields
 from agent_gateway.core.scope import (
@@ -1402,7 +1403,7 @@ class MemoryService:
             return ""
         root = os.path.realpath(notes_dir)
         path = os.path.realpath(os.path.join(root, rel))
-        if path != root and not path.startswith(root + os.sep):
+        if not path_within(root, path):
             return ""
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:

@@ -32,7 +32,11 @@ from agent_gateway.services.ipc.protocol import (
     decode_frame,
     new_request_id,
 )
-from agent_gateway.services.ipc.transport import parse_ndjson_line, write_frame
+from agent_gateway.services.ipc.transport import (
+    connect_endpoint,
+    parse_ndjson_line,
+    write_frame,
+)
 
 logger = setup_logging("server")
 
@@ -78,10 +82,14 @@ class IpcClient:
         http_url: str | None = None,
         connect_timeout_s: float = CONNECT_TIMEOUT_S,
         default_timeout_s: float = DEFAULT_TIMEOUT_S,
+        context: TenantContext | None = None,
+        role: str = "",
     ) -> None:
         if not socket_path and not http_url:
             raise ValueError("socket_path or http_url is required")
         self.socket_path = socket_path
+        self.context = context
+        self.role = role
         self.http_url = http_url.rstrip("/") if http_url else None
         self.connect_timeout_s = connect_timeout_s
         self.default_timeout_s = default_timeout_s
@@ -114,7 +122,9 @@ class IpcClient:
                 raise IpcError(IPC_WORKER_UNAVAILABLE, "no socket configured")
             try:
                 reader, writer = await asyncio.wait_for(
-                    asyncio.open_unix_connection(self.socket_path),
+                    connect_endpoint(
+                        self.socket_path, context=self.context, role=self.role
+                    ),
                     self.connect_timeout_s,
                 )
             except (OSError, asyncio.TimeoutError) as exc:
@@ -287,7 +297,10 @@ class IpcClient:
         if self._writer is None or self._writer.is_closing():
             return
         try:
-            await self._send_frame({"type": FRAME_CANCEL, "request_id": request_id})
+            await asyncio.wait_for(
+                self._send_frame({"type": FRAME_CANCEL, "request_id": request_id}),
+                timeout=0.1,
+            )
         except Exception:
             pass
 

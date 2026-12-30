@@ -25,7 +25,7 @@
 
 ## 环境要求
 
-- Python 3.12 或更高版本。
+- Windows、macOS 或 Linux 上的 Python 3.12 或更高版本。
 - 一个可写的本地目录，用于存放配置、数据、缓存与日志。
 - 不需要 Node.js 或任何 JavaScript 运行时。
 
@@ -35,7 +35,8 @@
 git clone https://github.com/demo-user/agent-gateway.git
 cd agent-gateway
 python -m venv .venv
-. .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS / Linux: . .venv/bin/activate
 pip install -e ".[proxy,memory,server]"
 ```
 

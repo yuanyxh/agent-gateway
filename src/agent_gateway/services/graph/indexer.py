@@ -10,7 +10,6 @@ from agent_gateway.core.conventions import format_utc_timestamp
 
 import json
 import os
-import signal
 import sys
 import time
 import traceback
@@ -20,6 +19,12 @@ from typing import Any
 
 from agent_gateway.core import project_paths
 from agent_gateway.core.observability import Event
+from agent_gateway.core.platform import (
+    is_absolute_path,
+    normalize_separators,
+    path_within,
+)
+from agent_gateway.core.signals import capture_stop_handlers, ignore_stop_signals
 from agent_gateway.core.conventions import (
     ERROR_BAD_REQUEST,
     ERROR_CONTENT_HASH_MISMATCH,
@@ -84,14 +89,14 @@ def _index_for(req: dict[str, Any]) -> ProjectIndex:
 def _normalize_path(index: ProjectIndex, raw: object) -> tuple[str, str]:
     if not isinstance(raw, str) or not raw.strip():
         raise ProtocolError(ERROR_BAD_REQUEST, "path is required")
-    rel = raw.replace("\\", "/")
-    if os.path.isabs(rel):
+    rel = normalize_separators(raw)
+    if is_absolute_path(rel):
         rel = os.path.relpath(rel, index.root)
     rel = os.path.normpath(rel).replace(os.sep, "/")
-    if rel == ".." or rel.startswith("../") or os.path.isabs(rel):
+    if rel == ".." or rel.startswith("../") or is_absolute_path(rel):
         raise ProtocolError(ERROR_PATH_OUTSIDE_ROOT, f"path escapes root: {raw}")
     full = os.path.realpath(os.path.join(index.root, rel))
-    if full != index.root and not full.startswith(index.root + os.sep):
+    if not path_within(index.root, full):
         raise ProtocolError(ERROR_PATH_OUTSIDE_ROOT, f"path escapes root: {raw}")
     return rel, full
 
@@ -545,8 +550,7 @@ def _install_stop_handlers() -> None:
     def _stop(_signum: int, _frame: FrameType | None) -> None:
         raise SystemExit(0)
 
-    signal.signal(signal.SIGTERM, _stop)
-    signal.signal(signal.SIGINT, _stop)
+    capture_stop_handlers(_stop)
 
 
 def main() -> int:
@@ -569,8 +573,7 @@ def main() -> int:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()
     finally:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        ignore_stop_signals()
         if registered:
             try:
                 indexer_marker.unregister(root)

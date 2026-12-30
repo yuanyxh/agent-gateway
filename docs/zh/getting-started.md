@@ -4,7 +4,7 @@
 
 ## 环境要求
 
-- Python 3.12 或更高版本，并能创建虚拟环境。
+- Windows、macOS 或 Linux 上的 Python 3.12 或更高版本，并能创建虚拟环境。
 - 可写的本地目录用于存放配置、Qdrant 数据、缓存与日志；可选 MCP 客户端或 `curl`；不需要 Node.js。
 
 ## 安装
@@ -15,7 +15,8 @@
 git clone https://github.com/demo-user/agent-gateway.git
 cd agent-gateway
 python -m venv .venv
-. .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS / Linux: . .venv/bin/activate
 pip install -e ".[proxy,memory,server]"
 ```
 
@@ -32,9 +33,18 @@ wheel 内含提示词与语言包，宿主可在隔离虚拟环境中按模块�
 
 `GATEWAY_HOME` 默认是 `~/.config/agent-gateway`，配置文件为 `$GATEWAY_HOME/agent-gateway.yaml`（可用 `GATEWAY_CONFIG` 指定其他文件）。缓存与日志根目录 `GATEWAY_CACHE` 默认是 `~/.cache/agent-gateway`。
 
+在 macOS / Linux 上：
+
 ```bash
 mkdir -p ~/.config/agent-gateway
 export GATEWAY_HOME="$HOME/.config/agent-gateway"
+```
+
+在 Windows PowerShell 上：
+
+```powershell
+$env:GATEWAY_HOME = "$env:APPDATA\agent-gateway"
+New-Item -ItemType Directory -Force -Path $env:GATEWAY_HOME
 ```
 
 写入最小配置：

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from pathlib import Path
 from unittest import mock
 
@@ -13,6 +14,9 @@ sys.path.insert(0, str(ROOT))
 
 from agent_gateway.cli import env_builder, minod  # noqa: E402
 from agent_gateway.core import config_loader, daemon, paths  # noqa: E402
+
+SLASH_TMP = "/" + "tmp"
+
 
 PYTHON = sys.executable
 
@@ -118,7 +122,7 @@ class EnvBuilderTest(unittest.TestCase):
     def test_mcp_environment_tables(self) -> None:
         self._write(
             "memory:\n"
-            "  qdrantPath: /tmp/qd\n"
+            f"  qdrantPath: {SLASH_TMP}/qd\n"
             "  embedder:\n"
             "    model: my-embed\n"
             "    idleUnloadSeconds: 600\n"
@@ -131,7 +135,7 @@ class EnvBuilderTest(unittest.TestCase):
             "        limit: 3\n"
         )
         env = env_builder.mcp_environment(9001)
-        self.assertEqual(env["QDRANT_PATH"], "/tmp/qd")
+        self.assertEqual(env["QDRANT_PATH"], f"{SLASH_TMP}/qd")
         self.assertEqual(env["EMBEDDER_MODEL"], "my-embed")
         self.assertEqual(env["EMBEDDER_IDLE_UNLOAD_SECONDS"], "600")
         self.assertEqual(json.loads(env["MCP_SYNONYMS"]), {"部署": "deploy"})

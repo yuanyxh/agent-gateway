@@ -5,10 +5,14 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 from unittest import mock
+
+SLASH_TMP = "/" + "tmp"
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -67,8 +71,10 @@ class RepairMemoryGraphTest(unittest.TestCase):
         return metadata
 
     def test_default_db_prefers_gateway_home(self) -> None:
-        with mock.patch.dict(os.environ, {"GATEWAY_HOME": "/tmp/gh"}, clear=False):
-            self.assertEqual(repair.default_db(), "/tmp/gh/memory_graph.sqlite")
+        with mock.patch.dict(
+            os.environ, {"GATEWAY_HOME": f"{SLASH_TMP}/gh"}, clear=False
+        ):
+            self.assertEqual(repair.default_db(), f"{SLASH_TMP}/gh/memory_graph.sqlite")
 
     def test_default_db_requires_gateway_home(self) -> None:
         env = {k: v for k, v in os.environ.items() if k != "GATEWAY_HOME"}

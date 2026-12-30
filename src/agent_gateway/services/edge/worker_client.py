@@ -16,6 +16,7 @@ from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.ipc.client import IpcClient
 from agent_gateway.services.ipc.protocol import (
     DEFAULT_TIMEOUT_S,
+    HEALTH_TIMEOUT_S,
     LONG_TIMEOUT_S,
     RpcProgress,
     RpcResponse,
@@ -307,7 +308,12 @@ class MemoryWorkerClient:
         path = self._socket_paths.get(context.tenant_id) or socket_path(
             context, ROLE_MEMORY_WORKER
         )
-        return IpcClient(socket_path=path)
+        return IpcClient(
+            socket_path=path,
+            context=context,
+            role=ROLE_MEMORY_WORKER,
+            connect_timeout_s=HEALTH_TIMEOUT_S,
+        )
 
     @asynccontextmanager
     async def _borrow(self, context: TenantContext) -> AsyncIterator[Any]:
@@ -415,15 +421,17 @@ class MemoryWorkerClient:
         return result if isinstance(result, dict) else {"result": result}
 
     async def health(self, context: TenantContext) -> dict[str, Any]:
-        result: Any = await self.call("health", {}, context, timeout_s=2.0)
+        result: Any = await self.call("health", {}, context, timeout_s=HEALTH_TIMEOUT_S)
         return result if isinstance(result, dict) else {"status": "ok", "raw": result}
 
     async def status(self, context: TenantContext) -> dict[str, Any]:
-        result: Any = await self.call("status", {}, context, timeout_s=2.0)
+        result: Any = await self.call("status", {}, context, timeout_s=HEALTH_TIMEOUT_S)
         return result if isinstance(result, dict) else {"raw": result}
 
     async def service_health(self, context: TenantContext) -> dict[str, Any]:
-        result: Any = await self.call("service.health", {}, context, timeout_s=2.0)
+        result: Any = await self.call(
+            "service.health", {}, context, timeout_s=HEALTH_TIMEOUT_S
+        )
         return result if isinstance(result, dict) else {"raw": result}
 
     def pool_stats(self) -> dict[str, int]:
@@ -475,7 +483,12 @@ class SchedulerWorkerClient:
         path = self._socket_paths.get(context.tenant_id) or socket_path(
             context, ROLE_SCHEDULER_WORKER
         )
-        return IpcClient(socket_path=path)
+        return IpcClient(
+            socket_path=path,
+            context=context,
+            role=ROLE_SCHEDULER_WORKER,
+            connect_timeout_s=HEALTH_TIMEOUT_S,
+        )
 
     @asynccontextmanager
     async def _borrow(self, context: TenantContext) -> AsyncIterator[Any]:
@@ -499,7 +512,7 @@ class SchedulerWorkerClient:
             )
 
     async def status(self, context: TenantContext) -> dict[str, Any]:
-        result: Any = await self.call("status", {}, context, timeout_s=2.0)
+        result: Any = await self.call("status", {}, context, timeout_s=HEALTH_TIMEOUT_S)
         return result if isinstance(result, dict) else {"raw": result}
 
     def pool_stats(self) -> dict[str, int]:

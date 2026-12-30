@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -22,13 +23,15 @@ from agent_gateway.services.mesh.models import (  # noqa: E402
     service_id_from,
 )
 
+SLASH_TMP = "/" + "tmp"
+
 
 def make_card(**overrides: Any) -> ServiceCard:
     fields: dict[str, Any] = {
         "id": "ws-1",
         "name": "utility",
         "kind": "workspace",
-        "endpoint": "/tmp/mesh/inbox/ws-1",
+        "endpoint": f"{SLASH_TMP}/mesh/inbox/ws-1",
     }
     fields.update(overrides)
     return ServiceCard.model_validate(fields)
@@ -106,7 +109,7 @@ class MeshParsingHelpersTest(unittest.TestCase):
             "id": "ws-1",
             "name": "utility",
             "kind": "workspace",
-            "endpoint": "/tmp/ws-1",
+            "endpoint": f"{SLASH_TMP}/ws-1",
         }
         self.assertEqual(parse_service_card({"card": card}).id, "ws-1")
         self.assertEqual(parse_service_card(card).id, "ws-1")

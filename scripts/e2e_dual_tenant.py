@@ -131,7 +131,7 @@ def _terminate(procs: list[subprocess.Popen[bytes]]) -> None:
 
 
 def run_e2e() -> dict[str, Any]:
-    tmp = Path(tempfile.mkdtemp(prefix="gateway-dual-e2e-", dir="/tmp"))
+    tmp = Path(tempfile.mkdtemp(prefix="gateway-dual-e2e-"))
     port = _free_port()
     home = tmp / "home"
     cache = tmp / "cache"

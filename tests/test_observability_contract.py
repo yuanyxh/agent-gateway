@@ -1382,7 +1382,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
     def test_models_output_filter_and_system_prompt_warnings(self) -> None:
         from agent_gateway.services.proxy import (
             proxy_models,
-            proxy_protocol,
+            proxy_rule_injection,
             proxy_rewrite,
         )
 
@@ -1421,29 +1421,35 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 prompt_file.write_text("system rules", encoding="utf-8")
                 with (
                     mock.patch.object(
-                        proxy_protocol, "SYSTEM_PROMPTS_FILE", str(prompt_file)
+                        proxy_rule_injection, "SYSTEM_PROMPTS_FILE", str(prompt_file)
                     ),
-                    mock.patch.object(proxy_protocol, "_sys_prompt_mtime", None),
-                    mock.patch.object(proxy_protocol, "_sys_prompt_content", None),
+                    mock.patch.object(proxy_rule_injection, "_sys_prompt_mtime", None),
+                    mock.patch.object(
+                        proxy_rule_injection, "_sys_prompt_content", None
+                    ),
                 ):
-                    proxy_protocol._inject_system_prompt({"messages": []})
+                    proxy_rule_injection._inject_system_prompt({"messages": []})
                 prompt_file.write_text("system rules\n--rule_end\n", encoding="utf-8")
                 with (
                     mock.patch.object(
-                        proxy_protocol, "SYSTEM_PROMPTS_FILE", str(prompt_file)
+                        proxy_rule_injection, "SYSTEM_PROMPTS_FILE", str(prompt_file)
                     ),
-                    mock.patch.object(proxy_protocol, "_sys_prompt_mtime", None),
-                    mock.patch.object(proxy_protocol, "_sys_prompt_content", None),
+                    mock.patch.object(proxy_rule_injection, "_sys_prompt_mtime", None),
+                    mock.patch.object(
+                        proxy_rule_injection, "_sys_prompt_content", None
+                    ),
                 ):
-                    proxy_protocol._inject_system_prompt(
+                    proxy_rule_injection._inject_system_prompt(
                         {"messages": [{"role": "user", "content": "hello"}]}
                     )
                 with (
-                    mock.patch.object(proxy_protocol, "SYSTEM_PROMPTS_FILE", tmp),
-                    mock.patch.object(proxy_protocol, "_sys_prompt_mtime", None),
-                    mock.patch.object(proxy_protocol, "_sys_prompt_content", None),
+                    mock.patch.object(proxy_rule_injection, "SYSTEM_PROMPTS_FILE", tmp),
+                    mock.patch.object(proxy_rule_injection, "_sys_prompt_mtime", None),
+                    mock.patch.object(
+                        proxy_rule_injection, "_sys_prompt_content", None
+                    ),
                 ):
-                    proxy_protocol._inject_system_prompt({"messages": []})
+                    proxy_rule_injection._inject_system_prompt({"messages": []})
         self._assert_events(
             records,
             {

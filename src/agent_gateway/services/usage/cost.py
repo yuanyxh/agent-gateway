@@ -10,13 +10,13 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, time as dtime, timedelta, timezone, tzinfo
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from agent_gateway.core import storage
 from agent_gateway.core.db import connect_readonly
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.platform import system_timezone
 from agent_gateway.core.principal import Principal, ScopeFilter
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.services.classifier.models import (
@@ -143,37 +143,7 @@ def _parse_zone(tz_name: str) -> tuple[tzinfo, str]:
 
 
 def _system_timezone() -> tuple[tzinfo, str]:
-    candidates: list[str] = []
-    try:
-        localtime = Path("/etc/localtime").resolve()
-        marker = "/zoneinfo/"
-        text = str(localtime)
-        if marker in text:
-            candidates.append(text.split(marker, 1)[1])
-    except OSError:
-        pass
-    try:
-        candidates.append(Path("/etc/timezone").read_text(encoding="utf-8").strip())
-    except OSError:
-        pass
-    for name in candidates:
-        if not name:
-            continue
-        try:
-            return ZoneInfo(name), name
-        except (ZoneInfoNotFoundError, ValueError):
-            continue
-    local = datetime.now().astimezone()
-    offset = local.utcoffset() or timedelta(0)
-    if offset == timedelta(0):
-        return timezone.utc, "UTC"
-    total_seconds = int(offset.total_seconds())
-    sign = "+" if total_seconds >= 0 else "-"
-    absolute = abs(total_seconds)
-    hours, remainder = divmod(absolute, 3600)
-    minutes = remainder // 60
-    name = f"UTC{sign}{hours:02d}:{minutes:02d}"
-    return timezone(offset, name), name
+    return system_timezone()
 
 
 def resolve_timezone(tz_name: str | None) -> tuple[tzinfo, str]:

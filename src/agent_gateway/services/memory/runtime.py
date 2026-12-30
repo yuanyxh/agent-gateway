@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.platform import PlatformLockBusy, file_lock
 from agent_gateway.core.runtime_state import RuntimeSlots, bind_runtime_slots
 from agent_gateway.core.settings import StorageLayout
 from agent_gateway.core.tenant import (
@@ -38,9 +40,7 @@ class StorageLockedError(RuntimeError):
 
 
 def cleanup_qdrant_locks(roots: list[str]) -> list[dict[str, Any]]:
-    """Archive stale lock files after proving no live owner holds the flock."""
-    import portalocker
-
+    """Archive stale lock files after proving no live owner holds the lock."""
     cleaned: list[dict[str, Any]] = []
     busy: list[str] = []
     for root_dir in roots:
@@ -49,38 +49,22 @@ def cleanup_qdrant_locks(roots: list[str]) -> list[dict[str, Any]]:
         lock = f"{root_dir}/.lock"
         if not _is_file(lock):
             continue
-        handle = None
         try:
-            handle = open(lock, "r+", encoding="utf-8", errors="replace")
-            try:
-                portalocker.lock(
-                    handle,
-                    portalocker.LockFlags.EXCLUSIVE
-                    | portalocker.LockFlags.NON_BLOCKING,
-                )
-            except portalocker.exceptions.LockException:
-                busy.append(lock)
-                logger.error("Qdrant lock is held by a live owner; keeping %s", lock)
-                continue
-            handle.seek(0)
-            previous = handle.read(4096)
-            stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-            backup = f"{lock}.stale-{stamp}"
-            _replace(lock, backup)
-            cleaned.append({"lock": lock, "backup": backup, "previous": previous})
-            logger.info("Archived stale Qdrant lock %s -> %s", lock, backup)
+            with file_lock(lock, blocking=False):
+                previous = Path(lock).read_text(encoding="utf-8", errors="replace")[
+                    :4096
+                ]
+                stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+                backup = f"{lock}.stale-{stamp}"
+                Path(lock).write_text(previous, encoding="utf-8")
+                _replace(lock, backup)
+                cleaned.append({"lock": lock, "backup": backup, "previous": previous})
+                logger.info("Archived stale Qdrant lock %s -> %s", lock, backup)
+        except PlatformLockBusy:
+            busy.append(lock)
+            logger.error("Qdrant lock is held by a live owner; keeping %s", lock)
         except OSError as exc:
             logger.warning("Failed to inspect lock %s: %s", lock, exc)
-        finally:
-            if handle is not None:
-                try:
-                    portalocker.unlock(handle)
-                except Exception:
-                    pass
-                try:
-                    handle.close()
-                except OSError:
-                    pass
     if busy:
         raise StorageLockedError(busy)
     return cleaned

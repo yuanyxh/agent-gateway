@@ -208,6 +208,8 @@ def tracked_files(repo: str) -> list[str]:
         out = subprocess.check_output(
             ["git", "-C", repo, "ls-files", "-co", "--exclude-standard"],
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stderr=subprocess.DEVNULL,
         )
     except Exception:

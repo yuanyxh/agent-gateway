@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import os
@@ -21,6 +20,12 @@ from agent_gateway.core.conventions import (
     format_utc_timestamp,
 )
 from agent_gateway.core.observability import Event
+from agent_gateway.core.platform import (
+    canonical_path,
+    file_lock,
+    is_absolute_path,
+    path_within,
+)
 from agent_gateway.core.principal import ScopeError
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
@@ -79,14 +84,10 @@ def _lock_path(context: TenantContext) -> Path:
 
 
 @contextmanager
-def _registry_lock(context: TenantContext, *, exclusive: bool) -> Iterator[None]:
+def _registry_lock(context: TenantContext) -> Iterator[None]:
     Path(context.root).mkdir(parents=True, exist_ok=True)
-    with open(_lock_path(context), "a+", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    with file_lock(_lock_path(context)):
+        yield
 
 
 def _absolute_root(raw: object) -> str:
@@ -95,9 +96,9 @@ def _absolute_root(raw: object) -> str:
     if "\x00" in raw:
         raise ValueError("project root contains NUL")
     expanded = os.path.expanduser(raw.strip())
-    if not os.path.isabs(expanded):
+    if not is_absolute_path(expanded):
         raise ValueError("project root must be absolute")
-    return os.path.abspath(os.path.normpath(expanded))
+    return canonical_path(expanded)
 
 
 def _canonical_root(raw: object) -> str:
@@ -243,7 +244,7 @@ def _write_entries_unlocked(ctx: TenantContext, entries: list[ProjectEntry]) -> 
 
 def list_projects(context: TenantContext | None = None) -> tuple[ProjectEntry, ...]:
     ctx = _context(context)
-    with _registry_lock(ctx, exclusive=False):
+    with _registry_lock(ctx):
         return _dedupe(_read_entries_unlocked(ctx))
 
 
@@ -251,7 +252,7 @@ def write_projects(
     entries: list[ProjectEntry], context: TenantContext | None = None
 ) -> Path:
     ctx = _context(context)
-    with _registry_lock(ctx, exclusive=True):
+    with _registry_lock(ctx):
         return _write_entries_unlocked(ctx, entries)
 
 
@@ -270,7 +271,7 @@ def register_project(
         root=canonical,
         tenant_id=ctx.tenant_id,
     )
-    with _registry_lock(ctx, exclusive=True):
+    with _registry_lock(ctx):
         existing = [
             item
             for item in _dedupe(_read_file_entries_unlocked(ctx))
@@ -297,10 +298,7 @@ def _validate_ownership(ctx: TenantContext, entry: ProjectEntry) -> None:
 
 
 def _matches_root(candidate: str, root: str) -> bool:
-    try:
-        return os.path.commonpath([candidate, root]) == root
-    except ValueError:
-        return False
+    return path_within(root, candidate)
 
 
 def _root_still_contained(entry: ProjectEntry) -> bool:
@@ -330,12 +328,12 @@ def resolve_project_path(
         _log_denied("path_invalid", ctx)
         raise ProjectPathDenied("project path is invalid", reason="path_invalid")
     expanded = os.path.expanduser(raw)
-    if not os.path.isabs(expanded):
+    if not is_absolute_path(expanded):
         _log_denied("path_not_absolute", ctx)
         raise ProjectPathDenied(
             "project path must be absolute", reason="path_not_absolute"
         )
-    normalized = os.path.abspath(os.path.normpath(expanded))
+    normalized = canonical_path(expanded)
     real = os.path.realpath(normalized)
     lexical_match: ProjectEntry | None = None
     for entry in entries:

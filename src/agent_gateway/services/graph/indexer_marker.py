@@ -7,15 +7,16 @@ not mistaken for a running indexer.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import subprocess
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.platform import file_lock, pid_alive
 from agent_gateway.core.types import JsonValue
 
 MARKER_NAME = "indexer.json"
@@ -43,12 +44,8 @@ def _lock_path(root: str) -> Path:
 @contextmanager
 def _locked(root: str) -> Iterator[Path]:
     project_paths.ensure_state_dir(root, project_paths.context_or_default())
-    with open(_lock_path(root), "a+", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield _marker_path(root)
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    with file_lock(_lock_path(root)):
+        yield _marker_path(root)
 
 
 def _read_entries(path: Path) -> list[dict[str, JsonValue]]:
@@ -76,12 +73,25 @@ def _write_entries(path: Path, entries: list[dict[str, JsonValue]]) -> None:
 
 
 def _process_state(pid: int) -> tuple[str, str] | None:
+    """Return (status, UTC start stamp) for a PID, or None when unavailable."""
     try:
+        from agent_gateway.core.platform import WINDOWS, process_started_at
+
+        if WINDOWS:
+            stamp_value = process_started_at(pid)
+            if stamp_value is None:
+                return None
+            stamp = datetime.fromtimestamp(stamp_value, timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            return "R", stamp
         result = subprocess.run(
             ["ps", "-p", str(pid), "-o", "stat=", "-o", "lstart="],
             capture_output=True,
             text=True,
             timeout=2.0,
+            encoding="utf-8",
+            errors="replace",
             env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
             check=False,
         )
@@ -100,12 +110,8 @@ def _entry_alive(entry: dict[str, JsonValue]) -> bool:
     pid = entry.get("pid")
     if not isinstance(pid, int) or pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-    except (ProcessLookupError, OverflowError):
+    if not pid_alive(pid):
         return False
-    except PermissionError:
-        return True
     state = _process_state(pid)
     if state is None:
         return True

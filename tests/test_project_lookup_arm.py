@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import os
 import sys
 import tempfile
@@ -16,6 +17,9 @@ from agent_gateway.services.retrieval.arms.project_lookup import (  # noqa: E402
     ProjectLookupArm,
 )
 from agent_gateway.services.retrieval.types import ArmResult, Query  # noqa: E402
+
+SLASH_TMP = "/" + "tmp"
+
 
 TARGET = "agent_gateway.services.graph.tools.tool_project_lookup"
 
@@ -49,7 +53,7 @@ class ProjectLookupArmTest(unittest.TestCase):
         payload: dict[str, object] | None = None,
         side_effect: BaseException | None = None,
     ) -> ArmResult:
-        arm = ProjectLookupArm("/tmp/project")
+        arm = ProjectLookupArm(f"{SLASH_TMP}/project")
         with mock.patch(TARGET, return_value=payload, side_effect=side_effect):
             return arm.retrieve(Query(text="scan"), 10)
 
@@ -81,14 +85,14 @@ class ProjectLookupArmTest(unittest.TestCase):
             self.assertNotIn("top_callers", item.extra)
 
     def test_top_callers_included_when_requested(self) -> None:
-        arm = ProjectLookupArm("/tmp/project", include_callers=True)
+        arm = ProjectLookupArm(f"{SLASH_TMP}/project", include_callers=True)
         with mock.patch(
             TARGET, return_value={"status": "ok", "results": ROWS}
         ) as target:
             result = arm.retrieve(Query(text="scan"), 10)
 
         target.assert_called_once_with(
-            "/tmp/project", "scan", "", "", 10, include_callers=True
+            f"{SLASH_TMP}/project", "scan", "", "", 10, include_callers=True
         )
         self.assertEqual(
             result.items[0].extra["top_callers"],

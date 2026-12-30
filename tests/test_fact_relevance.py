@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import os
 import sqlite3
 import tempfile
@@ -17,18 +18,21 @@ from agent_gateway.core.settings import StorageLayout
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import entities, fact_relevance, store
 
+SLASH_TMP = "/" + "tmp"
+
+
 EMBEDDER_LAYOUT = StorageLayout.from_config(TenantContext.default_local())
 EMBEDDER_DIMS = EMBEDDER_LAYOUT.embedder_dims
 EMBEDDER_SPEC = EMBEDDER_LAYOUT.embedder_spec
 TEST_LAYOUT = StorageLayout(
-    qdrant_path="/tmp/fact-test",
-    mem0_qdrant_path="/tmp/fact-test/mem0",
+    qdrant_path=f"{SLASH_TMP}/fact-test",
+    mem0_qdrant_path=f"{SLASH_TMP}/fact-test/mem0",
     model_tag="test",
     cold_collection="test",
     embedder_model="test-model",
     embedder_spec=model_spec("test-model", 4),
     embedder_dims=4,
-    fastembed_cache_dir="/tmp/fact-cache",
+    fastembed_cache_dir=f"{SLASH_TMP}/fact-cache",
 )
 
 

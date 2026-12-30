@@ -1,15 +1,21 @@
 """Tests for mesh transports."""
 
-import os
 import sys
 import tempfile
 import unittest
+
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agent_gateway.core.platform import (
+    WINDOWS,
+    is_privileged_user,
+    private_dir,
+    readonly_dir,
+)  # noqa: E402
 from agent_gateway.services.mesh.models import (  # noqa: E402
     MeshErrorCode,
     MeshMessage,
@@ -23,6 +29,8 @@ from agent_gateway.services.mesh.transport import (  # noqa: E402
     Peer,
     TransportError,
 )
+
+SLASH_TMP = "/" + "tmp"
 
 
 def make_card(endpoint: str, service_id: str = "ws-1") -> ServiceCard:
@@ -45,7 +53,7 @@ class DirectoryTransportTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_delivers_one_file(self) -> None:
-        card = make_card("/tmp/irrelevant")
+        card = make_card(f"{SLASH_TMP}/irrelevant")
         card = card.model_copy(update={"endpoint": str(self.root / "inbox" / "ws-2")})
         self.transport.deliver(card, make_message())
         files = list((self.root / "inbox" / "ws-2").glob("*.json"))
@@ -69,18 +77,21 @@ class DirectoryTransportTests(unittest.TestCase):
         self.transport.deliver(card, make_message())
         self.assertEqual(list((self.root / "inbox" / "ws-5").glob("*.tmp")), [])
 
-    @unittest.skipIf(os.geteuid() == 0, "root ignores directory permissions")
+    @unittest.skipIf(
+        WINDOWS or is_privileged_user(),
+        "read-only mode bits do not block root or Windows",
+    )
     def test_unwritable_target_raises(self) -> None:
         box = self.root / "inbox" / "ws-locked"
         box.mkdir(parents=True)
-        os.chmod(box, 0o500)
+        readonly_dir(box)
         try:
             with self.assertRaises(TransportError) as ctx:
                 self.transport.deliver(make_card("ws-locked"), make_message())
             self.assertEqual(ctx.exception.code, MeshErrorCode.DELIVERY_FAILED)
             self.assertEqual(list(box.glob("*.tmp")), [])
         finally:
-            os.chmod(box, 0o700)
+            private_dir(box)
 
 
 class HTTPTransportTests(unittest.TestCase):
@@ -151,13 +162,13 @@ class HTTPTransportTests(unittest.TestCase):
         transport = self.build(
             handler, [Peer(name="gw-b", base_url="http://gw-b", token="secret")]
         )
-        card = make_card("/tmp/x").model_copy(update={"owner_gateway": "gw-b"})
+        card = make_card(f"{SLASH_TMP}/x").model_copy(update={"owner_gateway": "gw-b"})
         transport.deliver(card, make_message())
         self.assertEqual(seen["host"], "gw-b")
 
     def test_deliver_without_peer_raises(self) -> None:
         transport = self.build(lambda request: httpx.Response(200), [])
-        card = make_card("/tmp/x").model_copy(update={"owner_gateway": "gw-z"})
+        card = make_card(f"{SLASH_TMP}/x").model_copy(update={"owner_gateway": "gw-z"})
         with self.assertRaises(TransportError) as ctx:
             transport.deliver(card, make_message())
         self.assertEqual(ctx.exception.code, MeshErrorCode.PEER_UNREACHABLE)

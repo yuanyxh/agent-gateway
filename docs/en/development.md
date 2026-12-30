@@ -45,14 +45,14 @@ env -u GATEWAY_CONFIG GATEWAY_HOME="$TMP" GATEWAY_CACHE="$TMP/cache" QDRANT_PATH
 
 After enabling `git config core.hooksPath .githooks`, commits run:
 
-- `pre-commit`: `ruff format --check src tests scripts`, `ruff check src tests scripts`, `mypy`, `scripts/check_overfitting.py`, and `scripts/check_docs.py`; it prefers tools under `.venv/bin/` and falls back to system commands.
-- `commit-msg`: checks that the first line matches `type(scope): summary`, with allowed types `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, and `build`; `Merge ...`, `Revert ...`, `fixup! ...`, and `squash! ...` are allowed as-is.
+- `pre-commit`: calls `.githooks/run_checks.py`, running `ruff format --check src tests scripts`, `ruff check src tests scripts`, `mypy`, `scripts/check_overfitting.py`, `scripts/check_docs.py`, `tests/test_platform_guard.py`, `--check-contracts`, and `--check-config-schema`; it prefers tools under `.venv/bin/` and falls back to system commands.
+- `commit-msg`: calls `.githooks/run_checks.py --commit-msg`, checking that the first line matches `type(scope): summary`, with allowed types `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `perf`, and `build`; `Merge ...`, `Revert ...`, `fixup! ...`, and `squash! ...` are allowed as-is.
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on pushes and pull requests: checkout and Python 3.12 → upgrade pip and install ruff → `pip install -e ".[dev,proxy,memory,server]"` → `ruff format --check` and `ruff check` → `mypy` → `scripts/check_overfitting.py` and `scripts/check_docs.py` → full `unittest discover` → `python -m build`.
+`.github/workflows/ci.yml` runs the same entry point `python .githooks/run_checks.py --all --build` on `ubuntu-latest`, `macos-latest`, and `windows-latest` (formatting, lint, type check, overfitting check, docs check, platform guard, contracts and config schema checks, full `unittest discover`, and `python -m build`). Windows jobs do not rely on bash hooks.
 
-GitHub Actions may be disabled by the maintainer; local quality gates are the source of truth. CI does not currently run `--check-contracts` or `--check-config-schema`, so run them locally before committing.
+GitHub Actions may be disabled by the maintainer; the same local command is the source of truth.
 
 ## Test Layout and Running Tests
 

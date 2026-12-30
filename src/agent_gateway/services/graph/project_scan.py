@@ -328,6 +328,8 @@ def _git_head(root: str) -> str:
             ["git", "-C", root, "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2,
             check=False,
         )
@@ -355,6 +357,8 @@ def _git_tree(root: str) -> str:
             ["git", "-C", root, "rev-parse", "HEAD^{tree}"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2,
             check=False,
         )
@@ -374,6 +378,8 @@ def _is_git_worktree(root: str) -> bool:
             ["git", "-C", root, "rev-parse", "--is-inside-work-tree"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2,
             check=False,
         )
@@ -391,6 +397,8 @@ def _worktree_clean(root: str) -> bool:
             ["git", "-C", root, "status", "--porcelain", "--untracked-files=all"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2,
             check=False,
         )

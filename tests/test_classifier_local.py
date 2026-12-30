@@ -136,6 +136,26 @@ class ActionExtractionTests(unittest.TestCase):
         )
 
 
+class PythonHeredocPathSafetyTest(unittest.TestCase):
+    def test_windows_path_prefix_and_case_semantics(self) -> None:
+        from unittest import mock
+
+        from agent_gateway.core import platform as plat
+        from agent_gateway.services.classifier.providers.python_heredoc import (
+            _path_is_safe,
+        )
+
+        allowed = (r"C:\Users\demo\notes",)
+        with mock.patch.object(plat, "WINDOWS", True):
+            self.assertTrue(_path_is_safe(r"C:\Users\demo\notes\a.md", allowed))
+            self.assertTrue(_path_is_safe(r"c:\users\demo\notes\a.md", allowed))
+            self.assertFalse(_path_is_safe(r"C:\Users\demo\notes2\a.md", allowed))
+            self.assertFalse(_path_is_safe(r"C:\Windows\System32\drv", allowed))
+        with mock.patch.object(plat, "WINDOWS", False):
+            self.assertTrue(_path_is_safe("/work/notes/a.md", ("/work/notes",)))
+            self.assertFalse(_path_is_safe("/work/notes2/a.md", ("/work/notes",)))
+
+
 class EngineDefaultPolicyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -215,8 +235,8 @@ class EngineDefaultPolicyTests(unittest.TestCase):
 
     def test_wrapper_and_nested_guards(self) -> None:
         cases = {
-            "env LD_PRELOAD=/tmp/x.so ls": (Decision.ESCALATE, "guard-env-assignment"),
-            "bash -c 'LD_PRELOAD=/tmp/x.so ls'": (
+            "env LD_PRELOAD=<TMP>/x.so ls": (Decision.ESCALATE, "guard-env-assignment"),
+            "bash -c 'LD_PRELOAD=<TMP>/x.so ls'": (
                 Decision.ESCALATE,
                 "guard-env-assignment",
             ),
@@ -275,7 +295,7 @@ class EngineDefaultPolicyTests(unittest.TestCase):
         commands = [
             'python3 - <<PY\nx = "$(rm -rf /)"\nPY',
             "python3 -c 'import os; os.system(\"rm -rf /\")' <<'PY'\n1\nPY",
-            "python3 - <<'PY'\nfrom pathlib import Path\nPath('/tmp/x').open('w').write('y')\nPY",
+            "python3 - <<'PY'\nfrom pathlib import Path\nPath('<TMP>/x').open('w').write('y')\nPY",
             "python3 - <<'PY'\nimport yaml\nyaml.load('x')\nPY",
             "python3 - <<'PY'\nfrom pathlib import Path\ngetattr(Path('x'), 'unlink')()\nPY",
             "python3 - <<'PY'\n__builtins__['__import__']('os').system('rm -rf /')\nPY",

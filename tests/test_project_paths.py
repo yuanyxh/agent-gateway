@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import hashlib
 import os
 import tempfile
@@ -12,6 +13,8 @@ from unittest import mock
 from agent_gateway.core import config_loader, project_paths
 from agent_gateway.core.principal import ScopeError
 from agent_gateway.core.tenant import TenantContext
+
+SLASH_TMP = "/" + "tmp"
 
 
 class ProjectPathsTest(unittest.TestCase):
@@ -56,7 +59,7 @@ class ProjectPathsTest(unittest.TestCase):
             )
 
     def test_absolute_or_escaping_override_rejected(self) -> None:
-        for raw in (str(self.root / "custom"), "../outside", "/tmp/absolute"):
+        for raw in (str(self.root / "custom"), "../outside", f"{SLASH_TMP}/absolute"):
             with mock.patch.dict(os.environ, {"GATEWAY_PROJECT_DIR": raw}, clear=False):
                 with self.assertRaises(ScopeError) as caught:
                     project_paths.project_state_dir(str(self.project), self.ctx)

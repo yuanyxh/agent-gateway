@@ -8,9 +8,15 @@ produce an edge.
 from __future__ import annotations
 
 import builtins
-import posixpath
 from typing import Iterable, Protocol, TypedDict
 
+from agent_gateway.core.platform import (
+    logical_dirname,
+    logical_join,
+    logical_normpath,
+    logical_splitext,
+    normalize_separators,
+)
 from agent_gateway.services.graph.constants import (
     CALLABLE_KINDS,
     EXTERNAL_CALL_NAMES,
@@ -82,7 +88,7 @@ class PathIndex:
         self._exact = set(paths)
         self._suffix: dict[str, list[str]] = {}
         for path in self.paths:
-            parts = path.split("/")
+            parts = normalize_separators(path).split("/")
             for start in range(len(parts)):
                 key = "/".join(parts[start:])
                 self._suffix.setdefault(key, []).append(path)
@@ -95,19 +101,19 @@ class PathIndex:
 
 
 def _family(path: str) -> str:
-    return LANG_FAMILY.get(posixpath.splitext(path)[1].lower(), "")
+    return LANG_FAMILY.get(logical_splitext(path)[1].lower(), "")
 
 
 def _module_path(receiver: str, paths: PathIndex, current_path: str = "") -> str | None:
     """Map a module receiver to one project file, if unambiguous."""
     if current_path.endswith(JS_EXTENSIONS):
-        base = posixpath.dirname(current_path)
+        base = logical_dirname(current_path)
         for ext in JS_EXTENSIONS:
             for candidate in (
-                posixpath.join(base, receiver + ext),
-                posixpath.join(base, receiver, "index" + ext),
+                logical_join(base, receiver + ext),
+                logical_join(base, receiver, "index" + ext),
             ):
-                candidate = posixpath.normpath(candidate)
+                candidate = logical_normpath(candidate)
                 if paths.has(candidate):
                     return candidate
         return None
@@ -185,12 +191,12 @@ def _scoped_choice(
 
 
 def _module_file_matches(module_path: str, paths: PathIndex) -> list[str]:
-    module_path = posixpath.normpath(module_path)
+    module_path = logical_normpath(module_path)
     if module_path.startswith("./"):
         module_path = module_path[2:]
     found: list[str] = []
-    for candidate in (module_path + ".py", posixpath.join(module_path, "__init__.py")):
-        candidate = posixpath.normpath(candidate)
+    for candidate in (module_path + ".py", logical_join(module_path, "__init__.py")):
+        candidate = logical_normpath(candidate)
         if paths.has(candidate):
             found.append(candidate)
             continue
@@ -223,13 +229,11 @@ def _js_tail_matches(tail: str, paths: PathIndex) -> list[str]:
 
 def _js_module_matches(current_path: str, module: str, paths: PathIndex) -> list[str]:
     if module.startswith("."):
-        base = posixpath.normpath(
-            posixpath.join(posixpath.dirname(current_path), module)
-        )
+        base = logical_normpath(logical_join(logical_dirname(current_path), module))
         if paths.has(base) and base.endswith(JS_EXTENSIONS):
             return [base]
         candidates = [base + ext for ext in JS_EXTENSIONS]
-        candidates += [posixpath.join(base, "index" + ext) for ext in JS_EXTENSIONS]
+        candidates += [logical_join(base, "index" + ext) for ext in JS_EXTENSIONS]
         return [path for path in candidates if paths.has(path)]
     for alias in JS_ALIASES:
         if module.startswith(alias):
@@ -268,11 +272,11 @@ def import_paths(current_path: str, imported: ImportRef, paths: PathIndex) -> se
     """Map one import to project-relative Python files (Swift modules map to none)."""
     found: set[str] = set()
     if imported.level:
-        base = posixpath.dirname(current_path)
+        base = logical_dirname(current_path)
         for _ in range(imported.level - 1):
-            base = posixpath.dirname(base)
+            base = logical_dirname(base)
         module_path = (
-            posixpath.join(base, imported.module.replace(".", "/"))
+            logical_join(base, imported.module.replace(".", "/"))
             if imported.module
             else base
         )
@@ -284,7 +288,7 @@ def import_paths(current_path: str, imported: ImportRef, paths: PathIndex) -> se
     if current_path.endswith(".py"):
         found.update(_module_file_matches(module_path, paths))
         for name in imported.names:
-            found.update(_module_file_matches(posixpath.join(module_path, name), paths))
+            found.update(_module_file_matches(logical_join(module_path, name), paths))
     elif current_path.endswith(JS_EXTENSIONS):
         found.update(_js_module_matches(current_path, imported.module, paths))
     elif current_path.endswith(".java"):
@@ -296,10 +300,10 @@ def import_paths(current_path: str, imported: ImportRef, paths: PathIndex) -> se
 
 def _module_root(path: str) -> str:
     """Swift module root: Sources/<Target> when present, else the top folder."""
-    parts = path.replace("\\", "/").split("/")
+    parts = normalize_separators(path).split("/")
     if "Sources" in parts:
         index = parts.index("Sources")
-        if index + 1 < len(parts) and not posixpath.splitext(parts[index + 1])[1]:
+        if index + 1 < len(parts) and not logical_splitext(parts[index + 1])[1]:
             return "/".join(parts[: index + 2])
         return "/".join(parts[: index + 1])
     return parts[0] if len(parts) > 1 else "."
@@ -773,7 +777,7 @@ def resolve_file(
                 unresolved.append(_unresolved(reference, "ambiguous"))
             continue
 
-        current_dir = posixpath.dirname(analysis.path)
+        current_dir = logical_dirname(analysis.path)
         if analysis.path.endswith(".swift"):
             root = _module_root(analysis.path)
             module_candidates = [
@@ -785,7 +789,7 @@ def resolve_file(
             module_candidates = [
                 item
                 for item in candidates
-                if posixpath.dirname(item.path) == current_dir
+                if logical_dirname(item.path) == current_dir
                 and item.path != analysis.path
             ]
         if module_candidates:

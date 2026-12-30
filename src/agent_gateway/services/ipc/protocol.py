@@ -19,6 +19,9 @@ from agent_gateway.services.ipc.errors import (
 CONNECT_TIMEOUT_S = 2.0
 DEFAULT_TIMEOUT_S = 30.0
 LONG_TIMEOUT_S = 600.0
+HEALTH_TIMEOUT_S = 1.0
+LIGHT_METHODS = frozenset({"health", "service.health", "status", "service.status"})
+HEALTH_LIGHT_CONCURRENCY = 2
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 MAX_CONCURRENCY = 32
 MAX_HEAVY_PER_TENANT = 4
@@ -30,6 +33,7 @@ FRAME_RESPONSE = "response"
 FRAME_PROGRESS = "progress"
 FRAME_ERROR = "error"
 FRAME_CANCEL = "cancel"
+FRAME_HELLO = "hello"
 
 LONG_METHOD_PREFIXES = (
     "rest.memory.snapshot",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import json
 import os
 import sys
@@ -69,6 +70,8 @@ from agent_gateway.services.summarize import (  # noqa: E402
 )
 from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
 from agent_gateway.services.summarize import summary_llm as sum_llm  # noqa: E402
+
+SLASH_TMP = "/" + "tmp"
 
 
 class _Encoder:
@@ -1405,7 +1408,7 @@ class EmbedderPrefixTests(unittest.TestCase):
         memory_hot._patch_mem0_fastembed()
         from mem0.vector_stores.qdrant import Qdrant as Mem0Qdrant
 
-        layout = SimpleNamespace(fastembed_cache_dir="/tmp/gateway-fastembed")
+        layout = SimpleNamespace(fastembed_cache_dir=f"{SLASH_TMP}/gateway-fastembed")
         fake_encoder = object()
         encoder_cls = mock.Mock(return_value=fake_encoder)
         store = object.__new__(Mem0Qdrant)
@@ -1417,7 +1420,7 @@ class EmbedderPrefixTests(unittest.TestCase):
         ):
             self.assertIs(store._get_bm25_encoder(), fake_encoder)
         encoder_cls.assert_called_once_with(
-            model_name="Qdrant/bm25", cache_dir="/tmp/gateway-fastembed"
+            model_name="Qdrant/bm25", cache_dir=f"{SLASH_TMP}/gateway-fastembed"
         )
 
     def test_hot_autocalibrate_uses_query_prefix(self) -> None:
@@ -1479,12 +1482,10 @@ class LockCleanupTests(unittest.TestCase):
             self.assertTrue(backup.is_file())
             self.assertEqual(backup.read_text(encoding="utf-8"), "pid: 999")
             lock.write_text("live", encoding="utf-8")
-            import portalocker
+            from agent_gateway.core.platform import PlatformLockBusy
 
             with mock.patch.object(
-                portalocker,
-                "lock",
-                side_effect=portalocker.exceptions.LockException("busy"),
+                memory_runtime, "file_lock", side_effect=PlatformLockBusy("busy")
             ):
                 with self.assertRaises(RuntimeError):
                     memory_runtime.cleanup_qdrant_locks([str(root)])

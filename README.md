@@ -25,7 +25,7 @@ It runs standalone as a Python service or as a subprocess of a larger host. Host
 
 ## Requirements
 
-- Python 3.12 or newer.
+- Python 3.12 or newer on Windows, macOS, or Linux.
 - A writable local directory for configuration, data, caches, and logs.
 - No Node.js or JavaScript runtime.
 
@@ -35,7 +35,8 @@ It runs standalone as a Python service or as a subprocess of a larger host. Host
 git clone https://github.com/demo-user/agent-gateway.git
 cd agent-gateway
 python -m venv .venv
-. .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS / Linux: . .venv/bin/activate
 pip install -e ".[proxy,memory,server]"
 ```
 

@@ -19,6 +19,7 @@ from agent_gateway.core.conventions import MCP_SERVICE_NAME
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
+from agent_gateway.core.platform import path_within
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.services.ipc.protocol import RpcProgress, RpcResponse
 from agent_gateway.services.protocol.args import int_arg
@@ -422,7 +423,7 @@ async def _handle_tool_resource(arguments: dict[str, Any]) -> list[TextContent]:
             )
         ]
     full = os.path.normpath(os.path.join(skill_dir, rel_path))
-    if full != skill_dir and not full.startswith(skill_dir + os.sep):
+    if not path_within(skill_dir, full):
         return [
             TextContent(
                 type="text",
@@ -431,7 +432,7 @@ async def _handle_tool_resource(arguments: dict[str, Any]) -> list[TextContent]:
         ]
     real_skill = os.path.realpath(skill_dir)
     real_full = os.path.realpath(full)
-    if real_full != real_skill and not real_full.startswith(real_skill + os.sep):
+    if not path_within(real_skill, real_full):
         return [
             TextContent(
                 type="text",

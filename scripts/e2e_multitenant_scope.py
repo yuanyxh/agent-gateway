@@ -26,7 +26,7 @@ def _pythonpath() -> str:
     return str(ROOT / "src") + (os.pathsep + existing if existing else "")
 
 
-TMP = Path(tempfile.mkdtemp(prefix="gateway-multitenant-scope-", dir="/tmp"))
+TMP = Path(tempfile.mkdtemp(prefix="gateway-multitenant-scope-"))
 HOME = TMP / "home"
 CACHE = TMP / "cache"
 HOME.mkdir()
@@ -184,6 +184,8 @@ def _migration_check(root: Path) -> dict[str, Any]:
         env={**os.environ, "PYTHONPATH": _pythonpath()},
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=60,
     )
     return {
@@ -315,6 +317,8 @@ def run() -> dict[str, Any]:
             env={**os.environ, "PYTHONPATH": _pythonpath()},
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
         )
         try:

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import threading
 import time
 import urllib.error
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from agent_gateway.core import paths, storage
+from agent_gateway.core.platform import install_stop_handlers as _platform_stop_handlers
 
 SERVICE_MCP = "mcp"
 SERVICE_PROXY = "proxy"
@@ -142,13 +142,4 @@ def wait_until(
 
 def install_stop_handlers(stop: threading.Event) -> None:
     """Map SIGTERM/SIGINT/SIGHUP to `stop.set()` (main thread only)."""
-
-    def _handle(_signum: int, _frame: object) -> None:
-        stop.set()
-
-    signals = [signal.SIGTERM, signal.SIGINT]
-    hup = getattr(signal, "SIGHUP", None)
-    if hup is not None:
-        signals.append(hup)
-    for sig in signals:
-        signal.signal(sig, _handle)
+    _platform_stop_handlers(stop)

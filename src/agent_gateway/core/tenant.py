@@ -10,7 +10,14 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from agent_gateway.core import paths
+from agent_gateway.core import platform as plat
 from agent_gateway.core.conventions import GATEWAY_HOME_ENV
+from agent_gateway.core.platform import (
+    canonical_path,
+    is_absolute_path,
+    normalize_separators,
+    path_within,
+)
 from agent_gateway.core.principal import (
     Principal,
     ScopeError,
@@ -80,13 +87,15 @@ def validate_tenant_root(root: object) -> str:
     if "\x00" in raw:
         raise _tenant_invalid("tenant root contains NUL")
     expanded = os.path.expanduser(raw)
-    parts = expanded.replace("\\", "/").split("/")
+    parts = normalize_separators(expanded).split("/")
     if ".." in parts:
         raise _tenant_invalid("tenant root must not contain '..'")
-    if not os.path.isabs(expanded):
+    if not is_absolute_path(expanded):
         raise _tenant_invalid("tenant root must be an absolute path")
-    normalized = os.path.abspath(os.path.normpath(expanded))
-    if normalized == os.path.sep:
+    normalized = canonical_path(expanded)
+    if normalized == os.path.sep or (
+        plat.WINDOWS and len(normalized) == 3 and normalized[1] == ":"
+    ):
         raise _tenant_invalid("tenant root must not be the filesystem root")
     if os.path.isfile(normalized):
         raise _tenant_invalid("tenant root must be a directory")
@@ -96,16 +105,18 @@ def validate_tenant_root(root: object) -> str:
 def ensure_within_root(root: str, path: str) -> str:
     """Resolve `path` under `root` and reject any escape across the tenant boundary."""
     base = validate_tenant_root(root)
-    candidate = path if os.path.isabs(path) else os.path.join(base, path)
-    parts = candidate.replace("\\", "/").split("/")
+    candidate = (
+        path
+        if is_absolute_path(path)
+        else os.path.join(base, normalize_separators(path))
+    )
+    parts = normalize_separators(candidate).split("/")
     if ".." in parts:
         raise _tenant_invalid("path must not contain '..'")
-    normalized = os.path.abspath(os.path.normpath(candidate))
-    try:
-        common = os.path.commonpath([base, normalized])
-    except ValueError as exc:
-        raise _tenant_invalid("path escapes tenant root") from exc
-    if common != base:
+    normalized = canonical_path(candidate)
+    if (plat.WINDOWS and not path_within(base, normalized)) or (
+        not plat.WINDOWS and os.path.commonpath([base, normalized]) != base
+    ):
         raise _tenant_invalid("path escapes tenant root")
     return normalized
 
@@ -113,11 +124,9 @@ def ensure_within_root(root: str, path: str) -> str:
 def _roots_overlap(left: str, right: str) -> bool:
     canonical_left = os.path.realpath(left)
     canonical_right = os.path.realpath(right)
-    try:
-        common = os.path.commonpath([canonical_left, canonical_right])
-    except ValueError:
-        return False
-    return common == canonical_left or common == canonical_right
+    return path_within(canonical_left, canonical_right) or path_within(
+        canonical_right, canonical_left
+    )
 
 
 @dataclass(frozen=True)

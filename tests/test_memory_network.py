@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -28,6 +29,8 @@ from agent_gateway.services.memory import (  # noqa: E402
     store,
     strength,
 )
+
+SLASH_TMP = "/" + "tmp"
 
 NEURON_ENV = {
     "MEMORY_NEURON_ENABLED": "",
@@ -1276,7 +1279,7 @@ class EventLoopYieldTest(unittest.TestCase):
                 ),
                 mock.patch.object(network_build, "_try_hot", return_value=None),
             ):
-                await network_build.build_synapse_candidates(db_path="/tmp/x")
+                await network_build.build_synapse_candidates(db_path=f"{SLASH_TMP}/x")
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 

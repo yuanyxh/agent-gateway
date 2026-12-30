@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -36,10 +37,13 @@ from agent_gateway.services.protocol.tool_schema import (
     DEFAULT_READ_MAX_CHARS,
     DEFAULT_SUMMARIZE_MAX_TOKENS,
 )
+from agent_gateway.services.ipc.protocol import HEALTH_TIMEOUT_S
 from agent_gateway.services.quality import service as quality_service
 from agent_gateway.services.quality.config import normalize_filter_types
 from agent_gateway.services.read.read_service import normalize_max_chars, read_url
 from agent_gateway.services.summarize import text as summarize_service
+
+HEALTH_PROBE_BUDGET_S = HEALTH_TIMEOUT_S + 0.2
 
 
 def read_args(arguments: dict[str, Any]) -> tuple[str, int, bool, bool]:
@@ -375,32 +379,44 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
             }
             return JSONResponse(payload, status_code=400)
         worker_ok = False
-        try:
-            if hasattr(memory_client, "service_health"):
-                service_health = await memory_client.service_health(context)
-            else:
-                service_health = await memory_client.call(
-                    "health", {}, context, timeout_s=2.0
+        scheduler_ok = scheduler_client is None
+
+        async def _memory_probe() -> dict[str, Any]:
+            nonlocal worker_ok
+            try:
+                if hasattr(memory_client, "service_health"):
+                    call: Awaitable[Any] = memory_client.service_health(context)
+                else:
+                    call = memory_client.call(
+                        "health", {}, context, timeout_s=HEALTH_PROBE_BUDGET_S
+                    )
+                service_health = await asyncio.wait_for(
+                    call, timeout=HEALTH_PROBE_BUDGET_S
                 )
+            except Exception as exc:  # noqa: BLE001 - health must answer
+                code = getattr(exc, "code", type(exc).__name__)
+                payload["memory_network"] = {"error": str(exc)}
+                payload["quality"] = {"error": str(exc)}
+                payload["components"]["memory_worker"] = {
+                    "status": "unavailable",
+                    "error_code": str(code),
+                }
+                return {}
             if isinstance(service_health, dict):
                 worker_ok = True
                 payload["memory_network"] = service_health.get("memory_network", {})
                 payload["quality"] = service_health.get("quality", {})
                 payload["schedules"] = service_health.get("schedules", {})
-        except Exception as exc:  # noqa: BLE001 - health must answer
-            code = getattr(exc, "code", type(exc).__name__)
-            payload["memory_network"] = {"error": str(exc)}
-            payload["quality"] = {"error": str(exc)}
-            payload["components"]["memory_worker"] = {
-                "status": "unavailable",
-                "error_code": str(code),
-            }
-        if worker_ok:
-            payload["components"]["memory_worker"] = {"status": HEALTH_STATUS_OK}
-        scheduler_ok = False
-        if scheduler_client is not None:
+            return {}
+
+        async def _scheduler_probe() -> None:
+            nonlocal scheduler_ok
+            if scheduler_client is None:
+                return
             try:
-                await scheduler_client.status(context)
+                await asyncio.wait_for(
+                    scheduler_client.status(context), timeout=HEALTH_PROBE_BUDGET_S
+                )
                 scheduler_ok = True
                 payload["components"]["scheduler_worker"] = {"status": HEALTH_STATUS_OK}
             except Exception as exc:  # noqa: BLE001
@@ -408,11 +424,15 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
                     "status": "unavailable",
                     "error_code": str(getattr(exc, "code", type(exc).__name__)),
                 }
-        else:
-            scheduler_ok = True
+
+        await asyncio.gather(
+            _memory_probe(), _scheduler_probe(), return_exceptions=True
+        )
+        if worker_ok:
+            payload["components"]["memory_worker"] = {"status": HEALTH_STATUS_OK}
         payload["components"]["gateway_edge"] = {
             "status": HEALTH_STATUS_OK,
-            "pid": __import__("os").getpid(),
+            "pid": os.getpid(),
         }
         payload["ready"] = bool(worker_ok and scheduler_ok)
         payload["status"] = (

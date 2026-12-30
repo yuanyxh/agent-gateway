@@ -18,6 +18,11 @@ from typing import Any
 from agent_gateway.cli import env_builder
 from agent_gateway.core import config, config_loader, daemon, ports
 from agent_gateway.core.llm_contract import INTERNAL_TOKEN_ENV
+from agent_gateway.core.platform import (
+    pid_alive,
+    private_file,
+    spawn_flags,
+)
 from agent_gateway.core.tenant import (
     TenantContext,
     TenantError,
@@ -68,13 +73,7 @@ def _health_url(port: int) -> str:
 def _alive(pid: object) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
+    return pid_alive(pid)
 
 
 def _resolve_port(service: str, context: TenantContext) -> int:
@@ -210,6 +209,7 @@ def serve(services: list[str], context: TenantContext | None = None) -> int:
                     proxy_port=proxy_port,
                     internal_token=internal_token,
                 ),
+                **spawn_flags(),
             )
             children[service] = proc
             if service_port is not None:
@@ -553,7 +553,7 @@ def members_command(argv: list[str]) -> int:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
-            os.chmod(temp_name, 0o600)
+            private_file(temp_name)
             os.replace(temp_name, path)
         except Exception:
             if original and backup.is_file():

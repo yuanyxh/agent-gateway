@@ -1,26 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
 ROOT="$(git rev-parse --show-toplevel)"
-cd "$ROOT"
-
-RUFF=".venv/bin/ruff"
-if [ ! -x "$RUFF" ]; then
-  RUFF="ruff"
-fi
-
-"$RUFF" format --check src tests scripts
-"$RUFF" check src tests scripts
-
-MYPY=".venv/bin/mypy"
-if [ ! -x "$MYPY" ]; then
-  MYPY="mypy"
-fi
-"$MYPY"
-
 PY=".venv/bin/python"
-if [ ! -x "$PY" ]; then
-  PY="python3"
-fi
-PYTHONPATH=src "$PY" scripts/check_overfitting.py
-PYTHONPATH=src "$PY" scripts/check_docs.py
+if [ ! -x "$PY" ]; then PY=".venv/Scripts/python.exe"; fi
+if [ ! -x "$PY" ]; then PY="python3"; fi
+exec "$PY" "$ROOT/.githooks/run_checks.py"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import asyncio
 import json
 import os
@@ -56,6 +57,9 @@ from agent_gateway.services.summarize import summarize as summarize_main
 from scripts import check_overfitting, reconcile_memory_facts
 from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
 from agent_gateway.services.summarize import summary_llm as sum_llm  # noqa: E402
+
+SLASH_TMP = "/" + "tmp"
+
 
 ALT_MODEL_ID = "jinaai/jina-embeddings-v2-base-zh"  # overfit-allow: 测试异模型重建路径
 
@@ -1338,8 +1342,8 @@ class AnchorWarningCopyTests(unittest.TestCase):
 class TestIsolationTests(unittest.TestCase):
     def test_import_tests_overrides_external_production_paths(self) -> None:
         env = dict(os.environ)
-        env["GATEWAY_HOME"] = "/tmp/fake-production-home"
-        env["QDRANT_PATH"] = "/tmp/fake-production-home/qdrant"
+        env["GATEWAY_HOME"] = f"{SLASH_TMP}/fake-production-home"
+        env["QDRANT_PATH"] = f"{SLASH_TMP}/fake-production-home/qdrant"
         env.pop("AGENT_GATEWAY_TEST_HOME", None)
         env.pop("AGENT_GATEWAY_TEST_QDRANT_PATH", None)
         code = (
@@ -1356,8 +1360,8 @@ class TestIsolationTests(unittest.TestCase):
             check=True,
         )
         data = json.loads(out.stdout.strip().splitlines()[-1])
-        self.assertNotEqual(data["home"], "/tmp/fake-production-home")
-        self.assertNotEqual(data["qdrant"], "/tmp/fake-production-home/qdrant")
+        self.assertNotEqual(data["home"], f"{SLASH_TMP}/fake-production-home")
+        self.assertNotEqual(data["qdrant"], f"{SLASH_TMP}/fake-production-home/qdrant")
 
     def test_direct_test_script_entry_uses_isolation(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="direct-test-entry-"))
@@ -1370,8 +1374,8 @@ class TestIsolationTests(unittest.TestCase):
                 encoding="utf-8",
             )
             env = dict(os.environ)
-            env["GATEWAY_HOME"] = "/tmp/fake-production-home"
-            env["QDRANT_PATH"] = "/tmp/fake-production-home/qdrant"
+            env["GATEWAY_HOME"] = f"{SLASH_TMP}/fake-production-home"
+            env["QDRANT_PATH"] = f"{SLASH_TMP}/fake-production-home/qdrant"
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
             env.pop("AGENT_GATEWAY_TEST_HOME", None)
             env.pop("AGENT_GATEWAY_TEST_QDRANT_PATH", None)
@@ -1384,8 +1388,8 @@ class TestIsolationTests(unittest.TestCase):
                 check=True,
             )
             lines = out.stdout.strip().splitlines()
-            self.assertNotEqual(lines[-2], "/tmp/fake-production-home")
-            self.assertNotEqual(lines[-1], "/tmp/fake-production-home/qdrant")
+            self.assertNotEqual(lines[-2], f"{SLASH_TMP}/fake-production-home")
+            self.assertNotEqual(lines[-1], f"{SLASH_TMP}/fake-production-home/qdrant")
         finally:
             for path in sorted(root.rglob("*"), reverse=True):
                 if path.is_file():

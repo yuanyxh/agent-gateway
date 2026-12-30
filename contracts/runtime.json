@@ -205,7 +205,7 @@
       "first available port at or above launcher base port"
     ],
     "state_check": {
-      "pid_alive": "os.kill(pid, 0) success or PermissionError",
+      "pid_alive": "platform process liveness check",
       "health_timeout_seconds": 0.5,
       "health_url_template": "http://127.0.0.1:{port}/health"
     }

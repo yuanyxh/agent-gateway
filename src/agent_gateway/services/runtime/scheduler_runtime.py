@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import resource
-import sys
 import time
 import uuid
 from collections.abc import Mapping
 from typing import Any, Protocol
 
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.platform import process_rss_mb
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.ipc.protocol import (
     DEFAULT_TIMEOUT_S,
@@ -47,9 +46,8 @@ class SchedulerClient(Protocol):
 
 
 def rss_peak_mb() -> float:
-    """Peak RSS in MiB; ru_maxrss is bytes on macOS and KiB on Linux."""
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
+    """Current RSS in MiB across platforms."""
+    return process_rss_mb()
 
 
 class SchedulerRuntime:

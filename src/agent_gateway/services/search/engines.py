@@ -196,6 +196,8 @@ def _run_provider(
         command,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=spec.timeout if timeout is None else timeout,
     )
     if proc.returncode != 0:

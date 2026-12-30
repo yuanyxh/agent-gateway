@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -15,6 +14,8 @@ from typing import Any, Callable
 from agent_gateway.core import daemon
 from agent_gateway.core.conventions import format_utc_timestamp
 from agent_gateway.core.log_utils import setup_logging
+from agent_gateway.core.platform import spawn_flags
+from agent_gateway.core.signals import capture_stop_handlers, restore_stop_handlers
 from agent_gateway.core.tenant import TenantContext
 
 logger = setup_logging("server")
@@ -95,6 +96,7 @@ class TenantProcessSupervisor:
                 f"from {module} import main; raise SystemExit(main())",
             ],
             env=self._env(context),
+            **spawn_flags(),
         )
 
     def _launch(self, context: TenantContext, status: RoleStatus) -> None:
@@ -265,18 +267,7 @@ class TenantProcessSupervisor:
 
     def run_forever(self, *, interval: float = 0.5) -> int:
         stop = threading.Event()
-        previous = {}
-
-        def _handle(_signum: int, _frame: object) -> None:
-            stop.set()
-
-        for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", None)):
-            if sig is None:
-                continue
-            try:
-                previous[sig] = signal.signal(sig, _handle)
-            except (ValueError, OSError):
-                pass
+        previous = capture_stop_handlers(stop.set)
         try:
             self.start_all()
             while not stop.is_set():
@@ -285,8 +276,4 @@ class TenantProcessSupervisor:
             return 0
         finally:
             self.stop_all()
-            for sig, handler in previous.items():
-                try:
-                    signal.signal(sig, handler)
-                except (ValueError, OSError):
-                    pass
+            restore_stop_handlers(previous)

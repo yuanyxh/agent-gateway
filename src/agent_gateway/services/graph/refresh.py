@@ -7,7 +7,6 @@ whether the graph is actually stale.
 
 from __future__ import annotations
 
-import fcntl
 import logging
 import os
 import threading
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import project_paths
+from agent_gateway.core.platform import PlatformLockBusy, file_lock
 from agent_gateway.core.tenant import bind_tenant_context
 from agent_gateway.services.graph import indexer_marker
 from agent_gateway.services.graph.constants import ENGINE_VERSION, SCHEMA_VERSION
@@ -104,7 +104,6 @@ def _run_refresh_impl(
     context: Any | None = None,
     project_id: str = "",
 ) -> None:
-    lock_handle = None
     timer_key = root
     try:
         if context is not None and project_id:
@@ -122,25 +121,18 @@ def _run_refresh_impl(
         if indexer_marker.has_active(root):
             return
         project_paths.ensure_state_dir(root, context)
-        lock_handle = open(_lock_path(root, context), "a+", encoding="utf-8")
         try:
-            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return
-        if indexer_marker.has_active(root):
-            return
-        from agent_gateway.services.graph import project_scan
+            with file_lock(_lock_path(root, context), blocking=False):
+                if indexer_marker.has_active(root):
+                    return
+                from agent_gateway.services.graph import project_scan
 
-        project_scan.sync(root, ENGINE_VERSION, SCHEMA_VERSION)
+                project_scan.sync(root, ENGINE_VERSION, SCHEMA_VERSION)
+        except PlatformLockBusy:
+            return
     except Exception:
         logger.exception("project graph refresh failed: %s", root)
     finally:
-        if lock_handle is not None:
-            try:
-                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
-            lock_handle.close()
         with _TIMERS_LOCK:
             _TIMERS.pop(timer_key, None)
             _TIMERS.pop(root, None)

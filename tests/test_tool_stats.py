@@ -15,9 +15,9 @@ from unittest import mock
 from aiohttp.test_utils import make_mocked_request
 
 from agent_gateway.services.proxy import proxy_models, usage_db, usage_record
-from agent_gateway.services.proxy.proxy_protocol import (
-    _extract_tool_name_from_sse,
-    _extract_tool_names_from_sse,
+from agent_gateway.services.proxy.protocols import (
+    extract_tool_name_from_sse,
+    extract_tool_names_from_sse,
 )
 from agent_gateway.services.proxy.usage_extract import extract_response_tool_names
 
@@ -63,8 +63,8 @@ class SSEToolNamesTest(unittest.TestCase):
                 b"data: [DONE]",
             ]
         )
-        self.assertEqual(_extract_tool_names_from_sse(sse), ["Read", "Grep"])
-        self.assertEqual(_extract_tool_name_from_sse(sse), "Read")
+        self.assertEqual(extract_tool_names_from_sse(sse), ["Read", "Grep"])
+        self.assertEqual(extract_tool_name_from_sse(sse), "Read")
 
     def test_openai_dedupes_per_call_index(self) -> None:
         sse = b"\n".join(
@@ -78,7 +78,7 @@ class SSEToolNamesTest(unittest.TestCase):
                 b"data: [DONE]",
             ]
         )
-        self.assertEqual(_extract_tool_names_from_sse(sse, "openai"), ["Read", "Read"])
+        self.assertEqual(extract_tool_names_from_sse(sse, "openai"), ["Read", "Read"])
 
 
 class ToolOutputDedupeTest(unittest.TestCase):

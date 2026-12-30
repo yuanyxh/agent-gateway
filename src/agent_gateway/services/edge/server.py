@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import signal
 from typing import Any
 
 import uvicorn
 
 from agent_gateway.core import config as gateway_config
 from agent_gateway.core import daemon
+from agent_gateway.core.platform import install_async_stop_handlers
 from agent_gateway.core.auth import AuthConfigError, AuthError
 from agent_gateway.core.conventions import (
     ERROR_INVALID_REQUEST,
@@ -303,12 +303,7 @@ def main() -> int:
 
     async def runner() -> int:
         nonlocal loop
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            try:
-                loop.add_signal_handler(sig, stop.set)
-            except (NotImplementedError, RuntimeError):
-                pass
+        install_async_stop_handlers(stop)
         return await serve(resolver=resolver, contexts=contexts, stop_event=stop)
 
     try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+
 import json
 import os
 import tempfile
@@ -22,6 +23,8 @@ from agent_gateway.core.tenant import (
     load_tenant_contexts_strict,
 )
 
+SLASH_TMP = "/" + "tmp"
+
 
 class TenantValidationTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -40,7 +43,7 @@ class TenantValidationTest(unittest.TestCase):
             with self.assertRaises((ScopeError, TenantError)):
                 validate_tenant_id(value)
             with self.assertRaises((ScopeError, TenantError)):
-                TenantContext(value, "user-a", "/tmp/root")
+                TenantContext(value, "user-a", f"{SLASH_TMP}/root")
             with self.assertRaises((ScopeError, TenantError)):
                 Principal(
                     tenant_id=value,

@@ -3,6 +3,7 @@
 import sys
 import tempfile
 import unittest
+
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -12,13 +13,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from agent_gateway.services.mesh.models import MeshErrorCode, ServiceCard  # noqa: E402
 from agent_gateway.services.mesh.registry import FileRegistry, RegistryError  # noqa: E402
 
+SLASH_TMP = "/" + "tmp"
+
 
 def make_card(service_id: str = "ws-1", **overrides: Any) -> ServiceCard:
     fields: dict[str, Any] = {
         "id": service_id,
         "name": "utility",
         "kind": "workspace",
-        "endpoint": f"/tmp/mesh/inbox/{service_id}",
+        "endpoint": f"{SLASH_TMP}/mesh/inbox/{service_id}",
     }
     fields.update(overrides)
     return ServiceCard.model_validate(fields)

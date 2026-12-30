@@ -1,10 +1,9 @@
 """Single-instance lock and AI run throttle."""
 
-import fcntl
-import os
 import time
 
 from agent_gateway.core.log_utils import setup_logging as _log_setup
+from agent_gateway.core.platform import PlatformLockBusy, file_lock
 
 from agent_gateway.services.summarize.constants import MIN_RUN_INTERVAL
 from agent_gateway.services.summarize import constants as sum_constants
@@ -17,13 +16,10 @@ def _acquire_single_instance() -> bool:
     """Acquire the single-instance file lock. Returns False when an instance is already running (the caller exits)."""
     try:
         sum_constants.gateway_home_dir().mkdir(parents=True, exist_ok=True)
-        fd = os.open(str(sum_constants.lock_file()), os.O_CREAT | os.O_RDWR, 0o644)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with file_lock(sum_constants.lock_file(), blocking=False):
             return True
-        except BlockingIOError:
-            os.close(fd)
-            return False
+    except PlatformLockBusy:
+        return False
     except Exception:
         return True
 

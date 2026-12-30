@@ -516,20 +516,20 @@
       {
         "name": "summarize_single_instance",
         "file": "<GATEWAY_HOME>/summarize.lock",
-        "mechanism": "fcntl.flock",
-        "mode": "LOCK_EX|LOCK_NB"
+        "mechanism": "advisory_file_lock",
+        "mode": "exclusive|non_blocking"
       },
       {
         "name": "graph_indexer_marker",
         "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/indexer.lock",
-        "mechanism": "fcntl.flock",
-        "mode": "LOCK_EX"
+        "mechanism": "advisory_file_lock",
+        "mode": "exclusive"
       },
       {
         "name": "graph_refresh",
         "file": "<tenant_root>/projects/<sha256(realpath(project_root))[:16]>/refresh.lock",
-        "mechanism": "fcntl.flock",
-        "mode": "LOCK_EX|LOCK_NB"
+        "mechanism": "advisory_file_lock",
+        "mode": "exclusive|non_blocking"
       },
       {
         "name": "qdrant_stale_lock_cleanup",
