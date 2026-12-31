@@ -53,6 +53,7 @@ class _FakeUpstream:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
         self._responses: list[tuple[int, bytes, str]] = []
+        self._chunked: list[list[bytes]] = []
 
     def enqueue_json(self, payload: dict[str, Any], status: int = 200) -> None:
         self._responses.append(
@@ -62,10 +63,13 @@ class _FakeUpstream:
     def enqueue_sse(self, text: str, status: int = 200) -> None:
         self._responses.append((status, text.encode(), "text/event-stream"))
 
+    def enqueue_chunked_sse(self, chunks: list[bytes]) -> None:
+        self._chunked.append(chunks)
+
     def enqueue_empty(self, status: int) -> None:
         self._responses.append((status, b"", "application/json"))
 
-    async def handle(self, request: web.Request) -> web.Response:
+    async def handle(self, request: web.Request) -> web.StreamResponse:
         raw = await request.read()
         self.requests.append(
             {
@@ -74,6 +78,16 @@ class _FakeUpstream:
                 "body": json.loads(raw) if raw else None,
             }
         )
+        if self._chunked:
+            chunks = self._chunked.pop(0)
+            response = web.StreamResponse(
+                status=200, headers={"Content-Type": "text/event-stream"}
+            )
+            await response.prepare(request)
+            for chunk in chunks:
+                await response.write(chunk)
+            await response.write_eof()
+            return response
         if not self._responses:
             return web.Response(status=500, text="no queued response")
         status, body, content_type = self._responses.pop(0)
@@ -827,6 +841,498 @@ class NoteTests(ProxyTestBase):
         self.assertEqual(resp.status, 200)
         assistant = self.upstream.requests[0]["body"]["messages"][1]
         self.assertNotIn(proxy_response_note.SEG_JOIN, assistant["content"])
+
+
+class ConvertedNoteTests(ProxyTestBase):
+    provider_format = "responses"
+
+    _STREAM = (
+        'event: response.created\ndata: {"type":"response.created","response":'
+        '{"id":"resp_1","model":"test-model","output":[]}}\n\n'
+        'event: response.output_item.added\ndata: {"type":'
+        '"response.output_item.added","output_index":0,"item":'
+        '{"id":"msg_1","type":"message","role":"assistant","content":[]}}\n\n'
+        'event: response.output_text.delta\ndata: {"type":'
+        '"response.output_text.delta","item_id":"msg_1","output_index":0,'
+        '"delta":"hello"}\n\n'
+        'event: response.completed\ndata: {"type":"response.completed",'
+        '"response":{"id":"resp_1","model":"test-model","status":"completed",'
+        '"output":[{"type":"message","content":[{"type":"output_text",'
+        '"text":"hello"}]}],"usage":{"input_tokens":100,'
+        '"output_tokens":10,"input_tokens_details":{"cached_tokens":60}}}}\n\n'
+    )
+
+    def _enable_alias(self) -> None:
+        providers: list[dict[str, Any]] = [
+            {
+                "name": "fake",
+                "url": f"http://127.0.0.1:{self.upstream_server.port}",
+                "api_format": "responses",
+                "api_key": "",
+                "models": ["test-model"],
+                "aliases": {"alias-model": "test-model"},
+            }
+        ]
+        self._proxy_config = replace(
+            self._proxy_config,
+            response_note_enabled=True,
+            providers=tuple(providers),
+            providers_json=json.dumps(providers),
+        )
+
+    async def test_stream_conversion_appends_note_with_context(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_sse(self._STREAM)
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 32,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        events = [
+            json.loads(line[6:])
+            for line in text.splitlines()
+            if line.startswith("data: ")
+        ]
+        note_events = [
+            event
+            for event in events
+            if event.get("type") == "content_block_delta"
+            and proxy_response_note.SEG_JOIN in event["delta"].get("text", "")
+        ]
+        self.assertEqual(len(note_events), 1)
+        note_text = note_events[0]["delta"]["text"]
+        self.assertTrue(
+            note_text.startswith("\n\ntest-model" + proxy_response_note.SEG_JOIN)
+        )
+        self.assertIn("上下文 100", note_text)
+        note_pos = events.index(note_events[0])
+        stop_positions = [
+            i
+            for i, event in enumerate(events)
+            if event.get("type") == "content_block_stop"
+        ]
+        self.assertEqual(len(stop_positions), 1)
+        self.assertLess(note_pos, stop_positions[0])
+
+    async def test_stream_conversion_missing_model_uses_alias(self) -> None:
+        self._enable_alias()
+        self.upstream.enqueue_sse(
+            'event: response.output_text.delta\ndata: {"type":'
+            '"response.output_text.delta","item_id":"msg_1","output_index":0,'
+            '"delta":"hello"}\n\n'
+            'event: response.completed\ndata: {"type":"response.completed",'
+            '"response":{"id":"resp_1","status":"completed",'
+            '"output":[{"type":"message","content":[{"type":"output_text",'
+            '"text":"hello"}]}],"usage":{"input_tokens":100,'
+            '"output_tokens":10,"input_tokens_details":{"cached_tokens":60}}}}\n\n'
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "alias-model",
+                "max_tokens": 32,
+                "stream": True,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(self.upstream.requests[0]["body"]["model"], "test-model")
+        self.assertIn("\\n\\nalias-model" + proxy_response_note.SEG_JOIN, text)
+        self.assertIn("上下文 100", text)
+
+    async def test_non_stream_conversion_missing_model_uses_alias(self) -> None:
+        self._enable_alias()
+        self.upstream.enqueue_json(
+            {
+                "id": "resp_1",
+                "object": "response",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "hi"}],
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 10,
+                    "input_tokens_details": {"cached_tokens": 60},
+                },
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "alias-model",
+                "max_tokens": 32,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        data = await resp.json()
+        text = data["content"][0]["text"]
+        self.assertTrue(
+            text.startswith("hi\n\nalias-model" + proxy_response_note.SEG_JOIN)
+        )
+        self.assertIn("上下文 100", text)
+
+    async def test_non_stream_conversion_appends_note(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_json(
+            {
+                "id": "resp_1",
+                "object": "response",
+                "status": "completed",
+                "model": "test-model",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "hi"}],
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 10,
+                    "input_tokens_details": {"cached_tokens": 60},
+                },
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/messages",
+            json={
+                "model": "test-model",
+                "max_tokens": 32,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        data = await resp.json()
+        text = data["content"][0]["text"]
+        self.assertIn(proxy_response_note.SEG_JOIN, text)
+        self.assertIn("test-model", text)
+        self.assertIn("上下文 100", text)
+
+
+class OpenAIPassthroughNoteTests(ProxyTestBase):
+    provider_format = "openai"
+
+    _STREAM = (
+        'data: {"id":"c1","object":"chat.completion.chunk","created":1,'
+        '"model":"test-model","choices":[{"index":0,'
+        '"delta":{"role":"assistant"},"finish_reason":null}]}\n\n'
+        'data: {"id":"c1","object":"chat.completion.chunk","created":1,'
+        '"model":"test-model","choices":[{"index":0,"delta":{"content":"hello"},'
+        '"finish_reason":null}]}\n\n'
+        'data: {"id":"c1","object":"chat.completion.chunk","created":1,'
+        '"model":"test-model","choices":[{"index":0,"delta":{},'
+        '"finish_reason":"stop"}]}\n\n'
+        'data: {"id":"c1","object":"chat.completion.chunk","created":1,'
+        '"model":"test-model","choices":[],"usage":{"prompt_tokens":100,'
+        '"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":20}}}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    async def test_openai_stream_note_is_appended(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_sse(self._STREAM)
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "stream": True,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("hello", text)
+        self.assertIn(
+            "\\n\\ntest-model" + proxy_response_note.SEG_JOIN + "上下文 100", text
+        )
+        self.assertLess(
+            text.index(proxy_response_note.SEG_JOIN),
+            text.index('"finish_reason":"stop"'),
+        )
+
+    async def test_openai_non_stream_note_is_appended(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-1",
+                "object": "chat.completion",
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 2},
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        data = await resp.json()
+        self.assertTrue(
+            data["choices"][0]["message"]["content"].startswith(
+                "hi\n\ntest-model" + proxy_response_note.SEG_JOIN
+            )
+        )
+        self.assertIn("上下文 120", data["choices"][0]["message"]["content"])
+
+
+class ResponsesPassthroughNoteTests(ProxyTestBase):
+    provider_format = "responses"
+
+    _STREAM = (
+        'event: response.created\ndata: {"type":"response.created","response":'
+        '{"id":"resp_1","model":"test-model","output":[]}}\n\n'
+        'event: response.output_text.delta\ndata: {"type":'
+        '"response.output_text.delta","item_id":"msg_1","output_index":0,'
+        '"delta":"hello"}\n\n'
+        'event: response.output_text.done\ndata: {"type":'
+        '"response.output_text.done","item_id":"msg_1","output_index":0,'
+        '"text":"hello"}\n\n'
+        'event: response.completed\ndata: {"type":"response.completed",'
+        '"response":{"id":"resp_1","model":"test-model","status":"completed",'
+        '"output":[{"id":"msg_1","type":"message","role":"assistant",'
+        '"content":[{"type":"output_text","text":"hello"}]}],'
+        '"usage":{"input_tokens":100,"output_tokens":10,'
+        '"input_tokens_details":{"cached_tokens":60}}}}\n\n'
+    )
+
+    async def test_responses_stream_note_is_appended(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_sse(self._STREAM)
+        resp = await self.proxy.post(
+            "/v1/responses",
+            json={"model": "test-model", "stream": True, "input": "hello"},
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn(
+            "\\n\\ntest-model" + proxy_response_note.SEG_JOIN + "上下文 100", text
+        )
+        self.assertIn("event: response.output_text.delta", text)
+
+    async def test_responses_non_stream_note_and_echo_strip(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_json(
+            {
+                "id": "resp_1",
+                "object": "response",
+                "status": "completed",
+                "model": "test-model",
+                "output": [
+                    {
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "hi"}],
+                    }
+                ],
+                "usage": {"input_tokens": 80, "output_tokens": 2},
+            }
+        )
+        resp = await self.proxy.post(
+            "/v1/responses",
+            json={"model": "test-model", "input": "hello"},
+        )
+        data = await resp.json()
+        note_text = data["output"][0]["content"][0]["text"]
+        self.assertTrue(
+            note_text.startswith("hi\n\ntest-model" + proxy_response_note.SEG_JOIN)
+        )
+        self.upstream.enqueue_json(
+            {
+                "id": "resp_2",
+                "object": "response",
+                "status": "completed",
+                "model": "test-model",
+                "output": [
+                    {
+                        "id": "msg_2",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "ok"}],
+                    }
+                ],
+                "usage": {"input_tokens": 90, "output_tokens": 1},
+            }
+        )
+        await self.proxy.post(
+            "/v1/responses",
+            json={
+                "model": "test-model",
+                "input": [
+                    {"role": "user", "content": "hello"},
+                    {
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": note_text}],
+                    },
+                    {"role": "user", "content": "again"},
+                ],
+            },
+        )
+        sent = self.upstream.requests[1]["body"]
+        assistant = sent["input"][1]
+        self.assertNotIn(proxy_response_note.SEG_JOIN, assistant["content"][0]["text"])
+
+
+class ConvertedProtocolNoteTests(ProxyTestBase):
+    provider_format = "anthropic"
+
+    _UPSTREAM = (
+        'event: message_start\ndata: {"type":"message_start","message":{"model":"up-model","usage":{"input_tokens":100}}}\n\n'
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}\n\n'
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n'
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    )
+
+    async def test_openai_client_conversion_appends_note(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_sse(self._UPSTREAM)
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "stream": True,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn(
+            "\\n\\ntest-model" + proxy_response_note.SEG_JOIN + "上下文 100", text
+        )
+        self.assertEqual(text.count('"finish_reason": "stop"'), 1)
+
+    async def test_responses_client_conversion_appends_note(self) -> None:
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_sse(self._UPSTREAM)
+        resp = await self.proxy.post(
+            "/v1/responses",
+            json={"model": "test-model", "stream": True, "input": "hi"},
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn(
+            "\\n\\ntest-model" + proxy_response_note.SEG_JOIN + "上下文 100", text
+        )
+        self.assertIn("event: response.output_text.done", text)
+
+    async def test_converted_stream_processes_line_without_trailing_newline(
+        self,
+    ) -> None:
+        self.upstream.enqueue_sse(
+            'event: message_start\ndata: {"type":"message_start","message":{"model":"up-model","usage":{"input_tokens":5}}}\n\n'
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"tail"}}'
+        )
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "stream": True,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("tail", text)
+        self.assertNotIn('"error"', text)
+
+    async def test_converted_stream_preserves_utf8_split_across_chunks(self) -> None:
+        body = (
+            'event: message_start\ndata: {"type":"message_start","message":{"model":"up-model","usage":{"input_tokens":5}}}\n\n'
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你好"}}\n\n'
+            'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n'
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+        ).encode()
+        cut = body.index("你好".encode()) + 2
+        self.upstream.enqueue_chunked_sse([body[:cut], body[cut:]])
+        resp = await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "stream": True,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        text = await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("你好", text)
+        self.assertNotIn("\ufffd", text)
+
+
+class GuardedNoteTests(ProxyTestBase):
+    provider_format = "anthropic"
+
+    async def _post_with_policy(self, policy: Any) -> str:
+        profile = proxy_request_profiles.RequestProfile(
+            matches=lambda body, headers: True,
+            policy=policy,
+        )
+        self._proxy_config = replace(self._proxy_config, response_note_enabled=True)
+        self.upstream.enqueue_json(
+            {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "test-model",
+                "content": [{"type": "text", "text": "hi"}],
+                "usage": {"input_tokens": 10, "output_tokens": 1},
+            }
+        )
+        with mock.patch.object(proxy_request_profiles, "PROFILES", (profile,)):
+            resp = await self.proxy.post(
+                "/v1/messages",
+                json={
+                    "model": "test-model",
+                    "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            )
+            data = await resp.json()
+        return str(data["content"][0]["text"])
+
+    async def test_guard_branch_appends_note(self) -> None:
+        text = await self._post_with_policy(
+            proxy_request_profiles.RequestPolicy(
+                name="guard",
+                bypass_rewrites=False,
+                response_guard=lambda payload: payload,
+            )
+        )
+        self.assertIn(proxy_response_note.SEG_JOIN, text)
+        self.assertIn("上下文 10", text)
+
+    async def test_classifier_policy_skips_note(self) -> None:
+        text = await self._post_with_policy(
+            proxy_request_profiles.RequestPolicy(
+                name="classifier",
+                bypass_rewrites=False,
+                classifier_adapter=cast(Any, SimpleNamespace(api_format="openai")),
+            )
+        )
+        self.assertNotIn(proxy_response_note.SEG_JOIN, text)
 
 
 class RetryTests(ProxyTestBase):

@@ -97,7 +97,7 @@ When `server.proxy.strictRouting` is enabled, priority 3 no longer falls back: t
 | Error responses | Upstream HTTP >=400 is passed through unchanged; see [Protocol details](#protocol-details) |
 | Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
 | Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
-| Response annotation | Appends one line with the model and rewrite summary to the final text reply, plus context warning and today's cost when configured; the line is stripped from the next request |
+| Response annotation | Appends one line with the model and rewrite summary to the final text reply for direct and protocol-converted Anthropic, OpenAI, and Responses responses; adds a context warning and today's cost when configured; the line is stripped from the next request, including Responses `input` history |
 | Client classifier requests | Matched by `classifierAdapters`; overrides the model with `classifierModel`, applies adapter settings, parses verdicts, retries malformed replies once, and falls back to a blocking verdict |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
 

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from agent_gateway.core.observability import Event
 import asyncio
+import codecs
 import json
 import time
-from typing import Any
+from typing import Any, Callable, TypedDict
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -18,6 +19,7 @@ from agent_gateway.services.proxy.proxy_output_filter import (
     filter_tool_outputs,
 )
 from agent_gateway.services.proxy.protocols import (
+    StreamConverter,
     convert_request,
     convert_response,
     create_stream_converter,
@@ -30,8 +32,9 @@ from agent_gateway.services.proxy.proxy_provider import (
 )
 from agent_gateway.services.proxy.proxy_response_note import (
     NoteBodyBuffer,
-    SSENoteInjector,
-    strip_notes_from_messages,
+    SSENoteSink,
+    create_sse_note_injector,
+    strip_notes_from_request,
 )
 from agent_gateway.services.proxy.proxy_tool_output_dedup import dedup_tool_results
 from agent_gateway.services.proxy.usage_extract import (
@@ -90,6 +93,55 @@ def _note_cost_lookup(context: Any) -> Any:
     return lookup
 
 
+class _NoteSinkOptions(TypedDict):
+    lang: str
+    warn_tokens: int
+    cost_lookup: Callable[[str, str], tuple[str, str] | None] | None
+    billing_provider: str
+    billing_model: str
+    note_model: str
+
+
+def _note_enabled(state: _ProxyState) -> bool:
+    if not state.proxy_config.response_note_enabled or state.raw:
+        return False
+    policy = state.policy
+    if policy is not None and (
+        policy.classifier_adapter is not None or policy.bypass_rewrites
+    ):
+        return False
+    return True
+
+
+def _convert_sse_line(line: str, converter: StreamConverter) -> list[str]:
+    line = line.strip()
+    if not line.startswith("data: "):
+        return []
+    data_str = line[6:].strip()
+    if data_str == "[DONE]":
+        return []
+    try:
+        chunk = json.loads(data_str)
+    except json.JSONDecodeError:
+        return []
+    return converter.feed(chunk)
+
+
+def _note_sink_kwargs(state: _ProxyState) -> _NoteSinkOptions:
+    cfg = state.proxy_config
+    billing_model = getattr(state, "upstream_model", "") or str(
+        state.request_body.get("model", "")
+    )
+    return {
+        "lang": ui_language(context=cfg.context),
+        "warn_tokens": cfg.context_warn_tokens,
+        "cost_lookup": _note_cost_lookup(cfg.context),
+        "billing_provider": getattr(state, "route_tier", "") or "",
+        "billing_model": billing_model,
+        "note_model": getattr(state, "note_model", "") or billing_model,
+    }
+
+
 def _apply_rewrites(state: _ProxyState) -> None:
     """Client-format rewrites before forwarding; the record copy stays untouched."""
     cfg = state.proxy_config
@@ -136,8 +188,8 @@ def _apply_rewrites(state: _ProxyState) -> None:
         )
 
     # Strip note lines the model echoed back from earlier turns.
-    if cfg.response_note_enabled and not state.skip_rewrites:
-        stripped = strip_notes_from_messages(state.request_body.get("messages") or [])
+    if _note_enabled(state):
+        stripped = strip_notes_from_request(state.request_body)
         if stripped:
             state.body_bytes = json.dumps(state.request_body).encode()
             logger.info(
@@ -423,38 +475,59 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         converter = create_stream_converter(
                             state.provider_format, state.api_format
                         )
+                    stream_note_sink: SSENoteSink | None = None
+                    if (
+                        converter is not None
+                        and _note_enabled(state)
+                        and upstream_resp.status < 400
+                    ):
+                        stream_note_sink = create_sse_note_injector(
+                            state.api_format,
+                            state.note_parts,
+                            **_note_sink_kwargs(state),
+                        )
 
                     try:
                         if converter is not None:
                             # Streaming conversion: buffer openai SSE line by line → anthropic SSE events
                             line_buffer = ""
+                            decoder = codecs.getincrementaldecoder("utf-8")(
+                                errors="replace"
+                            )
                             async for chunk in upstream_resp.content.iter_any():
                                 last_chunk_at = time.monotonic()
-                                line_buffer += chunk.decode("utf-8", errors="replace")
+                                line_buffer += decoder.decode(chunk)
                                 lines = line_buffer.split("\n")
                                 line_buffer = lines.pop()
                                 parts: list[str] = []
                                 for line in lines:
-                                    line = line.strip()
-                                    if not line.startswith("data: "):
-                                        continue
-                                    data_str = line[6:].strip()
-                                    if data_str == "[DONE]":
-                                        continue
-                                    try:
-                                        oc = json.loads(data_str)
-                                    except json.JSONDecodeError:
-                                        continue
-                                    parts.extend(converter.feed(oc))
+                                    parts.extend(_convert_sse_line(line, converter))
                                 if parts:
                                     raw = "".join(parts).encode()
                                     # collected_body collects the un-injected raw stream:
                                     # the extraction yardstick for usage / output preview
                                     # is not affected by injected content
                                     collected_body.extend(raw)
-                                    # The response-side note is not wired into this branch yet (no
-                                    # rewrite stats are collected for the converted format).
-                                    await response.write(raw)
+                                    out = (
+                                        stream_note_sink.feed(raw)
+                                        if stream_note_sink is not None
+                                        else raw
+                                    )
+                                    if out:
+                                        await response.write(out)
+                            line_buffer += decoder.decode(b"", final=True)
+                            if line_buffer.strip():
+                                tail_parts = _convert_sse_line(line_buffer, converter)
+                                if tail_parts:
+                                    raw = "".join(tail_parts).encode()
+                                    collected_body.extend(raw)
+                                    out = (
+                                        stream_note_sink.feed(raw)
+                                        if stream_note_sink is not None
+                                        else raw
+                                    )
+                                    if out:
+                                        await response.write(out)
                             # A converted stream that reported an upstream error or ended
                             # without content/usage must not be wrapped up as an empty success.
                             if not stream_error and converter.error is not None:
@@ -508,14 +581,30 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 ).encode()
                                 if fail:
                                     collected_body.extend(fail)
-                                    await response.write(fail)
+                                    out = (
+                                        stream_note_sink.feed(fail)
+                                        if stream_note_sink is not None
+                                        else fail
+                                    )
+                                    if out:
+                                        await response.write(out)
                             # Wrap up: content_block_stop / message_delta / message_stop
                             if not stream_error:
                                 tail = converter.finish()
                                 if tail:
                                     raw = "".join(tail).encode()
                                     collected_body.extend(raw)
-                                    await response.write(raw)
+                                    out = (
+                                        stream_note_sink.feed(raw)
+                                        if stream_note_sink is not None
+                                        else raw
+                                    )
+                                    if out:
+                                        await response.write(out)
+                            if stream_note_sink is not None:
+                                sink_tail = stream_note_sink.finish()
+                                if sink_tail:
+                                    await response.write(sink_tail)
                         elif convert_resp and not is_sse:
                             # Non-streaming conversion: collect the full JSON body first, then convert as a whole
                             raw_body = bytearray()
@@ -557,54 +646,44 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 continue
                             if upstream_resp.status < 400 and guard is not None:
                                 payload = guard(payload)
+                            out_payload = payload
+                            if (
+                                _note_enabled(state)
+                                and upstream_resp.status < 400
+                                and not stream_error
+                            ):
+                                body_sink = NoteBodyBuffer(
+                                    state.note_parts,
+                                    api_format=state.api_format,
+                                    **_note_sink_kwargs(state),
+                                )
+                                body_sink.feed(payload)
+                                out_payload = body_sink.finish()
                             if defer_prepare:
                                 diag_stage = "prepare"
                                 await response.prepare(state.request)
                                 diag_stage = "stream"
-                            await response.write(payload)
+                            await response.write(out_payload)
                             collected_body.extend(payload)
                         else:
                             # Pass-through (same format). The response-side append is only
                             # enabled when there really is a rewrite to report; otherwise it
                             # stays a pure pass-through — no parsing means zero overhead and
                             # no new failure path.
-                            note_sink: SSENoteInjector | NoteBodyBuffer | None = None
-                            cfg = state.proxy_config
-                            if (
-                                cfg.response_note_enabled
-                                and not state.skip_rewrites
-                                and upstream_resp.status < 400
-                            ):
-                                lang = ui_language(context=cfg.context)
-                                billing_provider = (
-                                    getattr(state, "route_tier", "") or ""
-                                )
-                                billing_model = getattr(
-                                    state, "upstream_model", ""
-                                ) or str(state.request_body.get("model", ""))
-                                note_model = (
-                                    getattr(state, "note_model", "") or billing_model
-                                )
-                                cost_lookup = _note_cost_lookup(cfg.context)
+                            note_sink: SSENoteSink | NoteBodyBuffer | None = None
+                            if _note_enabled(state) and upstream_resp.status < 400:
+                                kwargs = _note_sink_kwargs(state)
                                 if is_sse:
-                                    note_sink = SSENoteInjector(
+                                    note_sink = create_sse_note_injector(
+                                        state.api_format,
                                         state.note_parts,
-                                        lang,
-                                        cfg.context_warn_tokens,
-                                        cost_lookup=cost_lookup,
-                                        billing_provider=billing_provider,
-                                        billing_model=billing_model,
-                                        note_model=note_model,
+                                        **kwargs,
                                     )
-                                elif upstream_resp.status < 400:
+                                else:
                                     note_sink = NoteBodyBuffer(
                                         state.note_parts,
-                                        lang,
-                                        cfg.context_warn_tokens,
-                                        cost_lookup=cost_lookup,
-                                        billing_provider=billing_provider,
-                                        billing_model=billing_model,
-                                        note_model=note_model,
+                                        api_format=state.api_format,
+                                        **kwargs,
                                     )
                             if (
                                 (guard is not None or retry_guard is not None)
@@ -625,12 +704,16 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                     continue
                                 if guard is not None:
                                     payload = guard(payload)
+                                out_payload = payload
+                                if note_sink is not None:
+                                    note_sink.feed(payload)
+                                    out_payload = note_sink.finish()
                                 collected_body.extend(payload)
                                 if defer_prepare:
                                     diag_stage = "prepare"
                                     await response.prepare(state.request)
                                     diag_stage = "stream"
-                                await response.write(payload)
+                                await response.write(out_payload)
                             else:
                                 async for chunk in upstream_resp.content.iter_any():
                                     last_chunk_at = time.monotonic()

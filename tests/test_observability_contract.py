@@ -1798,9 +1798,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 return None
 
         class _Sink:
-            def __init__(
-                self, _parts: list[str], _lang: str, *_args: Any, **_kwargs: Any
-            ) -> None:
+            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
                 self.message_starts = 2
 
             def feed(self, chunk: bytes) -> bytes:
@@ -1871,7 +1869,7 @@ class ProxyRemainingEventCaptureTest(unittest.IsolatedAsyncioTestCase):
                 "web",
                 SimpleNamespace(StreamResponse=_SafeResponse),
             ),
-            mock.patch.object(proxy_rewrite, "SSENoteInjector", _Sink),
+            mock.patch.object(proxy_rewrite, "create_sse_note_injector", _Sink),
             mock.patch.object(proxy_rewrite, "record_usage", new=mock.AsyncMock()),
             _capture(logging.getLogger("token_proxy")) as records,
         ):

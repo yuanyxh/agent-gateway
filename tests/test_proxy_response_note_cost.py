@@ -41,7 +41,46 @@ class NoteCostSegmentUnitTests(unittest.TestCase):
         self.assertEqual(
             build_note("display-model", [], "zh-Hans"), "display-model | 无改写"
         )
+        self.assertEqual(
+            build_note("display-model", [], "zh-Hans", cost_model="alias-x"),
+            "alias-x | 无改写",
+        )
         self.assertIsNone(build_note("", [], "zh-Hans", cost=("1.00", "¥")))
+
+    def test_sse_injector_uses_late_usage_and_keeps_all_block_stops(self) -> None:
+        sse = (
+            'event: message_start\ndata: {"type":"message_start","message":{"model":"resp-model","usage":{"input_tokens":0,"output_tokens":0}}}\n\n'
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n'
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}\n\n'
+            'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+            'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n\n'
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"hello"}}\n\n'
+            'event: content_block_stop\ndata: {"type":"content_block_stop","index":1}\n\n'
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":100,"output_tokens":5,"cache_read_input_tokens":60}}\n\n'
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+        )
+        injector = SSENoteInjector([], "zh-Hans")
+        out = injector.feed(sse.encode()).decode() + injector.finish().decode()
+        events = [
+            json.loads(line[6:])
+            for line in out.split("\n")
+            if line.startswith("data: ")
+        ]
+        stops = [e["index"] for e in events if e["type"] == "content_block_stop"]
+        self.assertEqual(stops, [0, 1])
+        note_pos = next(
+            i
+            for i, e in enumerate(events)
+            if e.get("type") == "content_block_delta"
+            and "上下文 160" in e["delta"].get("text", "")
+        )
+        stop_pos = next(
+            i
+            for i, e in enumerate(events)
+            if e.get("type") == "content_block_stop" and e["index"] == 1
+        )
+        self.assertEqual(note_pos, stop_pos - 1)
+        self.assertIn("resp-model", events[note_pos]["delta"]["text"])
 
     def test_echo_with_cost_segment_is_stripped(self) -> None:
         line = "demo-model - 已使用 33.51¥ | 上下文 1.2 万 | 无改写"
