@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,10 @@ from agent_gateway.core.types import BoundaryError, JsonValue
 from agent_gateway.services.storage import wiki as wiki_layout
 from agent_gateway.services.storage.document import LocalDocumentStore
 from agent_gateway.services.storage import wiki_tools
+from agent_gateway.services.storage.provenance import (
+    classify_fabrication,
+    resolve_git_provenance,
+)
 from agent_gateway.services.storage.wiki_tools import (
     CACHE_REL,
     CLAIMS_FILE,
@@ -43,11 +48,20 @@ from agent_gateway.services.storage.wiki_tools import (
     wiki_dir,
 )
 
-__all__ = ["MigrationResult", "migrate_extracts", "wiki_dir"]
+__all__ = [
+    "MigrationResult",
+    "ReconcileResult",
+    "migrate_extracts",
+    "reconcile_wiki_provenance",
+    "wiki_dir",
+]
 
 BATCH_SIZE = 20
 TIMEOUT_SECONDS = 30
+GIT_BUDGET_RESERVE_SECONDS = 2.0
+MAX_READ_BYTES = 2 * 1024 * 1024
 BACKUP_PREFIX = ".bak-extracts-migration-"
+PROVENANCE_BACKUP_PREFIX = ".bak-wiki-provenance-"
 REPORT_FILE = "migration-report.json"
 SOURCE_RE = re.compile(
     r"(?im)^(?:\s*(?:source|出处|来源)\s*[:：]\s*(\S+)|.*?\[[^\]]*\]\((sources/[^)]+)\))"
@@ -73,6 +87,8 @@ class MigrationResult:
     fabricated_items: tuple[str, ...]
     reason_code: str = ""
     trace_id: str = ""
+    historical_marker_items: tuple[str, ...] = ()
+    provenance_counts: dict[str, JsonValue] | None = None
 
 
 def _scope_error(trace_id: str, message: str) -> BoundaryError:
@@ -192,8 +208,15 @@ def _access_for(scope: ScopeRef, diag: Diagnostics) -> AccessPolicy:
 
 
 def _page_for(
-    path: Path, rel: str, text: str, scope: ScopeRef, diag: Diagnostics
-) -> tuple[WikiPage, str, str]:
+    path: Path,
+    rel: str,
+    text: str,
+    scope: ScopeRef,
+    diag: Diagnostics,
+    notes_root: Path,
+    provenance_rel: str = "",
+    truncated: bool = False,
+) -> tuple[WikiPage, str, str, str, str, str, bool, str]:
     body = _body_from(text)
     source_ref = _extract_source(text)
     title = _title_from(path, text)
@@ -205,14 +228,45 @@ def _page_for(
         if "部分编造" in text or "partial_fabricated" in text
         else ("fabricated" if any(item in text for item in FABRICATED_MARKERS) else "")
     )
-    stale = not source_ref or bool(marker)
+    fabrication, fabrication_reason = classify_fabrication(text)
+    history_reason = fabrication_reason if fabrication == "historical_marker" else ""
+    effective_source = ""
+    confidence = 0.0
+    git_reason = ""
+    if source_ref:
+        provenance_kind = "explicit"
+        effective_source = source_ref
+        confidence = 0.8
+    elif fabrication != "current_fabrication":
+        effective_rel = provenance_rel
+        if not effective_rel:
+            try:
+                effective_rel = (
+                    path.resolve().relative_to(notes_root.resolve()).as_posix()
+                )
+            except ValueError:
+                effective_rel = ""
+        git_source, _sha, git_reason = (
+            resolve_git_provenance(notes_root, effective_rel)
+            if effective_rel
+            else ("", "", "outside_notes_root")
+        )
+        if git_source:
+            provenance_kind = "git"
+            effective_source = git_source
+            confidence = 0.6
+        else:
+            provenance_kind = "none"
+    else:
+        provenance_kind = "none"
+    stale = fabrication == "current_fabrication" or not effective_source
     status = ClaimStatus.STALE if stale else ClaimStatus.ACTIVE
     evidence = (
         (
             Evidence(
                 id=f"ev-{digest}",
                 excerpt=body[:400],
-                source_ref=source_ref,
+                source_ref=effective_source,
                 status=status.value,
                 diagnostics=diag,
             ),
@@ -223,8 +277,8 @@ def _page_for(
     claim = Claim(
         id=f"claim-{digest}",
         claim=body or title,
-        confidence=0.0 if stale else 0.8,
-        source=source_ref,
+        confidence=0.0 if stale else confidence,
+        source=effective_source,
         updated=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
         status=status,
         evidence=evidence,
@@ -243,7 +297,16 @@ def _page_for(
         status="stale" if stale else "active",
         diagnostics=diag,
     )
-    return page, marker, "stale" if stale else ""
+    return (
+        page,
+        marker,
+        "stale" if stale else "",
+        provenance_kind,
+        history_reason,
+        git_reason,
+        truncated,
+        fabrication,
+    )
 
 
 def migrate_extracts(
@@ -256,10 +319,13 @@ def migrate_extracts(
 ) -> MigrationResult:
     """Migrate one batch of Extracts into the tenant/scope wiki with backup and report."""
     tid = _trace_id(trace_id)
+    if cursor and not (cursor.isascii() and cursor.isdigit()):
+        raise _backup_error(tid, "invalid_cursor")
     resolved_source, target, notes = _source_path(source, context, tid)
     report_path = wiki_layout.require_inside(notes, notes / CACHE_REL / REPORT_FILE)
-    previous = _load_report(report_path) if cursor else {}
-    backup_raw = str(previous.get("backup_dir") or "") if cursor else ""
+    offset = int(cursor) if cursor else 0
+    previous = _load_report(report_path) if offset > 0 else {}
+    backup_raw = str(previous.get("backup_dir") or "")
     backup = (
         Path(backup_raw)
         if backup_raw and Path(backup_raw).is_dir()
@@ -272,36 +338,61 @@ def migrate_extracts(
     access = _access_for(scope, diag)
     store = LocalDocumentStore(context)
     files = sorted(path for path in resolved_source.rglob("*.md") if path.is_file())
-    offset = int(cursor) if cursor.isdigit() else 0
     size = min(max(1, batch_size), BATCH_SIZE)
     batch = files[offset : offset + size]
     deadline = time.monotonic() + TIMEOUT_SECONDS
     items: list[dict[str, JsonValue]] = []
     stale_items: list[str] = []
     fabricated_items: list[str] = []
+    historical_marker_items: list[str] = []
+    truncated_items: list[str] = []
+    error_items: list[dict[str, JsonValue]] = []
+    git_reasons: dict[str, int] = {}
+    provenance_counts = {"explicit": 0, "git": 0, "none": 0}
     migrated = stale = fabricated = partial = errors = 0
     processed = 0
     timed_out = False
     for path in batch:
-        if time.monotonic() >= deadline:
+        if time.monotonic() + GIT_BUDGET_RESERVE_SECONDS >= deadline:
             timed_out = True
             break
         rel = path.relative_to(resolved_source).as_posix()
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            page, marker, stale_flag = _page_for(path, rel, text, scope, diag)
+            raw = path.read_bytes()
+            truncated = len(raw) > MAX_READ_BYTES
+            text = raw[:MAX_READ_BYTES].decode("utf-8", errors="replace")
+            (
+                page,
+                marker,
+                stale_flag,
+                provenance_kind,
+                history_reason,
+                git_reason,
+                _truncated,
+                fabrication,
+            ) = _page_for(path, rel, text, scope, diag, notes, truncated=truncated)
             put = store.put(page, access=access, diagnostics=diag)
             if not put.ok:
                 errors += 1
+                error_items.append(
+                    {"rel_path": rel, "status": "error", "reason": put.reason_code}
+                )
                 items.append(
                     {"rel_path": rel, "status": "error", "reason": put.reason_code}
                 )
             else:
                 migrated += 1
+                provenance_counts[provenance_kind] += 1
+                if git_reason:
+                    git_reasons[git_reason] = git_reasons.get(git_reason, 0) + 1
+                if history_reason:
+                    historical_marker_items.append(rel)
+                if truncated:
+                    truncated_items.append(rel)
                 if stale_flag:
                     stale += 1
                     stale_items.append(rel)
-                if marker:
+                if fabrication == "current_fabrication" and marker:
                     if marker == "partial_fabricated":
                         partial += 1
                     else:
@@ -313,12 +404,17 @@ def migrate_extracts(
                         "target_path": page.path,
                         "status": page.status,
                         "stale": bool(stale_flag),
-                        "marker": marker,
+                        "marker": marker
+                        if fabrication == "current_fabrication"
+                        else "",
                         "source": page.claims[0].source,
+                        "provenance": provenance_kind,
+                        "truncated": truncated,
                     }
                 )
         except (OSError, BoundaryError, ValueError) as exc:
             errors += 1
+            error_items.append({"rel_path": rel, "status": "error", "reason": str(exc)})
             items.append({"rel_path": rel, "status": "error", "reason": str(exc)})
         processed += 1
     cumulative_items = [*previous.get("items", []), *items]
@@ -327,6 +423,27 @@ def migrate_extracts(
         *previous.get("fabricated_items", []),
         *fabricated_items,
     ]
+    cumulative_historical = [
+        *previous.get("historical_marker_items", []),
+        *historical_marker_items,
+    ]
+    cumulative_truncated = [
+        *previous.get("truncated_items", []),
+        *truncated_items,
+    ]
+    cumulative_errors = [*previous.get("error_items", []), *error_items]
+    previous_counts = previous.get("provenance_counts") or {}
+    total_provenance: dict[str, JsonValue] = {
+        kind: int(previous_counts.get(kind, 0)) + provenance_counts[kind]
+        for kind in provenance_counts
+    }
+    previous_reasons = previous.get("git_reasons") or {}
+    total_reasons: dict[str, JsonValue] = {
+        key: int(previous_reasons.get(key, 0)) + value
+        for key, value in git_reasons.items()
+    }
+    for key, value in previous_reasons.items():
+        total_reasons.setdefault(str(key), int(value))
     next_offset = offset + processed
     next_cursor = str(next_offset) if next_offset < len(files) else ""
     if timed_out:
@@ -343,6 +460,11 @@ def migrate_extracts(
         "next_cursor": next_cursor,
         "stale_items": cumulative_stale,
         "fabricated_items": cumulative_fabricated,
+        "historical_marker_items": cumulative_historical,
+        "truncated_items": cumulative_truncated,
+        "error_items": cumulative_errors,
+        "git_reasons": total_reasons,
+        "provenance_counts": total_provenance,
         "items": cumulative_items,
         "trace_id": tid,
     }
@@ -385,6 +507,8 @@ def migrate_extracts(
         fabricated_items=tuple(cumulative_fabricated),
         reason_code=ERROR_BUDGET_EXCEEDED if timed_out else "",
         trace_id=tid,
+        historical_marker_items=tuple(cumulative_historical),
+        provenance_counts=total_provenance,
     )
 
 
@@ -396,3 +520,275 @@ def _load_report(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+@dataclass(frozen=True)
+class ReconcileResult:
+    total: int
+    processed: int
+    upgraded: int
+    unchanged: int
+    still_stale: int
+    errors: int
+    historical_marker_items: tuple[str, ...]
+    still_stale_items: tuple[str, ...]
+    report_path: str
+    truncated_items: tuple[str, ...] = ()
+    error_items: tuple[dict[str, JsonValue], ...] = ()
+    git_reasons: dict[str, JsonValue] | None = None
+    provenance_counts: dict[str, JsonValue] | None = None
+    backup_dir: str = ""
+    next_cursor: str = ""
+    trace_id: str = ""
+
+
+def _default_backup_dir(notes: Path) -> Path:
+    candidates = sorted(
+        (p for p in notes.glob(f"{BACKUP_PREFIX}*") if p.is_dir()),
+        key=lambda p: p.name,
+    )
+    if not candidates:
+        raise FileNotFoundError("no extracts migration backup found")
+    return candidates[-1]
+
+
+def reconcile_wiki_provenance(
+    *,
+    context: Any = None,
+    source_backup: Path | None = None,
+    dry_run: bool = True,
+    cursor: str = "",
+    batch_size: int = BATCH_SIZE,
+    trace_id: str = "",
+) -> ReconcileResult:
+    """Reconcile wiki provenance from the original Extracts backup and notes git."""
+    tid = _trace_id(trace_id)
+    if cursor and not (cursor.isascii() and cursor.isdigit()):
+        raise _backup_error(tid, "invalid_cursor")
+    notes = _notes_root(context)
+    target = wiki_dir(context)
+    backup = Path(source_backup) if source_backup else _default_backup_dir(notes)
+    report_path = wiki_layout.require_inside(
+        notes, notes / CACHE_REL / "provenance-reconcile-report.json"
+    )
+    offset = int(cursor) if cursor else 0
+    previous = _load_report(report_path) if offset > 0 else {}
+    if offset > 0:
+        try:
+            previous_processed = int(previous.get("processed", -1))
+        except (TypeError, ValueError):
+            previous_processed = -1
+        if previous_processed != offset or bool(previous.get("dry_run")) != dry_run:
+            raise _backup_error(tid, "cursor_report_mismatch")
+    migration_report = _load_report(notes / CACHE_REL / "migration-report.json")
+    entries = [
+        item
+        for item in migration_report.get("items", [])
+        if isinstance(item, dict) and "rel_path" in item and "target_path" in item
+    ]
+    size = min(max(1, batch_size), BATCH_SIZE)
+    batch = entries[offset : offset + size]
+    diag = Diagnostics(
+        trace_id=tid, request_id="req-reconcile", reason_code="", negotiation=()
+    )
+    scope = _scope_for(context)
+    access = _access_for(scope, diag)
+    store = LocalDocumentStore(context)
+    backup_snapshot = str(previous.get("backup_dir") or "")
+    if offset == 0:
+        backup_snapshot = str(_load_report(report_path).get("backup_dir") or "")
+    if (
+        not dry_run
+        and offset == 0
+        and not (backup_snapshot and Path(backup_snapshot).is_dir())
+    ):
+        backup_snapshot = str(_snapshot_wiki(notes, target, tid))
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    upgraded = unchanged = still_stale = errors = 0
+    historical: list[str] = []
+    stale_items: list[str] = []
+    truncated_items: list[str] = []
+    error_items: list[dict[str, JsonValue]] = []
+    git_reasons: dict[str, int] = {}
+    counts = {"explicit": 0, "git": 0, "none": 0}
+    processed = 0
+    timed_out = False
+    for entry in batch:
+        if time.monotonic() + GIT_BUDGET_RESERVE_SECONDS >= deadline:
+            timed_out = True
+            break
+        rel = str(entry["rel_path"])
+        target_path = str(entry["target_path"])
+        src = backup / rel
+        try:
+            raw = src.read_bytes()
+            truncated = len(raw) > MAX_READ_BYTES
+            text = raw[:MAX_READ_BYTES].decode("utf-8", errors="replace")
+            (
+                page,
+                _marker,
+                stale_flag,
+                provenance_kind,
+                history_reason,
+                git_reason,
+                _truncated,
+                _fabrication,
+            ) = _page_for(
+                src,
+                rel,
+                text,
+                scope,
+                diag,
+                notes,
+                provenance_rel=f"Extracts/{rel}",
+                truncated=truncated,
+            )
+            current = wiki_tools.wiki_get(target_path)
+            changed = (
+                page.claims[0].source != current.claims[0].source
+                or page.status != current.status
+                or page.claims[0].confidence != current.claims[0].confidence
+            )
+            if not dry_run and changed:
+                updated = replace(
+                    page, path=target_path, version=current.version, content_hash=""
+                )
+                put = store.put(
+                    updated,
+                    access=access,
+                    diagnostics=diag,
+                    expected_version=current.version,
+                )
+                if not put.ok:
+                    errors += 1
+                    error_items.append(
+                        {"rel_path": rel, "status": "error", "reason": put.reason_code}
+                    )
+                    processed += 1
+                    continue
+            counts[provenance_kind] += 1
+            if git_reason:
+                git_reasons[git_reason] = git_reasons.get(git_reason, 0) + 1
+            if history_reason:
+                historical.append(rel)
+            if truncated:
+                truncated_items.append(rel)
+            if stale_flag:
+                still_stale += 1
+                stale_items.append(rel)
+            elif current.status == "stale":
+                upgraded += 1
+            else:
+                unchanged += 1
+        except (OSError, BoundaryError, ValueError, KeyError) as exc:
+            errors += 1
+            error_items.append({"rel_path": rel, "status": "error", "reason": str(exc)})
+        processed += 1
+    next_offset = offset + processed
+    next_cursor = str(next_offset) if next_offset < len(entries) else ""
+    if timed_out:
+        next_cursor = str(next_offset)
+    previous_counts = previous.get("provenance_counts") or {}
+    total_counts: dict[str, JsonValue] = {
+        kind: int(previous_counts.get(kind, 0)) + counts[kind] for kind in counts
+    }
+    previous_reasons = previous.get("git_reasons") or {}
+    total_reasons: dict[str, JsonValue] = {
+        key: int(previous_reasons.get(key, 0)) + value
+        for key, value in git_reasons.items()
+    }
+    for key, value in previous_reasons.items():
+        total_reasons.setdefault(str(key), int(value))
+    cumulative_historical = [*previous.get("historical_marker_items", []), *historical]
+    cumulative_stale = [*previous.get("still_stale_items", []), *stale_items]
+    cumulative_truncated = [*previous.get("truncated_items", []), *truncated_items]
+    cumulative_errors = [*previous.get("error_items", []), *error_items]
+    result_report: dict[str, JsonValue] = {
+        "total": len(entries),
+        "processed": next_offset,
+        "dry_run": dry_run,
+        "upgraded": int(previous.get("upgraded", 0)) + upgraded,
+        "unchanged": int(previous.get("unchanged", 0)) + unchanged,
+        "still_stale": int(previous.get("still_stale", 0)) + still_stale,
+        "errors": int(previous.get("errors", 0)) + errors,
+        "historical_marker_items": cumulative_historical,
+        "still_stale_items": cumulative_stale,
+        "truncated_items": cumulative_truncated,
+        "error_items": cumulative_errors,
+        "git_reasons": total_reasons,
+        "provenance_counts": total_counts,
+        "backup_dir": backup_snapshot,
+        "next_cursor": next_cursor,
+        "trace_id": tid,
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(result_report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    if not dry_run and not next_cursor:
+        cursor_value = ""
+        while True:
+            compiled = compile_claims(
+                target, context=context, cursor=cursor_value, trace_id=tid
+            )
+            cursor_value = compiled.next_cursor
+            if not cursor_value:
+                break
+        cache_lines = (
+            report_path.parent.joinpath(CLAIMS_FILE)
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
+        expected_claims = sum(
+            len(page.claims) for page in wiki_tools._valid_pages(target)
+        )
+        if len(cache_lines) != expected_claims or compiled.claims != expected_claims:
+            raise _backup_error(tid, "compiled claims count mismatch")
+    return ReconcileResult(
+        total=len(entries),
+        processed=next_offset,
+        upgraded=int(previous.get("upgraded", 0)) + upgraded,
+        unchanged=int(previous.get("unchanged", 0)) + unchanged,
+        still_stale=int(previous.get("still_stale", 0)) + still_stale,
+        errors=int(previous.get("errors", 0)) + errors,
+        historical_marker_items=tuple(cumulative_historical),
+        still_stale_items=tuple(cumulative_stale),
+        truncated_items=tuple(cumulative_truncated),
+        error_items=tuple(cumulative_errors),
+        git_reasons=total_reasons,
+        provenance_counts=total_counts,
+        report_path=str(report_path),
+        backup_dir=backup_snapshot,
+        next_cursor=next_cursor,
+        trace_id=tid,
+    )
+
+
+def _snapshot_wiki(notes: Path, target: Path, tid: str) -> Path:
+    snapshot = notes / (
+        f"{PROVENANCE_BACKUP_PREFIX}{time.strftime('%Y%m%d%H%M%S')}"
+        f"-{uuid.uuid4().hex[:8]}"
+    )
+    wiki_layout.require_inside(notes, snapshot)
+    staging = notes / f".staging-{snapshot.name}"
+    wiki_layout.require_inside(notes, staging)
+    try:
+        shutil.copytree(target, staging / "wiki")
+        cache_dir = notes / CACHE_REL
+        if cache_dir.is_dir():
+            shutil.copytree(cache_dir, staging / CACHE_REL.name)
+        os.replace(staging, snapshot)
+    except (OSError, BoundaryError) as exc:
+        if staging.exists():
+            try:
+                trash = Path.home() / ".Trash" / staging.name
+                trash.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(staging), str(trash))
+            except (OSError, RuntimeError):
+                partial = notes / f".bak-wiki-provenance-partial-{uuid.uuid4().hex[:8]}"
+                try:
+                    os.replace(staging, partial)
+                except OSError:
+                    pass
+        raise _backup_error(tid, f"wiki snapshot failed: {exc}") from exc
+    return snapshot

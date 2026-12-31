@@ -31,6 +31,7 @@ from agent_gateway.core.tenant import LOCAL_TENANT_ID, current_tenant_context
 from agent_gateway.core.types import BoundaryError, JsonValue
 from agent_gateway.services.storage import wiki as wiki_layout
 from agent_gateway.services.storage.budgets import calibrated_budget, emit_port_event
+from agent_gateway.services.storage.provenance import classify_fabrication
 
 SCOPE_INVALID = "scope_invalid"
 CACHE_REL = Path(".wiki-cache")
@@ -444,7 +445,7 @@ def wiki_search(
         and claim.confidence > 0
         and claim.source
         and claim.evidence
-        and not any(marker in claim.claim.lower() for marker in FABRICATED_MARKERS)
+        and classify_fabrication(claim.claim)[0] != "current_fabrication"
     ]
     if not candidates:
         return []

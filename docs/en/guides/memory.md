@@ -18,6 +18,8 @@ Hot and cold share the same embedding model. After changing the model, rebuild t
 
 Knowledge notes live under `wiki/` in the current tenant or scope notes root. Markdown pages are the single source of truth, organized into fixed subdirectories for sources, entities, concepts, syntheses, reports, and attachments. The derived compilation cache `.wiki-cache/claims.jsonl` sits in the same notes root, compiles 32 pages per batch with a resumable cursor, and is not an editing entry point.
 
+Provenance for historical distilled articles comes first from explicit in-document attribution, then from the notes repository commit history. An article is marked stale and excluded from search only when both are missing or the text explicitly declares the current content untrustworthy; historical review notes that record a previously fabricated item later corrected do not block retrieval.
+
 Four operations are available for knowledge notes:
 
 - Hybrid search: ranks results by vector similarity, full-text keywords, freshness, and confidence, returns only pages belonging to the current scope, and excludes stale entries without provenance.
