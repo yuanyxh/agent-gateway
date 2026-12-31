@@ -547,6 +547,7 @@ class ConfigSchemaMetaTest(unittest.TestCase):
             "server.proxy.outputFilter",
             "server.proxy.classifierModel",
             "server.proxy.responseAnnotationEnabled",
+            "server.proxy.strictRouting",
             "server.proxy.contextWarnTokens",
             "server.proxy.toolOutputDedup",
         ]

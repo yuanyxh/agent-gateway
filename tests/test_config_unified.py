@@ -42,6 +42,7 @@ P8_ENV_KEYS = (
     "MODEL_PROXY_OUTPUT_FILTER",
     "MODEL_PROXY_CLASSIFIER_MODEL",
     "MODEL_PROXY_RESPONSE_NOTE",
+    "MODEL_PROXY_STRICT_ROUTING",
     "MODEL_PROXY_CONTEXT_WARN",
     "MODEL_PROXY_TOOL_OUTPUT_DEDUP",
 )
@@ -79,6 +80,7 @@ payload = {
         "proxy_output_filter_text": config.proxy_output_filter_text(),
         "proxy_classifier_model": config.proxy_classifier_model(),
         "proxy_response_annotation_enabled": config.proxy_response_annotation_enabled(),
+        "proxy_strict_routing": config.proxy_strict_routing(),
         "proxy_context_warn_tokens": config.proxy_context_warn_tokens(),
         "proxy_tool_output_dedup": config.proxy_tool_output_dedup(),
     },
@@ -110,6 +112,7 @@ payload = {
         "CLASSIFIER_MODEL": cfg.classifier_model,
         "TOOL_OUTPUT_DEDUP_ENABLED": cfg.tool_output_dedup_enabled,
         "RESPONSE_NOTE_ENABLED": cfg.response_note_enabled,
+        "STRICT_ROUTING": cfg.strict_routing,
     },
     "env_builder": {
         "mcp": env_builder.mcp_environment(9123),
@@ -201,6 +204,7 @@ server:
           maxBytes: 100
     toolOutputDedup: false
     responseAnnotationEnabled: false
+    strictRouting: true
     contextWarnTokens: 12345
 """
 
@@ -328,6 +332,7 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertEqual(proxy["CLASSIFIER_MODEL"], "")
         self.assertTrue(proxy["TOOL_OUTPUT_DEDUP_ENABLED"])
         self.assertTrue(proxy["RESPONSE_NOTE_ENABLED"])
+        self.assertFalse(proxy["STRICT_ROUTING"])
         mcp_env = payload["env_builder"]["mcp"]
         self.assertEqual(mcp_env["QDRANT_PATH"], str(home / "data" / "qdrant"))
         self.assertEqual(mcp_env["FASTEMBED_CACHE_PATH"], str(cache / "fastembed"))
@@ -335,6 +340,7 @@ class UnifiedConfigTest(unittest.TestCase):
         proxy_env = payload["env_builder"]["proxy"]
         self.assertEqual(proxy_env["MODEL_PROXY_TOOL_OUTPUT_DEDUP"], "1")
         self.assertEqual(proxy_env["MODEL_PROXY_RESPONSE_NOTE"], "1")
+        self.assertEqual(proxy_env["MODEL_PROXY_STRICT_ROUTING"], "0")
         self.assertEqual(proxy_env["MODEL_PROXY_CONTEXT_WARN"], "300000")
         loader = payload["client_loader"]
         self.assertEqual(loader["adapter_ids"], [])
@@ -473,6 +479,7 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertEqual(proxy_env["MODEL_PROXY_CLASSIFIER_MODEL"], "cls-model")
         self.assertEqual(proxy_env["MODEL_PROXY_TOOL_OUTPUT_DEDUP"], "0")
         self.assertEqual(proxy_env["MODEL_PROXY_RESPONSE_NOTE"], "0")
+        self.assertEqual(proxy_env["MODEL_PROXY_STRICT_ROUTING"], "1")
         self.assertEqual(proxy_env["MODEL_PROXY_CONTEXT_WARN"], "12345")
 
     def test_no_direct_p8_env_reads_in_source(self) -> None:
@@ -597,6 +604,7 @@ server:
                 ),
                 "MODEL_PROXY_CLASSIFIER_MODEL": "env-cls",
                 "MODEL_PROXY_RESPONSE_NOTE": "0",
+                "MODEL_PROXY_STRICT_ROUTING": "1",
                 "MODEL_PROXY_CONTEXT_WARN": "999",
                 "MODEL_PROXY_TOOL_OUTPUT_DEDUP": "0",
             }
@@ -656,6 +664,7 @@ server:
         self.assertEqual(proxy_env["MODEL_PROXY_CONTEXT_WARN"], "999")
         self.assertEqual(proxy_env["MODEL_PROXY_TOOL_OUTPUT_DEDUP"], "0")
         self.assertEqual(proxy_env["MODEL_PROXY_RESPONSE_NOTE"], "0")
+        self.assertEqual(proxy_env["MODEL_PROXY_STRICT_ROUTING"], "1")
 
 
 if __name__ == "__main__":

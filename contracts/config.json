@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 388,
+  "key_count": 389,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -4651,6 +4651,24 @@
       "constraints": {},
       "description": "env-mapped configuration with YAML fallback"
     },
+    "server.proxy.strictRouting": {
+      "path": "server.proxy.strictRouting",
+      "type": "boolean",
+      "default": false,
+      "env": "MODEL_PROXY_STRICT_ROUTING",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
     "server.proxy.contextWarnTokens": {
       "path": "server.proxy.contextWarnTokens",
       "type": "integer",
@@ -7820,7 +7838,7 @@
       ]
     },
     "shared": {
-      "count": 132,
+      "count": 133,
       "keys": [
         "language",
         "llm.model",
@@ -7953,6 +7971,7 @@
         "server.proxy.outputFilter",
         "server.proxy.providers",
         "server.proxy.responseAnnotationEnabled",
+        "server.proxy.strictRouting",
         "server.proxy.toolOutputDedup"
       ]
     }

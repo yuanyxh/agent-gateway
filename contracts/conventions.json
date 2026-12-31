@@ -344,6 +344,9 @@
         }
       },
       "proxy": {
+        "model_not_routed": {
+          "http_status": 400
+        },
         "proxy_not_configured": {
           "http_status": 503
         },

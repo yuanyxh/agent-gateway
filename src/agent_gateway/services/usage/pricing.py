@@ -91,6 +91,7 @@ class CompiledFormula:
 
 @dataclass(frozen=True)
 class PricingRule:
+    provider: str
     model: str
     formula: str
     compiled: CompiledFormula
@@ -106,7 +107,7 @@ class PricingConfig:
     """
 
     currency_symbol: str
-    rules: Mapping[str, PricingRule]
+    rules: Mapping[tuple[str, str], PricingRule]
     valid: bool
     warnings: tuple[str, ...] = ()
     fingerprint: str = ""
@@ -394,36 +395,44 @@ def pricing_from_payload(payload: Mapping[str, Any]) -> PricingConfig:
             warnings=tuple(warnings),
             fingerprint="invalid",
         )
-    rules: dict[str, PricingRule] = {}
+    rules: dict[tuple[str, str], PricingRule] = {}
     raw_models = payload.get("models", [])
     items = raw_models if isinstance(raw_models, list) else []
     for item in items:
         if not isinstance(item, Mapping):
             warnings.append("pricing.models entry must be an object")
             continue
+        provider_raw = item.get("provider", "")
         model_raw = item.get("model", "")
         formula_raw = item.get("formula", "")
+        provider = provider_raw.strip() if isinstance(provider_raw, str) else ""
         model = model_raw.strip() if isinstance(model_raw, str) else ""
         formula = formula_raw.strip() if isinstance(formula_raw, str) else ""
+        if not provider:
+            warnings.append("pricing rule is missing provider")
+            continue
         if not model:
-            warnings.append("pricing rule is missing model")
+            warnings.append(f"pricing rule for {provider} is missing model")
             continue
+        label = f"{provider}/{model}"
         if not formula:
-            warnings.append(f"pricing rule for {model} has an empty formula")
+            warnings.append(f"pricing rule for {label} has an empty formula")
             continue
-        if model in rules:
-            warnings.append(f"duplicate pricing rule for {model}; using the first")
+        if (provider, model) in rules:
+            warnings.append(f"duplicate pricing rule for {label}; using the first")
             continue
         try:
             compiled = compile_formula(formula)
         except FormulaError as exc:
-            warnings.append(f"pricing rule for {model} is invalid: {exc}")
+            warnings.append(f"pricing rule for {label} is invalid: {exc}")
             continue
-        rules[model] = PricingRule(model=model, formula=formula, compiled=compiled)
+        rules[(provider, model)] = PricingRule(
+            provider=provider, model=model, formula=formula, compiled=compiled
+        )
     fingerprint_raw = json.dumps(
         {
             "currency_symbol": raw_symbol,
-            "rules": [(r.model, r.formula) for r in rules.values()],
+            "rules": [(r.provider, r.model, r.formula) for r in rules.values()],
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -449,12 +458,12 @@ def load_pricing_config(context: TenantContext | None = None) -> PricingConfig:
 
 
 def cost_for_model(
-    pricing: PricingConfig, model: str, row: Mapping[str, Any]
+    pricing: PricingConfig, provider: str, model: str, row: Mapping[str, Any]
 ) -> Decimal | None:
     """Return the exact Decimal cost for one row, or None when no valid rule exists."""
     if not pricing.valid:
         return None
-    rule = pricing.rules.get(model)
+    rule = pricing.rules.get((provider, model))
     if rule is None:
         return None
     return evaluate_formula(rule.compiled, row)

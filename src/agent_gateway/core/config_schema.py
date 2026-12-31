@@ -1188,6 +1188,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         True,
         owner=OWNER_SHARED,
     )
+    bool_key("server.proxy.strictRouting", False, owner=OWNER_SHARED)
     int_key(
         "server.proxy.contextWarnTokens",
         300000,

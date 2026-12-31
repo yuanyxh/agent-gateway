@@ -291,14 +291,18 @@ class SSENoteInjector:
         lang: str,
         warn_tokens: int | None = None,
         *,
-        cost_lookup: Callable[[str], tuple[str, str] | None] | None = None,
+        cost_lookup: Callable[[str, str], tuple[str, str] | None] | None = None,
+        billing_provider: str = "",
         billing_model: str = "",
+        note_model: str = "",
     ):
         self._parts = parts
         self._lang = lang
         self._warn_tokens = warn_tokens
         self._cost_lookup = cost_lookup
+        self._billing_provider = billing_provider
         self._billing_model = billing_model
+        self._note_model = note_model
         self._note: str | None = None
         self._buf = ""
         self._block_type: dict[int | None, Any] = {}
@@ -365,7 +369,7 @@ class SSENoteInjector:
             cost_model = self._billing_model or model
             if self._cost_lookup is not None and cost_model:
                 try:
-                    cost = self._cost_lookup(cost_model)
+                    cost = self._cost_lookup(self._billing_provider, cost_model)
                 except Exception:  # noqa: BLE001 - note cost must not break streaming
                     cost = None
             self._note = build_note(
@@ -375,7 +379,7 @@ class SSENoteInjector:
                 context_tokens_of(message.get("usage") or {}),
                 self._warn_tokens,
                 cost=cost,
-                cost_model=cost_model,
+                cost_model=self._note_model or cost_model,
             )
         elif etype in ("message_delta", "message_stop"):
             return self._release_pending(is_last=True) + event
@@ -423,14 +427,18 @@ class NoteBodyBuffer:
         lang: str,
         warn_tokens: int | None = None,
         *,
-        cost_lookup: Callable[[str], tuple[str, str] | None] | None = None,
+        cost_lookup: Callable[[str, str], tuple[str, str] | None] | None = None,
+        billing_provider: str = "",
         billing_model: str = "",
+        note_model: str = "",
     ):
         self._parts = parts
         self._lang = lang
         self._warn_tokens = warn_tokens
         self._cost_lookup = cost_lookup
+        self._billing_provider = billing_provider
         self._billing_model = billing_model
+        self._note_model = note_model
         self._raw = bytearray()
 
     def feed(self, chunk: bytes) -> bytes:
@@ -451,7 +459,7 @@ class NoteBodyBuffer:
         cost_model = self._billing_model or model
         if self._cost_lookup is not None and cost_model:
             try:
-                cost = self._cost_lookup(cost_model)
+                cost = self._cost_lookup(self._billing_provider, cost_model)
             except Exception:  # noqa: BLE001 - note cost must not break responses
                 cost = None
         if not append_note_to_body(
@@ -462,7 +470,7 @@ class NoteBodyBuffer:
             ctx,
             self._warn_tokens,
             cost=cost,
-            cost_model=cost_model,
+            cost_model=self._note_model or cost_model,
         ):
             return raw
         return json.dumps(resp, ensure_ascii=False).encode()

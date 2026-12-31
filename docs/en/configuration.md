@@ -90,8 +90,9 @@ Endpoints, SSE, and client setup are covered in [MCP service](guides/mcp.md).
 | `server.proxy.outputFilter` | `{}` | Shell tool output slimming settings; env `MODEL_PROXY_OUTPUT_FILTER` (JSON) |
 | `server.proxy.toolOutputDedup` | `true` | Folds byte-identical repeated tool results into a short notice; env `MODEL_PROXY_TOOL_OUTPUT_DEDUP` |
 | `server.proxy.responseAnnotationEnabled` | `true` | Appends a rewrite summary line to final text replies; env `MODEL_PROXY_RESPONSE_NOTE` |
+| `server.proxy.strictRouting` | `false` | Strict routing: returns a 400 error when the routed model matches no `aliases`/`models`, without falling back to the first provider; env `MODEL_PROXY_STRICT_ROUTING` |
 | `server.proxy.contextWarnTokens` | `300000` | Suggests a new session once context tokens exceed this value; `0` disables; env `MODEL_PROXY_CONTEXT_WARN` |
-| `server.proxy.pricing` | `{}` | Per-actual-upstream-model pricing rules with `currencySymbol` (one character, default `¥`) and `models` (`model`, `formula` each); used for daily cost and the response-note cost segment |
+| `server.proxy.pricing` | `{}` | Per-upstream-provider-and-model pricing rules with `currencySymbol` (one character, default `¥`) and `models` (`provider`, `model`, `formula` each; rules without `provider` are ignored); used for daily cost and the response-note cost segment |
 
 Fields of each `server.proxy.providers` item:
 

@@ -74,10 +74,13 @@ curl -s http://127.0.0.1:8613/v1/messages \
 
 | 优先级 | 条件 | 选中的 provider | 上游模型 | 路由原因 |
 | --- | --- | --- | --- | --- |
-| 1 | 命中某个 provider 的 `models` | 该 provider | 保持请求值 | 命中模型列表 |
-| 2 | 命中某个 provider 的 `aliases` | 该 provider | 改写为别名目标 | 命中别名 |
+| 1 | 命中某个 provider 的 `aliases` | 该 provider | 改写为别名目标 | 命中别名 |
+| 2 | 命中某个 provider 的 `models` | 该 provider | 保持请求值 | 命中模型列表 |
 | 3 | 都未命中 | `providers[0]` | 该 provider 的 `models[0]` | 默认使用首个 provider |
 
+开启 `server.proxy.strictRouting` 后，优先级 3 不再回退：经请求策略覆盖后实际用于路由的 `model` 未命中任何 provider 的 `aliases` 或 `models` 时返回 400 错误，不会向上游转发；本地分类器直接裁决并返回响应的请求不受严格路由限制。别名与模型命中仍按上表优先级正常路由；内部请求头 `X-Gateway-Internal-Route: strict` 仍可对单次请求强制严格路由。
+
+- 别名优先于模型名匹配：别名与某个 `models` 条目同名时按别名路由。
 - `aliases` 的目标必须属于同一 provider 的 `models`，否则该别名会被忽略。
 - 配置了 `apiKey` 时按协议替换鉴权头（OpenAI 用 `Authorization: Bearer`，Anthropic 用 `x-api-key`）；为空时透传客户端自带的密钥头。
 - 用量记录分别保存客户端请求的模型与实际发往上游的模型。
@@ -92,7 +95,7 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | 错误响应 | 上游 HTTP ≥400 原样透传，不参与协议转换；协议转换的流式响应若上游返回错误事件或流在没有任何内容与用量时结束，向客户端返回明确的错误事件而不是空回复；OpenAI 上游因工具调用与推理强度参数不兼容而拒绝时，单次重试并将推理强度降为 none |
 | 工具输出去重 | 同一会话中内容字节完全相同的工具结果，第二次起替换为短提示并指向首次调用，保留第一份；由 `toolOutputDedup` 控制 |
 | Shell 输出瘦身 | 仅作用于 shell 类工具输出：超长内容保留头尾并插入截断标记、无损压缩 JSON、折叠重复行、按命令规则裁剪；由 `outputFilter` 控制 |
-| 响应注记 | 在最终文本回复末尾追加一行改写摘要与模型名；上下文 token 超过 `contextWarnTokens` 时提示新开会话；配置 `pricing` 后在首段模型名后显示当前上游模型的当天费用（如 `deepseek-flash - 已使用 33.51¥`）；下一轮请求自动剥离该行 |
+| 响应注记 | 在最终文本回复末尾追加一行改写摘要与模型名；上下文 token 超过 `contextWarnTokens` 时提示新开会话；配置 `pricing` 后在首段模型名后显示当前上游提供方与模型的当天费用（如 `deepseek-flash - 已使用 33.51¥`）；首段模型名使用客户端请求中实际命中的原始模型名（别名或模型名，且请求模型未被策略改写），未命中回退到默认提供方或请求模型被策略改写时使用实际发往上游的模型名；下一轮请求自动剥离该行 |
 | 客户端分类器请求 | 由 `classifierAdapters` 按适配器识别；未命中本地规则时跳过内容改写，把模型覆盖为 `classifierModel`，按适配器配置关闭思考、调整 `max_tokens` 下限并按 `response` 解析裁决，异常时重试一次，仍无法得到有效裁决时按保守策略返回拦截裁决 |
 | 客户端文本识别 | `clientText` 声明续写前缀、摘要前缀与注入标签，用于用量解析 |
 
@@ -129,8 +132,9 @@ curl -s http://127.0.0.1:8613/v1/messages \
 | `server.proxy.outputFilter` | `{}` | `MODEL_PROXY_OUTPUT_FILTER`（JSON） | shell 输出瘦身 |
 | `server.proxy.toolOutputDedup` | `true` | `MODEL_PROXY_TOOL_OUTPUT_DEDUP` | 重复工具输出去重 |
 | `server.proxy.responseAnnotationEnabled` | `true` | `MODEL_PROXY_RESPONSE_NOTE` | 响应注记开关 |
+| `server.proxy.strictRouting` | `false` | `MODEL_PROXY_STRICT_ROUTING` | 严格路由：未命中别名或模型时返回 400 错误，不回退首个提供方 |
 | `server.proxy.contextWarnTokens` | `300000` | `MODEL_PROXY_CONTEXT_WARN` | 上下文提示 token 线 |
-| `server.proxy.pricing` | `{}` | 无 | 按上游模型的计费公式与单字符币种符号 |
+| `server.proxy.pricing` | `{}` | 无 | 按上游提供方与模型的计费公式与单字符币种符号；每条规则需含 `provider`，缺少 `provider` 的旧规则会被忽略 |
 
 - provider 字段在 YAML 中使用 `apiFormat`、`apiKey`，在环境变量 JSON 中使用 `api_format`、`api_key`；其余为 `name`、`url`、`models`、`aliases`。
 - `outputFilter` 未设置 `maxBytes` 时使用内置上限 8000 字节，`formatCompress` 默认开启，`foldRepeatedLines` 默认关闭；`rules` 可声明 `command`、`subcommand`、`maxBytes`、`dropLines`、`keepLines`。
@@ -147,7 +151,7 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
 - `/usage/summary` 返回所选区间的输入、输出与缓存读取 token 汇总及请求计数，`days` 参数接受 1–90，默认 7。
-- MCP 工具 `usage_cost` 按天或回溯区间返回各上游模型的用量与计算费用，`date` 默认所选时区的今天，`timezone` 默认系统当前时区且可传 IANA 时区名，`days` 默认 `0` 仅查询截止日期当天、`N` 表示从截止日期往前数 `N` 天到截止日期（含首尾）；未配置公式的模型标记为未计价；响应中附带请求归因，按请求类型、工具与会话给出请求数分布（各取前 10，其余合并为其他）；会话标识按租户、用户、scope 与 agent 区分。
+- MCP 工具 `usage_cost` 按天或回溯区间返回各上游提供方与模型的用量与计算费用，`date` 默认所选时区的今天，`timezone` 默认系统当前时区且可传 IANA 时区名，`days` 默认 `0` 仅查询截止日期当天、`N` 表示从截止日期往前数 `N` 天到截止日期（含首尾）；未配置公式的模型标记为未计价；响应中附带请求归因，按请求类型、工具与会话给出请求数分布（各取前 10，其余合并为其他）；会话标识按租户、用户、scope 与 agent 区分。
 - `/usage/tools` 按 `days`（1–90，默认 7）统计工具调用次数，旧记录单独统计。
 - `/usage/layers` 按 `level`（`core`、`process`、`other`，默认 `core`）分页返回明细，支持 `limit` 与 `offset`。
 - 用量记录中的输入预览总长上限 1000 字符、核心轮次用户输入总长上限 2000 字符（单条消息仍按 200/500 字符截取，超限以 `…` 结尾）；只有核心完成轮次保存用户输入，其余轮次留空。历史记录可用 `agent-gateway usage cleanup` 幂等裁剪并回收空间。

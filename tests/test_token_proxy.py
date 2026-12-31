@@ -380,6 +380,97 @@ class StrictRoutingTests(ProxyTestBase):
         self.assertNotIn("x-gateway-internal-route", forwarded)
         self.assertNotIn("x-gateway-internal-token", forwarded)
 
+    async def test_config_strict_route_rejects_unmatched_model_without_header(
+        self,
+    ) -> None:
+        self._proxy_config = replace(self._proxy_config, strict_routing=True)
+        resp = await self.proxy.post(
+            "/raw/v1/chat/completions",
+            json={
+                "model": "unlisted-model",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 400)
+        data = await resp.json()
+        self.assertEqual(data["error"]["code"], "model_not_routed")
+        self.assertIn("unlisted-model", data["error"]["message"])
+        self.assertEqual(self.upstream.requests, [])
+
+    async def test_config_strict_route_accepts_model_and_alias_match(self) -> None:
+        upstream_url = f"http://127.0.0.1:{self.upstream_server.port}"
+        providers: list[dict[str, Any]] = [
+            {
+                "name": "fake",
+                "url": upstream_url,
+                "api_format": "openai",
+                "api_key": "",
+                "models": ["real-model"],
+                "aliases": {"strict-alias": "real-model"},
+            }
+        ]
+        self._proxy_config = replace(
+            self._proxy_config,
+            providers=tuple(providers),
+            providers_json=json.dumps(providers),
+            strict_routing=True,
+        )
+        for requested, expected in (
+            ("strict-alias", "real-model"),
+            ("real-model", "real-model"),
+        ):
+            self.upstream.enqueue_json(
+                {
+                    "id": f"chatcmpl-{requested}",
+                    "model": expected,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "hi"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                }
+            )
+            resp = await self.proxy.post(
+                "/raw/v1/chat/completions",
+                json={
+                    "model": requested,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            )
+            self.assertEqual(resp.status, 200, requested)
+            self.assertEqual(self.upstream.requests[-1]["body"]["model"], expected)
+
+    async def test_config_strict_route_rejects_default_provider_fallback(self) -> None:
+        self._proxy_config = replace(self._proxy_config, strict_routing=True)
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-unused",
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hi"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+        resp = await self.proxy.post(
+            "/raw/v1/chat/completions",
+            headers={"X-Gateway-Internal-Route": ""},
+            json={
+                "model": "unlisted-model",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        self.assertEqual(resp.status, 400)
+        self.assertEqual((await resp.json())["error"]["code"], "model_not_routed")
+        self.assertEqual(self.upstream.requests, [])
+
 
 class AliasRoutingTests(ProxyTestBase):
     provider_format = "openai"

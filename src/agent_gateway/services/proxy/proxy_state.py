@@ -7,7 +7,7 @@ from typing import Any
 
 from aiohttp import web
 from agent_gateway.core.observability import Event
-from agent_gateway.core import llm_contract
+from agent_gateway.core import conventions, llm_contract
 from agent_gateway.services.proxy.protocols import (
     detect_format,
     format_from_path,
@@ -64,6 +64,10 @@ class _ProxyState:
     policy: RequestPolicy | None = None
     #: Model actually sent upstream after alias/classifier resolution (billing key).
     upstream_model: str = ""
+    #: Model used for provider matching after request-policy overrides.
+    routing_model: str = ""
+    #: Note prefix: the originally requested model when it matched, else upstream_model.
+    note_model: str = ""
     request_started_at: float = field(default_factory=time.time)
 
     @property
@@ -92,13 +96,16 @@ async def handle_proxy(request: web.Request) -> web.StreamResponse:
     started = time.time()
     state = await _prepare_request(request, path, raw=raw, cfg=cfg)
     state.request_started_at = started
-    strict = (
+    local_response = handle_local_classifier(state)
+    if local_response is not None:
+        return local_response
+    strict = cfg.strict_routing or (
         request.headers.get(llm_contract.INTERNAL_ROUTE_HEADER, "")
         == llm_contract.INTERNAL_ROUTE_STRICT
     )
     if strict and state.route_reason == "default_provider":
         message = (
-            f"Model '{state.requested_model}' is not matched by any configured "
+            f"Model '{state.routing_model}' is not matched by any configured "
             "model proxy provider"
         )
         request[GATEWAY_ERROR_KEY] = {
@@ -109,15 +116,12 @@ async def handle_proxy(request: web.Request) -> web.StreamResponse:
             {
                 "error": {
                     "type": "invalid_request_error",
-                    "code": "model_not_routed",
+                    "code": conventions.ERROR_MODEL_NOT_ROUTED,
                     "message": message,
                 }
             },
             status=400,
         )
-    local_response = handle_local_classifier(state)
-    if local_response is not None:
-        return local_response
     _apply_rewrites(state)
     return await _forward(state)
 
@@ -171,7 +175,7 @@ async def _prepare_request(
     routing_model = str(request_body.get("model") or "")
     provider, upstream_model, route_reason = _match_provider(routing_model, cfg)
     request_body["model"] = upstream_model
-    route_tier = provider.get("name") or "unknown"
+    route_tier = str(provider.get("name") or "").strip() or "unknown"
     if route_reason == "default_provider":
         logger.warning(
             json.dumps(
@@ -265,4 +269,12 @@ async def _prepare_request(
         policy=policy,
         proxy_config=cfg,
         upstream_model=upstream_model,
+        routing_model=routing_model,
+        note_model=(
+            requested_model
+            if requested_model
+            and routing_model == requested_model
+            and route_reason != "default_provider"
+            else upstream_model
+        ),
     )

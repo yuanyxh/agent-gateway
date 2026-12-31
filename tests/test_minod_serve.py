@@ -69,6 +69,7 @@ class EnvBuilderTest(unittest.TestCase):
         "MODEL_PROXY_OUTPUT_FILTER",
         "MODEL_PROXY_CLASSIFIER_MODEL",
         "MODEL_PROXY_RESPONSE_NOTE",
+        "MODEL_PROXY_STRICT_ROUTING",
         "MODEL_PROXY_CONTEXT_WARN",
         "MODEL_PROXY_TOOL_OUTPUT_DEDUP",
     )
@@ -191,6 +192,7 @@ class EnvBuilderTest(unittest.TestCase):
         env = env_builder.proxy_environment(8613)
         self.assertIn("MODEL_PROXY_TOOL_OUTPUT_DEDUP", env)
         self.assertIn("MODEL_PROXY_RESPONSE_NOTE", env)
+        self.assertIn("MODEL_PROXY_STRICT_ROUTING", env)
         self.assertGreater(int(env["MODEL_PROXY_CONTEXT_WARN"]), 0)
 
     def test_context_warn_honours_config_value(self) -> None:

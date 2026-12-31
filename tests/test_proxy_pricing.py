@@ -114,22 +114,39 @@ class FormulaTests(unittest.TestCase):
 
 
 class PricingConfigTests(unittest.TestCase):
-    def test_rules_are_keyed_by_exact_model_and_duplicates_keep_first(self) -> None:
+    def test_rules_are_keyed_by_provider_and_model_and_duplicates_keep_first(
+        self,
+    ) -> None:
         config = pricing_from_payload(
             {
                 "currency_symbol": "¥",
                 "models": [
-                    {"model": "model-a", "formula": "input_tokens * 1 / 1000000"},
-                    {"model": "model-a", "formula": "input_tokens * 9 / 1000000"},
-                    {"model": "model-b", "formula": ""},
-                    {"model": "model-c", "formula": "bad("},
+                    {
+                        "provider": "p1",
+                        "model": "model-a",
+                        "formula": "input_tokens * 1 / 1000000",
+                    },
+                    {
+                        "provider": "p1",
+                        "model": "model-a",
+                        "formula": "input_tokens * 9 / 1000000",
+                    },
+                    {
+                        "provider": "p2",
+                        "model": "model-a",
+                        "formula": "input_tokens * 2 / 1000000",
+                    },
+                    {"provider": "p1", "model": "model-b", "formula": ""},
+                    {"provider": "p1", "model": "model-c", "formula": "bad("},
+                    {"model": "no-provider", "formula": "input_tokens"},
                 ],
             }
         )
         self.assertTrue(config.valid)
         self.assertEqual(config.currency_symbol, "¥")
-        self.assertEqual(set(config.rules), {"model-a"})
+        self.assertEqual(set(config.rules), {("p1", "model-a"), ("p2", "model-a")})
         self.assertTrue(any("duplicate" in w for w in config.warnings))
+        self.assertTrue(any("missing provider" in w for w in config.warnings))
         self.assertTrue(any("empty formula" in w for w in config.warnings))
         self.assertTrue(any("invalid" in w for w in config.warnings))
 
@@ -139,7 +156,13 @@ class PricingConfigTests(unittest.TestCase):
                 config = pricing_from_payload(
                     {
                         "currency_symbol": bad,
-                        "models": [{"model": "m", "formula": "input_tokens"}],
+                        "models": [
+                            {
+                                "provider": "p",
+                                "model": "m",
+                                "formula": "input_tokens",
+                            }
+                        ],
                     }
                 )
                 self.assertFalse(config.valid)

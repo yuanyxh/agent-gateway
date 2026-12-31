@@ -243,7 +243,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "memory_graph": "Trigger: you need the version chain, episode group, contradictions, source chain, synapses, or associative path around one memory id. Follows edges until the chain ends.",
     "websearch_engine": "Trigger: the user needs current web information or asks to search online. Returns result links and, when fetch_top>0, Markdown text of top pages.",
     "read_url": "Trigger: a link or URL needs to be read as page content. Returns the page as Markdown.",
-    "usage_cost": "Trigger: you need the token usage or computed cost of proxied model calls for a day or a lookback range. Returns per-model usage and cost for the selected day and optional preceding days (defaults to today in the system timezone; days=0 means only that day).",
+    "usage_cost": "Trigger: you need the token usage or computed cost of proxied model calls for a day or a lookback range. Returns usage and cost per provider and model for the selected day and optional preceding days (defaults to today in the system timezone; days=0 means only that day).",
 }
 
 

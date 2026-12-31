@@ -76,10 +76,13 @@ The proxy routes by `model` in the request body:
 
 | Priority | Condition | Selected provider | Upstream model | Route reason |
 | --- | --- | --- | --- | --- |
-| 1 | Matches a provider's `models` | That provider | Requested value unchanged | Model list match |
-| 2 | Matches a provider's `aliases` | That provider | Rewritten to the alias target | Alias match |
+| 1 | Matches a provider's `aliases` | That provider | Rewritten to the alias target | Alias match |
+| 2 | Matches a provider's `models` | That provider | Requested value unchanged | Model list match |
 | 3 | No match | `providers[0]` | Its `models[0]` | Default first provider |
 
+When `server.proxy.strictRouting` is enabled, priority 3 no longer falls back: the model actually routed after request-policy overrides matching no provider's `aliases` or `models` returns a 400 error and is not forwarded upstream; requests answered directly by the local classifier short-circuit are unaffected. Alias and model matches still route by the priorities above; the internal request header `X-Gateway-Internal-Route: strict` can still enforce strict routing per request.
+
+- Aliases take precedence over model names: when an alias equals a `models` entry, routing uses the alias.
 - An alias target must belong to the same provider's `models`, otherwise the alias is ignored.
 - When a provider has `apiKey`, the proxy replaces the auth header by protocol (OpenAI `Authorization: Bearer`, Anthropic `x-api-key`); when empty, the client's own auth header passes through.
 - Usage records store both the requested model and the actual upstream model.
@@ -106,7 +109,7 @@ Protocol conversion supports `anthropic`, `openai`, and `responses` (OpenAI Resp
 - Output limits and thinking settings map to target protocol fields; capabilities without a target equivalent (such as part of the thinking blocks, ranking sampling parameters, and stop sequences) are omitted.
 - Upstream HTTP >=400 is passed through unchanged and never converted. A converted streaming response that receives an upstream error event or ends without content or usage sends an explicit error event instead of an empty reply.
 - When an OpenAI upstream rejects function tools combined with a non-none reasoning strength, the proxy retries once with the reasoning strength set to none.
-- With `pricing` configured, the annotation shows the actual upstream model's cost for today after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); when context tokens exceed `contextWarnTokens`, it suggests a new session.
+- With `pricing` configured, the annotation shows today's cost for the actual upstream provider and model after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); the leading model name is the originally requested model that matched (alias or model name, with no policy rewrite), or the actual upstream model when the request fell back to the default provider or the request model was rewritten by a policy; when context tokens exceed `contextWarnTokens`, it suggests a new session.
 
 Response annotations are not appended to tool-call turns, error responses, `/raw`, classifier requests, or replies that are a single JSON object.
 
@@ -150,8 +153,9 @@ See [Safety classifier rules](classifier-rules.md) for adapter fields, directory
 | `server.proxy.outputFilter` | `{}` | `MODEL_PROXY_OUTPUT_FILTER` (JSON) | Shell output slimming |
 | `server.proxy.toolOutputDedup` | `true` | `MODEL_PROXY_TOOL_OUTPUT_DEDUP` | Duplicate tool output dedup |
 | `server.proxy.responseAnnotationEnabled` | `true` | `MODEL_PROXY_RESPONSE_NOTE` | Response annotation toggle |
+| `server.proxy.strictRouting` | `false` | `MODEL_PROXY_STRICT_ROUTING` | Strict routing: unmatched aliases/model return a 400 error instead of falling back to the first provider |
 | `server.proxy.contextWarnTokens` | `300000` | `MODEL_PROXY_CONTEXT_WARN` | Context warning token line |
-| `server.proxy.pricing` | `{}` | none | Per-upstream-model pricing formulas and single-character currency symbol |
+| `server.proxy.pricing` | `{}` | none | Per-upstream-provider-and-model pricing formulas and single-character currency symbol; each rule needs `provider`, and old rules missing `provider` are ignored |
 
 - Provider fields use `apiFormat` and `apiKey` in YAML and `api_format` and `api_key` in environment JSON; the others are `name`, `url`, `models`, and `aliases`.
 - When `outputFilter` omits `maxBytes`, a built-in limit of 8000 bytes applies; `formatCompress` is on by default and `foldRepeatedLines` is off by default. `rules` may declare `command`, `subcommand`, `maxBytes`, `dropLines`, and `keepLines`.
@@ -168,7 +172,7 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 ```
 
 - `/usage/summary` returns input, output, and cache-read token totals plus request counts for the selected range; the `days` parameter accepts 1–90 and defaults to 7.
-- The `usage_cost` MCP tool returns daily or lookback-range usage and computed cost per upstream model.
+- The `usage_cost` MCP tool returns daily or lookback-range usage and computed cost per upstream provider and model.
 
   - `date` defaults to today in the selected timezone; `timezone` defaults to the current system timezone with an optional IANA name.
   - `days` defaults to `0` for the end date only; `N` counts back `N` days from the end date inclusive.

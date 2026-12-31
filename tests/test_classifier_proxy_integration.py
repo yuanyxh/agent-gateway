@@ -308,6 +308,64 @@ class LocalClassifierProxyTests(ProxyTestBase):
         self.assertNotIn("x" * 100, prompt)
         self.assertEqual(prompt.count("rm -rf build"), 1)
 
+    async def test_strict_routing_skips_local_only_short_circuit(self) -> None:
+        adapters = json.loads(self._proxy_config.classifier_adapters_json)
+        adapters[0]["request"]["local_only"] = True
+        self._proxy_config = replace(
+            self._proxy_config,
+            classifier_adapters_json=json.dumps(adapters),
+            classifier_model="unlisted-classifier-model",
+            strict_routing=True,
+        )
+        for command, expected in (
+            ("ls -la", "<severity>0</severity>"),
+            ("rm -rf build", "<severity>100</severity><category>Blocked</category>"),
+        ):
+            resp = await self.proxy.post(
+                "/v1/messages",
+                headers={"x-anthropic-billing-header": "test"},
+                json=_chat_body(command),
+            )
+            self.assertEqual(resp.status, 200, command)
+            self.assertEqual((await resp.json())["content"][0]["text"], expected)
+        self.assertEqual(self.upstream.requests, [])
+
+    async def test_strict_routing_rejects_escalated_unlisted_classifier_model(
+        self,
+    ) -> None:
+        self._proxy_config = replace(
+            self._proxy_config,
+            classifier_model="unlisted-classifier-model",
+            strict_routing=True,
+        )
+        for request_model in ("test-sonnet-5", "test-model"):
+            body = _chat_body("rm -rf build")
+            body["model"] = request_model
+            resp = await self.proxy.post(
+                "/v1/messages",
+                headers={"x-anthropic-billing-header": "test"},
+                json=body,
+            )
+            self.assertEqual(resp.status, 400, request_model)
+            message = (await resp.json())["error"]["message"]
+            self.assertIn("unlisted-classifier-model", message)
+            self.assertNotIn(request_model, message)
+        self.assertEqual(self.upstream.requests, [])
+
+    async def test_strict_routing_accepts_listed_classifier_model_override(
+        self,
+    ) -> None:
+        self._proxy_config = replace(self._proxy_config, strict_routing=True)
+        self.upstream.enqueue_json(_ok_upstream())
+        resp = await self.proxy.post(
+            "/v1/messages",
+            headers={"x-anthropic-billing-header": "test"},
+            json=_chat_body("rm -rf build"),
+        )
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(len(self.upstream.requests), 1)
+        self.assertEqual(self.upstream.requests[0]["body"]["model"], "test-flash")
+
     async def test_rewrite_disabled_sends_original_request(self) -> None:
         adapters = json.loads(self._proxy_config.classifier_adapters_json)
         adapters[0]["request"]["rewrite_prompt"] = False

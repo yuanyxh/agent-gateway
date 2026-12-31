@@ -309,6 +309,16 @@ def proxy_contract() -> dict[str, Any]:
                     "http_status": 502,
                     "legacy_body": {"error": "upstream_error: <detail>"},
                 },
+                "model_not_routed": {
+                    "http_status": 400,
+                    "body": {
+                        "error": {
+                            "type": "invalid_request_error",
+                            "code": "model_not_routed",
+                            "message": "string",
+                        }
+                    },
+                },
                 "legacy_error_shape": {"error": "string"},
                 "conventions_namespace": "proxy",
                 "registered_codes": proxy_ns,
@@ -322,9 +332,10 @@ def proxy_contract() -> dict[str, Any]:
         "provider_schema": {
             "config_contract": "config.json",
             "routing": {
-                "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
                 "alias": "body.model matches a provider alias -> that provider; upstream model becomes the alias target",
+                "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
                 "fallback": "providers[0] with its models[0]",
+                "strict": "server.proxy.strictRouting or internal strict header rejects models unmatched after policy override with 400 model_not_routed; local classifier short-circuit runs first",
             },
             "provider_fields": {
                 proxy_provider.KEY_NAME: {"type": "string", "required": True},
@@ -378,6 +389,7 @@ def proxy_contract() -> dict[str, Any]:
                     "server.proxy.outputFilter",
                     "server.proxy.toolOutputDedup",
                     "server.proxy.responseAnnotationEnabled",
+                    "server.proxy.strictRouting",
                     "server.proxy.contextWarnTokens",
                 )
             },

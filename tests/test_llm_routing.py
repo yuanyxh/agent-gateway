@@ -87,14 +87,31 @@ class ModelAliasRoutingTest(unittest.TestCase):
         ]
         self.cfg = cast(Any, SimpleNamespace(providers=self.providers))
 
-    def test_model_match_wins_before_alias(self) -> None:
+    def test_model_match_selects_provider_when_no_alias_matches(self) -> None:
         selected, model, reason = proxy_config._match_provider("shared-model", self.cfg)
         self.assertEqual(
             (selected["name"], model, reason),
             ("personal", "shared-model", "model_match"),
         )
 
-    def test_alias_never_shadows_another_providers_exact_model(self) -> None:
+    def test_alias_wins_over_same_named_model_in_same_provider(self) -> None:
+        cfg = cast(
+            Any,
+            SimpleNamespace(
+                providers=[
+                    {
+                        "name": "p",
+                        "url": "https://p.example",
+                        "models": ["a", "b"],
+                        "aliases": {"a": "b"},
+                    }
+                ],
+            ),
+        )
+        selected, model, reason = proxy_config._match_provider("a", cfg)
+        self.assertEqual((selected["name"], model, reason), ("p", "b", "alias_match"))
+
+    def test_alias_shadows_another_providers_exact_model(self) -> None:
         cfg = cast(
             Any,
             SimpleNamespace(
@@ -110,7 +127,7 @@ class ModelAliasRoutingTest(unittest.TestCase):
             ),
         )
         selected, model, reason = proxy_config._match_provider("m1", cfg)
-        self.assertEqual((selected["name"], model, reason), ("a", "m1", "model_match"))
+        self.assertEqual((selected["name"], model, reason), ("b", "m2", "alias_match"))
 
     def test_alias_selects_provider_and_real_upstream_model(self) -> None:
         selected, model, reason = proxy_config._match_provider("corp/shared", self.cfg)

@@ -22,6 +22,7 @@ from agent_gateway.core.config import (
     proxy_output_filter_text,
     proxy_providers_text,
     proxy_response_annotation_enabled,
+    proxy_strict_routing,
     proxy_tool_output_dedup,
 )
 
@@ -203,5 +204,6 @@ def proxy_environment(
     env["MODEL_PROXY_RESPONSE_NOTE"] = (
         "1" if proxy_response_annotation_enabled(context) else "0"
     )
+    env["MODEL_PROXY_STRICT_ROUTING"] = "1" if proxy_strict_routing(context) else "0"
     env["MODEL_PROXY_CONTEXT_WARN"] = str(proxy_context_warn_tokens(context))
     return env

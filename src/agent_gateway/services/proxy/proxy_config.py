@@ -31,6 +31,7 @@ class ProxyConfig:
     tool_output_dedup_enabled: bool
     output_filter_json: str
     response_note_enabled: bool
+    strict_routing: bool
     classifier_model: str
     client_text: str
     context_warn_tokens: int
@@ -53,6 +54,7 @@ class ProxyConfig:
             tool_output_dedup_enabled=config.proxy_tool_output_dedup(ctx),
             output_filter_json=config.proxy_output_filter_text(ctx),
             response_note_enabled=config.proxy_response_annotation_enabled(ctx),
+            strict_routing=config.proxy_strict_routing(ctx),
             classifier_model=config.proxy_classifier_model(ctx),
             client_text=config.proxy_client_text_text(ctx),
             context_warn_tokens=config.proxy_context_warn_tokens(ctx),
@@ -175,16 +177,16 @@ def _load_providers(providers_json: str | None = None) -> list[dict[str, Any]]:
 def _match_provider(
     model: str, cfg: ProxyConfig | None = None
 ) -> tuple[dict[str, Any], str, str]:
-    """Route by body.model, then provider aliases, then providers[0]."""
+    """Route by provider aliases, then body.model, then providers[0]."""
     cfg = cfg if cfg is not None else get_proxy_config()
     providers = list(cfg.providers)
-    for p in providers:
-        if model in p.get("models", []):
-            return p, model, "model_match"
     for p in providers:
         aliases = aliases_of(p)
         if model in aliases:
             return p, aliases[model], "alias_match"
+    for p in providers:
+        if model in p.get("models", []):
+            return p, model, "model_match"
     if providers:
         default = providers[0]
         models = default.get("models") or ["unknown"]

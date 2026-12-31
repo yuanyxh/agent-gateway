@@ -138,6 +138,7 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "MODEL_PROXY_OUTPUT_FILTER": ("server.proxy.outputFilter", "json"),
     "MODEL_PROXY_CLASSIFIER_MODEL": ("server.proxy.classifierModel", "text"),
     "MODEL_PROXY_RESPONSE_NOTE": ("server.proxy.responseAnnotationEnabled", "text"),
+    "MODEL_PROXY_STRICT_ROUTING": ("server.proxy.strictRouting", "text"),
     "MODEL_PROXY_CONTEXT_WARN": ("server.proxy.contextWarnTokens", "text"),
     "MODEL_PROXY_TOOL_OUTPUT_DEDUP": ("server.proxy.toolOutputDedup", "text"),
 }
@@ -830,6 +831,13 @@ def proxy_response_annotation_enabled(context: TenantContext | None = None) -> b
     )
 
 
+def proxy_strict_routing(context: TenantContext | None = None) -> bool:
+    raw = _env_nonempty("MODEL_PROXY_STRICT_ROUTING", context)
+    if raw is not None:
+        return _flag(raw, False)
+    return bool(yaml_value("server.proxy.strictRouting", False, context=context))
+
+
 def proxy_context_warn_tokens(context: TenantContext | None = None) -> int:
     raw = _env_nonempty("MODEL_PROXY_CONTEXT_WARN", context)
     if raw is not None:
@@ -862,10 +870,12 @@ def proxy_pricing(context: TenantContext | None = None) -> dict[str, JsonValue]:
             for item in raw_models:
                 if not isinstance(item, dict):
                     continue
+                provider = item.get("provider", "")
                 model = item.get("model", "")
                 formula = item.get("formula", "")
                 models.append(
                     {
+                        "provider": provider if isinstance(provider, str) else "",
                         "model": model if isinstance(model, str) else "",
                         "formula": formula if isinstance(formula, str) else "",
                     }

@@ -70,17 +70,22 @@ class NoteCostSegmentUnitTests(unittest.TestCase):
         injector = SSENoteInjector(
             [],
             "zh-Hans",
-            cost_lookup=lambda model: ("33.51", "¥") if model == "up-a" else None,
+            cost_lookup=lambda provider, model: (
+                ("33.51", "¥") if (provider, model) == ("fake", "up-a") else None
+            ),
+            billing_provider="fake",
             billing_model="up-a",
+            note_model="alias-x",
         )
         out = injector.feed(sse.encode()).decode() + injector.finish().decode()
-        self.assertIn("up-a - 已使用 33.51¥ |", out)
-        self.assertNotIn("| up-a - 已使用", out)
+        self.assertIn("alias-x - 已使用 33.51¥ |", out)
+        self.assertNotIn("| alias-x - 已使用", out)
 
         buffer = NoteBodyBuffer(
             [],
             "zh-Hans",
-            cost_lookup=lambda model: ("33.51", "¥"),
+            cost_lookup=lambda provider, model: ("33.51", "¥"),
+            billing_provider="fake",
             billing_model="up-a",
         )
         body = {
@@ -103,7 +108,7 @@ class ProxyNoteCostIntegrationTests(ProxyTestBase):
             conn.execute("DELETE FROM api_usage WHERE requested_model LIKE 'note-%'")
             conn.commit()
 
-    async def test_note_shows_today_cost_for_actual_upstream_model(self) -> None:
+    async def test_note_shows_today_cost_with_hit_model_label(self) -> None:
         providers = [
             {
                 "name": "fake",
@@ -126,7 +131,8 @@ class ProxyNoteCostIntegrationTests(ProxyTestBase):
         with sqlite3.connect(usage_constants.db_path()) as conn:
             conn.execute(
                 "INSERT INTO api_usage (timestamp, model, requested_model, upstream_model, "
-                "input_tokens, output_tokens, tenant_id) VALUES (?,?,?,?,?,?,?)",
+                "input_tokens, output_tokens, tenant_id, route_tier) "
+                "VALUES (?,?,?,?,?,?,?,?)",
                 (
                     datetime.now(timezone.utc).isoformat(),
                     "note-up-a",
@@ -135,12 +141,19 @@ class ProxyNoteCostIntegrationTests(ProxyTestBase):
                     3351,
                     0,
                     "local",
+                    "fake",
                 ),
             )
             conn.commit()
         pricing_payload = {
             "currency_symbol": "¥",
-            "models": [{"model": "note-up-a", "formula": "input_tokens * 1 / 100"}],
+            "models": [
+                {
+                    "provider": "fake",
+                    "model": "note-up-a",
+                    "formula": "input_tokens * 1 / 100",
+                }
+            ],
         }
         self.upstream.enqueue_json(
             {
@@ -172,8 +185,8 @@ class ProxyNoteCostIntegrationTests(ProxyTestBase):
             )
             text = await resp.text()
         self.assertEqual(resp.status, 200)
-        self.assertIn("note-up-a - 已使用 33.51¥ |", text)
-        self.assertNotIn("| note-up-a - 已使用", text)
+        self.assertIn("note-alias-x - 已使用 33.51¥ |", text)
+        self.assertNotIn("| note-alias-x - 已使用", text)
 
         self.upstream.enqueue_json(
             {
@@ -204,6 +217,37 @@ class ProxyNoteCostIntegrationTests(ProxyTestBase):
             )
             text2 = await resp2.text()
         self.assertNotIn("已使用", text2)
+
+        self.upstream.enqueue_json(
+            {
+                "id": "msg_3",
+                "type": "message",
+                "role": "assistant",
+                "model": "note-up-a",
+                "content": [{"type": "text", "text": "hello"}],
+                "usage": {"input_tokens": 10, "output_tokens": 2},
+            }
+        )
+        with (
+            mock.patch(
+                "agent_gateway.core.config.proxy_pricing", return_value=pricing_payload
+            ),
+            mock.patch(
+                "agent_gateway.services.proxy.proxy_rewrite.ui_language",
+                return_value="zh-Hans",
+            ),
+        ):
+            resp3 = await self.proxy.post(
+                "/v1/messages",
+                json={
+                    "model": "note-unmatched",
+                    "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
+            )
+            text3 = await resp3.text()
+        self.assertIn("note-up-a - 已使用 ", text3)
+        self.assertNotIn("note-unmatched", text3)
 
 
 if __name__ == "__main__":

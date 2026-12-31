@@ -119,6 +119,7 @@ ERROR_SNAPSHOT_INCOMPLETE = "snapshot_incomplete"
 
 ERROR_PROXY_NOT_CONFIGURED = "proxy_not_configured"
 ERROR_UPSTREAM_ERROR = "upstream_error"
+ERROR_MODEL_NOT_ROUTED = "model_not_routed"
 
 ERROR_IPC_TIMEOUT = "ipc_timeout"
 ERROR_IPC_CANCELLED = "ipc_cancelled"
@@ -264,6 +265,7 @@ ERROR_NAMESPACES: dict[str, dict[str, dict[str, int | None]]] = {
     "proxy": {
         ERROR_PROXY_NOT_CONFIGURED: {"http_status": 503},
         ERROR_UPSTREAM_ERROR: {"http_status": 502},
+        ERROR_MODEL_NOT_ROUTED: {"http_status": 400},
     },
     "summarize": {
         code: {"http_status": None}

@@ -29,15 +29,29 @@ class UsageCostToolTests(unittest.TestCase):
         usage_cost.invalidate_usage_cost_cache()
         self.pricing = {
             "currency_symbol": "¥",
-            "models": [{"model": "up-a", "formula": "input_tokens * 1 / 100"}],
+            "models": [
+                {"provider": "p", "model": "up-a", "formula": "input_tokens * 1 / 100"}
+            ],
         }
 
-    def _insert(self, timestamp: str, model: str, input_tokens: int) -> None:
+    def _insert(
+        self, timestamp: str, model: str, input_tokens: int, provider: str = "p"
+    ) -> None:
         with sqlite3.connect(db_path(self.ctx)) as conn:
             conn.execute(
                 "INSERT INTO api_usage (timestamp, model, requested_model, upstream_model, "
-                "input_tokens, output_tokens, tenant_id) VALUES (?,?,?,?,?,?,?)",
-                (timestamp, model, "alias-x", model, input_tokens, 0, "local"),
+                "input_tokens, output_tokens, tenant_id, route_tier) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    timestamp,
+                    model,
+                    "alias-x",
+                    model,
+                    input_tokens,
+                    0,
+                    "local",
+                    provider,
+                ),
             )
             conn.commit()
 
@@ -74,6 +88,7 @@ class UsageCostToolTests(unittest.TestCase):
         self.assertEqual(sh["totals"]["requests"], 2)
         self.assertEqual(sh["totals"]["cost"], "1.00")
         by_model = {m["model"]: m for m in sh["models"]}
+        self.assertEqual(by_model["up-a"]["provider"], "p")
         self.assertEqual(by_model["up-a"]["cost"], "1.00")
         self.assertTrue(by_model["up-a"]["priced"])
         self.assertIsNone(by_model["up-b"]["cost"])

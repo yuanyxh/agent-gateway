@@ -400,11 +400,22 @@
           "error": "upstream_error: <detail>"
         }
       },
+      "model_not_routed": {
+        "http_status": 400,
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "code": "model_not_routed",
+            "message": "string"
+          }
+        }
+      },
       "legacy_error_shape": {
         "error": "string"
       },
       "conventions_namespace": "proxy",
       "registered_codes": [
+        "model_not_routed",
         "proxy_not_configured",
         "upstream_error"
       ]
@@ -429,9 +440,10 @@
   "provider_schema": {
     "config_contract": "config.json",
     "routing": {
-      "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
       "alias": "body.model matches a provider alias -> that provider; upstream model becomes the alias target",
-      "fallback": "providers[0] with its models[0]"
+      "match": "body.model in provider.models -> that provider; upstream model keeps requested value",
+      "fallback": "providers[0] with its models[0]",
+      "strict": "server.proxy.strictRouting or internal strict header rejects models unmatched after policy override with 400 model_not_routed; local classifier short-circuit runs first"
     },
     "provider_fields": {
       "name": {
@@ -559,6 +571,15 @@
         "env_serialization": "text",
         "yaml_fallback": true
       },
+      "server.proxy.strictRouting": {
+        "path": "server.proxy.strictRouting",
+        "type": "boolean",
+        "default": false,
+        "owner": "shared",
+        "env": "MODEL_PROXY_STRICT_ROUTING",
+        "env_serialization": "text",
+        "yaml_fallback": true
+      },
       "server.proxy.contextWarnTokens": {
         "path": "server.proxy.contextWarnTokens",
         "type": "integer",
@@ -664,6 +685,7 @@
     "file": "conventions.json",
     "error_namespace": "proxy",
     "error_codes": [
+      "model_not_routed",
       "proxy_not_configured",
       "upstream_error"
     ],

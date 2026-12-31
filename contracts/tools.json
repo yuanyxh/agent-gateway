@@ -1965,7 +1965,7 @@
     },
     {
       "name": "usage_cost",
-      "description": "Trigger: you need the token usage or computed cost of proxied model calls for a day or a lookback range. Returns per-model usage and cost for the selected day and optional preceding days (defaults to today in the system timezone; days=0 means only that day).",
+      "description": "Trigger: you need the token usage or computed cost of proxied model calls for a day or a lookback range. Returns usage and cost per provider and model for the selected day and optional preceding days (defaults to today in the system timezone; days=0 means only that day).",
       "input_schema": {
         "properties": {
           "date": {

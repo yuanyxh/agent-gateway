@@ -64,6 +64,7 @@ class DayWindow:
 
 @dataclass(frozen=True)
 class ModelUsageCost:
+    provider: str
     model: str
     requests: int
     input_tokens: int
@@ -121,6 +122,7 @@ class DayCost:
             },
             "models": [
                 {
+                    "provider": model.provider,
                     "model": model.model,
                     "priced": model.priced,
                     "cost": model.cost,
@@ -297,6 +299,7 @@ def _cache_key(
     pricing: PricingConfig,
     principal: Principal | None,
     scope_filter: ScopeFilter | None,
+    only_provider: str | None,
     only_model: str | None,
 ) -> tuple[str, ...]:
     mode = "local"
@@ -320,6 +323,7 @@ def _cache_key(
         pricing.fingerprint,
         mode,
         scopes,
+        only_provider or "",
         only_model or "",
     )
 
@@ -334,6 +338,7 @@ def _aggregate(
     pricing: PricingConfig,
     principal: Principal | None,
     scope_filter: ScopeFilter | None,
+    only_provider: str | None,
     only_model: str | None,
 ) -> DayCost:
     connection = _open_readonly(_usage_db_path(context))
@@ -343,6 +348,11 @@ def _aggregate(
         columns = _usage_columns(connection)
         if not columns:
             return _empty_day(window, pricing)
+        provider_expr = (
+            "COALESCE(NULLIF(route_tier, ''), 'unknown')"
+            if "route_tier" in columns
+            else "'unknown'"
+        )
         model_expr = (
             "COALESCE(NULLIF(upstream_model, ''), NULLIF(model, ''), 'unknown')"
             if "upstream_model" in columns
@@ -350,6 +360,7 @@ def _aggregate(
         )
         select_columns = [
             "timestamp",
+            f"{provider_expr} AS provider",
             f"{model_expr} AS billing_model",
             "input_tokens",
             "output_tokens",
@@ -374,6 +385,9 @@ def _aggregate(
         if only_model:
             where += f" AND {model_expr} = ?"
             params.append(only_model)
+        if only_provider:
+            where += f" AND {provider_expr} = ?"
+            params.append(only_provider)
         query = f"SELECT {', '.join(select_columns)} FROM api_usage WHERE {where}"
         try:
             rows = connection.execute(query, params).fetchall()
@@ -385,11 +399,12 @@ def _aggregate(
     finally:
         connection.close()
 
-    grouped: dict[str, dict[str, Any]] = {}
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
     request_types: dict[str, int] = {}
     tools: dict[str, int] = {}
     sessions: dict[str, int] = {}
     for row in rows:
+        provider = str(row["provider"] or "unknown")
         model = _billing_model(row, columns)
         request_type = str(row["request_type"] or "unknown")
         request_types[request_type] = request_types.get(request_type, 0) + 1
@@ -415,7 +430,7 @@ def _aggregate(
         for name in set(names):
             tools[name] = tools.get(name, 0) + 1
         bucket = grouped.setdefault(
-            model,
+            (provider, model),
             {
                 "requests": 0,
                 "input_tokens": 0,
@@ -446,7 +461,7 @@ def _aggregate(
         if bucket["failed"]:
             continue
         try:
-            amount = cost_for_model(pricing, model, dict(row))
+            amount = cost_for_model(pricing, provider, model, dict(row))
         except FormulaError as exc:
             logger.warning(
                 json.dumps(
@@ -468,8 +483,8 @@ def _aggregate(
 
     models: list[ModelUsageCost] = []
     total_cost = Decimal(0)
-    for model in sorted(grouped):
-        bucket = grouped[model]
+    for provider, model in sorted(grouped):
+        bucket = grouped[(provider, model)]
         priced = (pricing.valid and not bucket["failed"]) or (
             bool(bucket["local"]) and not bool(bucket["has_nonlocal"])
         )
@@ -477,6 +492,7 @@ def _aggregate(
             total_cost += bucket["cost"]
         models.append(
             ModelUsageCost(
+                provider=provider,
                 model=model,
                 requests=int(bucket["requests"]),
                 input_tokens=int(bucket["input_tokens"]),
@@ -516,6 +532,7 @@ def usage_cost_for_day(
     scope_filter: ScopeFilter | None = None,
     pricing: PricingConfig | None = None,
     now: datetime | None = None,
+    only_provider: str | None = None,
     only_model: str | None = None,
     days: int = 0,
     use_cache: bool = True,
@@ -537,17 +554,30 @@ def usage_cost_for_day(
             pricing_config,
             effective_principal,
             effective_filter,
+            only_provider,
             only_model,
         )
     key = _cache_key(
-        ctx, window, pricing_config, effective_principal, effective_filter, only_model
+        ctx,
+        window,
+        pricing_config,
+        effective_principal,
+        effective_filter,
+        only_provider,
+        only_model,
     )
     cached = _COST_CACHE.get(key)
     now_mono = time.monotonic()
     if cached is not None and cached[0] > now_mono:
         return cached[1]
     result = _aggregate(
-        ctx, window, pricing_config, effective_principal, effective_filter, only_model
+        ctx,
+        window,
+        pricing_config,
+        effective_principal,
+        effective_filter,
+        only_provider,
+        only_model,
     )
     _COST_CACHE[key] = (now_mono + _CACHE_TTL_SECONDS, result)
     return result
@@ -555,6 +585,7 @@ def usage_cost_for_day(
 
 def model_day_cost(
     context: TenantContext | None,
+    provider: str,
     model: str,
     tz_name: str | None = None,
     *,
@@ -563,12 +594,12 @@ def model_day_cost(
     pricing: PricingConfig | None = None,
     now: datetime | None = None,
 ) -> tuple[str, str] | None:
-    """Return (formatted cost, currency symbol) for one model today, or None."""
-    if not model:
+    """Return (formatted cost, currency symbol) for one provider model today, or None."""
+    if not provider or not model:
         return None
     ctx = context if context is not None else TenantContext.default_local()
     pricing_config = pricing if pricing is not None else load_pricing_config(ctx)
-    if not pricing_config.valid or model not in pricing_config.rules:
+    if not pricing_config.valid or (provider, model) not in pricing_config.rules:
         return None
     result = usage_cost_for_day(
         ctx,
@@ -578,10 +609,16 @@ def model_day_cost(
         scope_filter=scope_filter,
         pricing=pricing_config,
         now=now,
+        only_provider=provider,
         only_model=model,
     )
     for entry in result.models:
-        if entry.model == model and entry.priced and entry.cost is not None:
+        if (
+            entry.provider == provider
+            and entry.model == model
+            and entry.priced
+            and entry.cost is not None
+        ):
             return entry.cost, result.currency_symbol
     return None
 

@@ -37,6 +37,7 @@ def _insert(
     user_id: str = "",
     scope_id: str = "",
     route_reason: str = "",
+    route_tier: str = "p",
     request_type: str = "",
     tool_name: str = "",
     tool_names: str = "",
@@ -47,8 +48,8 @@ def _insert(
             "INSERT INTO api_usage "
             "(timestamp, model, requested_model, upstream_model, input_tokens, "
             "output_tokens, cache_read_tokens, cache_write_tokens, tenant_id, "
-            "user_id, scope_id, route_reason, request_type, tool_name, tool_names, "
-            "session_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "user_id, scope_id, route_reason, route_tier, request_type, tool_name, "
+            "tool_names, session_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 timestamp,
                 model,
@@ -62,6 +63,7 @@ def _insert(
                 user_id,
                 scope_id,
                 route_reason or None,
+                route_tier or None,
                 request_type or None,
                 tool_name or None,
                 tool_names or None,
@@ -105,7 +107,13 @@ class UsageCostTest(unittest.TestCase):
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "¥",
-                "models": [{"model": "up-a", "formula": "input_tokens * 1 / 1000"}],
+                "models": [
+                    {
+                        "provider": "p",
+                        "model": "up-a",
+                        "formula": "input_tokens * 1 / 1000",
+                    }
+                ],
             }
         )
         _insert(
@@ -141,11 +149,64 @@ class UsageCostTest(unittest.TestCase):
         self.assertEqual(payload["totals"]["unpriced_requests"], 1)
         self.assertEqual(payload["models"][1]["cost"], None)
 
+    def test_same_model_on_two_providers_is_grouped_and_priced_separately(
+        self,
+    ) -> None:
+        pricing = pricing_from_payload(
+            {
+                "currency_symbol": "¥",
+                "models": [
+                    {
+                        "provider": "p-a",
+                        "model": "shared",
+                        "formula": "input_tokens * 1 / 1000",
+                    },
+                    {
+                        "provider": "p-b",
+                        "model": "shared",
+                        "formula": "input_tokens * 3 / 1000",
+                    },
+                ],
+            }
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T01:00:00+00:00",
+            upstream_model="shared",
+            requested_model="alias-a",
+            route_tier="p-a",
+            input_tokens=1000,
+        )
+        _insert(
+            self.ctx,
+            timestamp="2026-12-27T02:00:00+00:00",
+            upstream_model="shared",
+            requested_model="alias-b",
+            route_tier="p-b",
+            input_tokens=1000,
+        )
+        result = usage_cost_for_day(
+            self.ctx, "2026-12-27", "UTC", pricing=pricing, use_cache=False
+        )
+        by_key = {(entry.provider, entry.model): entry for entry in result.models}
+        self.assertEqual(set(by_key), {("p-a", "shared"), ("p-b", "shared")})
+        self.assertEqual(by_key[("p-a", "shared")].cost, "1.00")
+        self.assertEqual(by_key[("p-b", "shared")].cost, "3.00")
+        self.assertEqual(result.total_cost, "4.00")
+        self.assertEqual(result.total_requests, 2)
+        payload = result.to_dict()
+        self.assertEqual(
+            [(m["provider"], m["model"], m["cost"]) for m in payload["models"]],
+            [("p-a", "shared", "1.00"), ("p-b", "shared", "3.00")],
+        )
+
     def test_attribution_breaks_requests_down_by_type_tool_and_session(self) -> None:
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "¥",
-                "models": [{"model": "up-a", "formula": "input_tokens / 1000"}],
+                "models": [
+                    {"provider": "p", "model": "up-a", "formula": "input_tokens / 1000"}
+                ],
             }
         )
         _insert(
@@ -190,7 +251,9 @@ class UsageCostTest(unittest.TestCase):
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "¥",
-                "models": [{"model": "up-a", "formula": "input_tokens / 1000"}],
+                "models": [
+                    {"provider": "p", "model": "up-a", "formula": "input_tokens / 1000"}
+                ],
             }
         )
         _insert(
@@ -255,7 +318,9 @@ class UsageCostTest(unittest.TestCase):
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "$",
-                "models": [{"model": "m", "formula": "input_tokens * 0.0005"}],
+                "models": [
+                    {"provider": "p", "model": "m", "formula": "input_tokens * 0.0005"}
+                ],
             }
         )
         for _ in range(2):
@@ -277,6 +342,7 @@ class UsageCostTest(unittest.TestCase):
                 "currency_symbol": "¥",
                 "models": [
                     {
+                        "provider": "p",
                         "model": "m",
                         "formula": "input_tokens / (output_tokens - output_tokens)",
                     }
@@ -300,7 +366,9 @@ class UsageCostTest(unittest.TestCase):
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "¥",
-                "models": [{"model": "m", "formula": "input_tokens / 1000"}],
+                "models": [
+                    {"provider": "p", "model": "m", "formula": "input_tokens / 1000"}
+                ],
             }
         )
         alice_scope = personal_scope_id("local", "alice")
@@ -353,7 +421,13 @@ class UsageCostTest(unittest.TestCase):
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "¥",
-                "models": [{"model": "m", "formula": "output_tokens * 1 / 100"}],
+                "models": [
+                    {
+                        "provider": "p",
+                        "model": "m",
+                        "formula": "output_tokens * 1 / 100",
+                    }
+                ],
             }
         )
         now = datetime(2026, 12, 27, 4, 0, tzinfo=timezone.utc)
@@ -364,18 +438,23 @@ class UsageCostTest(unittest.TestCase):
             output_tokens=45,
         )
         self.assertEqual(
-            model_day_cost(self.ctx, "m", "UTC", pricing=pricing, now=now),
+            model_day_cost(self.ctx, "p", "m", "UTC", pricing=pricing, now=now),
             ("0.45", "¥"),
         )
         self.assertIsNone(
-            model_day_cost(self.ctx, "other", "UTC", pricing=pricing, now=now)
+            model_day_cost(self.ctx, "p", "other", "UTC", pricing=pricing, now=now)
+        )
+        self.assertIsNone(
+            model_day_cost(self.ctx, "other", "m", "UTC", pricing=pricing, now=now)
         )
 
     def test_local_classifier_rows_are_priced_at_zero_not_unpriced(self) -> None:
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "¥",
-                "models": [{"model": "up-a", "formula": "input_tokens / 1000"}],
+                "models": [
+                    {"provider": "p", "model": "up-a", "formula": "input_tokens / 1000"}
+                ],
             }
         )
         _insert(
@@ -405,7 +484,9 @@ class UsageCostTest(unittest.TestCase):
         pricing = pricing_from_payload(
             {
                 "currency_symbol": "¥",
-                "models": [{"model": "up-a", "formula": "input_tokens / 1000"}],
+                "models": [
+                    {"provider": "p", "model": "up-a", "formula": "input_tokens / 1000"}
+                ],
             }
         )
         _insert(

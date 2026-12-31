@@ -63,7 +63,7 @@ data: {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{...}"
 | 项目图 | `project_lookup`：查找符号或文件定义 | `project_impact`：多跳分析变更影响范围 |
 | 网页 | `websearch_engine`：多引擎搜索并抓取结果正文 | `read_url`：读取 URL 并转换为 Markdown |
 | 资源 | `tool_resource`：读取技能附带的参考文件或脚本 | — |
-| 用量 | `usage_cost`：按天或回溯区间查询各模型的用量与计算费用 | — |
+| 用量 | `usage_cost`：按天或回溯区间查询各提供方与模型的用量与计算费用 | — |
 | Mesh | `service_list`：列出本地与 peer 服务卡 | `service_send`：向指定服务发送消息 |
 | Mesh | `service_inbox`：读取服务收件箱 | `service_start`：请求启动可启动的服务 |
 | Mesh | `service_heartbeat`：刷新服务心跳与状态 | `service_probe`：探测服务是否存活 |

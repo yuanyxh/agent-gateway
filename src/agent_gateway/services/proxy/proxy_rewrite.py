@@ -74,13 +74,13 @@ def _body_error_message(body: bytes) -> str:
 
 
 def _note_cost_lookup(context: Any) -> Any:
-    """Return a per-response lookup for the model's cost accumulated today."""
+    """Return a per-response lookup for the provider model's cost accumulated today."""
 
-    def lookup(model: str) -> tuple[str, str] | None:
+    def lookup(provider: str, model: str) -> tuple[str, str] | None:
         from agent_gateway.services.usage.cost import model_day_cost
 
         try:
-            return model_day_cost(context, model)
+            return model_day_cost(context, provider, model)
         except Exception as exc:  # noqa: BLE001 - note cost must not break forwarding
             logger.warning(
                 json.dumps({"msg": "note_cost_lookup_failed", "error": str(exc)})
@@ -576,9 +576,15 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 and upstream_resp.status < 400
                             ):
                                 lang = ui_language(context=cfg.context)
+                                billing_provider = (
+                                    getattr(state, "route_tier", "") or ""
+                                )
                                 billing_model = getattr(
                                     state, "upstream_model", ""
                                 ) or str(state.request_body.get("model", ""))
+                                note_model = (
+                                    getattr(state, "note_model", "") or billing_model
+                                )
                                 cost_lookup = _note_cost_lookup(cfg.context)
                                 if is_sse:
                                     note_sink = SSENoteInjector(
@@ -586,7 +592,9 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                         lang,
                                         cfg.context_warn_tokens,
                                         cost_lookup=cost_lookup,
+                                        billing_provider=billing_provider,
                                         billing_model=billing_model,
+                                        note_model=note_model,
                                     )
                                 elif upstream_resp.status < 400:
                                     note_sink = NoteBodyBuffer(
@@ -594,7 +602,9 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                         lang,
                                         cfg.context_warn_tokens,
                                         cost_lookup=cost_lookup,
+                                        billing_provider=billing_provider,
                                         billing_model=billing_model,
+                                        note_model=note_model,
                                     )
                             if (
                                 (guard is not None or retry_guard is not None)
