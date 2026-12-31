@@ -51,6 +51,8 @@ ERROR_TRUNCATED_RESPONSE = "truncated_response"
 ERROR_DEADLINE_EXCEEDED = "deadline_exceeded"
 ERROR_CIRCUIT_OPEN = "circuit_open"
 ERROR_NO_ENGINE = "no_engine"
+ERROR_CAPABILITY_UNSUPPORTED = "capability_unsupported"
+ERROR_BUDGET_EXCEEDED = "budget_exceeded"
 
 ERROR_INVALID_CARD = "invalid_card"
 ERROR_INVALID_MESSAGE = "invalid_message"
@@ -295,6 +297,12 @@ ERROR_NAMESPACES: dict[str, dict[str, dict[str, int | None]]] = {
     },
     "protocol": {
         ERROR_CONTRACT_VERSION_MISMATCH: {"http_status": 400},
+    },
+    "storage": {
+        ERROR_CAPABILITY_UNSUPPORTED: {"http_status": 400},
+        ERROR_BUDGET_EXCEEDED: {"http_status": 400},
+        ERROR_INVALID_REQUEST: {"http_status": 400},
+        ERROR_SCOPE_INVALID: {"http_status": 400},
     },
 }
 

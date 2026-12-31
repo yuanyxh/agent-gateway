@@ -423,6 +423,20 @@
         "contract_version_mismatch": {
           "http_status": 400
         }
+      },
+      "storage": {
+        "budget_exceeded": {
+          "http_status": 400
+        },
+        "capability_unsupported": {
+          "http_status": 400
+        },
+        "invalid_request": {
+          "http_status": 400
+        },
+        "scope_invalid": {
+          "http_status": 400
+        }
       }
     },
     "http_status_semantics": "status emitted when the code is carried in an HTTP response; null means non-HTTP payload or stdio"

@@ -86,6 +86,11 @@
       "name": "observability",
       "file": "observability.json",
       "contract_version": 1
+    },
+    {
+      "name": "storage",
+      "file": "storage.json",
+      "contract_version": 1
     }
   ]
 }

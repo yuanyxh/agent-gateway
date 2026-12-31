@@ -29,6 +29,7 @@ from agent_gateway.cli.proxy_contract import proxy_contract
 from agent_gateway.cli.quality_contract import quality_contract
 from agent_gateway.cli.summarize_contract import summarize_contract
 from agent_gateway.cli.mesh_contract import mesh_contract
+from agent_gateway.cli.storage_contract import storage_contract
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -52,6 +53,7 @@ CONTRACT_FILES: tuple[tuple[str, str], ...] = (
     ("summarize", "summarize.json"),
     ("mesh", "mesh.json"),
     ("observability", "observability.json"),
+    ("storage", "storage.json"),
 )
 
 _ENV_CALLS = {
@@ -644,6 +646,7 @@ def export(dest: Path | None = None) -> Path:
         "summarize": summarize_contract(),
         "mesh": mesh_contract(),
         "observability": observability_contract(),
+        "storage": storage_contract(),
     }
     for name, filename in CONTRACT_FILES:
         _write_json(target / filename, payloads[name])

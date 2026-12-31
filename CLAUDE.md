@@ -51,7 +51,7 @@
 
 ## 跨仓契约单一来源
 
-- `contracts/` 是生成产物：17 个契约文件 + `manifest.json`（固定顺序 `env`、`entries`、`graph`、`data`、`prompts`、`conventions`、`config`、`api`、`tools`、`graph-protocol`、`runtime`、`memory`、`proxy`、`quality`、`summarize`、`mesh`、`observability`），顶层 `contract_version: 1`，单文件 ≤256KB；消费方只读文件，不扫描源码。
+- `contracts/` 是生成产物：18 个契约文件 + `manifest.json`（固定顺序 `env`、`entries`、`graph`、`data`、`prompts`、`conventions`、`config`、`api`、`tools`、`graph-protocol`、`runtime`、`memory`、`proxy`、`quality`、`summarize`、`mesh`、`observability`、`storage`），顶层 `contract_version: 1`，单文件 ≤256KB；消费方只读文件，不扫描源码。
 - 全局协议、错误码与名称常量在 `core/conventions.py`（只依赖标准库）；持久化数据清单在 `core/storage.py`（`DATA_FILES`）；路由规格在 `services/rest/spec.py`、`services/mesh/api.py`、`services/proxy/proxy_routes_spec.py`；提示词与 LLM 契约在 `core/prompt_catalog.py`、`core/llm_contract.py`；观测在 `core/observability.py`；导出/校验入口在 `cli/contracts.py`。
 - 导出 `agent-gateway --export-contracts --contracts-out contracts`；校验 `--check-contracts`（逐字节比对）与 `--check-config-schema`。所有权、同步清单与消费方约定见 `docs/zh/contracts.md`。
 

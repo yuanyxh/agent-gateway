@@ -201,6 +201,9 @@ class Event(StrEnum):
     USAGE_SCOPE_MISSING = "usage_scope_missing"
     SCOPE_REBUILD = "scope_rebuild"
     AGENT_ID_UNVERIFIED = "agent_id_unverified"
+    STORAGE_PORT_CALL = "storage.port.call"
+    STORAGE_PORT_REJECT = "storage.port.reject"
+    STORAGE_PORT_BUDGET_EXCEEDED = "storage.port.budget_exceeded"
 
 
 FORBIDDEN_FIELDS: tuple[str, ...] = (
@@ -1660,6 +1663,20 @@ def _build_specs() -> tuple[EventSpec, ...]:
             ],
         )
     )
+    for name in (
+        Event.STORAGE_PORT_CALL,
+        Event.STORAGE_PORT_REJECT,
+        Event.STORAGE_PORT_BUDGET_EXCEEDED,
+    ):
+        specs.append(
+            EventSpec(
+                name=name.value,
+                channel="server",
+                format="kv",
+                marker="",
+                required_fields=["trace_id", "request_id", "reason_code", "elapsed_ms"],
+            )
+        )
     return tuple(specs)
 
 
@@ -1702,6 +1719,9 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "proxy_auth_denied",
             "usage_scope_missing",
             "scope_rebuild",
+            "storage.port.call",
+            "storage.port.reject",
+            "storage.port.budget_exceeded",
         ],
         rotation="general.logMaxSize/general.logBackupCount",
         privacy_tier="standard",

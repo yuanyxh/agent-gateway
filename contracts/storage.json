@@ -1,0 +1,770 @@
+{
+  "contract_version": 1,
+  "domain": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "contract_version": 1,
+    "types": {
+      "MemoryRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "hot",
+              "cold",
+              "archive",
+              "wiki",
+              "rules",
+              "profile",
+              "network"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "deleted",
+              "superseded",
+              "hidden",
+              "stale",
+              "contested",
+              "resolved"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "content": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array"
+          },
+          "importance": {
+            "type": "integer"
+          },
+          "dimensions": {
+            "type": "object"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "kind",
+          "layer",
+          "status",
+          "version",
+          "content",
+          "provenance",
+          "evidence",
+          "importance",
+          "dimensions",
+          "diagnostics"
+        ]
+      },
+      "RetrievalRequest": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "object"
+          },
+          "access_mode": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "terms": {
+            "type": "array"
+          },
+          "filters": {
+            "type": "object"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "scope",
+          "access_mode",
+          "text",
+          "terms",
+          "filters",
+          "diagnostics"
+        ]
+      },
+      "RetrievalResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "items",
+          "truncated",
+          "next_cursor",
+          "diagnostics"
+        ]
+      },
+      "AccessPolicy": {
+        "type": "object",
+        "properties": {
+          "principal": {
+            "type": "object"
+          },
+          "scope_filter": {
+            "type": "object"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "principal",
+          "scope_filter",
+          "mode",
+          "diagnostics"
+        ]
+      },
+      "WikiPage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "object"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "acl": {
+            "type": "array"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "claims": {
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "title",
+          "scope",
+          "owner",
+          "acl",
+          "version",
+          "content_hash",
+          "claims",
+          "status",
+          "diagnostics"
+        ]
+      },
+      "Claim": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "claim": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "source": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "contested",
+              "resolved",
+              "stale"
+            ]
+          },
+          "evidence": {
+            "type": "array"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "claim",
+          "confidence",
+          "source",
+          "updated",
+          "status",
+          "evidence",
+          "diagnostics"
+        ]
+      },
+      "Evidence": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "source_ref": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "contested",
+              "resolved",
+              "stale"
+            ]
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "excerpt",
+          "source_ref",
+          "status",
+          "diagnostics"
+        ]
+      },
+      "ConsolidationJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "budget": {
+            "type": "object"
+          },
+          "status": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "kind",
+          "cursor",
+          "budget",
+          "status",
+          "diagnostics"
+        ]
+      },
+      "SleepCycle": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "object"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "phases": {
+            "type": "array"
+          },
+          "budget": {
+            "type": "object"
+          },
+          "diagnostics": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "trigger",
+          "profile",
+          "phases",
+          "budget",
+          "diagnostics"
+        ]
+      }
+    },
+    "diagnostics": {
+      "fields": [
+        "trace_id",
+        "request_id",
+        "reason_code",
+        "negotiation"
+      ],
+      "trace_id_pattern": "^rt_[0-9]{8}_[0-9]{6}_[0-9a-f]{6}$"
+    },
+    "scope_modes": [
+      "personal",
+      "authorized",
+      "global"
+    ],
+    "claim_statuses": [
+      "active",
+      "contested",
+      "resolved",
+      "stale"
+    ],
+    "sleep_phases": [
+      "repair",
+      "downscale",
+      "clear",
+      "dream",
+      "verify"
+    ],
+    "sleep_profiles": [
+      "nightly",
+      "deep",
+      "manual",
+      "idle"
+    ],
+    "record_layers": [
+      "hot",
+      "cold",
+      "archive",
+      "wiki",
+      "rules",
+      "profile",
+      "network"
+    ],
+    "record_statuses": [
+      "active",
+      "archived",
+      "deleted",
+      "superseded",
+      "hidden",
+      "stale",
+      "contested",
+      "resolved"
+    ]
+  },
+  "ports": {
+    "MemoryStore": "MemoryStore",
+    "VectorIndex": "VectorIndex",
+    "GraphStore": "GraphStore",
+    "DocumentStore": "DocumentStore",
+    "BlobStore": "BlobStore",
+    "Outbox": "Outbox",
+    "SchedulerLease": "SchedulerLease",
+    "Embedder": "Embedder",
+    "Reranker": "Reranker",
+    "Policy": "Policy",
+    "UsageStore": "UsageStore",
+    "QualityStore": "QualityStore",
+    "ProjectGraphStore": "ProjectGraphStore"
+  },
+  "capabilities": {
+    "MemoryStore": [
+      "batch",
+      "cas",
+      "diagnostics",
+      "filter",
+      "idempotency",
+      "observability",
+      "pagination",
+      "snapshot",
+      "transaction"
+    ],
+    "VectorIndex": [
+      "batch",
+      "diagnostics",
+      "filter",
+      "observability",
+      "pagination",
+      "snapshot",
+      "vector_filter"
+    ],
+    "GraphStore": [
+      "diagnostics",
+      "filter",
+      "graph_traversal",
+      "observability",
+      "pagination",
+      "transaction"
+    ],
+    "DocumentStore": [
+      "batch",
+      "cas",
+      "diagnostics",
+      "filter",
+      "full_text",
+      "observability",
+      "pagination"
+    ],
+    "BlobStore": [
+      "batch",
+      "diagnostics",
+      "observability",
+      "snapshot"
+    ],
+    "Outbox": [
+      "cas",
+      "diagnostics",
+      "idempotency",
+      "observability",
+      "pagination",
+      "transaction"
+    ],
+    "SchedulerLease": [
+      "cas",
+      "diagnostics",
+      "idempotency",
+      "observability",
+      "transaction"
+    ],
+    "Embedder": [
+      "batch",
+      "diagnostics",
+      "observability"
+    ],
+    "Reranker": [
+      "batch",
+      "diagnostics",
+      "observability"
+    ],
+    "Policy": [
+      "diagnostics",
+      "filter",
+      "observability"
+    ],
+    "UsageStore": [
+      "batch",
+      "diagnostics",
+      "filter",
+      "observability",
+      "pagination",
+      "transaction"
+    ],
+    "QualityStore": [
+      "batch",
+      "diagnostics",
+      "filter",
+      "observability",
+      "pagination",
+      "transaction"
+    ],
+    "ProjectGraphStore": [
+      "diagnostics",
+      "full_text",
+      "graph_traversal",
+      "observability",
+      "pagination",
+      "transaction"
+    ]
+  },
+  "budgets": {
+    "MemoryStore": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "VectorIndex": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "GraphStore": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "DocumentStore": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "BlobStore": {
+      "pagination_mode": "none",
+      "truncation_policy": "reject",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "Outbox": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "SchedulerLease": {
+      "pagination_mode": "none",
+      "truncation_policy": "reject",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "Embedder": {
+      "pagination_mode": "none",
+      "truncation_policy": "reject",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "Reranker": {
+      "pagination_mode": "none",
+      "truncation_policy": "reject",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "Policy": {
+      "pagination_mode": "none",
+      "truncation_policy": "reject",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "UsageStore": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "QualityStore": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    },
+    "ProjectGraphStore": {
+      "pagination_mode": "cursor",
+      "truncation_policy": "continue",
+      "required_calibration_fields": [
+        "default_batch_size",
+        "max_batch_size",
+        "timeout_seconds",
+        "max_item_chars"
+      ]
+    }
+  },
+  "diagnostics": {
+    "fields": [
+      "trace_id",
+      "request_id",
+      "reason_code",
+      "negotiation"
+    ],
+    "trace_id_pattern": "^rt_[0-9]{8}_[0-9]{6}_[0-9a-f]{6}$",
+    "failure_semantics": {
+      "MemoryStore": [
+        "reject",
+        "trace_id",
+        "retry_with_idempotency_key"
+      ],
+      "VectorIndex": [
+        "reject",
+        "trace_id"
+      ],
+      "GraphStore": [
+        "reject",
+        "trace_id"
+      ],
+      "DocumentStore": [
+        "reject",
+        "trace_id"
+      ],
+      "BlobStore": [
+        "reject",
+        "trace_id"
+      ],
+      "Outbox": [
+        "reject",
+        "trace_id",
+        "retry_with_idempotency_key"
+      ],
+      "SchedulerLease": [
+        "reject",
+        "trace_id",
+        "retry_with_idempotency_key"
+      ],
+      "Embedder": [
+        "reject",
+        "trace_id"
+      ],
+      "Reranker": [
+        "reject",
+        "trace_id"
+      ],
+      "Policy": [
+        "reject",
+        "trace_id"
+      ],
+      "UsageStore": [
+        "reject",
+        "trace_id"
+      ],
+      "QualityStore": [
+        "reject",
+        "trace_id"
+      ],
+      "ProjectGraphStore": [
+        "reject",
+        "trace_id"
+      ]
+    }
+  },
+  "observability": {
+    "identity_fields": [
+      "tenant_id",
+      "user_id",
+      "scope_id",
+      "agent_id"
+    ],
+    "events": {
+      "storage.port.call": [
+        "trace_id",
+        "request_id",
+        "reason_code",
+        "elapsed_ms",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
+      ],
+      "storage.port.reject": [
+        "trace_id",
+        "request_id",
+        "reason_code",
+        "elapsed_ms",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
+      ],
+      "storage.port.budget_exceeded": [
+        "trace_id",
+        "request_id",
+        "reason_code",
+        "elapsed_ms",
+        "tenant_id",
+        "user_id",
+        "scope_id",
+        "agent_id"
+      ]
+    }
+  },
+  "error_codes": [
+    "budget_exceeded",
+    "capability_unsupported",
+    "invalid_request",
+    "scope_invalid"
+  ]
+}

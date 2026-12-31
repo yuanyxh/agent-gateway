@@ -16,6 +16,7 @@
       "read",
       "rest",
       "scope",
+      "storage",
       "summarize"
     ],
     "error_registry": "reuse conventions.json errors.namespaces",
