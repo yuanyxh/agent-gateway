@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import os
@@ -35,8 +36,10 @@ from agent_gateway.services.storage import wiki as wiki_layout
 from agent_gateway.services.storage.document import LocalDocumentStore
 from agent_gateway.services.storage import wiki_tools
 from agent_gateway.services.storage.provenance import (
+    EXCERPT_CHARS,
     classify_fabrication,
     resolve_git_provenance,
+    split_claim_units,
 )
 from agent_gateway.services.storage.wiki_tools import (
     CACHE_REL,
@@ -49,9 +52,11 @@ from agent_gateway.services.storage.wiki_tools import (
 )
 
 __all__ = [
+    "ClaimSplitResult",
     "MigrationResult",
     "ReconcileResult",
     "migrate_extracts",
+    "reconcile_claim_granularity",
     "reconcile_wiki_provenance",
     "wiki_dir",
 ]
@@ -62,7 +67,9 @@ GIT_BUDGET_RESERVE_SECONDS = 2.0
 MAX_READ_BYTES = 2 * 1024 * 1024
 BACKUP_PREFIX = ".bak-extracts-migration-"
 PROVENANCE_BACKUP_PREFIX = ".bak-wiki-provenance-"
+CLAIM_SPLIT_BACKUP_PREFIX = ".bak-wiki-claim-split-"
 REPORT_FILE = "migration-report.json"
+CLAIM_SPLIT_REPORT_FILE = "claim-split-report.json"
 SOURCE_RE = re.compile(
     r"(?im)^(?:\s*(?:source|出处|来源)\s*[:：]\s*(\S+)|.*?\[[^\]]*\]\((sources/[^)]+)\))"
 )
@@ -764,10 +771,14 @@ def reconcile_wiki_provenance(
     )
 
 
-def _snapshot_wiki(notes: Path, target: Path, tid: str) -> Path:
+def _snapshot_wiki(
+    notes: Path,
+    target: Path,
+    tid: str,
+    prefix: str = PROVENANCE_BACKUP_PREFIX,
+) -> Path:
     snapshot = notes / (
-        f"{PROVENANCE_BACKUP_PREFIX}{time.strftime('%Y%m%d%H%M%S')}"
-        f"-{uuid.uuid4().hex[:8]}"
+        f"{prefix}{time.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}"
     )
     wiki_layout.require_inside(notes, snapshot)
     staging = notes / f".staging-{snapshot.name}"
@@ -792,3 +803,298 @@ def _snapshot_wiki(notes: Path, target: Path, tid: str) -> Path:
                     pass
         raise _backup_error(tid, f"wiki snapshot failed: {exc}") from exc
     return snapshot
+
+
+@dataclass(frozen=True)
+class ClaimSplitResult:
+    total: int
+    processed: int
+    dry_run: bool
+    pages_changed: int
+    claims_before: int
+    claims_after: int
+    dropped: int
+    errors: int
+    truncated_items: tuple[str, ...]
+    dropped_items: tuple[str, ...]
+    error_items: tuple[dict[str, JsonValue], ...]
+    backup_dir: str
+    report_path: str
+    next_cursor: str
+    trace_id: str
+
+
+def reconcile_claim_granularity(
+    *,
+    context: Any = None,
+    dry_run: bool = True,
+    cursor: str = "",
+    batch_size: int = BATCH_SIZE,
+    trace_id: str = "",
+) -> ClaimSplitResult:
+    """Split wiki pages into H2/paragraph claims from the original Extracts backup."""
+    tid = _trace_id(trace_id)
+    if cursor and not (cursor.isascii() and cursor.isdigit()):
+        raise _backup_error(tid, "invalid_cursor")
+    notes = _notes_root(context)
+    target = wiki_dir(context)
+    report_path = wiki_layout.require_inside(
+        notes, notes / CACHE_REL / CLAIM_SPLIT_REPORT_FILE
+    )
+    offset = int(cursor) if cursor else 0
+    previous = _load_report(report_path) if offset > 0 else {}
+    if offset > 0:
+        try:
+            previous_processed = int(previous.get("processed", -1))
+        except (TypeError, ValueError):
+            previous_processed = -1
+        if previous_processed != offset or bool(previous.get("dry_run")) != dry_run:
+            raise _backup_error(tid, "cursor_report_mismatch")
+    source_backup = _default_backup_dir(notes)
+    migration_report = _load_report(notes / CACHE_REL / REPORT_FILE)
+    entries = [
+        item
+        for item in migration_report.get("items", [])
+        if isinstance(item, dict) and "rel_path" in item and "target_path" in item
+    ]
+    size = min(max(1, batch_size), BATCH_SIZE)
+    batch = entries[offset : offset + size]
+    backup_snapshot = str(
+        (
+            _load_report(report_path).get("backup_dir")
+            if offset == 0
+            else previous.get("backup_dir")
+        )
+        or ""
+    )
+    if (
+        not dry_run
+        and offset == 0
+        and not (backup_snapshot and Path(backup_snapshot).is_dir())
+    ):
+        backup_snapshot = str(
+            _snapshot_wiki(notes, target, tid, prefix=CLAIM_SPLIT_BACKUP_PREFIX)
+        )
+    diag = Diagnostics(
+        trace_id=tid, request_id="req-claim-split", reason_code="", negotiation=()
+    )
+    scope = _scope_for(context)
+    access = _access_for(scope, diag)
+    store = LocalDocumentStore(context)
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    pages_changed = claims_before = claims_after = dropped = errors = processed = 0
+    truncated_items: list[str] = []
+    dropped_items: list[str] = []
+    error_items: list[dict[str, JsonValue]] = []
+    timed_out = False
+    for entry in batch:
+        if time.monotonic() + GIT_BUDGET_RESERVE_SECONDS >= deadline:
+            timed_out = True
+            break
+        rel = str(entry["rel_path"])
+        rel_target = str(entry["target_path"])
+        try:
+            raw = (source_backup / rel).read_bytes()
+            text = raw[:MAX_READ_BYTES].decode("utf-8", errors="replace")
+            current = wiki_tools.wiki_get(rel_target)
+            primary = current.claims[0]
+            units = split_claim_units(text)
+            source_chars = collections.Counter(re.sub(r"\s+", "", text))
+            unit_chars = collections.Counter(
+                re.sub(r"\s+", "", "".join(unit for unit, _ in units))
+            )
+            missing = sum((source_chars - unit_chars).values())
+            if missing:
+                dropped += missing
+                dropped_items.append(rel)
+                errors += 1
+                error_items.append(
+                    {"rel_path": rel, "status": "error", "reason": "dropped_content"}
+                )
+                processed += 1
+                continue
+            claims_before += len(current.claims)
+            updated = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+            digest = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:12]
+            unit_source = primary.source
+            unit_confidence = primary.confidence
+            if (
+                not unit_source
+                and classify_fabrication(text)[0] == "current_fabrication"
+            ):
+                git_source, _sha, _reason = resolve_git_provenance(
+                    notes, f"Extracts/{rel}"
+                )
+                if git_source:
+                    unit_source = git_source
+                    unit_confidence = 0.6
+            claims: list[Claim] = []
+            for index, (unit, _unit_truncated) in enumerate(units):
+                fabrication, _reason = classify_fabrication(unit)
+                stale_unit = fabrication == "current_fabrication" or not unit_source
+                status = ClaimStatus.STALE if stale_unit else ClaimStatus.ACTIVE
+                claims.append(
+                    Claim(
+                        id=f"claim-{digest}-{index:02d}",
+                        claim=unit,
+                        confidence=0.0 if stale_unit else unit_confidence,
+                        source=unit_source,
+                        updated=updated,
+                        status=status,
+                        evidence=(
+                            (
+                                Evidence(
+                                    id=f"ev-{digest}-{index:02d}",
+                                    excerpt=unit[:EXCERPT_CHARS],
+                                    source_ref=unit_source,
+                                    status=status.value,
+                                    diagnostics=diag,
+                                ),
+                            )
+                            if not stale_unit
+                            else ()
+                        ),
+                        diagnostics=diag,
+                    )
+                )
+            page_truncated = any(unit_truncated for _, unit_truncated in units)
+            rendered_budget = int(wiki_layout.MAX_PAGE_CHARS * 0.8)
+            page_status = (
+                "active"
+                if any(item.status == ClaimStatus.ACTIVE for item in claims)
+                else "stale"
+            )
+            while len(claims) > 1:
+                candidate = replace(
+                    current, claims=tuple(claims), status=page_status, content_hash=""
+                )
+                if len(wiki_layout.render_wiki_page(candidate)) <= rendered_budget:
+                    break
+                left, right = claims[-2], claims[-1]
+                joined = left.claim.rstrip() + "\n\n" + right.claim.lstrip()
+                stale_pair = (
+                    left.status == ClaimStatus.STALE
+                    or right.status == ClaimStatus.STALE
+                )
+                pair_status = ClaimStatus.STALE if stale_pair else ClaimStatus.ACTIVE
+                claims = [
+                    *claims[:-2],
+                    replace(
+                        left,
+                        claim=joined,
+                        status=pair_status,
+                        confidence=0.0 if stale_pair else left.confidence,
+                        evidence=(
+                            (
+                                Evidence(
+                                    id=(
+                                        left.evidence[0].id
+                                        if left.evidence
+                                        else f"ev-{digest}-merged"
+                                    ),
+                                    excerpt=joined[:EXCERPT_CHARS],
+                                    source_ref=unit_source,
+                                    status=pair_status.value,
+                                    diagnostics=diag,
+                                ),
+                            )
+                            if not stale_pair
+                            else ()
+                        ),
+                    ),
+                ]
+                page_truncated = True
+                page_status = (
+                    "active"
+                    if any(item.status == ClaimStatus.ACTIVE for item in claims)
+                    else "stale"
+                )
+            candidate = replace(
+                current, claims=tuple(claims), status=page_status, content_hash=""
+            )
+            claims_after += len(claims)
+            if page_truncated:
+                truncated_items.append(rel)
+            changed = [item.claim for item in candidate.claims] != [
+                item.claim for item in current.claims
+            ] or candidate.status != current.status
+            if not dry_run and changed:
+                put = store.put(
+                    candidate,
+                    access=access,
+                    diagnostics=diag,
+                    expected_version=current.version,
+                )
+                if not put.ok:
+                    errors += 1
+                    error_items.append(
+                        {"rel_path": rel, "status": "error", "reason": put.reason_code}
+                    )
+                    processed += 1
+                    continue
+                pages_changed += 1
+        except (OSError, BoundaryError, ValueError, KeyError) as exc:
+            errors += 1
+            error_items.append({"rel_path": rel, "status": "error", "reason": str(exc)})
+        processed += 1
+    next_offset = offset + processed
+    next_cursor = str(next_offset) if (timed_out or next_offset < len(entries)) else ""
+    cumulative_truncated = [*previous.get("truncated_items", []), *truncated_items]
+    cumulative_dropped = [*previous.get("dropped_items", []), *dropped_items]
+    cumulative_errors = [*previous.get("error_items", []), *error_items]
+    report: dict[str, JsonValue] = {
+        "total": len(entries),
+        "processed": next_offset,
+        "dry_run": dry_run,
+        "pages_changed": int(previous.get("pages_changed", 0)) + pages_changed,
+        "claims_before": int(previous.get("claims_before", 0)) + claims_before,
+        "claims_after": int(previous.get("claims_after", 0)) + claims_after,
+        "dropped": int(previous.get("dropped", 0)) + dropped,
+        "errors": int(previous.get("errors", 0)) + errors,
+        "truncated_items": cumulative_truncated,
+        "dropped_items": cumulative_dropped,
+        "error_items": cumulative_errors,
+        "backup_dir": backup_snapshot,
+        "next_cursor": next_cursor,
+        "trace_id": tid,
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    if not dry_run and not next_cursor:
+        cursor_value = ""
+        while True:
+            compiled = compile_claims(
+                target, context=context, cursor=cursor_value, trace_id=tid
+            )
+            cursor_value = compiled.next_cursor
+            if not cursor_value:
+                break
+        cache_lines = (
+            report_path.parent.joinpath(CLAIMS_FILE)
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
+        expected_claims = sum(
+            len(page.claims) for page in wiki_tools._valid_pages(target)
+        )
+        if len(cache_lines) != expected_claims or compiled.claims != expected_claims:
+            raise _backup_error(tid, "compiled claims count mismatch")
+    return ClaimSplitResult(
+        total=len(entries),
+        processed=next_offset,
+        dry_run=dry_run,
+        pages_changed=int(previous.get("pages_changed", 0)) + pages_changed,
+        claims_before=int(previous.get("claims_before", 0)) + claims_before,
+        claims_after=int(previous.get("claims_after", 0)) + claims_after,
+        dropped=int(previous.get("dropped", 0)) + dropped,
+        errors=int(previous.get("errors", 0)) + errors,
+        truncated_items=tuple(cumulative_truncated),
+        dropped_items=tuple(cumulative_dropped),
+        error_items=tuple(cumulative_errors),
+        backup_dir=backup_snapshot,
+        report_path=str(report_path),
+        next_cursor=next_cursor,
+        trace_id=tid,
+    )
