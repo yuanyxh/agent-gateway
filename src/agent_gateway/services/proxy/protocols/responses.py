@@ -1112,10 +1112,39 @@ class ResponsesAdapter(ProtocolAdapter):
             out["top_p"] = request.top_p
         items: list[dict[str, Any]] = []
         call_seq = 0
+        results: dict[str, ir.ToolResultPart] = {}
         for message in request.messages:
+            for part in message.parts:
+                if isinstance(part, ir.ToolResultPart):
+                    results.setdefault(part.tool_use_id, part)
+        emitted_results: set[str] = set()
+        for message in request.messages:
+            if message.role == "system":
+                text = "".join(
+                    part.text for part in message.parts if isinstance(part, ir.TextPart)
+                )
+                if text.strip():
+                    items.append(
+                        {
+                            "role": "developer",
+                            "content": [{"type": "input_text", "text": text}],
+                        }
+                    )
+                continue
             if message.role == "user":
+                pending: list[dict[str, Any]] = []
+
+                def flush() -> None:
+                    if pending:
+                        items.append({"role": "user", "content": list(pending)})
+                        pending.clear()
+
                 for part in message.parts:
                     if isinstance(part, ir.ToolResultPart):
+                        flush()
+                        if part.tool_use_id in emitted_results:
+                            continue
+                        emitted_results.add(part.tool_use_id)
                         items.append(
                             {
                                 "type": "function_call_output",
@@ -1123,48 +1152,50 @@ class ResponsesAdapter(ProtocolAdapter):
                                 "output": _responses_tool_output(part.content),
                             }
                         )
-                text_parts: list[str] = []
-                images: list[ir.ImagePart] = []
+                    elif isinstance(part, ir.TextPart):
+                        if part.text:
+                            pending.append({"type": "input_text", "text": part.text})
+                    elif isinstance(part, ir.ImagePart):
+                        pending.append(
+                            {
+                                "type": "input_image",
+                                "image_url": _image_url(part),
+                            }
+                        )
+                flush()
+            else:
                 for part in message.parts:
                     if isinstance(part, ir.TextPart):
-                        text_parts.append(part.text)
-                    elif isinstance(part, ir.ImagePart):
-                        images.append(part)
-                content: list[dict[str, Any]] = [
-                    {"type": "input_text", "text": text} for text in text_parts
-                ]
-                content.extend(
-                    {
-                        "type": "input_image",
-                        "image_url": _image_url(image),
-                    }
-                    for image in images
-                )
-                if content:
-                    items.append({"role": "user", "content": content})
-            else:
-                text = "".join(
-                    part.text for part in message.parts if isinstance(part, ir.TextPart)
-                )
-                if text:
-                    items.append(
-                        {
-                            "role": "assistant",
-                            "content": [{"type": "output_text", "text": text}],
-                        }
-                    )
-                for part in message.parts:
-                    if not isinstance(part, ir.ToolUsePart):
-                        continue
-                    call_seq += 1
-                    items.append(
-                        {
-                            "type": "function_call",
-                            "call_id": part.id or f"call_{call_seq}",
-                            "name": part.name,
-                            "arguments": json.dumps(part.input, ensure_ascii=False),
-                        }
-                    )
+                        if part.text:
+                            items.append(
+                                {
+                                    "role": "assistant",
+                                    "content": [
+                                        {"type": "output_text", "text": part.text}
+                                    ],
+                                }
+                            )
+                    elif isinstance(part, ir.ToolUsePart):
+                        call_seq += 1
+                        call_id = part.id or f"call_{call_seq}"
+                        items.append(
+                            {
+                                "type": "function_call",
+                                "call_id": call_id,
+                                "name": part.name,
+                                "arguments": json.dumps(part.input, ensure_ascii=False),
+                            }
+                        )
+                        result = results.get(call_id)
+                        if result is not None and call_id not in emitted_results:
+                            emitted_results.add(call_id)
+                            items.append(
+                                {
+                                    "type": "function_call_output",
+                                    "call_id": call_id,
+                                    "output": _responses_tool_output(result.content),
+                                }
+                            )
         out["input"] = items
         if request.tools:
             out["tools"] = [

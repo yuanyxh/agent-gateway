@@ -550,11 +550,11 @@ class AnthropicAdapter(ProtocolAdapter):
             if not isinstance(raw, dict):
                 continue
             role = raw.get("role")
-            if role not in ("user", "assistant"):
+            if role not in ("user", "assistant", "system"):
                 continue
             messages.append(
                 ir.Message(
-                    role="assistant" if role == "assistant" else "user",
+                    role=role,
                     parts=_request_parts(raw.get("content"), str(role)),
                 )
             )

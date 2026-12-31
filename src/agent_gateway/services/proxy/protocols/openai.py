@@ -602,10 +602,36 @@ class OpenAIAdapter(ProtocolAdapter):
         messages: list[dict[str, Any]] = []
         if request.system.strip():
             messages.append({"role": "system", "content": request.system})
+        results: dict[str, ir.ToolResultPart] = {}
         for message in request.messages:
+            for part in message.parts:
+                if isinstance(part, ir.ToolResultPart):
+                    results.setdefault(part.tool_use_id, part)
+        emitted_results: set[str] = set()
+        for message in request.messages:
+            if message.role == "system":
+                text = "".join(
+                    part.text for part in message.parts if isinstance(part, ir.TextPart)
+                )
+                if text.strip():
+                    messages.append({"role": "system", "content": text})
+                continue
             if message.role == "user":
+                pending: list[ir.Part] = []
+
+                def flush() -> None:
+                    if pending:
+                        content = _openai_user_content(pending)
+                        if content is not None:
+                            messages.append({"role": "user", "content": content})
+                        pending.clear()
+
                 for part in message.parts:
                     if isinstance(part, ir.ToolResultPart):
+                        flush()
+                        if part.tool_use_id in emitted_results:
+                            continue
+                        emitted_results.add(part.tool_use_id)
                         messages.append(
                             {
                                 "role": "tool",
@@ -613,41 +639,43 @@ class OpenAIAdapter(ProtocolAdapter):
                                 "content": _openai_tool_content(part.content),
                             }
                         )
-                content = _openai_user_content(
-                    [
-                        part
-                        for part in message.parts
-                        if not isinstance(part, ir.ToolResultPart)
-                    ]
-                )
-                if content is not None:
-                    messages.append({"role": "user", "content": content})
+                    elif isinstance(part, (ir.TextPart, ir.ImagePart)):
+                        pending.append(part)
+                flush()
             else:
-                text = "".join(
-                    part.text for part in message.parts if isinstance(part, ir.TextPart)
-                )
-                tool_calls: list[dict[str, Any]] = []
                 for part in message.parts:
-                    if isinstance(part, ir.ToolUsePart):
-                        tool_calls.append(
+                    if isinstance(part, ir.TextPart):
+                        if part.text:
+                            messages.append({"role": "assistant", "content": part.text})
+                    elif isinstance(part, ir.ToolUsePart):
+                        messages.append(
                             {
-                                "id": part.id,
-                                "type": "function",
-                                "function": {
-                                    "name": part.name,
-                                    "arguments": json.dumps(
-                                        part.input, ensure_ascii=False
-                                    ),
-                                },
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": part.id,
+                                        "type": "function",
+                                        "function": {
+                                            "name": part.name,
+                                            "arguments": json.dumps(
+                                                part.input, ensure_ascii=False
+                                            ),
+                                        },
+                                    }
+                                ],
                             }
                         )
-                if text or tool_calls:
-                    assistant: dict[str, Any] = {"role": "assistant"}
-                    if text:
-                        assistant["content"] = text
-                    if tool_calls:
-                        assistant["tool_calls"] = tool_calls
-                    messages.append(assistant)
+                        result = results.get(part.id)
+                        if result is not None and part.id not in emitted_results:
+                            emitted_results.add(part.id)
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": part.id,
+                                    "content": _openai_tool_content(result.content),
+                                }
+                            )
         out["messages"] = messages
         if request.tools:
             out["tools"] = [

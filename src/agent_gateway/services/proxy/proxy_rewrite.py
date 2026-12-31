@@ -38,6 +38,7 @@ from agent_gateway.services.proxy.proxy_response_note import (
 )
 from agent_gateway.services.proxy.proxy_tool_output_dedup import dedup_tool_results
 from agent_gateway.services.proxy.usage_extract import (
+    compute_session_key,
     extract_response_tool_names,
     extract_tool_outputs,
 )
@@ -218,6 +219,16 @@ def _apply_rewrites(state: _ProxyState) -> None:
                 }
             )
         )
+
+    if (
+        state.provider_format == "responses"
+        and not state.skip_rewrites
+        and not state.request_body.get("prompt_cache_key")
+    ):
+        state.request_body["prompt_cache_key"] = compute_session_key(
+            state.record_request_body, context=cfg.context
+        )
+        state.body_bytes = json.dumps(state.request_body).encode()
 
 
 #: 402 means the provider account is out of balance, not a transient failure.
