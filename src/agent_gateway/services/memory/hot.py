@@ -18,11 +18,10 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core import config, prompt_loader
-from mem0 import Memory
 from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
 from agent_gateway.core.log_utils import setup_logging
@@ -77,7 +76,6 @@ from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.core.embedder import PooledEmbedder, embed_query
 from agent_gateway.core.runtime_state import (
     get_hot_memory as _runtime_get_hot_memory,
-    get_qdrant as _runtime_get_qdrant,
     set_hot_memory,
 )
 from agent_gateway.services.memory import anchor_facts as memory_anchor_facts
@@ -87,7 +85,9 @@ from agent_gateway.services.memory import entities as memory_entities
 from agent_gateway.services.memory import link as memory_link
 from agent_gateway.services.memory import project_infer
 from agent_gateway.services.memory import projection as memory_projection
-from agent_gateway.services.memory import store as memory_store
+from agent_gateway.services.storage.backend_ports import (
+    memory_store_port as memory_store,
+)
 from agent_gateway.services.memory import write_sync
 from agent_gateway.services.retrieval.arms.recall import (  # noqa: F401
     dense_vector as _dense_vector,
@@ -95,11 +95,34 @@ from agent_gateway.services.retrieval.arms.recall import (  # noqa: F401
     project_hot_result as _project_hot_result,
 )
 from agent_gateway.services.retrieval.text.analyzer import split_terms
+from agent_gateway.services.storage import create_local_storage
+from agent_gateway.services.storage.backend_ports import (
+    BackendEmbedder,
+    BackendMemoryStore,
+    BackendOutbox,
+    BackendVectorIndex,
+)
 
 logger = setup_logging("server")
 
 get_hot_memory: Callable[[], Any] = _runtime_get_hot_memory
-get_qdrant: Callable[[], Any] = _runtime_get_qdrant
+
+
+def _cold_client() -> Any:
+    port = cast(
+        BackendVectorIndex,
+        create_local_storage(_resolve_context()).get("VectorIndex"),
+    )
+    return port.backend_client()
+
+
+def _backend_sparse_embedder(cache_dir: str) -> Any:
+    embedder = cast(
+        BackendEmbedder,
+        create_local_storage(_resolve_context()).get("Embedder"),
+    )
+    return embedder.sparse_embedder(model_name="Qdrant/bm25", cache_dir=cache_dir)
+
 
 _MERGE_TASKS: set[asyncio.Task[Any]] = set()
 
@@ -200,12 +223,8 @@ def _patch_mem0_fastembed() -> None:
             def _cache_aware_get_bm25_encoder(self: Any) -> Any:
                 if self._bm25_encoder is None:
                     try:
-                        from fastembed import SparseTextEmbedding
-
                         cache_dir = _layout(_resolve_context()).fastembed_cache_dir
-                        self._bm25_encoder = SparseTextEmbedding(
-                            model_name="Qdrant/bm25", cache_dir=cache_dir
-                        )
+                        self._bm25_encoder = _backend_sparse_embedder(cache_dir)
                         logger.info(f"BM25 encoder loaded (cache={cache_dir})")
                     except ImportError:
                         logger.warning(
@@ -370,7 +389,11 @@ def _init_hot_memory(
     )
     for attempt in range(tuning.hot_init_max_retries):
         try:
-            set_hot_memory(Memory.from_config(mem0_config))
+            port = cast(
+                BackendMemoryStore,
+                create_local_storage(ctx).get("MemoryStore"),
+            )
+            set_hot_memory(port.init_hot_memory(mem0_config))
             logger.info("Mem0 (hot layer) initialized")
             return True
         except Exception as e:
@@ -852,7 +875,10 @@ def _mark_superseded(
     failed: list[str] = []
     intents: dict[str, write_sync.WriteIntent] = {}
     try:
-        sync = write_sync.sync_store(context)
+        sync = cast(
+            BackendOutbox,
+            create_local_storage(_resolve_context(context)).get("Outbox"),
+        ).backend_sync_store(context)
     except Exception as e:  # noqa: BLE001 - fail visible when outbox is unavailable
         logger.warning(f"[projection] outbox unavailable for supersede: {e}")
         return [], list(old_ids)
@@ -969,7 +995,7 @@ def _mark_cold_superseded(
     done: list[str] = []
     failed: list[str] = []
     done_nodes: list[str] = []
-    qdrant = get_qdrant()
+    qdrant = _cold_client()
     if qdrant is None:
         return [], [str(t.get("original_id") or t["node_id"]) for t in targets]
     layout = _layout(context)
@@ -1170,13 +1196,13 @@ def _mark_cold_stale(
     context: TenantContext | None = None,
 ) -> int:
     """Flag cold summaries derived from these hot memories (best effort)."""
-    if not memory_ids or not get_qdrant():
+    if not memory_ids or not _cold_client():
         return 0
     from agent_gateway.services.memory import archive as memory_archive
 
     return memory_archive._mark_cold_stale_for(
         memory_ids,
-        get_qdrant(),
+        _cold_client(),
         require_all_sources=require_all_sources,
         db_path=db_path,
         context=context,
@@ -1505,7 +1531,9 @@ def _entity_resolution_maps(
     entries: list[tuple[str, str]], entity_merge_module: Any
 ) -> tuple[dict[str, str], dict[str, str]]:
     from agent_gateway.core.scope import request_scope_id
-    from agent_gateway.services.memory import store as memory_store
+    from agent_gateway.services.storage.backend_ports import (
+        memory_store_port as memory_store,
+    )
 
     scope_value = request_scope_id()
     name_map: dict[str, str] = {}
@@ -1800,7 +1828,10 @@ def set_memory_status(
     if not get_hot_memory():
         raise RuntimeError(ERR_HOT_LAYER_NOT_READY)
     try:
-        sync = write_sync.sync_store(context)
+        sync = cast(
+            BackendOutbox,
+            create_local_storage(_resolve_context(context)).get("Outbox"),
+        ).backend_sync_store(context)
     except Exception as e:  # noqa: BLE001 - outbox is required for lifecycle writes
         raise RuntimeError(f"outbox unavailable: {e}") from e
     now_iso = datetime.now().isoformat()
@@ -2217,7 +2248,7 @@ def _vector_candidates(
                 )
         except Exception as e:  # noqa: BLE001 - one source must not drop the other
             logger.warning(f"[memory] hot vector candidate search failed: {e}")
-    qdrant = get_qdrant()
+    qdrant = _cold_client()
     if qdrant is not None:
         try:
             layout = _layout(context)
@@ -2308,10 +2339,10 @@ def _mark_cold_disputed(
     reason: str,
     context: TenantContext | None = None,
 ) -> bool:
-    if not point_id or get_qdrant() is None:
+    if not point_id or _cold_client() is None:
         return False
     try:
-        get_qdrant().set_payload(
+        _cold_client().set_payload(
             collection_name=_layout(context).cold_collection,
             payload={
                 "disputed": True,
@@ -2658,7 +2689,7 @@ def spawn_contradiction_check(coro: Awaitable[Any]) -> None:
 async def contradiction_check_cold(
     content: str, point_id: str, context: TenantContext | None = None
 ) -> None:
-    if not get_qdrant():
+    if not _cold_client():
         return
     node_id = await asyncio.to_thread(_cold_node_id, point_id)
     if not node_id:

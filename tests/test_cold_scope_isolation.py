@@ -98,7 +98,9 @@ class ColdScopeIsolationTest(unittest.TestCase):
             },
         }
         with (
-            mock.patch.object(hot, "get_qdrant", return_value=qdrant),
+            mock.patch(
+                "agent_gateway.core.runtime_state.get_qdrant", return_value=qdrant
+            ),
             mock.patch.object(hot, "get_hot_memory", return_value=None),
             mock.patch.object(
                 hot, "embed_query", return_value=SimpleNamespace(tolist=lambda: [0.1])

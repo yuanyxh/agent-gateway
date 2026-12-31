@@ -73,11 +73,7 @@ class _ProxyState:
     @property
     def skip_rewrites(self) -> bool:
         """True when content rewrites are bypassed."""
-        return (
-            self.raw
-            or self.api_format == "responses"
-            or bool(self.policy and self.policy.bypass_rewrites)
-        )
+        return self.raw or bool(self.policy and self.policy.bypass_rewrites)
 
 
 async def handle_proxy(request: web.Request) -> web.StreamResponse:
@@ -206,11 +202,11 @@ async def _prepare_request(
 
     # Rules: full block on every real user input when rewrites are allowed.
     rule_count = 0
-    skip_rewrites = (
-        raw or api_format == "responses" or bool(policy and policy.bypass_rewrites)
-    )
+    skip_rewrites = raw or bool(policy and policy.bypass_rewrites)
     if not skip_rewrites:
-        injected, rule_count = _inject_system_prompt(request_body, cfg.context)
+        injected, rule_count = _inject_system_prompt(
+            request_body, cfg.context, api_format=api_format
+        )
         if injected is not None:
             body_bytes = injected
 

@@ -27,9 +27,14 @@ from collections.abc import Iterator
 from typing import Any
 
 from agent_gateway.core.l10n import t
-from agent_gateway.services.proxy.proxy_normalize import content_text, set_content_text
+from agent_gateway.services.proxy.proxy_normalize import (
+    has_non_text_tool_output,
+    set_tool_output_text,
+    tool_output_text,
+)
 
 API_OPENAI = "openai"
+API_RESPONSES = "responses"
 
 
 #: Built-in shell tool names. The name differs across clients
@@ -49,7 +54,7 @@ def _mark(lang: str, n: int) -> str:
 
 
 def _get_text(container: dict[str, Any]) -> str | None:
-    return content_text(container.get("content"), separator="\n")
+    return tool_output_text(container, separator="\n")
 
 
 def _anthropic_items(
@@ -103,6 +108,33 @@ def _openai_items(
             continue
         name, cmd = names.get(msg.get("tool_call_id", ""), ("", None))
         yield msg, name, cmd
+
+
+def _responses_items(
+    items: list[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], str, str | None]]:
+    """Yield (container, tool name, command) for Responses function_call_output items."""
+    names: dict[str, tuple[str, str | None]] = {}
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "function_call":
+            continue
+        cmd = None
+        arguments = item.get("arguments")
+        if isinstance(arguments, str):
+            try:
+                parsed = json.loads(arguments)
+            except (json.JSONDecodeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                cmd = parsed.get("command")
+        names[str(item.get("call_id") or "")] = (str(item.get("name") or ""), cmd)
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "function_call_output":
+            continue
+        if has_non_text_tool_output(item):
+            continue
+        name, cmd = names.get(str(item.get("call_id") or ""), ("", None))
+        yield item, name, cmd
 
 
 def _shell_kind(name: str, command: object, shell_tools: set[str]) -> str:
@@ -220,10 +252,6 @@ def filter_tool_outputs(
     cfg = _parse_config(raw_config)
     if not cfg.get("enabled", True):
         return {}
-    messages = body.get("messages")
-    if not isinstance(messages, list):
-        return {}
-
     shell_tools = set(SHELL_TOOLS_DEFAULT) | set(cfg.get("shell_tools") or [])
     bypass = set(cfg.get("bypass_tools") or [])
     rules = cfg.get("rules") or []
@@ -231,14 +259,23 @@ def filter_tool_outputs(
     compress = cfg.get("format_compress", True) is not False
     fold = bool(cfg.get("fold_repeated_lines", False))
 
-    items = (
-        _openai_items(messages)
-        if api_format == API_OPENAI
-        else _anthropic_items(messages)
-    )
+    if api_format == API_RESPONSES:
+        input_items = body.get("input")
+        iterator = (
+            _responses_items(input_items) if isinstance(input_items, list) else iter(())
+        )
+    else:
+        messages = body.get("messages")
+        if not isinstance(messages, list):
+            return {}
+        iterator = (
+            _openai_items(messages)
+            if api_format == API_OPENAI
+            else _anthropic_items(messages)
+        )
     truncated = minified = folded = saved = 0
     unlisted: list[str] = []
-    for container, name, command in items:
+    for container, name, command in iterator:
         text = _get_text(container)
         if text is None or not text.strip():
             continue
@@ -264,7 +301,7 @@ def filter_tool_outputs(
             truncated += 1
         if text == original:
             continue
-        set_content_text(container, text)
+        set_tool_output_text(container, text)
         saved += len(original.encode()) - len(text.encode())
 
     if not saved and not unlisted:

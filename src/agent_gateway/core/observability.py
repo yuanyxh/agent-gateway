@@ -1674,7 +1674,13 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 channel="server",
                 format="kv",
                 marker="",
-                required_fields=["trace_id", "request_id", "reason_code", "elapsed_ms"],
+                required_fields=[
+                    "event",
+                    "trace_id",
+                    "request_id",
+                    "reason_code",
+                    "elapsed_ms",
+                ],
             )
         )
     return tuple(specs)

@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
@@ -19,11 +19,12 @@ from agent_gateway.core.numbers import clamp_numeric_float, clamp_numeric_int
 from agent_gateway.core.observability import Event
 from agent_gateway.core.types import JsonValue
 from agent_gateway.core.prompt_loader import template as prompt_template
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.quality import config as quality_config
 from agent_gateway.services.quality.engines import resolve_engines
-from agent_gateway.services.quality.store import QualityStore, status_of
+from agent_gateway.services.storage import create_local_storage
+from agent_gateway.services.storage.backend_ports import BackendQualityStore
 from agent_gateway.services.quality.types import (
     ERROR_CIRCUIT_OPEN,
     ERROR_DEADLINE_EXCEEDED,
@@ -38,12 +39,13 @@ from agent_gateway.services.quality.types import (
     EngineResult,
     QualityInput,
     QualityProfile,
+    status_of,
 )
 
 logger = setup_logging("quality", json_format=True)
 
 _STATE_LOCK = threading.RLock()
-_STORES: dict[str, QualityStore] = {}
+_STORES: dict[str, BackendQualityStore] = {}
 _BREAKERS: dict[tuple[str, str], _BreakerState] = {}
 _LIMITERS: dict[str, _ConcurrencyLimiter] = {}
 
@@ -89,12 +91,17 @@ def reset_state() -> None:
         _LIMITERS.clear()
 
 
-def _store_for(cfg: quality_config.QualityConfig) -> QualityStore:
+def _store_for(cfg: quality_config.QualityConfig) -> BackendQualityStore:
     key = str(cfg.db_path)
     with _STATE_LOCK:
         store = _STORES.get(key)
         if store is None:
-            store = QualityStore(key)
+            context = current_tenant_context()
+            port = cast(
+                BackendQualityStore,
+                create_local_storage(context).get("QualityStore"),
+            )
+            store = port.backend_store(key)
             _STORES[key] = store
         return store
 
@@ -190,7 +197,10 @@ def _result(
 
 
 def _emit(
-    result: dict[str, object], profile: str, store: QualityStore, retention_days: int
+    result: dict[str, object],
+    profile: str,
+    store: BackendQualityStore,
+    retention_days: int,
 ) -> dict[str, object]:
     try:
         store.record_event(result, profile=profile, retention_days=retention_days)
@@ -314,7 +324,7 @@ def _score_item(
     reason_language: str,
     max_chars: int | None,
     cfg: quality_config.QualityConfig,
-    store: QualityStore,
+    store: BackendQualityStore,
     timeout: float,
     trace_id: str,
     truncated_hint: bool = False,

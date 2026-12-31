@@ -378,7 +378,7 @@ class ColdSupersedeTest(_GraphCase):
         )
         qdrant = mock.Mock()
         with (
-            mock.patch.object(hot, "get_qdrant", return_value=qdrant),
+            mock.patch.object(server_state, "get_qdrant", return_value=qdrant),
             mock.patch.object(
                 memory_projection, "project_status", return_value=object()
             ),
@@ -411,7 +411,7 @@ class ColdSupersedeTest(_GraphCase):
             scope_id="scope-other",
         )
         qdrant = mock.Mock()
-        with mock.patch.object(hot, "get_qdrant", return_value=qdrant):
+        with mock.patch.object(server_state, "get_qdrant", return_value=qdrant):
             done, failed, canonical = hot._supersede_target_ids(
                 ["p-other"], "new-memory", "2026-12-27T00:00:00", context=self.ctx
             )
@@ -424,7 +424,7 @@ class ColdSupersedeTest(_GraphCase):
         self._node("cold:old", layer="cold", fact="old cold", point_id="p-old")
         qdrant = mock.Mock()
         with (
-            mock.patch.object(hot, "get_qdrant", return_value=qdrant),
+            mock.patch.object(server_state, "get_qdrant", return_value=qdrant),
             mock.patch.object(
                 write_sync, "begin", side_effect=RuntimeError("outbox down")
             ),
@@ -442,7 +442,7 @@ class ColdSupersedeTest(_GraphCase):
         qdrant = mock.Mock()
         intent = mock.Mock(generation=1)
         with (
-            mock.patch.object(hot, "get_qdrant", return_value=qdrant),
+            mock.patch.object(server_state, "get_qdrant", return_value=qdrant),
             mock.patch.object(write_sync, "begin", return_value=intent),
             mock.patch.object(write_sync, "fail") as fail,
             mock.patch.object(write_sync, "ack") as ack,

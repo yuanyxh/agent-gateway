@@ -138,28 +138,34 @@ def _make_snippet(text: str, keyword: str, radius: int = 60) -> str:
 
 
 def search_extracts(
-    keywords: list[str], limit: int = sum_constants.summary_search_limit()
+    keywords: list[str],
+    limit: int = sum_constants.summary_search_limit(),
+    context: Any = None,
 ) -> list[dict[str, Any]]:
-    """Search within EXTRACTS_DIR by keyword substring match (purely local, zero external dependencies).
+    """Search the tenant/scope wiki directory resolved by wiki_dir(context).
 
-    The cold-layer vector store != the Extracts full text (the cold layer contains only the
+    The cold-layer vector store != the wiki full text (the cold layer contains only the
     aggregate entries synced each summarize run), and Qdrant local holds an exclusive lock
     so the standalone summarize process cannot connect directly -- hence retrieval uses
     pure-Python case-insensitive substring matching. Returns the top `limit` entries by
     descending hit-keyword count as [{"rel_path", "snippet", "matched", "score"}].
     """
-    if not keywords or not sum_constants.extracts_dir().exists():
+    root = sum_constants.extracts_dir(context)
+    if not keywords or not root.exists():
         return []
+    root_resolved = root.resolve()
     kws = [k for k in keywords if k]
     hits: list[dict[str, Any]] = []
-    for f in sorted(sum_constants.extracts_dir().rglob("*.md")):
-        if any(
-            part.startswith(".")
-            for part in f.relative_to(sum_constants.extracts_dir()).parts
-        ):
+    for f in sorted(root.rglob("*.md")):
+        try:
+            resolved = f.resolve()
+            rel = resolved.relative_to(root_resolved).as_posix()
+        except (OSError, ValueError):
+            continue
+        if any(part.startswith(".") for part in Path(rel).parts):
             continue
         try:
-            text = f.read_text(encoding="utf-8", errors="ignore")
+            text = resolved.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
         low = text.lower()
@@ -169,15 +175,11 @@ def search_extracts(
         # P1 hit weighting: keywords hitting the relative path (filename/dir name) + the
         # first section are counted separately as topical hits. Incidental hits in the body
         # (same word but off-topic) are not counted as title_matched and sink in the sort.
-        title_feature = (
-            str(f.relative_to(sum_constants.extracts_dir()))
-            + " "
-            + re.split(r"(?m)^#", text)[0][:200]
-        ).lower()
+        title_feature = (rel + " " + re.split(r"(?m)^#", text)[0][:200]).lower()
         title_matched = [k for k in matched if k.lower() in title_feature]
         hits.append(
             {
-                "rel_path": str(f.relative_to(sum_constants.extracts_dir())),
+                "rel_path": rel,
                 "snippet": _make_snippet(text, matched[0]),
                 "context": _make_snippet(text, matched[0], radius=400),
                 "matched": matched,
@@ -238,7 +240,7 @@ def _decide_merge(
 ) -> dict[str, Any] | None:
     """Decide whether the group should be merged into an existing note or created new.
 
-    No hits returns None (create new directly); with hits returns {"action", "target" (relative to Extracts), "reason"}.
+    No hits returns None (create new directly); with hits returns {"action", "target" (relative to wiki), "reason"}.
     Judgment JSON failure (still None after downgrade) -> fall back to merge into hits[0] and write a REFINE_JUDGE_JSON log.
     """
     if not hits:
@@ -538,7 +540,7 @@ def _pre_aggregate_same_target(
 def _run_refine(
     groups: list[dict[str, Any]], dir_tree: str
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Phase 2: per group "extract keywords -> search Extracts -> decide merge/new -> think enable generate".
+    """Phase 2: per group "extract keywords -> search wiki -> decide merge/new -> think enable generate".
 
     A failure in any step of a single group does not interrupt the whole: write_error_log +
     stats count + skip that group.

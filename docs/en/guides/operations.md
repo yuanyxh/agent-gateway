@@ -144,6 +144,12 @@ All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--app
 
 `migrate_cold_scope.py` needs `--apply` to write, requires `--tenant-root` for named tenants, and expects services stopped first.
 
+### Extracts Legacy Migration
+
+Migration only processes the `Extracts/` directory under the current tenant or scope notes root and never reads another tenant or scope. Every run creates a unique whole-directory backup `.bak-extracts-migration-<timestamp>-<random suffix>` in the same notes root and verifies source/backup hashes before proceeding, failing closed on mismatch; files are migrated in batches of 20 with a 30-second per-batch timeout into `wiki/`, returning a cursor for resumption after interruption.
+
+Entries without provenance are marked stale; fabricated, partially fabricated, and stale entries together with per-file validation results are written to a validation report in the same notes root and are excluded from effective knowledge retrieval. Migration does not delete source files: the source `Extracts/` and the backup are kept, and the old `Extracts/` is moved to the trash only after manual review of the validation report. To roll back, stop services first, restore `Extracts/` from that backup, and move the migrated `wiki/` and `_ports/` under the same notes root to the trash. A source directory outside the current tenant or scope is rejected with a stable reason code and tracking id.
+
 ### History cleanup and space reclamation
 
 - Usage history: `agent-gateway usage cleanup --dry-run` only reports; without `--dry-run` it trims request previews and user input to current limits, then compacts the tenant usage database by default.
@@ -155,9 +161,10 @@ All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--app
 
 ### Rollback
 
-1. Stop all roles of the new version and restore the pre-upgrade configuration, `memory_graph.sqlite`, `data/`, state files, and Qdrant data (or restore from the memory snapshot).
-2. Switch back to the old version and run `agent-gateway --check`; an old version cannot read a migrated database, so rollback must use the pre-upgrade backup.
-3. Check health and logs after startup.
+1. Stop all roles of the new version and confirm the PIDs in `runtime/*.json` are gone. Do not switch back to the older version before stopping services: its note scan reads `wiki/` and treats page frontmatter as note body.
+2. For an Extracts migration, restore `Extracts/` from the latest `.bak-extracts-migration-<timestamp>-<random suffix>` in the same notes root and move the migrated `wiki/` and `_ports/` to the trash. Migration keeps both the source `Extracts/` and the backup; source files are moved to the trash only after manual review of the validation report.
+3. Restore the pre-upgrade configuration, `memory_graph.sqlite`, `data/`, state files, and Qdrant data (or restore from the memory snapshot), revert only the P1 changes and repackage from the pre-P1 committed baseline `ad3a7f6` (keeping its proxy interoperability fix, never reverting to the P0 contract commit, and avoiding a whole-worktree revert that would discard unrelated uncommitted work), and run `agent-gateway --check`; an old version cannot read a migrated database, so rollback must use the pre-upgrade backup.
+4. Check health and logs after startup.
 
 ## Maintenance Script Cheat Sheet
 

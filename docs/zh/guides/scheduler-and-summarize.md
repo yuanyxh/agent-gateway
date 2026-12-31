@@ -39,7 +39,7 @@ curl -sS http://127.0.0.1:9001/api/memory/schedules
 
 ## 每日摘要
 
-摘要服务把近期未处理的记忆聚合、精炼为文章写入 `<笔记目录>/Extracts/`，把规则类记忆写入 `<笔记目录>/MCP/Rules/`，最后在笔记目录执行 git 提交。
+摘要服务把近期未处理的记忆聚合、精炼为文章写入 `<笔记目录>/wiki/`，把规则类记忆写入 `<笔记目录>/MCP/Rules/`，最后在笔记目录执行 git 提交。
 
 触发入口为同步 `main()`，没有任何命令行参数；完整成功与提前跳过都返回退出码 0，租户环境变量无效返回退出码 2，未捕获异常返回非 0：
 
@@ -59,7 +59,7 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 2. 重试待补偿的冷层同步并统计死信，然后分页拉取 `/api/memories/recent`（回看 `summary.memoryDays` 天，每次 `summary.memoryLimit` 条）。
 3. 过滤已处理、非 `active`、非公开、命中 `notes.excludeTags` 与未通过质量判定的记忆。
 4. 聚合为分组（多轮归并），逐组生成关键词、检索已有文章、判断合并或新建并生成内容。
-5. 写入或追加 `<笔记目录>/Extracts/<slug>.md`；所有分组都有明确结果且没有待同步冷层阻塞时，把消费的记忆标记为已处理。
+5. 写入或追加 `<笔记目录>/wiki/<slug>.md`；所有分组都有明确结果且没有待同步冷层阻塞时，把消费的记忆标记为已处理。
 6. 抽取规则类记忆到 `<笔记目录>/MCP/Rules/`，在 `<笔记目录>` 执行 git add/commit，流程末尾记录成功时间并打印报告。
 
 常用配置（完整默认值见[配置参考](../configuration.md)）：
@@ -85,7 +85,7 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 输出与排错：
 
-- 文章位于笔记目录的 `Extracts/`，规则位于 `MCP/Rules/`；标准输出会打印一行机器可读的运行统计摘要。
+- 文章位于笔记目录的 `wiki/`（带页面元信息头），规则位于 `MCP/Rules/`；标准输出会打印一行机器可读的运行统计摘要。
 - 错误日志为 `<笔记目录>/pipeline_error_log.jsonl`，每行记录一条带 UTC 时间的错误。
 - 成功时间记录在 `<GATEWAY_HOME>/summarize_last_run`，锁文件为 `<GATEWAY_HOME>/summarize.lock`。
 - 部分分组失败时不会标记 processed，下一轮会重试未消费的记忆；git 失败不回滚已写入文章，错误写入错误日志。

@@ -3,6 +3,7 @@
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 from agent_gateway.core import storage
 from agent_gateway.core.config import (
@@ -16,16 +17,17 @@ from agent_gateway.core.config import (
 )
 from agent_gateway.core.l10n import all_templates
 from agent_gateway.core.log_utils import setup_logging as _log_setup
+from agent_gateway.services.storage.wiki_tools import wiki_dir
 
 logger = _log_setup("summarize")
 
 
-def notes_dir_path() -> Path:
-    return Path(notes_dir())
+def notes_dir_path(context: Any = None) -> Path:
+    return Path(notes_dir(context))
 
 
-def extracts_dir() -> Path:
-    return notes_dir_path() / "Extracts"
+def extracts_dir(context: Any = None) -> Path:
+    return wiki_dir(context)
 
 
 def gateway_home_dir() -> Path:

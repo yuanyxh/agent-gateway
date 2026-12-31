@@ -67,7 +67,9 @@ def _is_real_user_input(content: object) -> bool:
         return True
     if isinstance(content, list):
         return any(
-            isinstance(block, dict) and block.get("type") == "text" for block in content
+            isinstance(block, dict)
+            and block.get("type") in ("text", "input_text", "output_text")
+            for block in content
         )
     return False
 
@@ -82,7 +84,7 @@ def _contains_rule_block(content: object) -> bool:
     if isinstance(content, list):
         return any(
             isinstance(block, dict)
-            and block.get("type") == "text"
+            and block.get("type") in ("text", "input_text", "output_text")
             and isinstance(block.get("text"), str)
             and _starts_with_rule_marker(block["text"])
             for block in content
@@ -90,7 +92,9 @@ def _contains_rule_block(content: object) -> bool:
     return False
 
 
-def _insert_rule_block(msg: dict[str, Any], block: str) -> None:
+def _insert_rule_block(
+    msg: dict[str, Any], block: str, *, text_type: str = "text"
+) -> None:
     """Insert the block before user text, never before a leading tool_result."""
     content = msg.get("content", "")
     if isinstance(content, str):
@@ -100,11 +104,33 @@ def _insert_rule_block(msg: dict[str, Any], block: str) -> None:
     for idx, item in enumerate(content):
         if isinstance(item, dict) and item.get("type") == "tool_result":
             last_tool_result = idx
-    content.insert(last_tool_result + 1, {"type": "text", "text": block})
+    content.insert(last_tool_result + 1, {"type": text_type, "text": block})
+
+
+def _inject_system_prompt_responses(items: list[object], rule_block: str) -> int:
+    """Inject the same rule block into every real user item of a Responses `input`."""
+    injected = 0
+    for idx, item in enumerate(items):
+        if isinstance(item, str):
+            if not _contains_rule_block(item):
+                items[idx] = rule_block + item
+                injected += 1
+            continue
+        if not isinstance(item, dict) or item.get("role") != "user":
+            continue
+        content = item.get("content", "")
+        if not _is_real_user_input(content) or _contains_rule_block(content):
+            continue
+        _insert_rule_block(item, rule_block, text_type="input_text")
+        injected += 1
+    return injected
 
 
 def _inject_system_prompt(
-    body: dict[str, Any], context: TenantContext | None = None
+    body: dict[str, Any],
+    context: TenantContext | None = None,
+    *,
+    api_format: str = "",
 ) -> tuple[bytes | None, int]:
     """Inject the full rule block into **every** real user input."""
     global _sys_prompt_content, _sys_prompt_mtime, _sys_prompt_path
@@ -168,27 +194,47 @@ def _inject_system_prompt(
         return None, 0
 
     rule_block = f"{RULE_START_MARK}\n\n{_sys_prompt_content}\n{RULE_END_MARK}\n\n"
-    messages = body.get("messages", [])
-    injected = 0
-    for msg in messages:
-        if msg.get("role") != "user":
-            continue
-        content = msg.get("content", "")
-        if not _is_real_user_input(content):
-            continue
-        if _contains_rule_block(content):
-            continue
-        _insert_rule_block(msg, rule_block)
-        injected += 1
+    input_items = body.get("input")
+    responses_input = (api_format == "responses") or (
+        not api_format and "input" in body
+    )
+    if responses_input and isinstance(input_items, str):
+        injected = 0
+        if not _contains_rule_block(input_items):
+            body["input"] = rule_block + input_items
+            injected = 1
+        user_messages = 1
+    elif responses_input and isinstance(input_items, list):
+        injected = _inject_system_prompt_responses(input_items, rule_block)
+        user_messages = sum(
+            1
+            for item in input_items
+            if isinstance(item, str)
+            or (isinstance(item, dict) and item.get("role") == "user")
+        )
+    else:
+        messages = body.get("messages", [])
+        injected = 0
+        for msg in messages:
+            if msg.get("role") != "user":
+                continue
+            content = msg.get("content", "")
+            if not _is_real_user_input(content):
+                continue
+            if _contains_rule_block(content):
+                continue
+            _insert_rule_block(msg, rule_block)
+            injected += 1
+        user_messages = sum(
+            1 for m in messages if isinstance(m, dict) and m.get("role") == "user"
+        )
 
     if injected == 0:
         logger.warning(
             json.dumps(
                 {
                     "msg": Event.RULE_INJECT_NO_TARGET,
-                    "user_messages": sum(
-                        1 for m in messages if m.get("role") == "user"
-                    ),
+                    "user_messages": user_messages,
                 }
             )
         )

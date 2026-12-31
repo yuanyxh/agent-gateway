@@ -43,7 +43,8 @@ def content_text(content: object, *, separator: str = "\n") -> str | None:
         parts = [
             b.get("text", "")
             for b in content
-            if isinstance(b, dict) and b.get("type") == "text"
+            if isinstance(b, dict)
+            and b.get("type") in ("text", "input_text", "output_text")
         ]
         return separator.join(parts) if parts else None
     return None
@@ -55,6 +56,40 @@ def set_content_text(container: dict[str, Any], text: str) -> None:
         container["content"] = text
     else:
         container["content"] = [{"type": "text", "text": text}]
+
+
+def tool_output_text(container: dict[str, Any], *, separator: str = "\n") -> str | None:
+    """Tool result text: `content` (anthropic/openai) or `output` (responses)."""
+    if "output" in container and "content" not in container:
+        return content_text(container.get("output"), separator=separator)
+    return content_text(container.get("content"), separator=separator)
+
+
+def has_non_text_tool_output(container: dict[str, Any]) -> bool:
+    """True when a tool result carries parts that are not plain text (image, document, ...)."""
+    value = (
+        container.get("output")
+        if "output" in container and "content" not in container
+        else container.get("content")
+    )
+    if isinstance(value, list):
+        return any(
+            isinstance(b, dict)
+            and b.get("type") not in ("text", "input_text", "output_text")
+            for b in value
+        )
+    return False
+
+
+def set_tool_output_text(container: dict[str, Any], text: str) -> None:
+    """Replace tool result text in place, preserving pairing fields and output shape."""
+    if "output" in container and "content" not in container:
+        if isinstance(container.get("output"), str):
+            container["output"] = text
+        else:
+            container["output"] = [{"type": "input_text", "text": text}]
+        return
+    set_content_text(container, text)
 
 
 def parse_client_json(

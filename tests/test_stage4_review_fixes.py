@@ -596,7 +596,7 @@ class SummarizeStage4Tests(unittest.TestCase):
 
     def test_main_cold_failure_blocks_then_retry_marks_processed(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="summarize-stage4-"))
-        extracts = root / "Extracts"
+        extracts = root / "wiki"
         extracts.mkdir()
         cache_home = root / "home"
         cache_home.mkdir()
@@ -663,8 +663,10 @@ class SummarizeStage4Tests(unittest.TestCase):
                     side_effect=lambda ids: marked.append(list(ids)),
                 ),
                 mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
-                mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
-                mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
+                mock.patch(
+                    "agent_gateway.services.storage.wiki.notes_dir",
+                    return_value=str(root),
+                ),
                 mock.patch.object(sum_constants, "cold_sync_db", return_value=sync_db),
                 mock.patch.object(
                     sum_constants, "gateway_home_dir", return_value=cache_home

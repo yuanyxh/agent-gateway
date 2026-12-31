@@ -20,4 +20,4 @@ json_keys: [action]
 4. target 必须是上方候选列表中的 rel_path，禁止臆造路径
 
 只返回严格可解析的 JSON，禁止输出其他任何内容：
-{"action": "merge" 或 "new", "target": "相对Extracts的md路径（merge时）", "reason": "一句话理由"}
+{"action": "merge" 或 "new", "target": "相对 wiki 目录的 md 路径（merge时）", "reason": "一句话理由"}

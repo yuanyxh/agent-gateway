@@ -39,7 +39,7 @@ The endpoint returns each job's enabled flag, current status, latest start and f
 
 ## Daily summarize
 
-The summarize service aggregates and refines recent unprocessed memories into articles under `<notes dir>/Extracts/`, writes rule-like memories to `<notes dir>/MCP/Rules/`, and finally runs a git commit in the notes directory.
+The summarize service aggregates and refines recent unprocessed memories into articles under `<notes dir>/wiki/`, writes rule-like memories to `<notes dir>/MCP/Rules/`, and finally runs a git commit in the notes directory.
 
 The trigger is a synchronous `main()` with no command-line arguments; full success and early skips return exit code 0, an invalid tenant environment returns exit code 2, while uncaught exceptions return non-zero:
 
@@ -63,7 +63,7 @@ Pipeline:
 2. Retry pending cold-layer syncs and report dead letters, then page through `/api/memories/recent` (lookback `summary.memoryDays` days, `summary.memoryLimit` per page).
 3. Filter out processed, non-`active`, non-public memories, those matching `notes.excludeTags`, and those failing quality checks.
 4. Aggregate into groups (multiple merge rounds), then per group generate keywords, search existing notes, decide merge or new, and generate content.
-5. Write or append `<notes dir>/Extracts/<slug>.md`; when every group has an explicit outcome and no pending cold sync blocks, mark consumed memories as processed.
+5. Write or append `<notes dir>/wiki/<slug>.md`; when every group has an explicit outcome and no pending cold sync blocks, mark consumed memories as processed.
 6. Extract rule-like memories to `<notes dir>/MCP/Rules/`, run git add/commit in `<notes dir>`, then record the success time at the end of the run and print the report.
 
 Common configuration (full defaults in the [configuration reference](../configuration.md)):
@@ -89,7 +89,7 @@ Common configuration (full defaults in the [configuration reference](../configur
 
 Outputs and troubleshooting:
 
-- Articles live under the notes directory's `Extracts/` and rules under `MCP/Rules/`; stdout prints one machine-readable run summary line.
+- Articles live under the notes directory's `wiki/` (with page frontmatter) and rules under `MCP/Rules/`; stdout prints one machine-readable run summary line.
 - The error log is `<notes dir>/pipeline_error_log.jsonl`, with one timestamped error record per line (UTC).
 - The success timestamp is `<GATEWAY_HOME>/summarize_last_run`; the lock file is `<GATEWAY_HOME>/summarize.lock`.
 - A partial group failure leaves memories unprocessed so the next run retries them; a git failure does not roll back written articles and writes the error to the error log.

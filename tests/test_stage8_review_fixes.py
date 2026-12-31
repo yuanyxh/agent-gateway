@@ -384,7 +384,10 @@ class ColdStaleConsolidationTests(unittest.TestCase):
                 hot.vector_store.get.return_value = object()
                 with (
                     mock.patch.object(memory_hot, "get_hot_memory", return_value=hot),
-                    mock.patch.object(memory_hot, "get_qdrant", return_value=client),
+                    mock.patch(
+                        "agent_gateway.core.runtime_state.get_qdrant",
+                        return_value=client,
+                    ),
                 ):
                     result1 = memory_hot.set_memory_status(
                         ["m1"],

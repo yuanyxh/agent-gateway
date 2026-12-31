@@ -767,6 +767,7 @@
         "format": "kv",
         "marker": "",
         "required_fields": [
+          "event",
           "trace_id",
           "request_id",
           "reason_code",
@@ -784,6 +785,7 @@
         "format": "kv",
         "marker": "",
         "required_fields": [
+          "event",
           "trace_id",
           "request_id",
           "reason_code",
@@ -801,6 +803,7 @@
         "format": "kv",
         "marker": "",
         "required_fields": [
+          "event",
           "trace_id",
           "request_id",
           "reason_code",

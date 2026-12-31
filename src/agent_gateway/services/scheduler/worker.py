@@ -9,7 +9,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agent_gateway.core import daemon, storage
 from agent_gateway.core.conventions import HEALTH_STATUS_OK, PACKAGE_NAME
@@ -37,6 +37,8 @@ from agent_gateway.services.ipc.transport import (
     socket_path,
 )
 from agent_gateway.services.runtime.scheduler_runtime import SchedulerRuntime
+from agent_gateway.services.storage import create_local_storage
+from agent_gateway.services.storage.backend_ports import BackendSchedulerLease
 
 logger = setup_logging("server")
 
@@ -234,11 +236,14 @@ class SchedulerWorker:
         ) -> dict[str, Any]:
             from agent_gateway.services.memory import schedule_status
 
-            runtime = self._state_for(context).runtime
+            port = cast(
+                BackendSchedulerLease,
+                create_local_storage(context).get("SchedulerLease"),
+            )
             return {
                 "tenant_id": context.tenant_id,
                 "schedules": schedule_status.snapshot(context),
-                "leases": runtime.store.list_jobs(),
+                "leases": port.list_jobs(context),
             }
 
         self.dispatcher.register("health", _health)

@@ -12,7 +12,12 @@ from agent_gateway.core.conventions import (
     ERROR_CAPABILITY_UNSUPPORTED,
     TRACE_ID_PATTERN,
 )
-from agent_gateway.core.memory_domain import AccessPolicy, Diagnostics, MemoryRecord
+from agent_gateway.core.memory_domain import (
+    AccessPolicy,
+    Diagnostics,
+    MemoryRecord,
+    WikiPage,
+)
 from agent_gateway.core.observability import Event, event_fields
 from agent_gateway.core.types import BoundaryError, JsonValue
 
@@ -51,6 +56,10 @@ class BudgetPolicyError(BoundaryError):
         request_id: str = "",
     ) -> None:
         super().__init__(where, message)
+        if trace_id and not re.fullmatch(TRACE_ID_PATTERN, trace_id):
+            raise BoundaryError("diagnostics.trace_id", "invalid trace_id")
+        if not request_id.strip():
+            raise ValueError("request_id is required")
         self.reason_code = ERROR_BUDGET_EXCEEDED
         self.trace_id = trace_id
         self.request_id = request_id
@@ -340,6 +349,15 @@ class DocumentStore(Protocol):
     def search(
         self, text: str, *, access: AccessPolicy, diagnostics: Diagnostics
     ) -> dict[str, JsonValue]: ...
+
+    def put(
+        self,
+        page: WikiPage,
+        *,
+        access: AccessPolicy,
+        diagnostics: Diagnostics,
+        expected_version: int | None = None,
+    ) -> Any: ...
 
 
 @runtime_checkable

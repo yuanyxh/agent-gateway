@@ -13,6 +13,7 @@
 | todo-20261224-001 | 跟踪 mpmath 1.4.x 升级（当前被 sympy 1.14.0 要求 `mpmath<1.4` 阻断） | P3；blocked | 2026-12-24 开发依赖升级时 1.4.1 触发 pip check 冲突，已回退 1.3.0 |
 | todo-20261224-002 | pillow 13.0.0 存在 CVE-2026-137940（GHSA-rr9w-vmjp-9cg9，暂无修复版本） | P2；blocked | 2026-12-24 pip-audit 新发现；影响 ImageMath 处理恶意 TIFF 时 SIGFPE；生产 `constraints.txt` 同为 13.0.0，等上游修复后升级 |
 | todo-20261225-001 | 为 `requirements.lock` 添加可执行的锁定一致性校验 | P3；open | 2026-12-25 基座 1.12.0 升级：ENG-05 纯文本例外；当前 `verify.install` 由 pip 直接解析，未按锁定文件校验 |
+| todo-20261231-001 | 为互操作性规则 INT-01..INT-05 建立协议矩阵自动门（覆盖治理能力与例外决策留痕） | P2；open | 2026-12-31 用户要求互操作性入两仓规则；对应 `.agent/rule-constraints.md` 纯文本例外 |
 
 ## 规则
 

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agent_gateway.core import config
 from agent_gateway.services.memory.backup import cleanup_retention_days
@@ -72,9 +72,11 @@ from agent_gateway.services.memory import (
     projection as memory_projection,
     schedule_status,
     snapshot as memory_snapshot,
-    store as memory_store,
     strength as memory_strength,
     write_sync,
+)
+from agent_gateway.services.storage.backend_ports import (
+    memory_store_port as memory_store,
 )
 from agent_gateway.services.memory.dimensions import (
     GROUPING_DIMENSIONS,
@@ -117,6 +119,12 @@ from agent_gateway.services.retrieval.pipeline import Pipeline, Stage
 from agent_gateway.services.retrieval.rerank import get_reranker
 from agent_gateway.services.retrieval.text.analyzer import detect_language
 from agent_gateway.services.retrieval.types import Query
+from agent_gateway.services.storage import create_local_storage
+from agent_gateway.services.storage.backend_ports import (
+    BackendMemoryStore,
+    BackendSchedulerLease,
+    BackendVectorIndex,
+)
 
 logger = setup_logging("server")
 
@@ -215,7 +223,7 @@ class MemoryService:
 
     def _scoped_node(self, node_id: str) -> dict[str, Any] | None:
         filt = self._scope_filter()
-        node = memory_store.get_node(node_id, scope_filter=filt)
+        node: dict[str, Any] | None = memory_store.get_node(node_id, scope_filter=filt)
         if node is None:
             node = memory_store.find_node_by_point_id(node_id, scope_filter=filt)
         return node
@@ -240,6 +248,13 @@ class MemoryService:
     @property
     def layout(self) -> StorageLayout:
         return self.runtime.layout
+
+    def _cold_client(self) -> Any:
+        port = cast(
+            BackendVectorIndex,
+            create_local_storage(self.context).get("VectorIndex"),
+        )
+        return port.backend_client(self.runtime)
 
     @asynccontextmanager
     async def active(self) -> AsyncIterator[MemoryService]:
@@ -304,10 +319,12 @@ class MemoryService:
 
     def _queue_stats(self) -> dict[str, Any]:
         try:
-            from agent_gateway.services.memory.sync_store import readonly_queue_stats
-
+            port = cast(
+                BackendMemoryStore,
+                create_local_storage(self.context).get("MemoryStore"),
+            )
             path = str(self.context.path("data/memory_sync.sqlite"))
-            return readonly_queue_stats(path, scope_filter=self._scope_filter())
+            return port.readonly_queue_stats(path, scope_filter=self._scope_filter())
         except Exception as exc:  # noqa: BLE001
             return {"error": str(exc)}
 
@@ -616,7 +633,7 @@ class MemoryService:
                 result["errors"].append("point_id is required for cold forget")
                 result["cold"] = {"success": False, "error": "point_id is required"}
                 result["success"] = False
-            elif self.runtime.get_qdrant() is None:
+            elif self._cold_client() is None:
                 result["errors"].append("cold layer not initialized")
                 result["cold"] = {
                     "success": False,
@@ -635,7 +652,7 @@ class MemoryService:
 
     async def _forget_cold(self, point_id: str) -> dict[str, Any]:
         ctx = self.context
-        qdrant = self.runtime.get_qdrant()
+        qdrant = self._cold_client()
         points = await asyncio.to_thread(
             qdrant.retrieve,
             collection_name=self.layout.cold_collection,
@@ -719,7 +736,7 @@ class MemoryService:
             payload={"point_id": point_id, "archived": True},
         )
         try:
-            self.runtime.get_qdrant().set_payload(
+            self._cold_client().set_payload(
                 collection_name=self.layout.cold_collection,
                 payload={"archived": True, COLD_STALE_FIELD: True},
                 points=[point_id],
@@ -1375,7 +1392,7 @@ class MemoryService:
 
     def _cold_content(self, node: dict[str, Any]) -> str:
         point_id = str((node.get("metadata") or {}).get("point_id") or "")
-        qdrant = self.runtime.get_qdrant()
+        qdrant = self._cold_client()
         if not qdrant or not point_id:
             return ""
         points = qdrant.retrieve(
@@ -1412,7 +1429,9 @@ class MemoryService:
             return ""
 
     def _neuron_visible(self, neuron_id: str, scope_filter: Any) -> bool:
-        from agent_gateway.services.memory import store
+        from agent_gateway.services.storage.backend_ports import (
+            memory_store_port as store,
+        )
 
         if not neuron_id:
             return False
@@ -1800,7 +1819,7 @@ class MemoryService:
         denied = self._write_denied()
         if denied is not None:
             return ServiceResponse(403, error_envelope("scope_forbidden"))
-        if not self.runtime.get_qdrant():
+        if not self._cold_client():
             return ServiceResponse(500, {"error": "Cold layer not initialized"})
         content = body["content"]
         ctx = self.context
@@ -1888,7 +1907,7 @@ class MemoryService:
             return ServiceResponse(503, {"error": f"outbox unavailable: {exc}"})
         try:
             await asyncio.to_thread(
-                self.runtime.get_qdrant().upsert,
+                self._cold_client().upsert,
                 collection_name=layout.cold_collection,
                 points=[
                     _cold_point(point_id, vec, cold_payload),
@@ -2185,7 +2204,7 @@ class MemoryService:
         archived_hot, cold_archived, cold_decayed = await asyncio.to_thread(
             memory_archive.run_archive_sync_impl,
             hot,
-            self.runtime.get_qdrant(),
+            self._cold_client(),
             context=self.context,
         )
         status = await asyncio.to_thread(
@@ -2328,7 +2347,7 @@ class MemoryService:
         started = rebuild.start(
             target,
             model_id,
-            self.runtime.get_qdrant(),
+            self._cold_client(),
             hot.vector_store if hot is not None else None,
             layout.qdrant_path,
             layout.fastembed_cache_dir,
@@ -2451,16 +2470,18 @@ class MemoryService:
     async def memory_schedules(self) -> ServiceResponse:
         schedules = schedule_status.snapshot(self.context)
         try:
-            from agent_gateway.services.scheduler.leases import LeaseStore
-
-            raw = LeaseStore(self.context).get_state("schedule_status")
+            port = cast(
+                BackendSchedulerLease,
+                create_local_storage(self.context).get("SchedulerLease"),
+            )
+            raw = port.schedule_status_state(self.context)
             persisted = json.loads(raw) if raw else None
             if isinstance(persisted, dict):
                 for name, entry in persisted.items():
                     if isinstance(entry, dict):
                         schedules[str(name)] = entry
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - status mirror must not break schedules
+            logger.warning("schedule status mirror unavailable: %s", exc)
         body = success_envelope(
             schedules=schedules,
             conventions={
@@ -2526,7 +2547,7 @@ class MemoryService:
                 target_dir.strip(),
                 cold_path=layout.qdrant_path,
                 hot_path=layout.mem0_qdrant_path,
-                cold_client=self.runtime.get_qdrant(),
+                cold_client=self._cold_client(),
                 hot_client=hot_client,
                 batch_size=body.get("batch_size", memory_snapshot.DEFAULT_BATCH_SIZE),
                 max_points=body.get("max_points"),
@@ -2622,7 +2643,7 @@ class MemoryService:
         archived_hot, cold_archived, cold_decayed = await asyncio.to_thread(
             memory_archive.run_archive_sync_impl,
             self.runtime.get_hot_memory(),
-            self.runtime.get_qdrant(),
+            self._cold_client(),
             context=self.context,
         )
         return {
@@ -2746,7 +2767,7 @@ class MemoryService:
         hot_collection = getattr(
             hot_store, "collection_name", self.layout.hot_collection
         )
-        cold_client = self.runtime.get_qdrant()
+        cold_client = self._cold_client()
         updated = 0
         failed: list[dict[str, str]] = []
         for raw in items:

@@ -91,12 +91,12 @@ When `server.proxy.strictRouting` is enabled, priority 3 no longer falls back: t
 
 | Capability | Behavior |
 | --- | --- |
-| Rule injection | When `MCP/System_Prompts.md` exists in the request's notes directory, the rule block is inserted into every real user message; `/raw` and rewrite-skipped requests are not injected; a missing file logs a warning and skips injection |
+| Rule injection | When `MCP/System_Prompts.md` exists in the request's notes directory, the rule block is inserted into every real user message (including user text items in Responses `input`, at a fixed idempotent position to keep the cache prefix stable); `/raw` and rewrite-skipped requests are not injected; a missing file logs a warning and skips injection |
 | Protocol conversion | Converts requests and responses (including SSE streams) in both directions when client protocol and provider `apiFormat` differ; see [Protocol details](#protocol-details) |
 | Streaming | `stream: true` responses are forwarded as SSE; event lines are converted when protocol conversion is active |
 | Error responses | Upstream HTTP >=400 is passed through unchanged; see [Protocol details](#protocol-details) |
-| Tool output dedup | Byte-identical tool results within a session are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
-| Shell output slimming | Applies only to shell-like tool outputs: long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
+| Tool output dedup | Byte-identical tool results within a session (including Responses tool call outputs) are replaced from the second occurrence with a short hint pointing at the first; the first copy is kept; controlled by `toolOutputDedup` |
+| Shell output slimming | Applies only to shell-like tool outputs (including Responses tool call outputs): long output keeps head and tail around a truncation marker, JSON is losslessly compressed, repeated lines can be folded, and per-command rules can trim output; controlled by `outputFilter` |
 | Response annotation | Appends one line with the model and rewrite summary to the final text reply for direct and protocol-converted Anthropic, OpenAI, and Responses responses; adds a context warning and today's cost when configured; the line is stripped from the next request, including Responses `input` history |
 | Client classifier requests | Matched by `classifierAdapters`; overrides the model with `classifierModel`, applies adapter settings, parses verdicts, retries malformed replies once, and falls back to a blocking verdict |
 | Client text hints | `clientText` declares continuation prefixes, summary prefixes, and injected tags for usage parsing |
@@ -107,7 +107,7 @@ Protocol conversion supports `anthropic`, `openai`, and `responses` (OpenAI Resp
 
 - Non-text tool result content (such as deferred tool references) is degraded to explanatory text, and images map to the target protocol.
 - Output limits and thinking settings map to target protocol fields; capabilities without a target equivalent (such as part of the thinking blocks, ranking sampling parameters, and stop sequences) are omitted.
-- Message blocks are emitted in their original order and each tool call is immediately followed by its paired tool result to keep the upstream cache prefix stable; `system` role messages inside the message list map to the target protocol instead of being dropped; converted Responses requests carry a session-stable cache key unless rewrites are skipped.
+- Message blocks are emitted in their original order and each tool call is immediately followed by its paired tool result to keep the upstream cache prefix stable; `system` role messages inside the message list map to the target protocol instead of being dropped; Responses requests carry a session-stable cache key unless rewrites are skipped or the client already supplies one.
 - Upstream HTTP >=400 is passed through unchanged and never converted. A converted streaming response that receives an upstream error event or ends without content or usage sends an explicit error event instead of an empty reply.
 - When an OpenAI upstream rejects function tools combined with a non-none reasoning strength, the proxy retries once with the reasoning strength set to none.
 - With `pricing` configured, the annotation shows today's cost for the actual upstream provider and model after the model name in the first segment (e.g. `deepseek-flash - 33.51¥ used today`); the leading model name is the originally requested model that matched (alias or model name, with no policy rewrite), or the actual upstream model when the request fell back to the default provider or the request model was rewritten by a policy; when context tokens exceed `contextWarnTokens`, it suggests a new session.

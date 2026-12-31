@@ -123,6 +123,12 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
 
 三个脚本均支持 `--dry-run`、`--limit` 与 `--cursor`；未传 `--apply` 时只报告，写入前自动生成备份，中断后用上次输出中的游标续跑。`migrate_cold_scope.py` 写入需要 `--apply`，命名租户必须提供 `--tenant-root`，写入前先停服务。
 
+### Extracts 存量迁移
+
+迁移只处理当前租户或 scope 笔记根下的 `Extracts/` 目录，不会读取其他租户或 scope 的内容。每次执行都在同一笔记根内创建唯一的整目录备份 `.bak-extracts-migration-<时间戳>-<随机后缀>` 并校验源文件与备份哈希一致，校验失败即中止；按 20 份一批、单批 30 秒超时迁入 `wiki/`，返回剩余游标以支持中断续跑。
+
+没有出处的旧条目会被标记为陈旧，编造与部分编造条目、陈旧条目及逐份校验结果都会写入同一笔记根的校验报告，不会作为有效知识被检索。迁移不删除源文件，保留源 `Extracts/` 与备份；人工确认校验报告后，再把旧 `Extracts/` 移入废纸篓。需要回退时先停服，从上述备份恢复 `Extracts/`，并把同一笔记根下已迁出的 `wiki/` 与 `_ports/` 移入废纸篓。跨租户或跨 scope 的源目录会被拒绝并返回稳定原因码与追踪编号。
+
 ### 历史清理与空间回收
 
 - 用量历史：`agent-gateway usage cleanup --dry-run` 只统计不改库；去掉 `--dry-run` 后按当前上限裁剪请求预览与用户输入，并默认压缩租户用量数据库；`--no-vacuum` 可跳过压缩，`--tenant <id>` 指定命名租户。重复执行幂等，输出清理统计 JSON。
@@ -131,9 +137,10 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
 
 ### 回滚
 
-1. 停止新版本全部角色，还原升级前备份的配置、`memory_graph.sqlite`、`data/`、状态文件与 Qdrant 数据（或从记忆快照恢复）。
-2. 切回旧版本并运行 `agent-gateway --check`；已完成 schema 迁移的数据库不能被旧版本读取，回滚必须使用升级前备份。
-3. 启动后复查健康状态与日志。
+1. 停止新版本全部角色，确认 `runtime/*.json` 中的 PID 已不存在；未完成停服前不要切回旧版本，否则旧版笔记扫描会读取 `wiki/` 并把页面头部元信息当作笔记正文。
+2. 涉及 Extracts 迁移时，在同一笔记根内从最后一次 `.bak-extracts-migration-<时间戳>-<随机后缀>` 恢复 `Extracts/`，并把已迁出的 `wiki/` 与 `_ports/` 移入废纸篓；迁移本身保留源 `Extracts/` 与备份，仅人工确认校验报告后才移入废纸篓。
+3. 还原升级前备份的配置、`memory_graph.sqlite`、`data/`、状态文件与 Qdrant 数据（或从记忆快照恢复），仅还原 P1 改动并用 P1 前已提交基线 `ad3a7f6` 重新打包部署（保留其代理互操作修复，不得回退到 P0 契约提交；不作整体工作区回退以免误伤非 P1 未提交改动），运行 `agent-gateway --check`；已完成 schema 迁移的数据库不能被旧版本读取，回滚必须使用升级前备份。
+4. 启动后复查健康状态与日志。
 
 ## 维护脚本速查表
 

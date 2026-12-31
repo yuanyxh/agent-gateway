@@ -6,11 +6,13 @@ import contextvars
 import os
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
+from agent_gateway.core.conventions import new_trace_id
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.memory_lifecycle import (
     OWNER_AGENT_FIELD,
@@ -22,9 +24,15 @@ from agent_gateway.core.memory_lifecycle import (
     VISIBILITY_FIELD,
     visible_to,
 )
-from agent_gateway.core.principal import ScopeFilter
+from agent_gateway.core.principal import (
+    Principal,
+    ScopeFilter,
+    ScopeRef,
+    tenant_public_scope_id,
+)
 from agent_gateway.core.scope import (
     bind_scope_filter,
+    bound_scope_id,
     current_principal,
     current_scope_filter,
     legacy_unscoped_visible,
@@ -32,6 +40,19 @@ from agent_gateway.core.scope import (
     node_visible,
     scope_filter_for_context,
 )
+from agent_gateway.core.storage_ports import Capability, PORT_CAPABILITIES
+from agent_gateway.core.memory_domain import (
+    AccessPolicy,
+    Diagnostics,
+    DomainBoundaryError,
+    MemoryRecord,
+    RetrievalRequest,
+    RetrievalResult,
+)
+from agent_gateway.core.types import BoundaryError
+from agent_gateway.services.storage import wiki as wiki_layout
+from agent_gateway.services.storage.document import LocalDocumentStore
+from agent_gateway.services.storage.wiki_tools import wiki_search
 from agent_gateway.services.memory.dimensions import GROUPING_DIMENSIONS, language_of
 from agent_gateway.core.settings import (
     COLD_STALE_FIELD,
@@ -572,6 +593,7 @@ class NotesArm:
     Coverage alone cannot distinguish topical matches from incidental mentions;
     re-embedding the snippet against the query provides a second signal. The
     semantic floor comes from the caller or `retrieval.recall` configuration.
+    Wiki pages are read through the DocumentStore port and ranked via wiki_search.
     """
 
     name = "lexical_notes"
@@ -611,6 +633,179 @@ class NotesArm:
         ]
         return kept
 
+    def _scoped_root(self, context: TenantContext | None) -> Path:
+        base = Path(_notes(context).notes_dir).resolve()
+        bound = bound_scope_id(context)
+        if bound and base.name != bound:
+            candidate = (base / "scopes" / bound).resolve()
+            if candidate != base and base in candidate.parents:
+                return candidate
+        return base
+
+    def _wiki_binding_ok(self, root: Path, context: TenantContext | None) -> bool:
+        getter: Any = getattr(wiki_layout, "notes_dir")
+        configured = Path(str(getter(context))).resolve()
+        return configured == root or configured / "wiki" == root / "wiki"
+
+    def _scope_for(self, context: TenantContext | None) -> ScopeRef:
+        ctx = _ctx(context)
+        return ScopeRef(
+            tenant_id=ctx.tenant_id,
+            scope_id=bound_scope_id(context) or tenant_public_scope_id(ctx.tenant_id),
+        )
+
+    def _profile(
+        self, scope: ScopeRef, context: TenantContext | None, trace_id: str
+    ) -> tuple[str, Path, Path]:
+        ctx = _ctx(context)
+        if scope.tenant_id != ctx.tenant_id:
+            raise DomainBoundaryError(
+                "storage.scope",
+                "scope_invalid: tenant mismatch",
+                reason_code="scope_invalid",
+                trace_id=trace_id,
+                request_id="req-notes",
+            )
+        bound = bound_scope_id(context)
+        if bound and scope.scope_id != bound:
+            raise DomainBoundaryError(
+                "storage.scope",
+                "scope_invalid: scope mismatch",
+                reason_code="scope_invalid",
+                trace_id=trace_id,
+                request_id="req-notes",
+            )
+        root = self._scoped_root(context)
+        wiki_root = root / "wiki"
+        if self._wiki_binding_ok(root, context) and wiki_root.is_dir():
+            PORT_CAPABILITIES["DocumentStore"].require(
+                Capability.FULLTEXT, trace_id, "req-notes"
+            )
+            return "wiki", root, wiki_root
+        return "notes", root, wiki_root
+
+    def _plain_files(self, root: Path, notes: Any) -> list[tuple[Path, str, str]]:
+        found: list[tuple[Path, str, str]] = []
+        if not root.is_dir():
+            return found
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root)
+            parts = rel.parts
+            if any(
+                part in notes.exclude_dirs or part.startswith(".")
+                for part in parts[:-1]
+            ):
+                continue
+            if len(parts) > 1 and parts[0] == "scopes":
+                continue
+            if not path.name.lower().endswith(notes.extensions):
+                continue
+            if ".corrupt-" in path.name:
+                continue
+            try:
+                resolved = path.resolve()
+            except OSError:
+                continue
+            if root != resolved and root not in resolved.parents:
+                continue
+            try:
+                text = resolved.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if text.startswith("---\n"):
+                continue
+            found.append((resolved, rel.as_posix(), text))
+        return found
+
+    def _plain_items(
+        self,
+        text: str,
+        needles: list[str],
+        root: Path,
+        default_heat: float,
+        stats: dict[str, int],
+    ) -> list[RetrievedItem]:
+        head = needles[0]
+        items: list[RetrievedItem] = []
+        for _, rel, body in self._plain_files(root, _notes(self._context)):
+            stats["scanned"] += 1
+            coverage = notes_coverage(body, needles)
+            if coverage < self._min_coverage:
+                stats["coverage_rejected"] += 1
+                continue
+            items.append(
+                RetrievedItem(
+                    id=f"notes:{rel}",
+                    kind="note",
+                    score=0.5 + 0.1 * coverage,
+                    score_kind="lexical",
+                    content=notes_snippet(body, head) or rel,
+                    layer="notes",
+                    locator={"file": rel},
+                    extra={
+                        "source_file": rel,
+                        "type": "notes",
+                        "heat_score": default_heat,
+                    },
+                )
+            )
+        return items
+
+    def search(
+        self,
+        request: RetrievalRequest,
+        context: TenantContext | None = None,
+    ) -> list[RetrievalResult]:
+        """Profile-selected retrieval over the tenant/scope wiki and notes root."""
+        ctx = context if context is not None else self._context
+        trace_id = request.diagnostics.trace_id
+        profile, root, _ = self._profile(request.scope, ctx, trace_id)
+        if profile == "wiki":
+            return wiki_search(
+                request.text,
+                scope=request.scope,
+                context=ctx,
+                limit=max(1, len(request.terms) + 2),
+                trace_id=trace_id,
+            )
+        stats: dict[str, int] = {"scanned": 0, "coverage_rejected": 0}
+        needles = split_terms(request.text)
+        if not needles:
+            return []
+        items = self._plain_items(
+            request.text, needles, root, _tuning(ctx).default_heat_score, stats
+        )
+        if not items:
+            return []
+        diag = request.diagnostics
+        records = tuple(
+            MemoryRecord(
+                id=item.id,
+                scope=request.scope,
+                kind="note",
+                layer="notes",
+                status="active",
+                version=1,
+                content=item.content,
+                provenance=str(item.extra.get("source_file", "")),
+                evidence=(),
+                importance=5,
+                dimensions={"score": item.score},
+                diagnostics=diag,
+            )
+            for item in items
+        )
+        return [
+            RetrievalResult(
+                items=records,
+                truncated=False,
+                next_cursor="",
+                diagnostics=diag,
+            )
+        ]
+
     def retrieve(
         self, query: Query, limit: int, filters: dict[str, Any] | None = None
     ) -> ArmResult:
@@ -619,49 +814,95 @@ class NotesArm:
             return ArmResult(name=self.name, stats={"no_terms": 1})
         head = needles[0]
         items: list[RetrievedItem] = []
-        stats = {"scanned": 0, "coverage_rejected": 0}
-        notes = _notes(self._context)
+        stats = {"scanned": 0, "coverage_rejected": 0, "wiki_hits": 0}
         default_heat = _tuning(self._context).default_heat_score
         try:
-            for root, dirs, files in os.walk(notes.notes_dir):
-                dirs[:] = [
-                    d
-                    for d in dirs
-                    if d not in notes.exclude_dirs
-                    and not d.startswith(".")
-                    and not (root == notes.notes_dir and d == "scopes")
-                ]
-                for name in files:
-                    if not name.lower().endswith(notes.extensions):
-                        continue
-                    path = os.path.join(root, name)
-                    rel = os.path.relpath(path, notes.notes_dir)
-                    try:
-                        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-                            text = fh.read()
-                    except OSError:
-                        continue
-                    stats["scanned"] += 1
-                    coverage = notes_coverage(text, needles)
-                    if coverage < self._min_coverage:
-                        stats["coverage_rejected"] += 1
-                        continue
-                    items.append(
-                        RetrievedItem(
-                            id=f"notes:{rel}",
-                            kind="note",
-                            score=0.5 + 0.1 * coverage,
-                            score_kind="lexical",
-                            content=notes_snippet(text, head) or rel,
-                            layer="notes",
-                            locator={"file": rel},
-                            extra={
-                                "source_file": rel,
-                                "type": "notes",
-                                "heat_score": default_heat,
-                            },
-                        )
+            root = self._scoped_root(self._context)
+            scope = self._scope_for(self._context)
+            wiki_root = root / "wiki"
+            if self._wiki_binding_ok(root, self._context) and wiki_root.is_dir():
+                diag = Diagnostics(trace_id=new_trace_id(), request_id="req-notes")
+                principal = current_principal()
+                scope_filter = current_scope_filter()
+                if principal is None or scope_filter is None:
+                    principal = Principal(
+                        tenant_id=scope.tenant_id,
+                        user_id=scope.user_id,
+                        readable_scope_ids=(scope.scope_id,),
                     )
+                    scope_filter = ScopeFilter(
+                        tenant_id=scope.tenant_id,
+                        readable_scope_ids=(scope.scope_id,),
+                        active_scope_id=scope.scope_id,
+                    )
+                access = AccessPolicy(
+                    principal=principal,
+                    scope_filter=scope_filter,
+                    mode="personal",
+                    diagnostics=diag,
+                )
+                store = LocalDocumentStore(self._context)
+                listed = store.list(
+                    scope, limit=max(1, limit), access=access, diagnostics=diag
+                )
+                listed_total = listed.get("total")
+                total_pages = int(listed_total) if isinstance(listed_total, int) else 0
+                stats["scanned"] += total_pages
+                if total_pages:
+                    hits = wiki_search(
+                        query.root_text or query.text,
+                        scope=scope,
+                        context=self._context,
+                        limit=max(1, limit),
+                        access=access,
+                    )
+                    stats["wiki_hits"] = len(hits)
+                    for hit in hits:
+                        record = hit.items[0]
+                        coverage = notes_coverage(record.content, needles)
+                        if coverage < self._min_coverage:
+                            stats["coverage_rejected"] += 1
+                            continue
+                        rel = str(record.dimensions.get("path") or "")
+                        try:
+                            target = wiki_layout.require_inside(
+                                wiki_root, wiki_root / rel
+                            )
+                        except BoundaryError:
+                            continue
+                        rel_from_root = target.relative_to(root).as_posix()
+                        raw_score = record.dimensions.get("score")
+                        score = (
+                            float(raw_score)
+                            if isinstance(raw_score, (int, float))
+                            else 0.0
+                        )
+                        content = notes_snippet(record.content, head) or rel_from_root
+                        items.append(
+                            RetrievedItem(
+                                id=f"notes:{rel_from_root}",
+                                kind="note",
+                                score=0.5 + 0.1 * score,
+                                score_kind="lexical",
+                                content=content,
+                                layer="notes",
+                                locator={"file": rel_from_root},
+                                extra={
+                                    "source_file": rel_from_root,
+                                    "type": "notes",
+                                    "heat_score": default_heat,
+                                },
+                            )
+                        )
+            items.extend(
+                self._plain_items(
+                    query.root_text or query.text,
+                    needles,
+                    root,
+                    default_heat,
+                    stats,
+                )
+            )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Notes search failed: {e}")
             return ArmResult(name=self.name, items=items, error=str(e), stats=stats)

@@ -32,7 +32,7 @@ This page is for gateway maintainers and host developers who consume the contrac
 | 15 | `summarize` | `summarize.json` | Daily summary config, pipeline stages, and error fields |
 | 16 | `mesh` | `mesh.json` | Mesh cards, messages, routes, error codes, and status mappings |
 | 17 | `observability` | `observability.json` | Observability channels, event fields, privacy constraints, traces, and error vocabulary |
-| 18 | `storage` | `storage.json` | Narrow-waist domain contracts, capability-defined storage ports, performance budgets, diagnostics, and observability declarations |
+| 18 | `storage` | `storage.json` | Narrow-waist domain contracts, 13 capability-defined storage ports, calibrated local reference adapter budgets, diagnostics, and observability declarations |
 
 Every contract file carries top-level version 1 and stays under 256 KB (262144 bytes); JSON uses UTF-8, 2-space indentation, and a trailing newline. `observability.json` centralizes logging and observability conventions for all services, and other contracts derive their log fields from it.
 
@@ -66,6 +66,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
 | `core/llm_contract.py` | LLM failure kinds, retry constants, HTTP status classes, and system prompt folding templates |
 | `core/observability.py` | Observability channels, event fields, privacy vocabulary, controlled trace fields, and error vocabulary |
 | `cli/contracts.py` | Contract list, manifest, entry list, export, and byte-for-byte verification entry |
+| `core/storage_ports.py` and `services/storage/budgets.py` | Capability negotiation, failure semantics, calibrated budgets, and port event emission for all 13 ports |
 
 ## Change Synchronization Checklist
 
@@ -85,6 +86,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
 | Auth and permissions | `core/auth.py`, `core/principal.py`, `core/access.py`, `core/rate_limit.py`, and error codes | Re-export `conventions.json`, `api.json`; auth and permission tests |
 | Schema migration | Migration table and backup semantics in `core/storage.py`; `services/memory/store.py`; migration scripts | Re-export `data.json`, `memory.json`; migration and backup tests |
 | Project config and graph protocol | `core/project_config.py`, `core/project_registry.py`, `core/project_paths.py`, graph parsers, and constants | Re-export `graph-protocol.json`, `conventions.json`, `graph.json`; project config tests |
+| Storage ports and wiki | `core/storage_ports.py`, the 13 local reference adapters in `services/storage/`, budget calibration and event emission, wiki persistence and claim compilation | Re-export `storage.json`, `tools.json`, `observability.json`; dual-tenant isolation matrix and port contract tests |
 
 **Shared gate:** when external contracts, config keys, failure kinds, prompts, or error codes change, update README in both languages, `docs/{zh,en}`, `CLAUDE.md`, and affected contracts in the same change.
 

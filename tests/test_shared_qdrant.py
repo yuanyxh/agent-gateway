@@ -114,7 +114,7 @@ class SharedQdrantLayoutTest(unittest.TestCase):
         client = mock.Mock()
         client.collection_exists.return_value = False
         with mock.patch(
-            "agent_gateway.services.memory.runtime.QdrantClient",
+            "qdrant_client.QdrantClient",
             return_value=client,
         ) as factory:
             runtime = MemoryRuntime(layout, ctx)

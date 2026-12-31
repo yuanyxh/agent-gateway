@@ -6,13 +6,14 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
+from agent_gateway.services.quality.types import status_of as status_of
 
 logger = setup_logging("quality", json_format=True)
 
@@ -442,18 +443,6 @@ class QualityStore:
                 except sqlite3.Error:
                     pass
                 self._conn = None
-
-
-def status_of(result: Mapping[str, object]) -> str:
-    if result.get("cached"):
-        return "cached"
-    if not result.get("ok"):
-        return "error"
-    if result.get("engine") == "rules":
-        return "short_circuit"
-    if result.get("degraded"):
-        return "degraded"
-    return "ok"
 
 
 def _percentile(values: list[int], pct: float) -> int | None:

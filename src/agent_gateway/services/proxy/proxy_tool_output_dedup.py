@@ -20,9 +20,14 @@ from __future__ import annotations
 from typing import Any
 
 from agent_gateway.core.l10n import t
-from agent_gateway.services.proxy.proxy_normalize import content_text, set_content_text
+from agent_gateway.services.proxy.proxy_normalize import (
+    has_non_text_tool_output,
+    set_tool_output_text,
+    tool_output_text,
+)
 
 API_OPENAI = "openai"
+API_RESPONSES = "responses"
 
 #: Placeholder when the first occurrence carries no id, avoiding a dangling "tool result"
 UNKNOWN_REF = "?"
@@ -43,11 +48,11 @@ def _dedup_anthropic(messages: list[dict[str, Any]], lang: str) -> int:
         for block in content:
             if not isinstance(block, dict) or block.get("type") != "tool_result":
                 continue
-            text = content_text(block.get("content"), separator="\n")
+            text = tool_output_text(block, separator="\n")
             if text is None or not text.strip():
                 continue
             if text in first_id:
-                set_content_text(block, note_for(first_id[text], lang))
+                set_tool_output_text(block, note_for(first_id[text], lang))
                 replaced += 1
             else:
                 first_id[text] = block.get("tool_use_id", "")
@@ -71,6 +76,25 @@ def _dedup_openai(messages: list[dict[str, Any]], lang: str) -> int:
     return replaced
 
 
+def _dedup_responses(items: list[object], lang: str) -> int:
+    first_id: dict[str, str] = {}
+    replaced = 0
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "function_call_output":
+            continue
+        if has_non_text_tool_output(item):
+            continue
+        text = tool_output_text(item, separator="\n")
+        if text is None or not text.strip():
+            continue
+        if text in first_id:
+            set_tool_output_text(item, note_for(first_id[text], lang))
+            replaced += 1
+        else:
+            first_id[text] = str(item.get("call_id") or "")
+    return replaced
+
+
 def dedup_tool_results(body: dict[str, Any], api_format: str, lang: str) -> int:
     """De-duplicate repeated tool_result text in place, returning the number of
     entries replaced.
@@ -78,6 +102,9 @@ def dedup_tool_results(body: dict[str, Any], api_format: str, lang: str) -> int:
     Only the **first** occurrence of each text is kept — the model can still read
     the full content above.
     """
+    if api_format == API_RESPONSES:
+        items = body.get("input")
+        return _dedup_responses(items, lang) if isinstance(items, list) else 0
     messages = body.get("messages")
     if not isinstance(messages, list):
         return 0

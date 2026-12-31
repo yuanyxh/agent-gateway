@@ -51,7 +51,9 @@ class FactExtractionInputTest(unittest.TestCase):
         with (
             mock.patch.object(llm_client, "is_configured", return_value=True),
             mock.patch.object(memory_hot, "get_hot_memory", return_value=_FakeHot([])),
-            mock.patch.object(memory_hot, "get_qdrant", return_value=None),
+            mock.patch(
+                "agent_gateway.core.runtime_state.get_qdrant", return_value=None
+            ),
             mock.patch.object(memory_entities, "extract_batch", new=extract),
             mock.patch.object(memory_hot, "_persist_semantics", new=persist),
             mock.patch.object(memory_hot, "_entity_candidates", new=entity_candidates),

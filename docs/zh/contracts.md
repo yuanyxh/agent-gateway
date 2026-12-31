@@ -30,7 +30,7 @@
 | 15 | `summarize` | `summarize.json` | 每日摘要配置、流水线阶段与错误字段 |
 | 16 | `mesh` | `mesh.json` | Mesh 卡片、消息、路由、错误码与状态映射 |
 | 17 | `observability` | `observability.json` | 观测渠道、事件字段、隐私约束、trace 与错误词表 |
-| 18 | `storage` | `storage.json` | 窄腰领域契约、按能力定义的存储端口、性能预算、诊断字段与观测事件声明 |
+| 18 | `storage` | `storage.json` | 窄腰领域契约、13 个按能力定义的存储端口、本地参考适配器预算标定、诊断字段与观测事件声明 |
 
 每个契约文件顶层带版本号 1，单个文件不超过 256 KB（262144 字节）；JSON 使用 UTF-8、2 空格缩进与末尾换行。`observability.json` 汇总各服务的日志与观测约定，其余契约中的日志字段由它派生。
 
@@ -64,6 +64,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
 | `core/llm_contract.py` | LLM 失败分类、重试常量、HTTP 状态分类与系统提示词折叠模板 |
 | `core/observability.py` | 观测渠道、事件字段、隐私词表、受控 trace 字段与错误词表 |
 | `cli/contracts.py` | 契约清单、manifest、入口清单、导出与逐字节校验入口 |
+| `core/storage_ports.py` 与 `services/storage/budgets.py` | 13 个端口的能力协商、失败语义、标定预算与端口观测事件发点 |
 
 ## 变更同步清单
 
@@ -83,6 +84,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
 | 认证与权限 | `core/auth.py`、`core/principal.py`、`core/access.py`、`core/rate_limit.py` 与错误码 | 重导 `conventions.json`、`api.json`；认证与权限测试 |
 | schema 迁移 | `core/storage.py` 迁移表与备份语义；`services/memory/store.py`；迁移脚本 | 重导 `data.json`、`memory.json`；迁移与备份测试 |
 | 项目配置与图协议 | `core/project_config.py`、`core/project_registry.py`、`core/project_paths.py`、图解析器与常量 | 重导 `graph-protocol.json`、`conventions.json`、`graph.json`；项目配置测试 |
+| 存储端口与 wiki | `core/storage_ports.py`、`services/storage/` 的 13 个本地参考适配器、预算标定与观测发点、wiki 落盘与编译缓存 | 重导 `storage.json`、`tools.json`、`observability.json`；双租户隔离矩阵与端口契约测试 |
 
 通用门禁：改变对外契约、配置键、失败分类、提示词或错误码时，同一次改动更新 README 双语、`docs/{zh,en}`、`CLAUDE.md` 与受影响的契约，并通过 `ruff`、`mypy`、全量测试、`check_overfitting.py`、`check_docs.py`、`--check-contracts`、`--check-config-schema` 与隔离 `--check`。
 

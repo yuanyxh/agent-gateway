@@ -14,6 +14,19 @@ Make sure the service is running as described in [Getting started](../getting-st
 
 Hot and cold share the same embedding model. After changing the model, rebuild the vector index as described in [Retrieval](retrieval.md).
 
+## Wiki Knowledge Notes
+
+Knowledge notes live under `wiki/` in the current tenant or scope notes root. Markdown pages are the single source of truth, organized into fixed subdirectories for sources, entities, concepts, syntheses, reports, and attachments. The derived compilation cache `.wiki-cache/claims.jsonl` sits in the same notes root, compiles 32 pages per batch with a resumable cursor, and is not an editing entry point.
+
+Four operations are available for knowledge notes:
+
+- Hybrid search: ranks results by vector similarity, full-text keywords, freshness, and confidence, returns only pages belonging to the current scope, and excludes stale entries without provenance.
+- Read a page by id or relative path, provided the resolved path stays inside the current tenant or scope notes root.
+- Narrow metadata patching: updates only status, owner, access list, and synthesis notes while keeping page version, content hash, and original body intact.
+- Quality checks: list entries missing provenance or evidence, entries marked stale, and contradictory conclusions on the same subject.
+
+In multi-enterprise deployments, every wiki directory, compilation cache, and search result is resolved for the current tenant and scope, with a real-path check that prevents escaping that root. Cross-tenant or cross-scope access is rejected with a stable reason code and tracking id; caches and global indexes are never shared between tenants.
+
 ## Writing and retrieving
 
 | Tool | Purpose |

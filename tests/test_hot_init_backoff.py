@@ -26,11 +26,13 @@ class HotRetryDelayTest(unittest.TestCase):
 class HotInitDiagnosticsTest(unittest.TestCase):
     def test_failure_logs_qdrant_path(self) -> None:
         with (
-            mock.patch.object(server_memory, "Memory") as memory,
+            mock.patch(
+                "mem0.Memory.from_config",
+                side_effect=RuntimeError("lock held"),
+            ),
             mock.patch.object(time, "sleep"),
             mock.patch.object(server_memory.logger, "error") as error,
         ):
-            memory.from_config.side_effect = RuntimeError("lock held")
             ok = server_memory._init_hot_memory()
 
         self.assertFalse(ok)

@@ -1,11 +1,36 @@
 """Writing refined facts into note files."""
 
+import hashlib
 import re
+import time
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.core.conventions import new_trace_id
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
+from agent_gateway.core.memory_domain import (
+    AccessPolicy,
+    Claim,
+    ClaimStatus,
+    Diagnostics,
+    Evidence,
+    WikiPage,
+)
+from agent_gateway.core.principal import (
+    Principal,
+    ScopeFilter,
+    ScopeRef,
+    tenant_public_scope_id,
+)
+from agent_gateway.core.scope import bound_scope_id
+from agent_gateway.core.tenant import LOCAL_TENANT_ID, current_tenant_context
+from agent_gateway.services.storage.document import LocalDocumentStore
+from agent_gateway.services.storage.wiki import (
+    extract_wiki_body,
+    require_inside,
+    wiki_root,
+)
 from agent_gateway.services.summarize.summary_llm import (
     write_error_log,
 )
@@ -37,19 +62,18 @@ def _strip_leading_h1(content: str) -> str:
     return "\n".join(lines).strip()
 
 
-def _extract_root() -> Path:
-    return sum_constants.extracts_dir().resolve()
+def _wiki_root(context: Any = None) -> Path:
+    return wiki_root(context)
 
 
-def _inside_extracts(path: Path) -> Path:
-    resolved = path.resolve()
-    root = _extract_root()
+def _inside_extracts(path: Path, context: Any = None) -> Path:
+    root = _wiki_root(context)
     try:
-        resolved.relative_to(root)
+        resolved = require_inside(root, path)
     except ValueError as exc:
-        raise ValueError(f"path outside extracts directory: {path}") from exc
+        raise ValueError(f"path outside wiki directory: {path}") from exc
     if resolved == root:
-        raise ValueError(f"path must point inside extracts directory: {path}")
+        raise ValueError(f"path must point inside wiki directory: {path}")
     return resolved
 
 
@@ -59,29 +83,24 @@ def _prepare_extract_dir(target_dir: Path) -> None:
     _inside_extracts(target_dir / ".parent_check")
 
 
-def _merge_into_file(
+def _merged_body(
     filepath: Path,
     title: str,
     content: str,
     today_str: str,
     is_append: bool,
-    supersedes: bool = False,
-) -> bool:
-    """Write the file. Creates it when new; on append, merges by H1 section: a same-named
-    H1 section is replaced (deduplicated), otherwise a new section is added at the end
-    (history preserved). Returns whether the write succeeded."""
-    _inside_extracts(filepath)
+    supersedes: bool,
+) -> str:
+    """Build the article body, preserving H1 section merge semantics."""
     content = _strip_leading_h1(content)
     supplement = t("mcp.summary.supplement_header", date=today_str)
     block = f"# {title}\n\n{supplement}\n\n{content}\n"
     if not is_append:
-        with filepath.open("x", encoding="utf-8") as handle:
-            handle.write(
-                f"# {title}\n\n{t('mcp.summary.auto_summary_header', date=today_str)}\n\n{content}\n"
-            )
-        return True
+        if filepath.exists():
+            raise FileExistsError(str(filepath))
+        return f"# {title}\n\n{t('mcp.summary.auto_summary_header', date=today_str)}\n\n{content}\n"
 
-    old = filepath.read_text(encoding="utf-8")
+    old = extract_wiki_body(filepath.read_text(encoding="utf-8"))
     target_slug = _normalize_slug(title)
     segments = re.split(r"(?m)^(?=#\s)", old)
     replaced = False
@@ -110,8 +129,90 @@ def _merge_into_file(
             replaced = True
         else:
             out.append(seg)
-    merged = "".join(out) if replaced else old.rstrip() + "\n\n---\n\n" + block
-    filepath.write_text(merged.rstrip() + "\n", encoding="utf-8")
+    return (
+        "".join(out) if replaced else old.rstrip() + "\n\n---\n\n" + block
+    ).rstrip() + "\n"
+
+
+def _wiki_page_for(
+    rel: str, title: str, body: str, max_excerpt_chars: int = 400
+) -> tuple[WikiPage, AccessPolicy, Diagnostics]:
+    ctx = current_tenant_context()
+    tenant = str(getattr(ctx, "tenant_id", LOCAL_TENANT_ID) or LOCAL_TENANT_ID)
+    scope_id = bound_scope_id(None) or tenant_public_scope_id(tenant)
+    scope = ScopeRef(tenant_id=tenant, scope_id=scope_id)
+    diag = Diagnostics(
+        trace_id=new_trace_id(),
+        request_id="req-summarize",
+        reason_code="",
+        negotiation=(),
+    )
+    digest = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:12]
+    claim = Claim(
+        id=f"summary-{digest}",
+        claim=body,
+        confidence=1.0,
+        source=rel,
+        updated=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+        status=ClaimStatus.ACTIVE,
+        evidence=(
+            Evidence(
+                id=f"ev-{digest}",
+                excerpt=body[:max_excerpt_chars],
+                source_ref=rel,
+                status="active",
+                diagnostics=diag,
+            ),
+        ),
+        diagnostics=diag,
+    )
+    page = WikiPage(
+        id=f"summary-{digest}",
+        path=rel,
+        title=title,
+        scope=scope,
+        owner="summarize",
+        acl=(tenant,),
+        version=1,
+        content_hash="",
+        claims=(claim,),
+        status="active",
+        diagnostics=diag,
+    )
+    access = AccessPolicy(
+        principal=Principal(
+            tenant_id=tenant,
+            user_id="",
+            readable_scope_ids=(scope_id,),
+            writable_scope_ids=(scope_id,),
+        ),
+        scope_filter=ScopeFilter(
+            tenant_id=tenant,
+            readable_scope_ids=(scope_id,),
+            active_scope_id=scope_id,
+        ),
+        mode="personal",
+        diagnostics=diag,
+    )
+    return page, access, diag
+
+
+def _merge_into_file(
+    filepath: Path,
+    title: str,
+    content: str,
+    today_str: str,
+    is_append: bool,
+    supersedes: bool = False,
+) -> bool:
+    """Write the body through DocumentStore as a frontmatter WikiPage."""
+    resolved = _inside_extracts(filepath)
+    body = _merged_body(resolved, title, content, today_str, is_append, supersedes)
+    rel = resolved.relative_to(_wiki_root()).as_posix()
+    page, access, diag = _wiki_page_for(rel, title, body)
+    result = LocalDocumentStore().put(page, access=access, diagnostics=diag)
+    if not result.ok:
+        raise ValueError(f"wiki write rejected: {result.reason_code}")
     return True
 
 
@@ -127,11 +228,11 @@ def _sanitize_new_dir(dir_name: str) -> str:
         or raw in sum_constants.summary_exclude_dirs()
     ):
         if raw:
-            logger.warning(f"unsafe new directory {dir_name!r}, using extracts root")
+            logger.warning(f"unsafe new directory {dir_name!r}, using wiki root")
         return ""
     parts = Path(raw).parts
     if len(parts) != 1 or parts[0] != raw:
-        logger.warning(f"unsafe new directory {dir_name!r}, using extracts root")
+        logger.warning(f"unsafe new directory {dir_name!r}, using wiki root")
         return ""
     return raw
 
@@ -150,10 +251,11 @@ def _write_articles_v2(
     write", so it cannot see earlier pending writes in the same run (same target, merge
     then fallback_merge); the write layer re-checks against the on-disk content before persisting."""
     updated: dict[str, str] = {}
+    wiki_root = sum_constants.extracts_dir()
     for item in results:
         try:
             if item["action"] in ("merge", "fallback_merge"):
-                filepath = sum_constants.extracts_dir() / item["target"]
+                filepath = wiki_root / item["target"]
                 _inside_extracts(filepath)
                 _prepare_extract_dir(filepath.parent)
                 is_append = True
@@ -172,11 +274,7 @@ def _write_articles_v2(
                         continue
             else:
                 dir_name = _sanitize_new_dir(item["dir"])
-                target_dir = (
-                    sum_constants.extracts_dir() / dir_name
-                    if dir_name
-                    else sum_constants.extracts_dir()
-                )
+                target_dir = wiki_root / dir_name if dir_name else wiki_root
                 _prepare_extract_dir(target_dir)
                 filepath, is_append = resolve_target_file(target_dir, item["title"])
                 _inside_extracts(filepath)
@@ -204,7 +302,7 @@ def _write_articles_v2(
                 cold_ok = write_to_cold_layer(
                     content=item["content"],
                     source_file=str(filepath),
-                    category=filepath.parent.name or "Extracts",
+                    category=filepath.parent.name or "wiki",
                     tags=all_tags,
                     confidence=1.0,
                     source_memory_ids=source_memory_ids,
@@ -217,7 +315,7 @@ def _write_articles_v2(
                 record_cold_sync_pending(
                     item["content"],
                     str(filepath),
-                    filepath.parent.name or "Extracts",
+                    filepath.parent.name or "wiki",
                     tags=all_tags,
                     confidence=1.0,
                     source_memory_ids=source_memory_ids,

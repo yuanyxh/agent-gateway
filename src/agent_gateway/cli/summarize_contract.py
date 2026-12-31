@@ -127,7 +127,7 @@ def summarize_contract() -> dict[str, Any]:
                 "env": "NOTES_DIR",
                 "default": "<GATEWAY_HOME>/notes",
             },
-            "extracts_dir": "<notes_dir>/Extracts",
+            "wiki_dir": "<notes_dir>/wiki",
             "error_log": "<notes_dir>/pipeline_error_log.jsonl",
             "error_log_ref": str(sum_llm.error_log_path().name),
             "cold_sync_db": storage.COLD_SYNC_DB_FILE,
@@ -182,7 +182,7 @@ def summarize_contract() -> dict[str, Any]:
                 "hit_files_serialized": "sorted array",
             },
             "article_write": {
-                "root": "<notes_dir>/Extracts",
+                "root": "<notes_dir>/wiki",
                 "file_naming": "<slug>.md",
                 "action": "new|append",
                 "result_fields": ["written", "cold_synced"],

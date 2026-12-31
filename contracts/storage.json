@@ -730,6 +730,7 @@
     ],
     "events": {
       "storage.port.call": [
+        "event",
         "trace_id",
         "request_id",
         "reason_code",
@@ -740,6 +741,7 @@
         "agent_id"
       ],
       "storage.port.reject": [
+        "event",
         "trace_id",
         "request_id",
         "reason_code",
@@ -750,6 +752,7 @@
         "agent_id"
       ],
       "storage.port.budget_exceeded": [
+        "event",
         "trace_id",
         "request_id",
         "reason_code",

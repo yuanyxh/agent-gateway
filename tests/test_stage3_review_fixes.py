@@ -96,14 +96,20 @@ def _fake_encoder(fail: bool = False) -> Any:
 class WriterSafetyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name) / "Extracts"
+        self.root = Path(self._tmp.name) / "wiki"
         self.root.mkdir()
         self.patch = mock.patch.object(
             sum_constants, "extracts_dir", return_value=self.root
         )
         self.patch.start()
+        self.notes_patch = mock.patch(
+            "agent_gateway.services.storage.wiki.notes_dir",
+            return_value=self._tmp.name,
+        )
+        self.notes_patch.start()
 
     def tearDown(self) -> None:
+        self.notes_patch.stop()
         self.patch.stop()
         self._tmp.cleanup()
 
@@ -189,6 +195,9 @@ class WriterSafetyTests(unittest.TestCase):
             )
         self.assertFalse(outside.exists())
         self.assertTrue((self.root / "Good.md").exists())
+        self.assertTrue(
+            (self.root / "Good.md").read_text(encoding="utf-8").startswith("---\n")
+        )
         self.assertTrue(errors)
 
 

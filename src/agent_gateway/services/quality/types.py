@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Mapping, Protocol
 
 from agent_gateway.core.types import JsonValue
 
@@ -90,3 +90,15 @@ class ScorerEngine(Protocol):
         *,
         timeout: float,
     ) -> EngineResult: ...
+
+
+def status_of(result: Mapping[str, object]) -> str:
+    if result.get("cached"):
+        return "cached"
+    if not result.get("ok"):
+        return "error"
+    if result.get("engine") == "rules":
+        return "short_circuit"
+    if result.get("degraded"):
+        return "degraded"
+    return "ok"

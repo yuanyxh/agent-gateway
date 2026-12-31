@@ -45,3 +45,10 @@
 - Level: process（L3 隔离 E2E）；临时 HOME/GATEWAY_HOME/GATEWAY_CACHE、随机端口、本地 mock Responses 上游，无生产配置/凭据/外网。
 - 结果：`E2E_RESULT PASS (4/4)`：空流、顶层 `error` 事件、`response.failed` 均返回 Anthropic `event: error`（不输出 `message_stop`/`end_turn`），且记录 3 条 `proxy_error`（stage=convert）；正常 `response.completed` 流仍正常输出文本与 `end_turn`。
 - 拆除：临时目录与 mock/代理进程已清理，无仓库内产物。
+
+## 2026-12-31 Responses 客户端互操作性隔离进程模拟（部署版 venv）
+
+- Level: process（L3 隔离 E2E）；运行生产已装部署版 venv 的 Python 解释器，临时 `HOME`/`GATEWAY_HOME`/`GATEWAY_CACHE`/`NOTES_DIR`、随机本地端口、本地 mock Responses/OpenAI 上游（合成 JSON 响应）、`MODEL_PROXY_PROVIDERS` 指向 mock（`api_format` 分别为 responses/openai，测试密钥），清除生产凭据与租户环境变量，零外联、零生产数据。
+- 结果：`SIM_RESULT PASS (14/14)`：规则注入与幂等、shell 输出瘦身（仅 shell，9000→8023 字节，非 shell 不变）、工具输出去重指向首次 `call_id`、响应注记追加与下轮剥离、按 provider 协议 Bearer 鉴权、连续请求前缀逐项不变与 `prompt_cache_key` 稳定、字符串 `input` 注入、混合图片输出不丢块、Responses→OpenAI 跨协议转换保留治理、`/raw` 跳过改写、隔离用量库落库 6 条。
+- 限制：上游为本地 mock，未接真实模型；真实上游前缀命中率需真实流量验证。
+- 拆除：临时目录随 `TemporaryDirectory` 退出清理，mock 与代理进程终止，模拟脚本移入废纸篓，无仓库内产物。

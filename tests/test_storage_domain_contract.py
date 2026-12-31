@@ -250,8 +250,9 @@ class StoragePortsTest(unittest.TestCase):
         for event, fields in PORT_OBSERVABILITY_EVENTS.items():
             self.assertTrue(set(IDENTITY_FIELDS) <= set(fields), event)
             self.assertIn("trace_id", fields, event)
+            rows = {**sample, "event": event}
             self.assertEqual(
-                validate_event("server", event, {key: sample[key] for key in fields}),
+                validate_event("server", event, {key: rows[key] for key in fields}),
                 [],
                 event,
             )

@@ -6,9 +6,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams
 
 from agent_gateway.core.log_utils import setup_logging
@@ -20,6 +19,8 @@ from agent_gateway.core.tenant import (
     bind_tenant_context,
     current_tenant_context,
 )
+from agent_gateway.services.storage import create_local_storage
+from agent_gateway.services.storage.backend_ports import BackendVectorIndex
 
 logger = setup_logging("server")
 
@@ -82,7 +83,7 @@ def _replace(source: str, target: str) -> None:
     os.replace(source, target)
 
 
-def collection_vector_size(client: QdrantClient, name: str) -> int | None:
+def collection_vector_size(client: Any, name: str) -> int | None:
     try:
         vectors = client.get_collection(name).config.params.vectors
     except Exception as exc:
@@ -99,7 +100,7 @@ def collection_vector_size(client: QdrantClient, name: str) -> int | None:
     return None
 
 
-def collection_present(client: QdrantClient, name: str) -> bool:
+def collection_present(client: Any, name: str) -> bool:
     checker = getattr(client, "collection_exists", None)
     if callable(checker):
         try:
@@ -121,7 +122,7 @@ def collection_present(client: QdrantClient, name: str) -> bool:
     return False
 
 
-def prepare_cold_layer(client: QdrantClient, layout: StorageLayout) -> tuple[bool, str]:
+def prepare_cold_layer(client: Any, layout: StorageLayout) -> tuple[bool, str]:
     """Ensure the cold collection exists with matching dimensions."""
     from agent_gateway.core.embedder import describe_dim_mismatch
 
@@ -205,16 +206,11 @@ class MemoryRuntime:
     def start_cold(self) -> bool:
         layout = self.layout
         try:
-            if layout.qdrant_remote:
-                client = QdrantClient(
-                    url=layout.qdrant_url,
-                    api_key=layout.qdrant_api_key or None,
-                    force_disable_check_same_thread=True,
-                )
-            else:
-                client = QdrantClient(
-                    path=layout.qdrant_path, force_disable_check_same_thread=True
-                )
+            port = cast(
+                BackendVectorIndex,
+                create_local_storage(self.context).get("VectorIndex"),
+            )
+            client = port.create_cold_client(layout)
             ready, error = prepare_cold_layer(client, layout)
             if not ready:
                 client.close()

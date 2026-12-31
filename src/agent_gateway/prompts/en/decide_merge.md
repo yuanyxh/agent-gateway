@@ -20,4 +20,4 @@ Criteria:
 4. `target` must be a `rel_path` from the candidate list above — inventing a path is forbidden
 
 Return only strictly parsable JSON; output nothing else:
-{"action": "merge" or "new", "target": "md path relative to Extracts (when merging)", "reason": "a one-sentence reason"}
+{"action": "merge" or "new", "target": "md path relative to the wiki directory (when merging)", "reason": "a one-sentence reason"}

@@ -27,6 +27,7 @@
 | --- | --- | --- | --- | --- |
 | ENG-05 依赖锁定 | `verify.install` 直接由 pip 解析，尚无按 `requirements.lock` 校验的命令接入钩子或 CI | Agent | 2027-03-25 | todo-20261225-001 |
 | AUD-05 可执行的安全检查 | `pip-audit` 仅在 `verify.audit` 声明，本地钩子与 CI 未运行，且 GitHub Actions 由用户关闭 | Agent | 2027-03-25 | todo-20261103-004 |
+| interoperability.md (INT-01..INT-05) | 全协议等价与例外决策需按协议矩阵逐项人工审查，暂无单一自动门覆盖所有治理链路与用户决策留痕 | Agent | 2027-03-31 | todo-20261231-001 |
 
 ## 规则
 
