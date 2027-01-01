@@ -130,7 +130,10 @@ def file_lock(
     finally:
         handle.release()
         if WINDOWS and not target.exists():
-            target.write_text("", encoding="utf-8")
+            try:
+                target.write_text("", encoding="utf-8")
+            except OSError:
+                pass
 
 
 def private_file(path: str | Path) -> None:

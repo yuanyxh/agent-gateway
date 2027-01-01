@@ -1,4 +1,4 @@
-"""Provenance resolution and fabrication classification tests."""
+"""Mechanical provenance resolution tests."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from agent_gateway.services.storage.migrate_extracts import (
     reconcile_wiki_provenance,
 )
 from agent_gateway.services.storage.provenance import (
-    classify_fabrication,
+    memory_source_refs,
     resolve_git_provenance,
 )
 from agent_gateway.services.storage.wiki_tools import wiki_get, wiki_search
@@ -70,39 +70,25 @@ class WikiProvenanceTests(unittest.TestCase):
         self.assertEqual((source, commit), ("", ""))
         self.assertEqual(reason, "not_tracked")
 
-    def test_classify_fabrication_distinguishes_history_and_current(self) -> None:
-        cases = [
-            (
-                "# A\n已重写：此前含编造内容，现已修复\n",
-                ("historical_marker", "resolved"),
-            ),
-            (
-                "# B\n> 注意：本条曾部分编造，已修复\n",
-                ("historical_marker", "resolved"),
-            ),
-            ("# C\nFacts 3 编造\n", ("current_fabrication", "bare")),
-            ("# D\nFacts 4 fabricated\n", ("current_fabrication", "bare")),
-            (
-                "# E\n已重写，但本条不可信，含编造\n",
-                ("current_fabrication", "explicit"),
-            ),
-            ("# F\nFacts 6\n", ("", "")),
-        ]
-        for text, expected in cases:
-            with self.subTest(text=text[:20]):
-                self.assertEqual(classify_fabrication(text), expected)
+    def test_memory_source_refs_are_structured_and_deduped(self) -> None:
+        self.assertEqual(
+            memory_source_refs(("m1", "m2", "m1", "", "  ")),
+            ("memory:m1", "memory:m2"),
+        )
 
-    def test_migration_resolves_git_provenance_and_isolates_history(self) -> None:
+    def test_migration_uses_git_only_and_ignores_text_markers(self) -> None:
         self._init_repo()
         extracts = self.root / "Extracts"
         extracts.mkdir()
         samples = {
             "explicit.md": "# Explicit\nFacts alpha\nsource: sources/alpha.md\n",
             "git-only.md": "# Git only\nFacts beta\n",
-            "history.md": "# History\nFacts gamma\n> 注意：本条曾编造，已修复\n",
-            "current.md": "# Current\nFacts delta 编造\n",
+            "marker.md": "# Marker\nFacts gamma\n> 注意：本条曾编造，已修复\n",
+            "untracked.md": "# Untracked\nFacts epsilon\n",
         }
         for name, text in samples.items():
+            if name == "untracked.md":
+                continue
             (extracts / name).write_text(text, encoding="utf-8")
         self._git("add", "-A")
         self._git("commit", "-q", "-m", "synthetic extracts")
@@ -122,48 +108,35 @@ class WikiProvenanceTests(unittest.TestCase):
                 for item in report["items"]
                 if "target_path" in item
             }
-            self.assertEqual(result.stale, 2)
-            self.assertIn("history.md", report["historical_marker_items"])
-            counts = report["provenance_counts"]
-            self.assertEqual(
-                (counts["explicit"], counts["git"], counts["none"]), (1, 2, 2)
-            )
-            git_claim = wiki_get(targets["git-only.md"]).claims[0]
-            self.assertEqual(git_claim.status, ClaimStatus.ACTIVE)
-            self.assertEqual(git_claim.confidence, 0.6)
-            self.assertTrue(git_claim.source.startswith("git:"))
-            self.assertEqual(
-                wiki_get(targets["current.md"]).claims[0].status, ClaimStatus.STALE
-            )
-            self.assertEqual(
-                wiki_get(targets["untracked.md"]).claims[0].status, ClaimStatus.STALE
-            )
+            self.assertEqual(result.stale, 1)
+            self.assertEqual(result.provenance_counts, {"git": 3, "none": 1})
+            self.assertEqual(report["stale_items"], ["untracked.md"])
+            for name in ("explicit.md", "git-only.md", "marker.md"):
+                claim = wiki_get(targets[name]).claims[0]
+                self.assertEqual(claim.status, ClaimStatus.ACTIVE)
+                self.assertEqual(claim.confidence, 0.6)
+                self.assertTrue(claim.source.startswith("git:"))
+            untracked = wiki_get(targets["untracked.md"]).claims[0]
+            self.assertEqual(untracked.status, ClaimStatus.STALE)
+            self.assertEqual(untracked.confidence, 0.0)
+            self.assertEqual(untracked.evidence, ())
             scope = ScopeRef("local", tenant_public_scope_id("local"))
             for token in ("alpha", "beta", "gamma"):
-                hits = wiki_search(token, scope=scope, trace_id=TRACE_ID)
-                self.assertTrue(hits, token)
-            for token in ("delta", "epsilon"):
-                self.assertEqual(
-                    wiki_search(token, scope=scope, trace_id=TRACE_ID), [], token
-                )
+                self.assertTrue(wiki_search(token, scope=scope, trace_id=TRACE_ID))
+            self.assertEqual(wiki_search("epsilon", scope=scope, trace_id=TRACE_ID), [])
 
     def test_reconcile_dry_run_and_write_with_unique_backup(self) -> None:
         self._init_repo()
         extracts = self.root / "Extracts"
         extracts.mkdir()
-        samples = {
-            "explicit.md": "# Explicit\nFacts alpha\nsource: sources/alpha.md\n",
-            "git-only.md": "# Git only\nFacts beta\n",
-            "history.md": "# History\nFacts gamma\n> 注意：本条曾编造，已修复\n",
-            "current.md": "# Current\nFacts delta 编造\n",
-        }
-        for name, text in samples.items():
+        for name, text in {
+            "a.md": "# A\nFacts alpha\n",
+            "b.md": "# B\nFacts beta\n",
+            "untracked.md": "# Untracked\nFacts epsilon\n",
+        }.items():
             (extracts / name).write_text(text, encoding="utf-8")
         self._git("add", "-A")
         self._git("commit", "-q", "-m", "synthetic extracts")
-        (extracts / "untracked.md").write_text(
-            "# Untracked\nFacts epsilon\n", encoding="utf-8"
-        )
 
         with patch.object(wiki_layout, "notes_dir", return_value=str(self.root)):
             with patch(
@@ -172,21 +145,11 @@ class WikiProvenanceTests(unittest.TestCase):
             ):
                 migrate_extracts(extracts, trace_id=TRACE_ID)
             dry = reconcile_wiki_provenance(dry_run=True, trace_id=TRACE_ID)
-            self.assertEqual((dry.upgraded, dry.unchanged, dry.still_stale), (2, 1, 2))
+            self.assertEqual((dry.upgraded, dry.unchanged, dry.still_stale), (3, 0, 0))
             self.assertEqual(dry.backup_dir, "")
-            self.assertEqual(
-                dry.provenance_counts, {"explicit": 1, "git": 2, "none": 2}
-            )
             written = reconcile_wiki_provenance(dry_run=False, trace_id=TRACE_ID)
-            self.assertEqual(
-                (
-                    written.upgraded,
-                    written.unchanged,
-                    written.still_stale,
-                    written.errors,
-                ),
-                (2, 1, 2, 0),
-            )
+            self.assertEqual(written.provenance_counts, {"git": 3, "none": 0})
+            self.assertEqual(written.errors, 0)
             backup = Path(written.backup_dir)
             self.assertTrue(backup.is_dir())
             self.assertTrue(backup.name.startswith(".bak-wiki-provenance-"))
@@ -195,8 +158,6 @@ class WikiProvenanceTests(unittest.TestCase):
             self.assertEqual(
                 len(cache.read_text(encoding="utf-8").splitlines()), len(pages)
             )
-            scope = ScopeRef("local", tenant_public_scope_id("local"))
-            self.assertTrue(wiki_search("gamma", scope=scope, trace_id=TRACE_ID))
 
     def test_git_pathspec_literal_does_not_match_glob(self) -> None:
         self._init_repo()
@@ -207,19 +168,6 @@ class WikiProvenanceTests(unittest.TestCase):
         self._git("commit", "-q", "-m", "synthetic")
         source, _sha, reason = resolve_git_provenance(self.root, "Extracts/a[1].md")
         self.assertEqual((source, reason), ("", "not_tracked"))
-
-    def test_meta_discussion_not_classified_as_current_fabrication(self) -> None:
-        samples = (
-            "# A\n本文不编造，均来自记忆库。\n",
-            "# B\n模型编造的问题已闭环。\n",
-            "# C\n> 本文已按记忆库事实重写（原自动总结稿被核查判定为大量编造）。\n",
-            "# D\n## 核查剔除的编造内容\n",
-        )
-        for text in samples:
-            with self.subTest(text=text.splitlines()[0]):
-                self.assertNotEqual(
-                    classify_fabrication(text)[0], "current_fabrication"
-                )
 
     def test_reconcile_backup_layout_cursor_guard_and_cas_failure(self) -> None:
         self._init_repo()
@@ -265,30 +213,6 @@ class WikiProvenanceTests(unittest.TestCase):
             self.assertTrue((backup / "wiki").is_dir())
             self.assertTrue((backup / ".wiki-cache").is_dir())
 
-    def test_pending_fix_and_historical_suspect(self) -> None:
-        for text in ("Facts 9 编造，待修复", "本条含编造，待重写"):
-            with self.subTest(text=text):
-                self.assertEqual(classify_fabrication(text)[0], "current_fabrication")
-        self.assertEqual(
-            classify_fabrication("经核查，此前疑似编造，已重写修复"),
-            ("historical_marker", "resolved"),
-        )
-
-    def test_report_fabricated_tracks_current_only(self) -> None:
-        self._init_repo()
-        extracts = self.root / "Extracts"
-        extracts.mkdir()
-        (extracts / "history.md").write_text(
-            "# History\nFacts alpha\n> 注意：本条曾编造，已修复\n", encoding="utf-8"
-        )
-        self._git("add", "-A")
-        self._git("commit", "-q", "-m", "synthetic")
-        with patch.object(wiki_layout, "notes_dir", return_value=str(self.root)):
-            result = migrate_extracts(extracts, trace_id=TRACE_ID)
-            self.assertEqual((result.fabricated, result.partial_fabricated), (0, 0))
-            self.assertEqual(result.stale, 0)
-            self.assertEqual(result.historical_marker_items, ("history.md",))
-
     def test_non_ascii_cursor_and_dry_run_keeps_backup_pointer(self) -> None:
         self._init_repo()
         extracts = self.root / "Extracts"
@@ -314,23 +238,6 @@ class WikiProvenanceTests(unittest.TestCase):
             second = reconcile_wiki_provenance(dry_run=False, trace_id=TRACE_ID)
             self.assertEqual(second.backup_dir, written.backup_dir)
             self.assertEqual(len(list(self.root.glob(".bak-wiki-provenance-*"))), 1)
-
-    def test_current_subject_invalid_vs_historical_reference(self) -> None:
-        historical = (
-            "已重写：此前含编造内容，现已修复，原文不可信",
-            "原文不可信、应删除的内容已剔除，现稿不编造",
-            "本文不编造，均来自记忆库；任何无根据内容禁止采信",
-            "已修复编造内容，待核实其他条目",
-        )
-        for text in historical:
-            with self.subTest(text=text[:24]):
-                self.assertNotEqual(
-                    classify_fabrication(text)[0], "current_fabrication"
-                )
-        self.assertEqual(
-            classify_fabrication("已重写，但本条不可信，含编造")[0],
-            "current_fabrication",
-        )
 
 
 if __name__ == "__main__":

@@ -29,7 +29,10 @@ from agent_gateway.core.storage_ports import DocumentStore
 from agent_gateway.core.platform import file_lock
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.storage.backend_ports import BackendVectorIndex
-from agent_gateway.services.storage.document import LocalDocumentStore
+from agent_gateway.services.storage.document import (
+    DOCUMENT_STORE_LOCK,
+    LocalDocumentStore,
+)
 
 TRACE_ID = "rt_20261231_210500_a1b2c3"
 DIAG = Diagnostics(
@@ -165,7 +168,7 @@ class P1FollowupFixTests(unittest.TestCase):
             ),
         ):
             store = LocalDocumentStore()
-            lock_path = self.root / "wiki" / "sources" / "example.md.lock"
+            lock_path = self.root / "wiki" / DOCUMENT_STORE_LOCK
             with file_lock(lock_path, timeout=1):
                 with self.assertLogs("server", level="INFO") as logs:
                     result = store.put(_page(), access=ACCESS, diagnostics=DIAG)
@@ -175,6 +178,17 @@ class P1FollowupFixTests(unittest.TestCase):
         payload = json.loads(logs.records[-1].getMessage())
         self.assertEqual(payload["event"], "storage.port.reject")
         self.assertEqual(payload["reason_code"], "lock_busy")
+
+    def test_document_put_uses_single_store_lock(self) -> None:
+        with patch(
+            "agent_gateway.services.storage.wiki.notes_dir",
+            return_value=str(self.root),
+        ):
+            store = LocalDocumentStore()
+            result = store.put(_page(), access=ACCESS, diagnostics=DIAG)
+        self.assertTrue(result.ok)
+        self.assertEqual(list((self.root / "wiki").rglob("*.md.lock")), [])
+        self.assertTrue((self.root / "wiki" / DOCUMENT_STORE_LOCK).is_file())
 
     def test_memory_store_module_proxy_propagates_diagnostics(self) -> None:
         from agent_gateway.services.storage.backend_ports import memory_store_port

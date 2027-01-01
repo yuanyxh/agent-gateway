@@ -31,7 +31,7 @@ from agent_gateway.core.tenant import LOCAL_TENANT_ID, current_tenant_context
 from agent_gateway.core.types import BoundaryError, JsonValue
 from agent_gateway.services.storage import wiki as wiki_layout
 from agent_gateway.services.storage.budgets import calibrated_budget, emit_port_event
-from agent_gateway.services.storage.provenance import classify_fabrication
+from agent_gateway.services.storage.provenance import MEMORY_SOURCE_PREFIX
 
 SCOPE_INVALID = "scope_invalid"
 CACHE_REL = Path(".wiki-cache")
@@ -40,10 +40,8 @@ OVERLAY_DIR = "overlays"
 COMPILE_BATCH = 32
 COMPILE_TIMEOUT_SECONDS = 30
 INDEX_REBUILD_BATCH = 64
-FABRICATED_MARKERS = ("编造", "部分编造", "fabricated", "partial_fabricated")
 VECTOR_DIM = 128
 TOKEN_RE = re.compile(r"[a-z0-9]+|[一-鿿]")
-NEGATION_MARKERS = ("不", "非", "无", "not ", "no ", "never ")
 PATCH_ALLOWED = frozenset(
     {
         "id",
@@ -225,6 +223,15 @@ def _overlay_file(notes: Path, page_id: str, trace_id: str) -> Path:
         )
     except BoundaryError as exc:
         raise _scope_error(trace_id, str(exc)) from exc
+
+
+def _claim_has_provenance(claim: Claim) -> bool:
+    """Direct source or structured batch evidence refs both count as provenance."""
+    if claim.source:
+        return True
+    return any(
+        item.source_ref.startswith(MEMORY_SOURCE_PREFIX) for item in claim.evidence
+    )
 
 
 def compile_claims(
@@ -441,11 +448,10 @@ def wiki_search(
         for page in _valid_pages(root)
         if _scope_matches(page.scope, scope)
         for claim in page.claims
-        if claim.status != ClaimStatus.STALE
+        if claim.status == ClaimStatus.ACTIVE
         and claim.confidence > 0
-        and claim.source
         and claim.evidence
-        and classify_fabrication(claim.claim)[0] != "current_fabrication"
+        and _claim_has_provenance(claim)
     ]
     if not candidates:
         return []
@@ -454,7 +460,10 @@ def wiki_search(
     now = datetime.now(timezone.utc)
     ranked: list[tuple[float, WikiPage, Claim, dict[str, float]]] = []
     for (page, claim), lex in zip(candidates, bm25):
-        doc_vec = _hashed_vector(_tokens(f"{page.title} {claim.claim} {claim.source}"))
+        evidence_refs = " ".join(item.source_ref for item in claim.evidence)
+        doc_vec = _hashed_vector(
+            _tokens(f"{page.title} {claim.claim} {claim.source} {evidence_refs}")
+        )
         vector_score = max(0.0, _cosine(query_vec, doc_vec))
         fresh = _freshness(claim.updated, now)
         confidence = min(1.0, max(0.0, claim.confidence))
@@ -621,38 +630,32 @@ def wiki_apply(
     return _merge_overlay(page, overlay)
 
 
-def _subject_key(text: str) -> str:
-    for marker in ("：", ":", "=", " is ", " 是 "):
-        if marker in text:
-            return text.split(marker, 1)[0].strip().lower()[:40]
-    return text.strip().lower()[:40]
-
-
 def wiki_lint(
     scope: ScopeRef, *, context: Any = None, trace_id: str = ""
 ) -> LintReport:
-    """Detect provenance gaps and contradictory claims in the current scope."""
+    """Detect provenance gaps and duplicate claim ID conflicts in the current scope."""
     tid = _trace_id(trace_id)
     _check_scope(scope, context, tid)
     root = wiki_dir(context)
     pages = [page for page in _valid_pages(root) if _scope_matches(page.scope, scope)]
     gaps: list[dict[str, JsonValue]] = []
     contradictions: list[dict[str, JsonValue]] = []
-    grouped: dict[str, list[tuple[WikiPage, Claim]]] = defaultdict(list)
     by_id: dict[str, list[tuple[WikiPage, Claim]]] = defaultdict(list)
     claim_count = 0
     for page in pages:
         for claim in page.claims:
             claim_count += 1
             reasons: list[str] = []
-            if not claim.source:
+            if not _claim_has_provenance(claim):
                 reasons.append("missing_source")
             if not claim.evidence or any(
                 not item.source_ref for item in claim.evidence
             ):
                 reasons.append("missing_evidence")
-            if claim.status == ClaimStatus.STALE:
-                reasons.append("stale")
+            if claim.status != ClaimStatus.ACTIVE:
+                reasons.append(
+                    "stale" if claim.status == ClaimStatus.STALE else claim.status.value
+                )
             for reason in reasons:
                 gaps.append(
                     {
@@ -661,24 +664,7 @@ def wiki_lint(
                         "reason": reason,
                     }
                 )
-            grouped[_subject_key(claim.claim)].append((page, claim))
             by_id[claim.id].append((page, claim))
-    for rows in grouped.values():
-        for index, (left_page, left) in enumerate(rows):
-            for right_page, right in rows[index + 1 :]:
-                if left.claim == right.claim:
-                    continue
-                text = f"{left.claim} {right.claim}".lower()
-                if any(marker in text for marker in NEGATION_MARKERS):
-                    contradictions.append(
-                        {
-                            "left": left.id,
-                            "right": right.id,
-                            "left_page": left_page.id,
-                            "right_page": right_page.id,
-                            "reason": "conflicting_claim",
-                        }
-                    )
     for rows in by_id.values():
         distinct = {(page.id, claim.claim) for page, claim in rows}
         if len(distinct) > 1:

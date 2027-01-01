@@ -18,14 +18,14 @@ Hot and cold share the same embedding model. After changing the model, rebuild t
 
 Knowledge notes live under `wiki/` in the current tenant or scope notes root. Markdown pages are the single source of truth, organized into fixed subdirectories for sources, entities, concepts, syntheses, reports, and attachments. The derived compilation cache `.wiki-cache/claims.jsonl` sits in the same notes root, compiles 32 pages per batch with a resumable cursor, and is not an editing entry point.
 
-Provenance for historical distilled articles comes first from explicit in-document attribution, then from the notes repository commit history. An article is marked stale and excluded from search only when both are missing or the text explicitly declares the current content untrustworthy; historical review notes that record a previously fabricated item later corrected do not block retrieval.
+Provenance for historical distilled articles is resolved mechanically from the notes repository commit history only, never inferred from wording in the body; articles without a matching commit are marked as unknown source and excluded from search. Newly distilled pages carry source memory IDs (`memory:<id>`) and an explicit upstream status; pages without source memory IDs or with a non-active upstream status are also marked stale.
 
 Four operations are available for knowledge notes:
 
-- Hybrid search: ranks results by vector similarity, full-text keywords, freshness, and confidence, returns only pages belonging to the current scope, and excludes stale entries without provenance.
+- Hybrid search: ranks results by vector similarity, full-text keywords, freshness, and confidence, returning only active pages in the current scope that have provenance and evidence.
 - Read a page by id or relative path, provided the resolved path stays inside the current tenant or scope notes root.
 - Narrow metadata patching: updates only status, owner, access list, and synthesis notes while keeping page version, content hash, and original body intact.
-- Quality checks: list entries missing provenance or evidence, entries marked stale, and contradictory conclusions on the same subject.
+- Quality checks: list entries missing provenance or evidence, entries marked stale, and conflicts where one claim ID maps to different bodies.
 
 In multi-enterprise deployments, every wiki directory, compilation cache, and search result is resolved for the current tenant and scope, with a real-path check that prevents escaping that root. Cross-tenant or cross-scope access is rejected with a stable reason code and tracking id; caches and global indexes are never shared between tenants.
 

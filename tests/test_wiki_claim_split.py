@@ -24,7 +24,6 @@ from agent_gateway.services.storage.provenance import (
     MAX_CLAIM_UNITS,
     MAX_UNIT_CHARS,
     MIN_UNIT_CHARS,
-    classify_fabrication,
     split_claim_units,
 )
 from agent_gateway.services.storage.wiki_tools import CLAIMS_FILE, wiki_get, wiki_search
@@ -120,20 +119,20 @@ class ClaimSplitUnitTests(unittest.TestCase):
         self.assertTrue(units[-1][1])
         self.assertEqual(_nonspace(huge), _nonspace("".join(u for u, _ in units)))
 
-    def test_unit_level_fabrication_isolation(self) -> None:
+    def test_unit_split_is_independent_of_word_content(self) -> None:
         text = (
             "# Title\n\n"
             "## Section One\n\n"
-            "已重写：此前含编造内容，现已修复 " + "alpha " * 20 + "\n\n"
+            "词句一 " + "alpha " * 20 + "\n\n"
             "## Section Two\n\n"
-            "本条内容编造 " + "beta " * 20 + "\n"
+            "词句二 " + "beta " * 20 + "\n"
         )
         units = split_claim_units(text)
         self.assertEqual(len(units), 2)
-        first = classify_fabrication(units[0][0])[0]
-        second = classify_fabrication(units[1][0])[0]
-        self.assertEqual(first, "historical_marker")
-        self.assertEqual(second, "current_fabrication")
+        self.assertIn("alpha", units[0][0])
+        self.assertIn("beta", units[1][0])
+        self.assertNotIn("alpha", units[1][0])
+        self.assertNotIn("beta", units[0][0])
 
 
 class ClaimSplitReconcileTests(unittest.TestCase):
@@ -168,9 +167,9 @@ class ClaimSplitReconcileTests(unittest.TestCase):
         )
         (extracts / "history.md").write_text(
             "# History\n\n"
-            "## Section Alpha\n\n已重写：此前含编造内容，现已修复 "
+            "## Section Alpha\n\n"
             + "alpha " * 20
-            + "\n\n## Section Beta\n\n本条内容编造 "
+            + "\n\n## Section Beta\n\n"
             + "beta " * 20
             + "\n",
             encoding="utf-8",
@@ -225,9 +224,12 @@ class ClaimSplitReconcileTests(unittest.TestCase):
                 for page in wiki_layout_wiki_pages(self.root)
                 if page.title == "History"
             )
-            statuses = {item.status for item in history.claims}
-            self.assertIn(ClaimStatus.ACTIVE, statuses)
-            self.assertIn(ClaimStatus.STALE, statuses)
+            self.assertTrue(
+                all(item.status == ClaimStatus.ACTIVE for item in history.claims)
+            )
+            self.assertTrue(
+                all(item.source.startswith("git:") for item in history.claims)
+            )
             with self.assertRaises(Exception):
                 reconcile_claim_granularity(
                     dry_run=False, cursor="²", trace_id=TRACE_ID

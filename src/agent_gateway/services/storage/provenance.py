@@ -1,4 +1,4 @@
-"""Git-backed provenance resolution and fabrication classification for wiki migration."""
+"""Mechanical provenance resolution and structural claim splitting for wiki storage."""
 
 from __future__ import annotations
 
@@ -10,45 +10,7 @@ from agent_gateway.services.storage.wiki import MAX_PAGE_CHARS
 
 GIT_TIMEOUT_SECONDS = 2.0
 GIT_SOURCE_PREFIX = "git:"
-FABRICATED_MARKERS = ("编造", "部分编造", "fabricated", "partial_fabricated")
-MARKER_PATTERN = r"(?:部分编造|编造|partial_fabricated|fabricated)"
-NEGATION_RE = re.compile(
-    r"(?:不|没|无|非|别|禁止|避免|防止|杜绝|拒绝|防|诱导)(?:要|可|能|会)?\s*"
-    + MARKER_PATTERN
-    + r"|"
-    + MARKER_PATTERN
-    + r".{0,10}(?:禁止|避免|杜绝|风险|问题|残留|闭环|纪律|检测|识别)",
-    re.IGNORECASE,
-)
-HISTORY_RE = re.compile(
-    r"(?:已|已经|曾|曾经|原为|原稿|原版|原本|此前|历史|经.{0,16}核查|依据.{0,16}重写|核查|剔除|重写|修复|更正|清理)"
-    r".{0,24}"
-    + MARKER_PATTERN
-    + r"|"
-    + MARKER_PATTERN
-    + r".{0,24}(?:已修复|已重写|已更正|已删除|已移除|已替换|已闭环|闭环|修复|重写|解决|清理)",
-    re.IGNORECASE,
-)
-THIRD_PARTY_RE = re.compile(
-    r"(?:模型|LLM|Agent|自动|总结|生成|上文|原文件|工具|管线|系统|他人|自行|被误当作|被误判)"
-    r".{0,16}"
-    + MARKER_PATTERN
-    + r"|"
-    + MARKER_PATTERN
-    + r".{0,16}(?:污染|残留|问题|现象|检测|识别|纪律|风险|根因|闭环)",
-    re.IGNORECASE,
-)
-SELF_DECLARATION_RE = re.compile(
-    r"(?:本条|本段|本文件|以下内容|此条|此文|该条目|该段|该内容).{0,12}"
-    r"(?:为|是|属于|系|含|包含)\s*(?:部分)?" + MARKER_PATTERN,
-    re.IGNORECASE,
-)
-PENDING_RE = re.compile(r"(?:待|未|需|尚)(?:修复|重写|更正|核实|清理|处理)")
-CURRENT_SUBJECT_RE = re.compile(
-    r"本条|本段|本文件|当前内容|此条|此文|以下内容|该条目|该段|该内容"
-)
-STRONG_INVALID_RE = re.compile(r"不可信|无根据|禁止采信|应删除")
-WEAK_INVALID_RE = re.compile(r"待核实|未证实|疑似编造")
+MEMORY_SOURCE_PREFIX = "memory:"
 
 
 def resolve_git_provenance(notes_root: Path, rel_path: str) -> tuple[str, str, str]:
@@ -97,53 +59,46 @@ def resolve_git_provenance(notes_root: Path, rel_path: str) -> tuple[str, str, s
     return f"{GIT_SOURCE_PREFIX}{short}:{rel_path}", short, ""
 
 
-def classify_fabrication(text: str) -> tuple[str, str]:
-    """Return (current_fabrication|historical_marker|'', reason)."""
-    lowered = text.lower()
-    if not any(marker in lowered for marker in FABRICATED_MARKERS):
-        return "", ""
-    current = ""
-    historical = ""
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not any(marker in line.lower() for marker in FABRICATED_MARKERS):
+def memory_source_refs(memory_ids: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """Return structured, machine-checkable source refs for upstream memory IDs."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in memory_ids:
+        identifier = str(raw or "").strip()
+        if identifier.startswith(f"{MEMORY_SOURCE_PREFIX}"):
+            identifier = identifier[len(MEMORY_SOURCE_PREFIX) :].strip()
+        if not identifier or identifier in seen:
             continue
-        if PENDING_RE.search(line) and not re.search(
-            r"已修复|已重写|已剔除|已更正", line
-        ):
-            current = "explicit"
+        seen.add(identifier)
+        cleaned.append(f"{MEMORY_SOURCE_PREFIX}{identifier}")
+    return tuple(cleaned)
+
+
+MAX_MEMORY_EVIDENCE = 64
+
+
+def merge_memory_source_refs(
+    current: tuple[str, ...] | list[str],
+    historical: tuple[str, ...] | list[str] = (),
+    limit: int = MAX_MEMORY_EVIDENCE,
+) -> tuple[tuple[str, ...], bool]:
+    """Keep current batch refs first, then historical refs, within a bounded budget."""
+    current_refs = memory_source_refs(current)
+    historical_refs = memory_source_refs(historical)
+    current_quota = max(1, limit // 2) if historical_refs else limit
+    kept_current = current_refs[:current_quota]
+    seen = set(kept_current)
+    kept_history: list[str] = []
+    for ref in historical_refs:
+        if ref in seen:
             continue
-        if HISTORY_RE.search(line):
-            if (
-                STRONG_INVALID_RE.search(line)
-                and CURRENT_SUBJECT_RE.search(line)
-                and not re.search(r"原文|原稿|原文件|此前|曾", line)
-            ):
-                current = "explicit"
-            elif SELF_DECLARATION_RE.search(line) and not re.search(
-                r"已|曾|原|重写|修复|核查", line
-            ):
-                current = "explicit"
-            else:
-                historical = "resolved"
-            continue
-        if NEGATION_RE.search(line) or THIRD_PARTY_RE.search(line):
-            continue
-        if (
-            STRONG_INVALID_RE.search(line)
-            or SELF_DECLARATION_RE.search(line)
-            or WEAK_INVALID_RE.search(line)
-        ):
-            current = "explicit"
-        elif raw.lstrip().startswith(">"):
-            historical = "quote"
-        elif not any(word in line for word in ("已", "曾", "原", "修复", "重写")):
-            current = "bare"
-    if current:
-        return "current_fabrication", current
-    if historical:
-        return "historical_marker", historical
-    return "", ""
+        seen.add(ref)
+        kept_history.append(ref)
+        if len(kept_current) + len(kept_history) >= limit:
+            break
+    merged = kept_current + tuple(kept_history)
+    truncated = len(set(current_refs + historical_refs)) > len(merged)
+    return merged, truncated
 
 
 MAX_CLAIM_UNITS = 64

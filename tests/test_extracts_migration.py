@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,26 +35,36 @@ class ExtractsMigrationTests(unittest.TestCase):
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.addCleanup(self.tmp.cleanup)
+        self._git("init", "-q")
+        self._git("config", "user.email", "synthetic@example.invalid")
+        self._git("config", "user.name", "Synthetic")
 
-    def _sample(self, index: int, *, source: str = "", marker: str = "") -> str:
-        title = f"Topic {index:02d}"
-        body = f"# {title}\n\nFacts for topic {index:02d} {marker}\n"
-        if source:
-            body += f"\nsource: {source}\n"
-        return body
+    def _git(self, *args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(self.root), *args],
+            text=True,
+            stderr=subprocess.STDOUT,
+        ).strip()
+
+    def _commit(self, *rel_paths: str) -> None:
+        self._git("add", "-A" if not rel_paths else "--", *rel_paths)
+        self._git("commit", "-q", "-m", "synthetic extracts")
+
+    def _sample(self, index: int, *, marker: str = "") -> str:
+        return f"# Topic {index:02d}\n\nFacts for topic {index:02d} {marker}\n"
 
     def _populate(self, count: int) -> None:
         for index in range(count):
-            source = "" if index % 5 == 0 else f"sources/origin-{index:02d}.md"
             marker = ""
             if index % 7 == 0:
                 marker = "编造"
             elif index % 11 == 0:
                 marker = "部分编造"
             (self.extracts / f"extract-{index:02d}.md").write_text(
-                self._sample(index, source=source, marker=marker),
+                self._sample(index, marker=marker),
                 encoding="utf-8",
             )
+        self._commit()
 
     def test_backup_and_resumable_batches(self) -> None:
         self._populate(25)
@@ -67,13 +78,10 @@ class ExtractsMigrationTests(unittest.TestCase):
         self.assertEqual(backup.parent, self.root.resolve())
         self.assertTrue(backup.name.startswith(".bak-extracts-migration-"))
         self.assertEqual(len(list(backup.glob("*.md"))), 25)
-        self.assertTrue(first.stale_items)
-        self.assertTrue(first.fabricated_items)
         report = self.root / ".wiki-cache" / "migration-report.json"
         self.assertTrue(report.is_file())
         payload = json.loads(report.read_text(encoding="utf-8"))
-        self.assertTrue(payload["stale_items"])
-        self.assertTrue(payload["fabricated_items"])
+        self.assertEqual(payload["stale_items"], [])
 
         second = migrate_extracts(
             self.extracts, cursor=first.next_cursor, batch_size=20, trace_id=TRACE_ID
@@ -90,16 +98,17 @@ class ExtractsMigrationTests(unittest.TestCase):
         cache = self.root / ".wiki-cache" / "claims.jsonl"
         self.assertEqual(len(cache.read_text(encoding="utf-8").splitlines()), 25)
 
-    def test_no_source_marked_stale_and_validation_report(self) -> None:
-        (self.extracts / "with-source.md").write_text(
-            self._sample(1, source="sources/valid.md"), encoding="utf-8"
+    def test_git_provenance_ignores_text_markers(self) -> None:
+        (self.extracts / "with-marker.md").write_text(
+            self._sample(1, marker="编造"), encoding="utf-8"
         )
-        (self.extracts / "no-source.md").write_text(self._sample(2), encoding="utf-8")
+        self._commit("Extracts/with-marker.md")
+        (self.extracts / "untracked.md").write_text(self._sample(2), encoding="utf-8")
         result = migrate_extracts(self.extracts, trace_id=TRACE_ID)
         self.assertEqual(result.next_cursor, "")
         self.assertEqual(result.stale, 1)
         self.assertEqual(result.migrated, 2)
-        self.assertIn("no-source.md", result.stale_items)
+        self.assertIn("untracked.md", result.stale_items)
         rel_paths = [
             p.relative_to(wiki_dir()).as_posix() for p in wiki_dir().rglob("*.md")
         ]
@@ -109,11 +118,9 @@ class ExtractsMigrationTests(unittest.TestCase):
             page for page in pages if page.claims[0].status == ClaimStatus.STALE
         ]
         self.assertEqual(len(stale_pages), 1)
-        hits = wiki_search(
-            "sources/valid.md", scope=ScopeRef("local", SCOPE), trace_id=TRACE_ID
-        )
+        hits = wiki_search("Facts", scope=ScopeRef("local", SCOPE), trace_id=TRACE_ID)
         self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0].items[0].provenance, "sources/valid.md")
+        self.assertTrue(hits[0].items[0].provenance.startswith("git:"))
         self.assertEqual(hits[0].items[0].status, "active")
 
     def test_cross_tenant_source_rejected(self) -> None:

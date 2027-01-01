@@ -12,6 +12,7 @@ from typing import Any
 
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
+from agent_gateway.core.memory_lifecycle import STATUS_ACTIVE
 from agent_gateway.services.summarize.summary_llm import write_error_log
 from agent_gateway.services.summarize import summary_llm as sum_llm
 from agent_gateway.services.summarize.summary_rules import _run_phase3
@@ -209,7 +210,11 @@ def _run_main() -> None:
 
     all_tags = _collect_tags(recent_memories)
     updated_files = _write_articles_v2(
-        writes, today_str, all_tags, source_memory_ids=consumed_ids
+        writes,
+        today_str,
+        all_tags,
+        source_memory_ids=consumed_ids,
+        source_status=STATUS_ACTIVE,
     )
 
     # Mark processed only when every group has an explicit outcome: written or a

@@ -52,6 +52,7 @@ def _page(
     status: ClaimStatus = ClaimStatus.ACTIVE,
     evidence: bool = True,
     path: str = "",
+    claim_id: str = "",
 ) -> WikiPage:
     rel = path or f"sources/{page_id}.md"
     ev = (
@@ -68,7 +69,7 @@ def _page(
         else ()
     )
     claim = Claim(
-        id=f"claim-{page_id}",
+        id=claim_id or f"claim-{page_id}",
         claim=claim_text,
         confidence=confidence,
         source=source,
@@ -212,7 +213,7 @@ class WikiToolsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             wiki_apply({"id": "page-apply", "claims": []})
 
-    def test_wiki_lint_reports_gaps_and_contradictions(self) -> None:
+    def test_wiki_lint_reports_gaps_and_duplicate_id_conflicts(self) -> None:
         _write(
             self.root,
             _page(
@@ -230,6 +231,7 @@ class WikiToolsTests(unittest.TestCase):
                 title="Policy A",
                 claim_text="发布策略：必须先跑测试",
                 source="sources/policy.md",
+                claim_id="shared-claim",
             ),
         )
         _write(
@@ -239,12 +241,16 @@ class WikiToolsTests(unittest.TestCase):
                 title="Policy B",
                 claim_text="发布策略：不需要跑测试",
                 source="sources/policy.md",
+                claim_id="shared-claim",
             ),
         )
         report = wiki_lint(ScopeRef("local", SCOPE), trace_id=TRACE_ID)
         self.assertEqual(report.pages, 3)
         self.assertTrue(report.gaps)
-        self.assertTrue(report.contradictions)
+        self.assertEqual(
+            report.contradictions,
+            ({"claim_id": "shared-claim", "reason": "duplicate_claim_id_conflict"},),
+        )
         self.assertEqual(report.trace_id, TRACE_ID)
 
     def test_store_put_then_compile_then_get_roundtrip(self) -> None:

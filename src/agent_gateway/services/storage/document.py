@@ -40,6 +40,7 @@ from agent_gateway.services.storage.wiki import (
 
 SEARCH_BATCH = 32
 SCOPE_INVALID = "scope_invalid"
+DOCUMENT_STORE_LOCK = ".document-store.lock"
 PORT_EVENTS = (
     "storage.port.call",
     "storage.port.reject",
@@ -166,7 +167,8 @@ class LocalDocumentStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
             with file_lock(
-                target.with_name(f"{target.name}.lock"), timeout=budget.timeout_seconds
+                self._checked_root() / DOCUMENT_STORE_LOCK,
+                timeout=budget.timeout_seconds,
             ):
                 current_version = 0
                 if target.is_file():

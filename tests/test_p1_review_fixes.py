@@ -208,41 +208,37 @@ class P1ReviewFixTests(unittest.TestCase):
         with self.assertRaises(BoundaryError):
             wiki_dir()
 
-    def test_3_fabricated_entries_are_stale_zero_confidence_without_evidence(
-        self,
-    ) -> None:
+    def test_3_provenance_decided_by_mechanical_git_only(self) -> None:
         extracts = self.root / "Extracts"
         extracts.mkdir()
-        for index, marker in enumerate(
-            ("编造", "部分编造", "fabricated", "partial_fabricated", "")
-        ):
+        for index, marker in enumerate(("编造", "部分编造", "fabricated", "")):
             (extracts / f"item-{index}.md").write_text(
                 f"# Topic {index}\nFacts {index} {marker}\nsource: sources/origin-{index}.md\n",
                 encoding="utf-8",
             )
         result = migrate_extracts(extracts, trace_id=TRACE_ID)
-        self.assertEqual(result.fabricated, 2)
-        self.assertEqual(result.partial_fabricated, 2)
-        report = json.loads(
-            (self.root / ".wiki-cache" / "migration-report.json").read_text(
-                encoding="utf-8"
+        self.assertEqual(result.stale, 4)
+        self.assertEqual(result.migrated, 4)
+        for rel in result.stale_items:
+            page = wiki_get(
+                next(
+                    item["target_path"]
+                    for item in json.loads(
+                        (self.root / ".wiki-cache" / "migration-report.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )["items"]
+                    if item.get("rel_path") == rel
+                )
             )
-        )
-        targets = {
-            item["rel_path"]: item["target_path"]
-            for item in report["items"]
-            if "target_path" in item
-        }
-        for rel in result.fabricated_items:
-            page = wiki_get(targets[rel])
             claim = page.claims[0]
             self.assertEqual(claim.status, ClaimStatus.STALE)
             self.assertEqual(claim.confidence, 0.0)
             self.assertEqual(claim.evidence, ())
             self.assertEqual(page.status, "stale")
-        hits = wiki_search("Facts", scope=ScopeRef("local", SCOPE), trace_id=TRACE_ID)
-        self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0].items[0].status, "active")
+        self.assertEqual(
+            wiki_search("Facts", scope=ScopeRef("local", SCOPE), trace_id=TRACE_ID), []
+        )
         docs = Path(__file__).resolve().parents[1] / "docs"
         for lang in ("zh", "en"):
             text = (docs / lang / "guides" / "operations.md").read_text(

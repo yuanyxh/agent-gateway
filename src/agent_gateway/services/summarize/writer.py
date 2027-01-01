@@ -9,6 +9,7 @@ from typing import Any
 from agent_gateway.core.conventions import new_trace_id
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
+from agent_gateway.core.memory_lifecycle import STATUS_ACTIVE, STATUS_HIDDEN
 from agent_gateway.core.memory_domain import (
     AccessPolicy,
     Claim,
@@ -25,9 +26,15 @@ from agent_gateway.core.principal import (
 )
 from agent_gateway.core.scope import bound_scope_id
 from agent_gateway.core.tenant import LOCAL_TENANT_ID, current_tenant_context
+from agent_gateway.core.types import BoundaryError
 from agent_gateway.services.storage.document import LocalDocumentStore
+from agent_gateway.services.storage.provenance import (
+    MEMORY_SOURCE_PREFIX,
+    merge_memory_source_refs,
+)
 from agent_gateway.services.storage.wiki import (
     extract_wiki_body,
+    parse_wiki_page,
     require_inside,
     wiki_root,
 )
@@ -46,6 +53,17 @@ from agent_gateway.services.summarize.textutil import _max_segment_similarity
 
 
 logger = _log_setup("summarize")
+_KNOWN_SOURCE_STATUSES = frozenset({STATUS_ACTIVE, *STATUS_HIDDEN, "unknown"})
+
+
+def _validated_source_status(source_status: str) -> str:
+    status = str(source_status or "unknown").strip()
+    if status not in _KNOWN_SOURCE_STATUSES:
+        logger.warning(
+            "unknown explicit source_status %r, treating as unknown", source_status
+        )
+        return "unknown"
+    return status
 
 
 def _collect_tags(memories: list[dict[str, Any]]) -> list[str]:
@@ -135,34 +153,61 @@ def _merged_body(
 
 
 def _wiki_page_for(
-    rel: str, title: str, body: str, max_excerpt_chars: int = 400
+    rel: str,
+    title: str,
+    body: str,
+    max_excerpt_chars: int = 400,
+    source_memory_ids: tuple[str, ...] | list[str] = (),
+    source_status: str = "unknown",
+    version: int = 1,
+    source_refs_truncated: bool = False,
 ) -> tuple[WikiPage, AccessPolicy, Diagnostics]:
     ctx = current_tenant_context()
     tenant = str(getattr(ctx, "tenant_id", LOCAL_TENANT_ID) or LOCAL_TENANT_ID)
     scope_id = bound_scope_id(None) or tenant_public_scope_id(tenant)
     scope = ScopeRef(tenant_id=tenant, scope_id=scope_id)
+    digest = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:12]
+    refs, truncated = merge_memory_source_refs(source_memory_ids)
+    negotiation = ["source_scope:batch"]
+    if truncated or source_refs_truncated:
+        negotiation.append("source_refs_truncated")
     diag = Diagnostics(
         trace_id=new_trace_id(),
         request_id="req-summarize",
         reason_code="",
+        negotiation=tuple(negotiation),
+    )
+    evidence_diag = Diagnostics(
+        trace_id=diag.trace_id,
+        request_id=diag.request_id,
+        reason_code="",
         negotiation=(),
     )
-    digest = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:12]
+    active_refs = (
+        set(refs) if _validated_source_status(source_status) == STATUS_ACTIVE else set()
+    )
+    linked = bool(active_refs)
+    claim_status = ClaimStatus.ACTIVE if linked else ClaimStatus.STALE
     claim = Claim(
         id=f"summary-{digest}",
         claim=body,
-        confidence=1.0,
-        source=rel,
+        confidence=1.0 if linked else 0.0,
+        source="",
         updated=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
-        status=ClaimStatus.ACTIVE,
-        evidence=(
+        status=claim_status,
+        evidence=tuple(
             Evidence(
-                id=f"ev-{digest}",
-                excerpt=body[:max_excerpt_chars],
-                source_ref=rel,
-                status="active",
-                diagnostics=diag,
-            ),
+                id=f"ev-{digest}-{index}",
+                excerpt=body[:max_excerpt_chars] if index == 0 else "",
+                source_ref=ref,
+                status=(
+                    ClaimStatus.ACTIVE.value
+                    if ref in active_refs
+                    else ClaimStatus.STALE.value
+                ),
+                diagnostics=evidence_diag,
+            )
+            for index, ref in enumerate(refs)
         ),
         diagnostics=diag,
     )
@@ -173,10 +218,10 @@ def _wiki_page_for(
         scope=scope,
         owner="summarize",
         acl=(tenant,),
-        version=1,
+        version=version,
         content_hash="",
         claims=(claim,),
-        status="active",
+        status=claim_status.value,
         diagnostics=diag,
     )
     access = AccessPolicy(
@@ -204,13 +249,46 @@ def _merge_into_file(
     today_str: str,
     is_append: bool,
     supersedes: bool = False,
+    source_memory_ids: tuple[str, ...] | list[str] = (),
+    source_status: str = "unknown",
 ) -> bool:
     """Write the body through DocumentStore as a frontmatter WikiPage."""
     resolved = _inside_extracts(filepath)
     body = _merged_body(resolved, title, content, today_str, is_append, supersedes)
     rel = resolved.relative_to(_wiki_root()).as_posix()
-    page, access, diag = _wiki_page_for(rel, title, body)
-    result = LocalDocumentStore().put(page, access=access, diagnostics=diag)
+    version = 1
+    expected_version: int | None = 0
+    linked_ids: tuple[str, ...] | list[str] = source_memory_ids
+    source_refs_truncated = False
+    if resolved.is_file():
+        try:
+            previous = parse_wiki_page(resolved)
+            version = previous.version + 1
+            expected_version = previous.version
+            history = [
+                item.source_ref
+                for claim in previous.claims
+                for item in claim.evidence
+                if item.source_ref.startswith(MEMORY_SOURCE_PREFIX)
+            ]
+            linked_ids, source_refs_truncated = merge_memory_source_refs(
+                linked_ids, history
+            )
+        except BoundaryError:
+            version = 1
+            expected_version = 0
+    page, access, diag = _wiki_page_for(
+        rel,
+        title,
+        body,
+        source_memory_ids=linked_ids,
+        source_status=source_status,
+        version=version,
+        source_refs_truncated=source_refs_truncated,
+    )
+    result = LocalDocumentStore().put(
+        page, access=access, diagnostics=diag, expected_version=expected_version
+    )
     if not result.ok:
         raise ValueError(f"wiki write rejected: {result.reason_code}")
     return True
@@ -242,6 +320,7 @@ def _write_articles_v2(
     today_str: str,
     all_tags: list[str],
     source_memory_ids: list[str] | None = None,
+    source_status: str = "unknown",
 ) -> dict[str, str]:
     """Phase 2 write: merge/fallback_merge write directly to the judged target; new goes
     through resolve_target_file's fallback to prevent collisions.
@@ -252,6 +331,12 @@ def _write_articles_v2(
     then fallback_merge); the write layer re-checks against the on-disk content before persisting."""
     updated: dict[str, str] = {}
     wiki_root = sum_constants.extracts_dir()
+    cold_confidence = (
+        1.0
+        if _validated_source_status(source_status) == STATUS_ACTIVE
+        and source_memory_ids
+        else 0.0
+    )
     for item in results:
         try:
             if item["action"] in ("merge", "fallback_merge"):
@@ -285,6 +370,8 @@ def _write_articles_v2(
                 today_str,
                 is_append,
                 supersedes=bool(item.get("supersedes", False)),
+                source_memory_ids=source_memory_ids or (),
+                source_status=source_status,
             )
             if not ok:
                 continue
@@ -304,7 +391,7 @@ def _write_articles_v2(
                     source_file=str(filepath),
                     category=filepath.parent.name or "wiki",
                     tags=all_tags,
-                    confidence=1.0,
+                    confidence=cold_confidence,
                     source_memory_ids=source_memory_ids,
                 )
             except Exception as e:
@@ -317,7 +404,7 @@ def _write_articles_v2(
                     str(filepath),
                     filepath.parent.name or "wiki",
                     tags=all_tags,
-                    confidence=1.0,
+                    confidence=cold_confidence,
                     source_memory_ids=source_memory_ids,
                 )
         except Exception as e:
