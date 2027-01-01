@@ -201,6 +201,7 @@ class Event(StrEnum):
     USAGE_SCOPE_MISSING = "usage_scope_missing"
     SCOPE_REBUILD = "scope_rebuild"
     AGENT_ID_UNVERIFIED = "agent_id_unverified"
+    STORAGE_ADMIN_AUDIT = "storage.admin.audit"
     STORAGE_PORT_CALL = "storage.port.call"
     STORAGE_PORT_REJECT = "storage.port.reject"
     STORAGE_PORT_BUDGET_EXCEEDED = "storage.port.budget_exceeded"
@@ -1667,20 +1668,24 @@ def _build_specs() -> tuple[EventSpec, ...]:
         Event.STORAGE_PORT_CALL,
         Event.STORAGE_PORT_REJECT,
         Event.STORAGE_PORT_BUDGET_EXCEEDED,
+        Event.STORAGE_ADMIN_AUDIT,
     ):
+        required = [
+            "event",
+            "trace_id",
+            "request_id",
+            "reason_code",
+            "elapsed_ms",
+        ]
+        if name == Event.STORAGE_ADMIN_AUDIT:
+            required.append("action")
         specs.append(
             EventSpec(
                 name=name.value,
                 channel="server",
                 format="kv",
                 marker="",
-                required_fields=[
-                    "event",
-                    "trace_id",
-                    "request_id",
-                    "reason_code",
-                    "elapsed_ms",
-                ],
+                required_fields=required,
             )
         )
     return tuple(specs)
@@ -1728,6 +1733,7 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "storage.port.call",
             "storage.port.reject",
             "storage.port.budget_exceeded",
+            "storage.admin.audit",
         ],
         rotation="general.logMaxSize/general.logBackupCount",
         privacy_tier="standard",

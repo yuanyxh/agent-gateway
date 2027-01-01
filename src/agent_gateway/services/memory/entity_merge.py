@@ -14,7 +14,8 @@ from typing import Any
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
-from agent_gateway.core.tenant import current_tenant_context
+from agent_gateway.core.principal import personal_scope_id
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.core.types import parse_json_object
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import facts as fact_rules
@@ -368,6 +369,25 @@ async def judge_merge_candidate(
     }
 
 
+def _merge_scope_id(
+    connection: sqlite3.Connection,
+    source_id: str,
+    target_id: str,
+    metadata: dict[str, Any] | None,
+) -> str:
+    explicit = str((metadata or {}).get("scope_id") or "").strip()
+    if explicit:
+        return explicit
+    for entity_id in (source_id, target_id):
+        row = connection.execute(
+            "SELECT scope_id FROM entities WHERE entity_id=?", (entity_id,)
+        ).fetchone()
+        if row and str(row[0] or "").strip():
+            return str(row[0]).strip()
+    ctx = current_tenant_context() or TenantContext.default_local()
+    return personal_scope_id(ctx.tenant_id, ctx.user_id)
+
+
 def _insert_merge_record(
     connection: sqlite3.Connection,
     source_id: str,
@@ -390,7 +410,7 @@ def _insert_merge_record(
             score,
             now,
             json.dumps(metadata or {}, ensure_ascii=False),
-            str((metadata or {}).get("scope_id") or ""),
+            _merge_scope_id(connection, source_id, target_id, metadata),
         ),
     )
     return int(cursor.lastrowid or 0)

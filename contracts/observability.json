@@ -39,7 +39,8 @@
         "scope_rebuild",
         "storage.port.call",
         "storage.port.reject",
-        "storage.port.budget_exceeded"
+        "storage.port.budget_exceeded",
+        "storage.admin.audit"
       ],
       "rotation": "general.logMaxSize/general.logBackupCount",
       "privacy_tier": "standard"
@@ -808,6 +809,25 @@
           "request_id",
           "reason_code",
           "elapsed_ms",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
+        ],
+        "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "storage.admin.audit": {
+        "format": "kv",
+        "marker": "",
+        "required_fields": [
+          "event",
+          "trace_id",
+          "request_id",
+          "reason_code",
+          "elapsed_ms",
+          "action",
           "tenant_id",
           "user_id",
           "scope_id",

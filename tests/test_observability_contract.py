@@ -180,6 +180,7 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "storage.port.call",
                 "storage.port.reject",
                 "storage.port.budget_exceeded",
+                "storage.admin.audit",
             },
         )
         self.assertEqual(

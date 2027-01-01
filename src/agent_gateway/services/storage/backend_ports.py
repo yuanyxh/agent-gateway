@@ -390,15 +390,96 @@ memory_store_port: Any = _MemoryStoreModuleProxy()
 
 
 def register_backend_ports() -> None:
+    from agent_gateway.core.memory_domain import DomainBoundaryError
     from agent_gateway.services.storage import register_port
+    from agent_gateway.services.storage.document import LocalDocumentStore
+    from agent_gateway.services.storage.enterprise_connection import (
+        DRIVER_ENTERPRISE,
+        EnterpriseConnection,
+    )
+    from agent_gateway.services.storage.local_ports import (
+        LocalBlobStore,
+        LocalEmbedder,
+        LocalGraphStore,
+        LocalMemoryStore,
+        LocalOutbox,
+        LocalPolicy,
+        LocalProjectGraphStore,
+        LocalQualityStore,
+        LocalReranker,
+        LocalSchedulerLease,
+        LocalUsageStore,
+        LocalVectorIndex,
+    )
 
-    factories: dict[str, type[_LocalPort]] = {
-        "MemoryStore": BackendMemoryStore,
-        "VectorIndex": BackendVectorIndex,
-        "Embedder": BackendEmbedder,
-        "Outbox": BackendOutbox,
-        "SchedulerLease": BackendSchedulerLease,
-        "QualityStore": BackendQualityStore,
+    local_factories: dict[str, type] = {
+        "MemoryStore": LocalMemoryStore,
+        "VectorIndex": LocalVectorIndex,
+        "GraphStore": LocalGraphStore,
+        "DocumentStore": LocalDocumentStore,
+        "BlobStore": LocalBlobStore,
+        "Outbox": LocalOutbox,
+        "SchedulerLease": LocalSchedulerLease,
+        "UsageStore": LocalUsageStore,
+        "QualityStore": LocalQualityStore,
+        "ProjectGraphStore": LocalProjectGraphStore,
+        "Policy": LocalPolicy,
+        "Embedder": LocalEmbedder,
+        "Reranker": LocalReranker,
     }
-    for name, adapter in factories.items():
+    for name, adapter in local_factories.items():
+        register_port(name, _make_backend_factory(adapter))
+
+    try:
+        enterprise = EnterpriseConnection.from_config().driver == DRIVER_ENTERPRISE
+    except DomainBoundaryError:
+        enterprise = True
+    if enterprise:
+        from agent_gateway.services.storage.enterprise_aux import (
+            EnterpriseEmbedder,
+            EnterpriseGraphStore,
+            EnterprisePolicy,
+            EnterpriseProjectGraphStore,
+            EnterpriseQualityStore,
+            EnterpriseReranker,
+            EnterpriseUsageStore,
+        )
+        from agent_gateway.services.storage.enterprise_document import (
+            EnterpriseBlobStore,
+            EnterpriseDocumentStore,
+        )
+        from agent_gateway.services.storage.enterprise_relational import (
+            EnterpriseMemoryStore,
+            EnterpriseOutbox,
+            EnterpriseSchedulerLease,
+        )
+        from agent_gateway.services.storage.enterprise_vector import (
+            EnterpriseVectorIndex,
+        )
+
+        register_backend: dict[str, type] = {
+            "MemoryStore": EnterpriseMemoryStore,
+            "VectorIndex": EnterpriseVectorIndex,
+            "GraphStore": EnterpriseGraphStore,
+            "DocumentStore": EnterpriseDocumentStore,
+            "BlobStore": EnterpriseBlobStore,
+            "Outbox": EnterpriseOutbox,
+            "SchedulerLease": EnterpriseSchedulerLease,
+            "UsageStore": EnterpriseUsageStore,
+            "QualityStore": EnterpriseQualityStore,
+            "ProjectGraphStore": EnterpriseProjectGraphStore,
+            "Policy": EnterprisePolicy,
+            "Embedder": EnterpriseEmbedder,
+            "Reranker": EnterpriseReranker,
+        }
+    else:
+        register_backend = {
+            "MemoryStore": BackendMemoryStore,
+            "VectorIndex": BackendVectorIndex,
+            "Embedder": BackendEmbedder,
+            "Outbox": BackendOutbox,
+            "SchedulerLease": BackendSchedulerLease,
+            "QualityStore": BackendQualityStore,
+        }
+    for name, adapter in register_backend.items():
         register_port(name, _make_backend_factory(adapter))

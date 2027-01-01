@@ -18,6 +18,7 @@ from agent_gateway.core.conventions import (
     ERROR_INTERNAL,
     ERROR_INVALID_REQUEST,
     ERROR_LLM_UNAVAILABLE,
+    ERROR_CAPABILITY_UNSUPPORTED,
     ERROR_RATE_LIMITED,
     ERROR_UNAUTHORIZED,
     HEALTH_STATUS_DEGRADED,
@@ -27,6 +28,7 @@ from agent_gateway.core.conventions import (
     error_http_status,
     success_envelope,
 )
+from agent_gateway.core.conventions import new_trace_id
 from agent_gateway.core.numbers import optional_float, optional_int
 from agent_gateway.core.principal import ScopeError, validate_scope_id
 from agent_gateway.core.scope import current_principal
@@ -240,6 +242,129 @@ async def api_prompts_reload(request: Request) -> JSONResponse:
     return JSONResponse(success_envelope(cleared=cleared))
 
 
+async def _storage_admin_body(request: Request) -> dict[str, Any]:
+    if request.method == "GET":
+        return {}
+    raw = await request.body()
+    if not raw.strip():
+        return {}
+    try:
+        body = await request.json()
+    except Exception:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _storage_admin_response(result: dict[str, Any], *, path: str = "") -> JSONResponse:
+    if path == "/api/storage/health":
+        status = 503 if not result.get("ready", False) else 200
+        return JSONResponse(result, status_code=status)
+    reason = str(result.get("reason_code") or "")
+    if not result.get("ok"):
+        try:
+            status = (
+                501
+                if reason == ERROR_CAPABILITY_UNSUPPORTED
+                else error_http_status(reason, "storage") or 400
+            )
+        except (KeyError, ValueError):
+            reason = ERROR_INVALID_REQUEST
+            status = 400
+        return JSONResponse(error_envelope(reason, detail=reason), status_code=status)
+    return JSONResponse(result)
+
+
+async def _storage_admin_call(
+    operation: Callable[..., dict[str, Any]],
+    *args: Any,
+    path: str,
+) -> JSONResponse:
+    from agent_gateway.core.memory_domain import DomainBoundaryError
+    from agent_gateway.services.storage import admin as storage_admin
+    from agent_gateway.services.storage.enterprise_connection import EnterpriseDbError
+
+    denied = _admin_denied()
+    if denied is not None:
+        storage_admin.audit(
+            "denied",
+            trace_id=new_trace_id(),
+            request_id="req-storage-admin",
+            reason_code=ERROR_UNAUTHORIZED,
+        )
+        return denied
+    try:
+        result = await asyncio.to_thread(operation, *args)
+    except DomainBoundaryError as exc:
+        storage_admin.audit(
+            "request",
+            trace_id=exc.trace_id or new_trace_id(),
+            request_id="req-storage-admin",
+            reason_code=str(exc.reason_code or ERROR_INVALID_REQUEST),
+        )
+        reason = str(exc.reason_code or ERROR_INVALID_REQUEST)
+        return JSONResponse(
+            error_envelope(reason, detail="invalid storage configuration"),
+            status_code=501 if reason == ERROR_CAPABILITY_UNSUPPORTED else 400,
+        )
+    except (EnterpriseDbError, ValueError, TypeError):
+        tid = new_trace_id()
+        storage_admin.audit(
+            "request",
+            trace_id=tid,
+            request_id="req-storage-admin",
+            reason_code=ERROR_INVALID_REQUEST,
+        )
+        return JSONResponse(
+            error_envelope(ERROR_INVALID_REQUEST, detail=ERROR_INVALID_REQUEST),
+            status_code=400,
+        )
+    return _storage_admin_response(result, path=path)
+
+
+async def api_storage_health(request: Request) -> JSONResponse:
+    from agent_gateway.services.storage import admin
+
+    return await _storage_admin_call(admin.admin_health, path="/api/storage/health")
+
+
+async def api_storage_capabilities(request: Request) -> JSONResponse:
+    from agent_gateway.services.storage import admin
+
+    return await _storage_admin_call(
+        admin.admin_capabilities, path="/api/storage/capabilities"
+    )
+
+
+async def api_storage_migrate(request: Request) -> JSONResponse:
+    from agent_gateway.services.storage import admin
+
+    return await _storage_admin_call(
+        admin.admin_migrate,
+        await _storage_admin_body(request),
+        path="/api/storage/migrate",
+    )
+
+
+async def api_storage_backup(request: Request) -> JSONResponse:
+    from agent_gateway.services.storage import admin
+
+    return await _storage_admin_call(
+        admin.admin_backup,
+        await _storage_admin_body(request),
+        path="/api/storage/backup",
+    )
+
+
+async def api_storage_restore(request: Request) -> JSONResponse:
+    from agent_gateway.services.storage import admin
+
+    return await _storage_admin_call(
+        admin.admin_restore,
+        await _storage_admin_body(request),
+        path="/api/storage/restore",
+    )
+
+
 REST_ROUTES = [
     Route("/api/prompts/reload", endpoint=api_prompts_reload, methods=["POST"]),
     Route("/api/summarize", endpoint=api_summarize, methods=["POST"]),
@@ -252,6 +377,15 @@ REST_ROUTES = [
         methods=["POST"],
     ),
     Route("/api/quality/stats", endpoint=api_quality_stats, methods=["GET"]),
+    Route("/api/storage/health", endpoint=api_storage_health, methods=["GET"]),
+    Route(
+        "/api/storage/capabilities",
+        endpoint=api_storage_capabilities,
+        methods=["GET"],
+    ),
+    Route("/api/storage/migrate", endpoint=api_storage_migrate, methods=["POST"]),
+    Route("/api/storage/backup", endpoint=api_storage_backup, methods=["POST"]),
+    Route("/api/storage/restore", endpoint=api_storage_restore, methods=["POST"]),
 ]
 
 MEMORY_REST_SPECS: tuple[tuple[str, tuple[str, ...], str], ...] = (

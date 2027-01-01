@@ -11,7 +11,8 @@ from typing import Any
 from agent_gateway.core import config
 from agent_gateway.core.config import cfg_float, cfg_int
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.principal import personal_scope_id
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.services.memory import forgetting, network, store
 
 logger = setup_logging("server")
@@ -205,13 +206,17 @@ def reinforce_memory(
     tuning = _tuning(context)
     resolved_delta = tuning.access_reinforce if delta is None else delta
     with store.connect(db_path) as connection:
-        if (
-            connection.execute(
-                "SELECT 1 FROM memory_nodes WHERE node_id=? LIMIT 1", (node_id,)
-            ).fetchone()
-            is None
-        ):
+        node = connection.execute(
+            "SELECT owner_scope_id, visibility_scope_id FROM memory_nodes "
+            "WHERE node_id=? LIMIT 1",
+            (node_id,),
+        ).fetchone()
+        if node is None:
             return 0.0
+        scope_id = str(node[0] or node[1] or "").strip()
+        if not scope_id:
+            ctx = context or current_tenant_context() or TenantContext.default_local()
+            scope_id = personal_scope_id(ctx.tenant_id, ctx.user_id)
         previous = connection.execute(
             "SELECT stability, difficulty, last_activated_at FROM memory_activation "
             "WHERE node_id=?",
@@ -220,16 +225,18 @@ def reinforce_memory(
         row = connection.execute(
             """
             INSERT INTO memory_activation
-              (node_id, strength, tier, activation_count, last_activated_at)
-            VALUES (?, ?, 'active', 1, ?)
+              (node_id, strength, tier, activation_count, last_activated_at, scope_id)
+            VALUES (?, ?, 'active', 1, ?, ?)
             ON CONFLICT(node_id) DO UPDATE SET
               strength=MIN(1.0, memory_activation.strength
                            + ? * (1.0 - memory_activation.strength)),
               activation_count=memory_activation.activation_count + 1,
-              last_activated_at=excluded.last_activated_at
+              last_activated_at=excluded.last_activated_at,
+              scope_id=CASE WHEN excluded.scope_id != ''
+                THEN excluded.scope_id ELSE memory_activation.scope_id END
             RETURNING strength
             """,
-            (node_id, resolved_delta, now.isoformat(), resolved_delta),
+            (node_id, resolved_delta, now.isoformat(), scope_id, resolved_delta),
         ).fetchone()
         if config.memory_brain_forgetting(context):
             stability = float(previous[0] or 0.0) if previous else 0.0

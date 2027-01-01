@@ -44,15 +44,11 @@ def _usage_scope_sql(request: web.Request) -> tuple[str, list[object], TenantCon
 
 
 def _models_schema_for(request: web.Request) -> str:
-    """The protocol format of the model-discovery response. The criterion is taken from
-    **protocol-level request headers**, not the UA:
+    """The protocol format of the model-discovery response, from request headers only:
 
-    - carries `anthropic-version` (the Anthropic SDK / Claude Code sends it on every request) → anthropic
-    - carries `Authorization: Bearer ...` (the OpenAI SDK's auth method) → openai
-    - neither → falls back to anthropic for the `/open/*` compatibility entry, and logs info
-
-    The UA is a client product fingerprint, unrelated to the protocol; using it to judge the
-    protocol is exactly the kind of approach this stage aims to eliminate.
+    - carries `anthropic-version` → anthropic
+    - carries `Authorization: Bearer ...` → openai
+    - neither → falls back to anthropic for the `/open/*` compatibility entry
     """
     if request.headers.get("anthropic-version"):
         return "anthropic"
@@ -71,15 +67,8 @@ def _models_schema_for(request: web.Request) -> str:
 
 
 async def _handle_models(request: web.Request) -> web.Response:
-    """GET /v1/models (or /open/v1/models): return all provider models.
-
-    The same endpoint must serve clients of both protocols, and the response schema differs:
-    - Anthropic (Claude Code's /model selector): `{data:[{type,id,display_name,
-      created_at}], has_more, first_id, last_id}`
-    - OpenAI (SDK `models.list()`): `{object:"list", data:[{id,object:"model",
-      created, owned_by}]}`
-
-    Providing only one would make the other protocol's SDK fail to parse.
+    """GET /v1/models (or /open/v1/models): return provider models in the
+    caller's protocol schema so both client SDKs can parse the response.
     """
     cfg = get_proxy_config()
     entries: list[tuple[str, str]] = [

@@ -50,6 +50,11 @@
 | POST | `/api/quality/score` | 单篇内容质量评分 |
 | POST | `/api/quality/score_batch` | 批量质量评分与统计 |
 | GET | `/api/quality/stats` | 读取质量评分统计 |
+| GET | `/api/storage/health` | 查询企业存储后端健康与就绪状态（admin） |
+| GET | `/api/storage/capabilities` | 查询 13 个存储端口的能力与预算策略（admin） |
+| POST | `/api/storage/migrate` | 按游标从本地快照导入并自动备份（admin） |
+| POST | `/api/storage/backup` | 按游标分批导出记忆记录（admin） |
+| POST | `/api/storage/restore` | 幂等恢复记忆记录并支持游标续跑（admin） |
 | POST | `/api/memory/add_knowledge` | 向冷层写入一条知识 |
 | GET | `/api/memories/recent` | 分页列出近期记忆 |
 | POST | `/api/memories/processed` | 设置或清除记忆处理位 |

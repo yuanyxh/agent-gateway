@@ -276,12 +276,9 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
     """Send the prepared request upstream, stream the response back, and record usage."""
     # Forward headers (pass through, but replace the auth key by provider)
     #
-    # accept-encoding is the **exception**: the client's value is not passed through (Claude
-    # Code declares `gzip, deflate, br, zstd`); instead this process declares the whitelist it
-    # can decode — see the comment on UPSTREAM_ACCEPT_ENCODING. Skip it and then assign it
-    # explicitly, both needed: assigning without skipping leaves both `accept-encoding` (the
-    # client's original) and `Accept-Encoding` (the whitelist) keys in the dict, and both
-    # headers get sent.
+    # accept-encoding is the exception: do not pass through the client's value;
+    # declare this process's own decodable whitelist instead. Skip and then set it
+    # explicitly, or both keys remain in the dict and both headers get sent.
     headers = {}
     skip_headers = {
         "host",
@@ -319,13 +316,9 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
 
     start_time = time.monotonic()
 
-    # 503 transient retry: the upstream (deepseek etc. providers) occasionally returns 503
-    # ("temporarily unavailable"). When it hits an agent client's safety classification call
-    # it causes that client's key operations to be blocked (the failure is client-independent;
-    # the early observations came from Claude Code).
-    # The policy values come from llm_client (**single authority**): the same class of failure
-    # must be handled in both "main forwarding" and "LLM calls", and writing a copy in each
-    # place inevitably drifts; a change must take effect globally from one place.
+    # 503 transient retry: some upstreams return 503 ("temporarily unavailable")
+    # for agent safety-classification calls. Policy values come from llm_client
+    # (single authority), shared with LLM calls to avoid drift.
     retry_max = llm_client.DEFAULT_RETRY_503_MAX
     retry_delay = llm_client.DEFAULT_RETRY_503_DELAY
     transient_retries = 0
@@ -476,9 +469,8 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     # large since_last_chunk_ms, the latter near 0.
                     last_chunk_at = time.monotonic()
 
-                    # The response must be converted whenever the provider protocol differs
-                    # from the client's: openai → anthropic (Claude Code scenario) or the
-                    # reverse (an OpenAI-protocol client reaching an anthropic provider).
+                    # Convert responses whenever the provider protocol differs
+                    # from the client's, in either direction.
                     converter = None
                     # Raw upstream response kept for usage accounting after conversion.
                     upstream_usage_body: dict[str, Any] | None = None
@@ -948,7 +940,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                         )
                     )
 
-                    # Temporary enhancement: record the >=400 error response body, to locate the specific error of deepseek's context over-limit 400
+                    # Record >=400 error response bodies for upstream failure diagnosis.
                     if upstream_resp.status >= 400 and sse_bytes:
                         logger.warning(
                             json.dumps(

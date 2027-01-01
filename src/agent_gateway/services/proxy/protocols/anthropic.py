@@ -74,8 +74,8 @@ def _tool_result_parts(content: object) -> tuple[ir.TextPart | ir.ImagePart, ...
     """Normalize Anthropic tool_result content to text/image parts.
 
     Blocks that have no cross-protocol equivalent (notably `tool_reference` from
-    Claude Code's deferred tool loading) are degraded to descriptive text so the
-    converted request stays valid for OpenAI-compatible routes.
+    deferred tool loading) are degraded to descriptive text so the converted
+    request stays valid for OpenAI-compatible routes.
     """
     if isinstance(content, str):
         return (ir.TextPart(content),) if content else ()

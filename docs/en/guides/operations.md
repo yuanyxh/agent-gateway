@@ -190,6 +190,22 @@ Use `--help` for the full option list.
 | `memory_network_migrate.py` | Migrate the memory graph into the neuron network or reconcile membership | `--db`, `--apply`, `--reconcile` |
 | `memory_network_rollback.py` | Disable, export, import, or drop network tables | `--db`, `--disable`, `--export-network`, `--import-network`; `--drop-network` also needs `--export-network`, `--disable`, and `--confirm` |
 
+## Enterprise Storage Backend
+
+Setting `storage.backend.driver: enterprise` (or `STORAGE_BACKEND_DRIVER=enterprise`) switches all 13 storage ports to PostgreSQL 16 + pgvector 0.8 and S3-compatible object storage; the default `local` keeps the local reference adapter and never migrates existing files automatically. Connection settings and credentials come only from explicit configuration: `storage.backend.pgDsn`, `storage.backend.bucket`, `storage.backend.s3Endpoint`, `storage.backend.s3Region`, `storage.backend.s3AccessKey`, `storage.backend.s3SecretKey` (matching `STORAGE_*` environment variables). Missing DSN or bucket fails explicitly without falling back to local. A single object is capped at 5 MB; oversize writes are rejected with cursor continuation details.
+
+Apply `enterprise_schema.sql` before first use to create tables, indexes, and row-level security policies. All five administration endpoints require the admin role; non-admin calls return 403 `unauthorized`:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/storage/health` | Backend health and readiness; 2 s timeout, three consecutive failures mark not ready (503) |
+| `GET /api/storage/capabilities` | Capability matrix and budget policy for all 13 ports |
+| `POST /api/storage/migrate` | Cursor-based import from local JSONL snapshots; first batch creates a `.bak-p2-migrate-<timestamp>` backup |
+| `POST /api/storage/backup` | Cursor-based export of memory records |
+| `POST /api/storage/restore` | Idempotent restore with cursor continuation; `items` carries the full list, `cursor` is the current batch offset |
+
+Administrative calls (including 403 denials) emit `storage.admin.audit`; port calls emit `storage.port.call` / `storage.port.reject` / `storage.port.budget_exceeded`. Logs never contain DSNs, credentials, or memory content. To roll back, set `storage.backend.driver` back to `local` and restart; local data directories and the enterprise database never overwrite each other.
+
 ## Related Documentation
 
 - [Troubleshooting](../troubleshooting.md)

@@ -261,7 +261,7 @@ def _join_bounded(parts: list[str], max_chars: int) -> str:
 def extract_request_context(
     body: dict[str, Any], *, context: TenantContext | None = None
 ) -> dict[str, Any]:
-    """Extract context information from the Claude Code request body."""
+    """Extract context information from the request body."""
     client = client_text(context)
     ctx: dict[str, Any] = {
         "request_type": "conversation",

@@ -25,6 +25,7 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.28.0",
+    "psycopg[binary]>=3.2,<4",
     "PyJWT>=2.8,<3",
     "cryptography>=42",
     "pathspec>=1.1",

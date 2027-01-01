@@ -28,7 +28,7 @@
     "time_format": "UTC RFC3339 milliseconds",
     "trace_header": "X-Trace-Id"
   },
-  "route_count": 42,
+  "route_count": 47,
   "services": [
     "mcp",
     "mesh",
@@ -1485,6 +1485,252 @@
       "error_codes": [],
       "status_codes": [
         200
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/storage/health",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_storage_health",
+      "transport": "starlette",
+      "auth": "admin",
+      "request": {},
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "driver": "string",
+          "ready": "boolean",
+          "failures": "integer",
+          "reason_code": "string",
+          "trace_id": "string",
+          "request_id": "string"
+        }
+      },
+      "error_codes": [
+        "budget_exceeded",
+        "capability_unsupported",
+        "invalid_request",
+        "scope_invalid",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        403,
+        501,
+        503
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/storage/capabilities",
+      "methods": [
+        "GET"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_storage_capabilities",
+      "transport": "starlette",
+      "auth": "admin",
+      "request": {},
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "driver": "string",
+          "ports": "object",
+          "reason_code": "string",
+          "trace_id": "string",
+          "request_id": "string"
+        }
+      },
+      "error_codes": [
+        "budget_exceeded",
+        "capability_unsupported",
+        "invalid_request",
+        "scope_invalid",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        400,
+        403,
+        501
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/storage/migrate",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_storage_migrate",
+      "transport": "starlette",
+      "auth": "admin",
+      "request": {
+        "body": {
+          "source": {
+            "type": "string",
+            "required": true
+          },
+          "cursor": {
+            "type": "string",
+            "default": ""
+          },
+          "limit": {
+            "type": "integer",
+            "default": 200,
+            "min": 0,
+            "max": 200
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "reason_code": "string",
+          "trace_id": "string",
+          "request_id": "string",
+          "backup": "string",
+          "processed": "integer",
+          "total": "integer",
+          "next_cursor": "string",
+          "truncated": "boolean"
+        }
+      },
+      "error_codes": [
+        "budget_exceeded",
+        "capability_unsupported",
+        "invalid_request",
+        "scope_invalid",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        400,
+        403,
+        501
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/storage/backup",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_storage_backup",
+      "transport": "starlette",
+      "auth": "admin",
+      "request": {
+        "body": {
+          "cursor": {
+            "type": "string",
+            "default": ""
+          },
+          "limit": {
+            "type": "integer",
+            "default": 200,
+            "min": 0,
+            "max": 200
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "reason_code": "string",
+          "trace_id": "string",
+          "request_id": "string",
+          "snapshot_version": "integer",
+          "items": "array",
+          "total": "integer",
+          "next_cursor": "string",
+          "truncated": "boolean"
+        }
+      },
+      "error_codes": [
+        "budget_exceeded",
+        "capability_unsupported",
+        "invalid_request",
+        "scope_invalid",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        400,
+        403,
+        501
+      ],
+      "streaming": false,
+      "sse": false
+    },
+    {
+      "path": "/api/storage/restore",
+      "methods": [
+        "POST"
+      ],
+      "service": "mcp",
+      "kind": "rest",
+      "handler": "api_storage_restore",
+      "transport": "starlette",
+      "auth": "admin",
+      "request": {
+        "body": {
+          "items": {
+            "type": "array",
+            "required": true
+          },
+          "cursor": {
+            "type": "string",
+            "default": ""
+          },
+          "limit": {
+            "type": "integer",
+            "default": 200,
+            "min": 0,
+            "max": 200
+          }
+        }
+      },
+      "response": {
+        "format": "json",
+        "fields": {
+          "ok": "boolean",
+          "reason_code": "string",
+          "trace_id": "string",
+          "request_id": "string",
+          "processed": "integer",
+          "total": "integer",
+          "next_cursor": "string",
+          "truncated": "boolean"
+        }
+      },
+      "error_codes": [
+        "budget_exceeded",
+        "capability_unsupported",
+        "invalid_request",
+        "scope_invalid",
+        "unauthorized"
+      ],
+      "status_codes": [
+        200,
+        400,
+        403,
+        501
       ],
       "streaming": false,
       "sse": false

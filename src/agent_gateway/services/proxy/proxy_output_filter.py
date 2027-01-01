@@ -37,10 +37,8 @@ API_OPENAI = "openai"
 API_RESPONSES = "responses"
 
 
-#: Built-in shell tool names. The name differs across clients
-#: (Gemini=`run_shell_command`, Cursor=`run_terminal_cmd`, Codex=`local_shell`), so this
-#: is only a **fallback list**; the real criterion is the `command` in the input (a
-#: protocol-level fact). Config can supplement it incrementally.
+#: Fallback shell tool names; each agent client uses its own tool name.
+#: The real criterion is the `command` field in the input. Config can extend this list.
 SHELL_TOOLS_DEFAULT = ("Bash",)
 
 DEFAULT_MAX_BYTES = 8000

@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 389,
+  "key_count": 396,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -74,6 +74,135 @@
       "type": "string",
       "default": "",
       "env": "SUMMARY_MODEL",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "storage.backend.driver": {
+      "path": "storage.backend.driver",
+      "type": "string",
+      "default": "local",
+      "env": "STORAGE_BACKEND_DRIVER",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": [
+        "local",
+        "enterprise"
+      ],
+      "nullable": false,
+      "constraints": {},
+      "description": "storage backend selected by explicit configuration"
+    },
+    "storage.backend.pgDsn": {
+      "path": "storage.backend.pgDsn",
+      "type": "string",
+      "default": "",
+      "env": "STORAGE_PG_DSN",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "storage.backend.bucket": {
+      "path": "storage.backend.bucket",
+      "type": "string",
+      "default": "",
+      "env": "STORAGE_BUCKET",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "storage.backend.s3Endpoint": {
+      "path": "storage.backend.s3Endpoint",
+      "type": "string",
+      "default": "",
+      "env": "STORAGE_S3_ENDPOINT",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "storage.backend.s3Region": {
+      "path": "storage.backend.s3Region",
+      "type": "string",
+      "default": "",
+      "env": "STORAGE_S3_REGION",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "storage.backend.s3AccessKey": {
+      "path": "storage.backend.s3AccessKey",
+      "type": "string",
+      "default": "",
+      "env": "STORAGE_S3_ACCESS_KEY",
+      "env_serialization": "text",
+      "yaml_fallback": true,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "storage.backend.s3SecretKey": {
+      "path": "storage.backend.s3SecretKey",
+      "type": "string",
+      "default": "",
+      "env": "STORAGE_S3_SECRET_KEY",
       "env_serialization": "text",
       "yaml_fallback": true,
       "owner": "shared",
@@ -7838,7 +7967,7 @@
       ]
     },
     "shared": {
-      "count": 133,
+      "count": 140,
       "keys": [
         "language",
         "llm.model",
@@ -7972,7 +8101,14 @@
         "server.proxy.providers",
         "server.proxy.responseAnnotationEnabled",
         "server.proxy.strictRouting",
-        "server.proxy.toolOutputDedup"
+        "server.proxy.toolOutputDedup",
+        "storage.backend.bucket",
+        "storage.backend.driver",
+        "storage.backend.pgDsn",
+        "storage.backend.s3AccessKey",
+        "storage.backend.s3Endpoint",
+        "storage.backend.s3Region",
+        "storage.backend.s3SecretKey"
       ]
     }
   },

@@ -146,6 +146,21 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     add(_key("llm.model", "", type_="string"))
     add(
         _key(
+            "storage.backend.driver",
+            "local",
+            type_="string",
+            enum=["local", "enterprise"],
+            description="storage backend selected by explicit configuration",
+        )
+    )
+    add(_key("storage.backend.pgDsn", "", type_="string"))
+    add(_key("storage.backend.bucket", "", type_="string"))
+    add(_key("storage.backend.s3Endpoint", "", type_="string"))
+    add(_key("storage.backend.s3Region", "", type_="string"))
+    add(_key("storage.backend.s3AccessKey", "", type_="string"))
+    add(_key("storage.backend.s3SecretKey", "", type_="string"))
+    add(
+        _key(
             "notes.dir",
             "",
             type_="string",

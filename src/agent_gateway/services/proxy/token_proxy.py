@@ -338,11 +338,8 @@ def create_app(
     *,
     contexts: list[TenantContext] | None = None,
 ) -> web.Application:
-    # aiohttp's default client_max_size is only 1MB; once a Claude Code request body
-    # (including CLAUDE.md/skills/MCP tool definitions) exceeds it, it directly returns
-    # 413 "Maximum request body size exceeded" and never reaches the upstream.
-    # Set 64MB for headroom, with the client's 32MB check as a fallback; the proxy is no
-    # longer the bottleneck.
+    # The default 1 MB limit is too small for downstream requests; exceeding it
+    # returns 413 before forwarding. Allow 64 MB so the proxy is not the bottleneck.
     selected = _proxy_contexts(context, contexts)
     resolver = MembershipResolver(selected)
     app = web.Application(client_max_size=64 * 1024 * 1024)

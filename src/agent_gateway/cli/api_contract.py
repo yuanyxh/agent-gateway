@@ -882,6 +882,126 @@ def _routes() -> list[dict[str, Any]]:
         )
     )
 
+    storage_errors = sorted([*ERROR_NAMESPACES["storage"], "unauthorized"])
+    routes.append(
+        _route(
+            "/api/storage/health",
+            ("GET",),
+            service="mcp",
+            handler="api_storage_health",
+            response={
+                "format": "json",
+                "fields": {
+                    "ok": "boolean",
+                    "driver": "string",
+                    "ready": "boolean",
+                    "failures": "integer",
+                    "reason_code": "string",
+                    "trace_id": "string",
+                    "request_id": "string",
+                },
+            },
+            errors=storage_errors,
+            auth="admin",
+            status_codes=[200, 403, 501, 503],
+        )
+    )
+    routes.append(
+        _route(
+            "/api/storage/capabilities",
+            ("GET",),
+            service="mcp",
+            handler="api_storage_capabilities",
+            response={
+                "format": "json",
+                "fields": {
+                    "ok": "boolean",
+                    "driver": "string",
+                    "ports": "object",
+                    "reason_code": "string",
+                    "trace_id": "string",
+                    "request_id": "string",
+                },
+            },
+            auth="admin",
+            errors=storage_errors,
+            status_codes=[200, 400, 403, 501],
+        )
+    )
+    for path, handler, body_fields, response_fields in (
+        (
+            "/api/storage/migrate",
+            "api_storage_migrate",
+            {
+                "source": _field("string", required=True),
+                "cursor": _field("string", default=""),
+                "limit": _field("integer", default=200, min=0, max=200),
+            },
+            {
+                "ok": "boolean",
+                "reason_code": "string",
+                "trace_id": "string",
+                "request_id": "string",
+                "backup": "string",
+                "processed": "integer",
+                "total": "integer",
+                "next_cursor": "string",
+                "truncated": "boolean",
+            },
+        ),
+        (
+            "/api/storage/backup",
+            "api_storage_backup",
+            {
+                "cursor": _field("string", default=""),
+                "limit": _field("integer", default=200, min=0, max=200),
+            },
+            {
+                "ok": "boolean",
+                "reason_code": "string",
+                "trace_id": "string",
+                "request_id": "string",
+                "snapshot_version": "integer",
+                "items": "array",
+                "total": "integer",
+                "next_cursor": "string",
+                "truncated": "boolean",
+            },
+        ),
+        (
+            "/api/storage/restore",
+            "api_storage_restore",
+            {
+                "items": _field("array", required=True),
+                "cursor": _field("string", default=""),
+                "limit": _field("integer", default=200, min=0, max=200),
+            },
+            {
+                "ok": "boolean",
+                "reason_code": "string",
+                "trace_id": "string",
+                "request_id": "string",
+                "processed": "integer",
+                "total": "integer",
+                "next_cursor": "string",
+                "truncated": "boolean",
+            },
+        ),
+    ):
+        routes.append(
+            _route(
+                path,
+                ("POST",),
+                service="mcp",
+                handler=handler,
+                request={"body": body_fields},
+                response={"format": "json", "fields": response_fields},
+                auth="admin",
+                errors=storage_errors,
+                status_codes=[200, 400, 403, 501],
+            )
+        )
+
     mesh_auth = "mesh guard: loopback or Bearer token"
     mesh_tail = ["invalid_origin", "invalid_host", "unauthorized"]
     mesh_cards = {

@@ -52,6 +52,11 @@ Response examples below are trimmed; actual fields depend on configuration and d
 | POST | `/api/quality/score` | Score one article |
 | POST | `/api/quality/score_batch` | Score a batch with statistics |
 | GET | `/api/quality/stats` | Read quality scoring statistics |
+| GET | `/api/storage/health` | Query enterprise backend health and readiness (admin) |
+| GET | `/api/storage/capabilities` | Query capabilities and budget policy for 13 ports (admin) |
+| POST | `/api/storage/migrate` | Cursor-based import from local snapshots with automatic backup (admin) |
+| POST | `/api/storage/backup` | Cursor-based export of memory records (admin) |
+| POST | `/api/storage/restore` | Idempotent restore with cursor continuation (admin) |
 | POST | `/api/memory/add_knowledge` | Write one knowledge item to the cold layer |
 | GET | `/api/memories/recent` | Page through recent memories |
 | POST | `/api/memories/processed` | Set or clear processed bits |

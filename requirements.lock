@@ -95,6 +95,8 @@ preshed==3.0.16
 propcache==0.5.4
 protobuf==6.33.6
 psutil==7.2.2
+psycopg==3.3.11
+psycopg-binary==3.3.11
 py-serializable==2.2.0
 py_rust_stemmers==0.1.8
 pycparser==3.12

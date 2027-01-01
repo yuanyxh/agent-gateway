@@ -166,6 +166,22 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
 | `memory_network_migrate.py` | 将记忆图迁移到神经元网络或对账成员 | `--db`、`--apply`、`--reconcile` |
 | `memory_network_rollback.py` | 禁用、导出、导入或删除网络表 | `--db`、`--disable`、`--export-network`、`--import-network`；`--drop-network` 需同时提供 `--export-network`、`--disable` 与 `--confirm` |
 
+## 企业存储后端
+
+显式设置 `storage.backend.driver: enterprise`（或环境变量 `STORAGE_BACKEND_DRIVER=enterprise`）后，13 个存储端口改由 PostgreSQL 16 + pgvector 0.8 与 S3 兼容对象存储承载；默认 `local` 保持本地参考适配器，不自动迁移旧数据。连接与凭据只从显式配置读取：`storage.backend.pgDsn`、`storage.backend.bucket`、`storage.backend.s3Endpoint`、`storage.backend.s3Region`、`storage.backend.s3AccessKey`、`storage.backend.s3SecretKey`（对应 `STORAGE_*` 环境变量）。缺少 DSN 或桶名时显式报错并停止，不静默回退本地。对象存储单对象上限 5 MB，超限拒绝写入并返回可续跑的游标信息。
+
+首次启用前执行 `enterprise_schema.sql` 创建表、索引与行级安全策略。以下 5 个端点均需管理员权限（admin），非管理员调用返回 403 `unauthorized`：
+
+| 端点 | 用途 |
+|---|---|
+| `GET /api/storage/health` | 后端健康与就绪状态；2 秒超时，连续 3 次失败标记不就绪（不就绪返回 503） |
+| `GET /api/storage/capabilities` | 13 端口能力矩阵与预算策略 |
+| `POST /api/storage/migrate` | 从本地 JSONL 快照按游标导入，首次导入自动备份 `.bak-p2-migrate-<时间戳>` |
+| `POST /api/storage/backup` | 按游标分批导出记忆记录 |
+| `POST /api/storage/restore` | 幂等恢复记忆记录，支持游标续跑；`items` 传完整列表，`cursor` 为当前批次偏移 |
+
+所有管理调用（含 403 拒绝）发出 `storage.admin.audit` 审计事件，端口调用发出 `storage.port.call` / `storage.port.reject` / `storage.port.budget_exceeded`；日志不记录连接串、凭据与记忆正文。回滚方式：将 `storage.backend.driver` 改回 `local` 并重启，本地数据目录与企业库互不覆盖。
+
 ## 相关文档
 
 - [故障排查](../troubleshooting.md)

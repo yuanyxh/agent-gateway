@@ -20,8 +20,9 @@ from agent_gateway.core import config
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event, get_event
+from agent_gateway.core.principal import personal_scope_id
 from agent_gateway.core.settings import StorageLayout
-from agent_gateway.core.tenant import TenantContext
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval import rerank as rerank
 from agent_gateway.services.retrieval.text.analyzer import split_terms
@@ -122,17 +123,40 @@ def _store_vectors(
 ) -> int:
     if not rows:
         return 0
-    payload = [
-        (edge_id, model, dims, text_hash, sqlite3.Binary(blob), updated_at)
-        for edge_id, model, dims, text_hash, blob, updated_at in rows
-    ]
     with store.connect(db_path) as connection:
+        edge_ids = [row[0] for row in rows]
+        scopes: dict[int, str] = {}
+        for start in range(0, len(edge_ids), 500):
+            chunk = edge_ids[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            for edge_id, scope_id in connection.execute(
+                f"SELECT edge_id, scope_id FROM memory_edges "
+                f"WHERE edge_id IN ({placeholders})",
+                chunk,
+            ).fetchall():
+                scopes[int(edge_id)] = str(scope_id or "")
+        ctx = current_tenant_context() or TenantContext.default_local()
+        fallback = personal_scope_id(ctx.tenant_id, ctx.user_id)
+        payload = [
+            (
+                edge_id,
+                model,
+                dims,
+                text_hash,
+                sqlite3.Binary(blob),
+                updated_at,
+                scopes.get(int(edge_id)) or fallback,
+            )
+            for edge_id, model, dims, text_hash, blob, updated_at in rows
+        ]
         connection.executemany(
             "INSERT INTO fact_embeddings "
-            "(edge_id, model, dims, text_hash, vector, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(edge_id) DO UPDATE SET "
+            "(edge_id, model, dims, text_hash, vector, updated_at, scope_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(edge_id) DO UPDATE SET "
             "model=excluded.model, dims=excluded.dims, text_hash=excluded.text_hash, "
-            "vector=excluded.vector, updated_at=excluded.updated_at",
+            "vector=excluded.vector, updated_at=excluded.updated_at, "
+            "scope_id=CASE WHEN excluded.scope_id != '' "
+            "THEN excluded.scope_id ELSE fact_embeddings.scope_id END",
             payload,
         )
     return len(rows)

@@ -28,6 +28,11 @@ SERVER_REST_ROUTE_SPECS: tuple[RestRouteSpec, ...] = (
     {"path": "/api/retrieval/rebuild/status", "methods": ("GET",)},
     {"path": "/api/retrieval/diagnose", "methods": ("POST",)},
     {"path": "/api/retrieval/calibrate", "methods": ("POST",)},
+    {"path": "/api/storage/health", "methods": ("GET",)},
+    {"path": "/api/storage/capabilities", "methods": ("GET",)},
+    {"path": "/api/storage/migrate", "methods": ("POST",)},
+    {"path": "/api/storage/backup", "methods": ("POST",)},
+    {"path": "/api/storage/restore", "methods": ("POST",)},
 )
 
 MCP_HEALTH_ROUTE: RestRouteSpec = {"path": "/health", "methods": ("GET",)}
