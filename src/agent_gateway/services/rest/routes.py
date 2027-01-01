@@ -654,8 +654,37 @@ async def _runtime_status_payload(
         },
         "migrations": {
             "scope_backfill_remaining": _scope_backfill_remaining(context),
+            "claim_authority_pending": _claim_authority_pending(context),
         },
     }
+
+
+def _claim_authority_pending(context: Any) -> int:
+    from agent_gateway.services.storage import wiki as wiki_layout
+    from agent_gateway.services.storage.wiki_tools import wiki_dir
+
+    try:
+        root = wiki_dir(context)
+    except Exception:  # noqa: BLE001 - metrics must answer
+        return 0
+    fields = ("authority", "valid_from", "valid_until")
+    pending = 0
+    for path in sorted(root.rglob("*.md")):
+        if ".corrupt-" in path.name:
+            continue
+        try:
+            payload, _body = wiki_layout._split_frontmatter(
+                path.read_text(encoding="utf-8")
+            )
+        except Exception:  # noqa: BLE001 - skip corrupt page
+            continue
+        if any(field not in payload for field in fields):
+            pending += 1
+            continue
+        for claim in payload.get("claims") or ():
+            if isinstance(claim, dict) and any(field not in claim for field in fields):
+                pending += 1
+    return pending
 
 
 def _scope_backfill_remaining(context: Any) -> int:
@@ -755,10 +784,13 @@ def runtime_metrics_route(
         )
         migrations = payload.get("migrations", {})
         remaining = int(migrations.get("scope_backfill_remaining") or 0)
+        claim_pending = int(migrations.get("claim_authority_pending") or 0)
         lines.extend(
             [
                 "# TYPE agent_gateway_scope_backfill_remaining gauge",
                 f"agent_gateway_scope_backfill_remaining {remaining}",
+                "# TYPE agent_gateway_claim_authority_pending gauge",
+                f"agent_gateway_claim_authority_pending {claim_pending}",
             ]
         )
         return PlainTextResponse("\n".join(lines) + "\n")

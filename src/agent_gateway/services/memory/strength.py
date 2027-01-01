@@ -11,8 +11,7 @@ from typing import Any
 from agent_gateway.core import config
 from agent_gateway.core.config import cfg_float, cfg_int
 from agent_gateway.core.log_utils import setup_logging
-from agent_gateway.core.principal import personal_scope_id
-from agent_gateway.core.tenant import TenantContext, current_tenant_context
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import forgetting, network, store
 
 logger = setup_logging("server")
@@ -214,9 +213,6 @@ def reinforce_memory(
         if node is None:
             return 0.0
         scope_id = str(node[0] or node[1] or "").strip()
-        if not scope_id:
-            ctx = context or current_tenant_context() or TenantContext.default_local()
-            scope_id = personal_scope_id(ctx.tenant_id, ctx.user_id)
         previous = connection.execute(
             "SELECT stability, difficulty, last_activated_at FROM memory_activation "
             "WHERE node_id=?",

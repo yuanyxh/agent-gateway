@@ -108,11 +108,11 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot restor
 ### 迁移脚本
 
 ```bash
-# v12 scope 回填：先只读查看，再分页执行
+# v12 scope 回填：先只读查看，再分页执行；写入必须显式指定归属来源
 PYTHONPATH=src .venv/bin/python scripts/migrate_memory_scope.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
 PYTHONPATH=src .venv/bin/python scripts/migrate_memory_scope.py \
-  --db /path/to/tenant/memory_graph.sqlite --apply --limit 500 --cursor ""
+  --db /path/to/tenant/memory_graph.sqlite --apply --user-id <user-id> --limit 500 --cursor ""
 # self 锚点归并与冷层 legacy 点 scope 回填
 PYTHONPATH=src .venv/bin/python scripts/migrate_memory_self.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
@@ -121,13 +121,28 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
 ```
 
-三个脚本均支持 `--dry-run`、`--limit` 与 `--cursor`；未传 `--apply` 时只报告，写入前自动生成备份，中断后用上次输出中的游标续跑。`migrate_cold_scope.py` 写入需要 `--apply`，命名租户必须提供 `--tenant-root`，写入前先停服务。
+三个脚本均支持 `--dry-run`、`--limit` 与 `--cursor`；未传 `--apply` 时只报告，写入前自动生成备份，中断后用上次输出中的游标续跑。`migrate_cold_scope.py` 写入需要 `--apply`，命名租户必须提供 `--tenant-root`，写入前先停服务。`migrate_memory_scope.py` 写入必须显式提供 `--user-id`、`GATEWAY_USER_ID` 或 `--default-scope`，不会按本机登录用户猜归属。
 
 ### Extracts 存量迁移
 
 迁移只处理当前租户或 scope 笔记根下的 `Extracts/` 目录，不会读取其他租户或 scope 的内容。每次执行都在同一笔记根内创建唯一的整目录备份 `.bak-extracts-migration-<时间戳>-<随机后缀>` 并校验源文件与备份哈希一致，校验失败即中止；按 20 份一批、单批 30 秒超时迁入 `wiki/`，返回剩余游标以支持中断续跑。
 
 没有 git 提交出处的旧条目会被标记为陈旧，陈旧条目及逐份校验结果都会写入同一笔记根的校验报告，不会作为有效知识被检索；迁移器不从正文词句推断可信度。迁移不删除源文件，保留源 `Extracts/` 与备份；人工确认校验报告后，再把旧 `Extracts/` 移入废纸篓。需要回退时先停服，从上述备份恢复 `Extracts/`，并把同一笔记根下已迁出的 `wiki/` 与 `_ports/` 移入废纸篓。跨租户或跨 scope 的源目录会被拒绝并返回稳定原因码与追踪编号。
+
+### 分层规则与 wiki 检索模式
+
+分层规则文件（`MCP/Rules/` 下按层级生成的规则文件）会编译进 wiki 规则页，每条规则带所属层级、作用域与有效期；检索时按层级权威与有效期裁决，低权威条目让位而不删除，过期条目不进入结果但保留原文。wiki 检索支持三种模式：`personal` 只看个人范围，`authorized` 按已授权范围读取，`global` 只看共享公开范围；越权请求拒绝且不扩大范围。单次返回上限 20 条，候选超出上限时返回截断标记与续跑游标。
+
+首次启用时先停服，再以只读预演检查需要补齐的存量条目：
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/migrate_claim_authority.py \
+  --notes-root <notes-root> --wiki-root <notes-root>/wiki --dry-run
+PYTHONPATH=src .venv/bin/python scripts/migrate_claim_authority.py \
+  --notes-root <notes-root> --wiki-root <notes-root>/wiki --apply --limit 32 --cursor ""
+```
+
+预演零写盘；`--apply` 在同一笔记根内生成唯一时间戳备份（含 wiki 与编译缓存），按 32 页一批、单批 30 秒超时补齐，输出 JSON 报告与续跑游标。中断后用上次报告的游标续跑，重复执行幂等。回退时先停服，从该备份恢复 wiki 与编译缓存，再重启并复跑编译校验；不要允许旧版进程写回已补齐的 wiki 页面。运行状态页与指标页会显示待补齐数量，归零即完成迁移。
 
 ### 历史清理与空间回收
 
@@ -165,6 +180,7 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
 | `review_entity_merges.py` | 审核实体合并候选 | `summary`、`list`、`approve`、`reject`、`reject-blocked`；`--min-score`、`--max-score`、`--include-resolved` |
 | `memory_network_migrate.py` | 将记忆图迁移到神经元网络或对账成员 | `--db`、`--apply`、`--reconcile` |
 | `memory_network_rollback.py` | 禁用、导出、导入或删除网络表 | `--db`、`--disable`、`--export-network`、`--import-network`；`--drop-network` 需同时提供 `--export-network`、`--disable` 与 `--confirm` |
+| `migrate_claim_authority.py` | 补齐存量 wiki 条目的层级与有效期默认值 | `--notes-root`、`--wiki-root`、`--dry-run`、`--apply`、`--limit`、`--cursor` |
 
 ## 企业存储后端
 

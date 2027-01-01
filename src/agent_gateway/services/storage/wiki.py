@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 import uuid
 from pathlib import Path
@@ -11,9 +12,13 @@ from typing import Any
 
 from agent_gateway.core.config import notes_dir
 from agent_gateway.core.memory_domain import (
+    AUTHORITY_PATTERN,
+    PAGE_AUTHORITY,
+    VALIDITY_PATTERN,
     Claim,
     ClaimStatus,
     Diagnostics,
+    DomainBoundaryError,
     Evidence,
     WikiPage,
 )
@@ -80,6 +85,28 @@ def _content_hash(payload: dict[str, Any]) -> str:
     ).hexdigest()
 
 
+def _decode_authority(raw: Any) -> str:
+    value = PAGE_AUTHORITY if raw is None else str(raw)
+    if not re.fullmatch(AUTHORITY_PATTERN, value):
+        raise DomainBoundaryError(
+            "storage.wiki.authority",
+            "unsupported claim authority",
+            reason_code="scope_invalid",
+        )
+    return value
+
+
+def _decode_validity(raw: Any, field: str) -> str:
+    value = "" if raw is None else str(raw)
+    if not re.fullmatch(VALIDITY_PATTERN, value):
+        raise DomainBoundaryError(
+            f"storage.wiki.{field}",
+            "invalid claim validity timestamp",
+            reason_code="invalid_request",
+        )
+    return value
+
+
 def _encode_claim(claim: Claim) -> dict[str, Any]:
     return {
         "id": claim.id,
@@ -88,6 +115,9 @@ def _encode_claim(claim: Claim) -> dict[str, Any]:
         "source": claim.source,
         "updated": claim.updated,
         "status": claim.status.value,
+        "authority": claim.authority,
+        "valid_from": claim.valid_from,
+        "valid_until": claim.valid_until,
         "evidence": [
             {
                 "id": item.id,
@@ -122,6 +152,9 @@ def _decode_claim(raw: dict[str, Any], body: str = "") -> Claim:
         status=ClaimStatus(str(raw.get("status") or ClaimStatus.STALE.value)),
         evidence=evidence,
         diagnostics=_decode_diagnostics(raw.get("diagnostics") or {}),
+        authority=_decode_authority(raw.get("authority")),
+        valid_from=_decode_validity(raw.get("valid_from"), "valid_from"),
+        valid_until=_decode_validity(raw.get("valid_until"), "valid_until"),
     )
 
 
@@ -147,6 +180,9 @@ def render_wiki_page(page: WikiPage) -> str:
         "source": primary.source if primary else "",
         "updated": primary.updated if primary else "",
         "claim_status": primary.status.value if primary else ClaimStatus.STALE.value,
+        "authority": primary.authority if primary else PAGE_AUTHORITY,
+        "valid_from": primary.valid_from if primary else "",
+        "valid_until": primary.valid_until if primary else "",
         "claim_diagnostics": _encode_diagnostics(primary.diagnostics)
         if primary
         else {},
@@ -231,6 +267,9 @@ def _parse_wiki_text(text: str) -> WikiPage:
         "status": payload.get("claim_status") or ClaimStatus.STALE.value,
         "evidence": payload.get("evidence") or (),
         "diagnostics": payload.get("claim_diagnostics") or {},
+        "authority": payload.get("authority"),
+        "valid_from": payload.get("valid_from"),
+        "valid_until": payload.get("valid_until"),
     }
     claims = [_decode_claim(primary_raw, body)]
     claims.extend(

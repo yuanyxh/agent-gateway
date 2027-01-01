@@ -14,8 +14,7 @@ from typing import Any
 from agent_gateway.core import config, prompt_loader
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
-from agent_gateway.core.principal import personal_scope_id
-from agent_gateway.core.tenant import TenantContext, current_tenant_context
+from agent_gateway.core.tenant import current_tenant_context
 from agent_gateway.core.types import parse_json_object
 from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import facts as fact_rules
@@ -384,8 +383,7 @@ def _merge_scope_id(
         ).fetchone()
         if row and str(row[0] or "").strip():
             return str(row[0]).strip()
-    ctx = current_tenant_context() or TenantContext.default_local()
-    return personal_scope_id(ctx.tenant_id, ctx.user_id)
+    return ""
 
 
 def _insert_merge_record(

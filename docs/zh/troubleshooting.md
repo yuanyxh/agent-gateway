@@ -45,7 +45,7 @@ curl -sS http://127.0.0.1:9001/api/runtime/status
 | 现象 | 原因与检查 | 处理 |
 | --- | --- | --- |
 | 快照被占用或不完整 | 本地 Qdrant 被运行服务占用，或导出因超时/中断未完成；用 `snapshot validate --source-dir <目录>` 与清单文件确认 | 停止占用进程后重试离线命令，或改用 REST 端点；对同一目标目录重新导出续跑直到完成；点数不一致需重新导出完整快照 |
-| 迁移中断或回填计数大于 0 | 检查 `/metrics` 与升级日志；确认升级前备份存在 | 用 `scripts/migrate_memory_scope.py --db <path> --apply --cursor <游标>` 续跑；冷层用 `migrate_cold_scope.py`；不要用旧版本读已升级库，也不要手改数据库表 |
+| 迁移中断或回填计数大于 0 | 检查 `/metrics` 与升级日志；确认升级前备份存在 | 用 `scripts/migrate_memory_scope.py --db <path> --apply --user-id <user-id> --cursor <游标>` 续跑；冷层用 `migrate_cold_scope.py`；不要用旧版本读已升级库，也不要手改数据库表 |
 | 投影队列持续增长 | 投影队列剩余或隔离数量持续上升，或对账提示正忙 | 运行 `scripts/reconcile_memory_projection.py --dry-run` 后 `--apply --limit 100`；确认主存储可达；扫描租约过期前等待，不要删除 `data/memory_sync.sqlite` |
 | 检索结果不理想 | 用 `POST /api/retrieval/diagnose` 与 `GET /api/retrieval/stats` 查看命中与下限；检查 `MCP_SYNONYMS` / `server.mcp.synonyms` | 调整 `retrieval.*` 配置；用 `scripts/calibrate_thresholds.py --gold <标注集> --write` 校准（与服务的 `GATEWAY_HOME` 一致）；查看 `POST /api/retrieval/rebuild` |
 | 锚点画像缺失或摘要未刷新 | 存在未判定事实；摘要队列可能因退避或 LLM 未配置而跳过 | 确认调度 worker 运行与 LLM 已配置；必要时 `scripts/backfill_memory_facts.py --rejudge-anchors --dry-run`、`scripts/backfill_anchor_summaries.py --apply` |

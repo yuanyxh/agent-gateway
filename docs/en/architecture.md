@@ -107,6 +107,7 @@ Startup order is `memory-worker` → `scheduler-worker` → `gateway-edge`; `tok
 
 - **Mesh**: file-directory registry with no database, no delivery guarantees or retries, and gateway-as-proxy with liveness probing before forwarding; reverse registration accepts only cards from authenticated peers.
 - **Retrieval**: every ranking signal has its own switch; query synonyms come only from user configuration; no fitted thresholds without evaluation evidence may be added.
+- **Layered rules and wiki retrieval**: layered rule files are compiled into wiki rule pages; each rule carries its level, scope, and validity window. Authority tiers come from the single rule-level configuration source, and existing claims are filled with fixed defaults behind a unique backup by the migration script. Retrieval applies validity windows and authority ordering (stable by score and identifier within a tier, lexicographic level-name tie-break with a log entry on equal order), supports personal, authorized, and shared public scope modes, and denies out-of-grant requests without widening the range. The candidate pool is capped at 500 and results at 20, with truncation and a cursor on overflow.
 
 ## Module Layout
 

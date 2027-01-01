@@ -20,9 +20,8 @@ from agent_gateway.core import config
 from agent_gateway.core import embedder as server_embed
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event, get_event
-from agent_gateway.core.principal import personal_scope_id
 from agent_gateway.core.settings import StorageLayout
-from agent_gateway.core.tenant import TenantContext, current_tenant_context
+from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import store
 from agent_gateway.services.retrieval import rerank as rerank
 from agent_gateway.services.retrieval.text.analyzer import split_terms
@@ -135,8 +134,6 @@ def _store_vectors(
                 chunk,
             ).fetchall():
                 scopes[int(edge_id)] = str(scope_id or "")
-        ctx = current_tenant_context() or TenantContext.default_local()
-        fallback = personal_scope_id(ctx.tenant_id, ctx.user_id)
         payload = [
             (
                 edge_id,
@@ -145,7 +142,7 @@ def _store_vectors(
                 text_hash,
                 sqlite3.Binary(blob),
                 updated_at,
-                scopes.get(int(edge_id)) or fallback,
+                scopes.get(int(edge_id)) or "",
             )
             for edge_id, model, dims, text_hash, blob, updated_at in rows
         ]

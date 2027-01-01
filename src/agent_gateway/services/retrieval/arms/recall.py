@@ -849,13 +849,18 @@ class NotesArm:
                 total_pages = int(listed_total) if isinstance(listed_total, int) else 0
                 stats["scanned"] += total_pages
                 if total_pages:
-                    hits = wiki_search(
-                        query.root_text or query.text,
-                        scope=scope,
-                        context=self._context,
-                        limit=max(1, limit),
-                        access=access,
-                    )
+                    hits = [
+                        hit
+                        for hit in wiki_search(
+                            query.root_text or query.text,
+                            scope=scope,
+                            context=self._context,
+                            limit=max(1, limit),
+                            access=access,
+                            mode="authorized",
+                        )
+                        if hit.items
+                    ]
                     stats["wiki_hits"] = len(hits)
                     for hit in hits:
                         record = hit.items[0]

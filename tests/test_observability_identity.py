@@ -387,3 +387,116 @@ class IdentityIsolationTest(unittest.TestCase):
         self.assertEqual(len(rows_b), 1)
         self.assertEqual(rows_b[0]["tenant_id"], "tenant-b")
         self.assertEqual(rows_b[0]["user_id"], "bob")
+
+    def test_p3_storage_events_carry_identity_and_no_rule_body(self) -> None:
+        from unittest.mock import patch
+
+        from agent_gateway.core.memory_domain import (
+            Claim,
+            ClaimStatus,
+            Diagnostics,
+            Evidence,
+            WikiPage,
+        )
+        from agent_gateway.core.principal import ScopeRef, tenant_public_scope_id
+        from agent_gateway.services.storage import wiki as wiki_layout
+        from agent_gateway.services.storage.wiki_rules import compile_rules_to_wiki
+        from agent_gateway.services.storage.wiki_tools import wiki_search
+
+        trace_id = "rt_20270101_190000_a1b2c3"
+        scope_id = tenant_public_scope_id(self.ctx_a.tenant_id)
+        diag = Diagnostics(trace_id=trace_id, request_id="req-p3-identity")
+        claim = Claim(
+            id="claim-p3-identity",
+            claim="Synthetic shared topic",
+            confidence=0.9,
+            source="sources/synthetic.md",
+            updated="2026-12-31T00:00:00.000Z",
+            status=ClaimStatus.ACTIVE,
+            evidence=(
+                Evidence(
+                    id="ev-p3-identity",
+                    excerpt="Synthetic shared topic",
+                    source_ref="sources/synthetic.md",
+                    status="active",
+                    diagnostics=diag,
+                ),
+            ),
+            diagnostics=diag,
+            authority="global",
+        )
+        page = WikiPage(
+            id="page-p3-identity",
+            path="sources/synthetic.md",
+            title="Synthetic",
+            scope=ScopeRef(tenant_id=self.ctx_a.tenant_id, scope_id=scope_id),
+            owner="owner-a",
+            acl=(scope_id,),
+            version=1,
+            content_hash="",
+            claims=(claim,),
+            status="active",
+            diagnostics=diag,
+        )
+        rules_root = Path(self.ctx_a.root) / "MCP" / "Rules"
+        rules_root.mkdir(parents=True, exist_ok=True)
+        (rules_root / "norms_global.md").write_bytes(b"### Bad\n- Norm: \xff\xfe\n")
+        with patch.object(wiki_layout, "notes_dir", return_value=self.ctx_a.root):
+            target = Path(self.ctx_a.root) / "wiki" / page.path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(wiki_layout.render_wiki_page(page), encoding="utf-8")
+            principal = Principal(
+                tenant_id=self.ctx_a.tenant_id,
+                user_id="alice",
+                agent_id="agent-a",
+                readable_scope_ids=(scope_id, "personal:tenant-a:alice"),
+                active_scope_id=scope_id,
+                mode="jwt",
+            )
+            formatted: list[str] = []
+
+            class _FormattedHandler(logging.Handler):
+                def emit(self, record: logging.LogRecord) -> None:
+                    formatted.append(self.format(record))
+
+            handler = _FormattedHandler()
+            handler.setFormatter(
+                _IdentityFormatter(json_format=True, fmt="%(message)s")
+            )
+            logger = setup_logging("server", json_format=True)
+            old_handlers = list(logger.handlers)
+            old_propagate = logger.propagate
+            logger.handlers = [handler]
+            logger.propagate = False
+            try:
+                with (
+                    bind_tenant_context(self.ctx_a),
+                    bind_identity(principal, None, None),
+                ):
+                    hits = wiki_search(
+                        "Synthetic shared topic",
+                        scope=ScopeRef(self.ctx_a.tenant_id, scope_id),
+                        mode="global",
+                        trace_id=trace_id,
+                    )
+                    compile_rules_to_wiki(
+                        rules_root,
+                        Path(self.ctx_a.root) / "wiki",
+                        trace_id=trace_id,
+                    )
+            finally:
+                logger.handlers = old_handlers
+                logger.propagate = old_propagate
+        self.assertEqual(len(hits), 1)
+        rows = [json.loads(line) for line in formatted]
+        self.assertGreaterEqual(len(rows), 3)
+        events = {row["event"] for row in rows}
+        self.assertTrue({"storage.port.call", "storage.port.budget_exceeded"} <= events)
+        for row in rows:
+            for field in IDENTITY_FIELDS:
+                self.assertIn(field, row)
+            self.assertEqual(row["tenant_id"], "tenant-a")
+            self.assertEqual(row["user_id"], "alice")
+            self.assertEqual(row["agent_id"], "agent-a")
+            self.assertEqual(row["trace_id"], trace_id)
+            self.assertNotIn("\xff", json.dumps(row, ensure_ascii=False))

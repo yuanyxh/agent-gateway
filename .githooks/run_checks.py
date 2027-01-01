@@ -40,6 +40,7 @@ def run_checks(*, include_tests: bool = False, include_build: bool = False) -> i
         [python, "scripts/check_docs.py"],
         [python, "-m", "unittest", "tests.test_platform_guard"],
         [python, "-m", "unittest", "tests.test_observability_identity"],
+        [python, "-m", "unittest", "tests.test_p3_claim_authority"],
         [
             python,
             "-c",

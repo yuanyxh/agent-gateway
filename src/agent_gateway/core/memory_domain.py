@@ -49,6 +49,16 @@ RECORD_STATUSES: tuple[str, ...] = (
 )
 SLEEP_PHASES: tuple[str, ...] = ("repair", "downscale", "clear", "dream", "verify")
 SLEEP_PROFILES: tuple[str, ...] = ("nightly", "deep", "manual", "idle")
+PAGE_AUTHORITY = "page"
+AUTHORITY_PATTERN = r"^[a-z0-9_-]{1,32}$"
+VALIDITY_PATTERN = rf"^(|{TIMESTAMP_PATTERN[1:-1]})$"
+DEFAULT_RULE_AUTHORITY_LEVELS: dict[str, int] = {
+    "global": 0,
+    "tenant": 10,
+    "department": 20,
+    "project": 30,
+    "user": 40,
+}
 
 
 class ClaimStatus(StrEnum):
@@ -181,6 +191,9 @@ class Claim:
     status: ClaimStatus
     evidence: tuple[Evidence, ...]
     diagnostics: Diagnostics
+    authority: str = PAGE_AUTHORITY
+    valid_from: str = ""
+    valid_until: str = ""
 
 
 @dataclass(frozen=True)
@@ -242,6 +255,13 @@ def _schema_type(
         return {"type": "string", "enum": list(RECORD_STATUSES)}
     if (type_name, field_name) == ("Claim", "updated"):
         return {"type": "string", "pattern": TIMESTAMP_PATTERN}
+    if (type_name, field_name) == ("Claim", "authority"):
+        return {"type": "string", "pattern": AUTHORITY_PATTERN}
+    if (type_name, field_name) in (
+        ("Claim", "valid_from"),
+        ("Claim", "valid_until"),
+    ):
+        return {"type": "string", "pattern": VALIDITY_PATTERN}
     if type_name in ("Claim", "Evidence") and field_name == "status":
         return {"type": "string", "enum": [status.value for status in ClaimStatus]}
     if annotation == "str":
@@ -287,6 +307,12 @@ def domain_schema() -> dict[str, Any]:
         },
         "scope_modes": list(SCOPE_MODES),
         "claim_statuses": [status.value for status in ClaimStatus],
+        "claim_authority": {
+            "default": PAGE_AUTHORITY,
+            "pattern": AUTHORITY_PATTERN,
+            "validity_pattern": VALIDITY_PATTERN,
+            "default_rule_levels": DEFAULT_RULE_AUTHORITY_LEVELS,
+        },
         "sleep_phases": list(SLEEP_PHASES),
         "sleep_profiles": list(SLEEP_PROFILES),
         "record_layers": list(RECORD_LAYERS),
@@ -436,6 +462,22 @@ def _validate_claim(raw: object) -> Claim:
         raise DomainBoundaryError(
             "Claim.evidence", "expected list", reason_code="invalid_request"
         )
+    authority = require_string(obj.get("authority", PAGE_AUTHORITY), "Claim.authority")
+    if not re.fullmatch(AUTHORITY_PATTERN, authority):
+        raise DomainBoundaryError(
+            "Claim.authority",
+            "unsupported claim authority",
+            reason_code="invalid_request",
+        )
+    valid_from = require_string(obj.get("valid_from", ""), "Claim.valid_from")
+    valid_until = require_string(obj.get("valid_until", ""), "Claim.valid_until")
+    for name, value in (("valid_from", valid_from), ("valid_until", valid_until)):
+        if not re.fullmatch(VALIDITY_PATTERN, value):
+            raise DomainBoundaryError(
+                f"Claim.{name}",
+                "invalid validity timestamp",
+                reason_code="invalid_request",
+            )
     return Claim(
         id=require_string(obj.get("id"), "Claim.id"),
         claim=require_string(obj.get("claim"), "Claim.claim"),
@@ -448,6 +490,9 @@ def _validate_claim(raw: object) -> Claim:
             for index, item in enumerate(evidence)
         ),
         diagnostics=_require_diagnostics(obj.get("diagnostics"), "Claim"),
+        authority=authority,
+        valid_from=valid_from,
+        valid_until=valid_until,
     )
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import logging
 import os
@@ -66,11 +65,7 @@ def _needs_upgrade(connection: sqlite3.Connection) -> bool:
 
 
 def _default_user(raw: str) -> str:
-    return (
-        raw.strip()
-        or (os.environ.get("GATEWAY_USER_ID") or "").strip()
-        or getpass.getuser()
-    )
+    return raw.strip() or (os.environ.get("GATEWAY_USER_ID") or "").strip()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -111,6 +106,17 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             return 0
+        if not user_id and not args.default_scope:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "scope_required",
+                        "error": "specify --user-id, GATEWAY_USER_ID, or --default-scope",
+                    }
+                )
+            )
+            return 1
         try:
             backup_path = _backup(connection, db_path)
         except Exception as exc:  # noqa: BLE001 - report backup failure as JSON

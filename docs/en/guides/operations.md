@@ -127,11 +127,11 @@ Stop any service that holds the local Qdrant directory before an offline command
 ### Migration Scripts
 
 ```bash
-# v12 scope backfill: inspect first, then page through
+# v12 scope backfill: inspect first, then page through; writes require an explicit owner
 PYTHONPATH=src .venv/bin/python scripts/migrate_memory_scope.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
 PYTHONPATH=src .venv/bin/python scripts/migrate_memory_scope.py \
-  --db /path/to/tenant/memory_graph.sqlite --apply --limit 500 --cursor ""
+  --db /path/to/tenant/memory_graph.sqlite --apply --user-id <user-id> --limit 500 --cursor ""
 # self-anchor consolidation and cold-layer legacy scope backfill
 PYTHONPATH=src .venv/bin/python scripts/migrate_memory_self.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
@@ -140,7 +140,7 @@ PYTHONPATH=src .venv/bin/python scripts/migrate_cold_scope.py \
   --db /path/to/tenant/memory_graph.sqlite --dry-run
 ```
 
-All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--apply` they only report. Writes create a backup first, and an interrupted run resumes from the cursor in the previous output.
+All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--apply` they only report. Writes create a backup first, and an interrupted run resumes from the cursor in the previous output. `migrate_memory_scope.py` requires an explicit `--user-id`, `GATEWAY_USER_ID`, or `--default-scope` to write and never guesses an owner from the local login user.
 
 `migrate_cold_scope.py` needs `--apply` to write, requires `--tenant-root` for named tenants, and expects services stopped first.
 
@@ -149,6 +149,21 @@ All three scripts support `--dry-run`, `--limit`, and `--cursor`; without `--app
 Migration only processes the `Extracts/` directory under the current tenant or scope notes root and never reads another tenant or scope. Every run creates a unique whole-directory backup `.bak-extracts-migration-<timestamp>-<random suffix>` in the same notes root and verifies source/backup hashes before proceeding, failing closed on mismatch; files are migrated in batches of 20 with a 30-second per-batch timeout into `wiki/`, returning a cursor for resumption after interruption.
 
 Entries without git commit provenance are marked stale; stale entries together with per-file validation results are written to a validation report in the same notes root and are excluded from effective knowledge retrieval. The migrator never infers trustworthiness from wording in the body. Migration does not delete source files: the source `Extracts/` and the backup are kept, and the old `Extracts/` is moved to the trash only after manual review of the validation report. To roll back, stop services first, restore `Extracts/` from that backup, and move the migrated `wiki/` and `_ports/` under the same notes root to the trash. A source directory outside the current tenant or scope is rejected with a stable reason code and tracking id.
+
+### Layered Rules and Wiki Retrieval Modes
+
+Layered rule files generated under `MCP/Rules/` are compiled into wiki rule pages; each rule carries its level, scope, and validity window. Retrieval ranks by level authority and validity: lower-authority entries yield without being deleted, and expired entries stay on disk but are excluded from results. Wiki retrieval supports three modes: `personal` reads only the personal scope, `authorized` reads the granted scopes, and `global` reads the shared public scope. Requests outside the granted scopes are denied without widening the range. A query returns at most 20 entries; when the candidate pool exceeds its cap, results carry a truncation flag and a continuation cursor.
+
+Before enabling for the first time, stop services and run a read-only preview:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/migrate_claim_authority.py \
+  --notes-root <notes-root> --wiki-root <notes-root>/wiki --dry-run
+PYTHONPATH=src .venv/bin/python scripts/migrate_claim_authority.py \
+  --notes-root <notes-root> --wiki-root <notes-root>/wiki --apply --limit 32 --cursor ""
+```
+
+The preview writes nothing. `--apply` creates a unique timestamped backup in the same notes root (including wiki pages and the compiled cache), fills defaults in batches of 32 pages with a 30-second batch timeout, and prints a JSON report with a resumption cursor. Interruptions resume from the reported cursor, and repeated runs are idempotent. To roll back, stop services, restore the wiki and compiled cache from that backup, restart, and re-run compilation checks; do not let an older version write back upgraded wiki pages. The runtime status and metrics endpoints report the pending count, which reaches zero when migration completes.
 
 ### History cleanup and space reclamation
 
@@ -189,6 +204,7 @@ Use `--help` for the full option list.
 | `review_entity_merges.py` | Review entity merge candidates | `summary`, `list`, `approve`, `reject`, `reject-blocked`; `--min-score`, `--max-score`, `--include-resolved` |
 | `memory_network_migrate.py` | Migrate the memory graph into the neuron network or reconcile membership | `--db`, `--apply`, `--reconcile` |
 | `memory_network_rollback.py` | Disable, export, import, or drop network tables | `--db`, `--disable`, `--export-network`, `--import-network`; `--drop-network` also needs `--export-network`, `--disable`, and `--confirm` |
+| `migrate_claim_authority.py` | Fill default level and validity values on existing wiki entries | `--notes-root`, `--wiki-root`, `--dry-run`, `--apply`, `--limit`, `--cursor` |
 
 ## Enterprise Storage Backend
 

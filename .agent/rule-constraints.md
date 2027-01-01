@@ -20,6 +20,9 @@
 | PLT-04 依赖与契约平台中立 | script:scripts/check_docs.py | ci:.github/workflows/ci.yml | 2026-12-30 |
 | OBS-07 可观测性按身份维度可归属 | script:tests/test_observability_identity.py | hook:.githooks/run_checks.py | 2026-12-30 |
 | OBS-08 用量与成本按身份归因 | script:tests/test_observability_identity.py | hook:.githooks/run_checks.py | 2026-12-30 |
+| OBS-01 / OBS-04 / OBS-05 / OBS-06 P3 规则编译、迁移与检索可观测 | script:tests/test_p3_claim_authority.py | hook:.githooks/run_checks.py | 2027-01-01 |
+| OBS-07 / OBS-08 P3 身份归属与成本归因 | script:tests/test_observability_identity.py | hook:.githooks/run_checks.py | 2027-01-01 |
+| DBG-02 / DBG-04 P3 失败上下文与可回放证据 | script:tests/test_p3_claim_authority.py | hook:.githooks/run_checks.py | 2027-01-01 |
 
 ## 纯文本例外
 

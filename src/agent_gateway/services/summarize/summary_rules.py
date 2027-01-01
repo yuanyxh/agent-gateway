@@ -7,6 +7,7 @@ unchanged.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from collections.abc import Iterator
@@ -88,19 +89,25 @@ def _configured_levels(context: Any = None) -> tuple[RuleLevel, ...]:
     levels: list[RuleLevel] = []
     for index, item in enumerate(raw):
         if isinstance(item, str):
-            level_id = item.strip()
-            if not level_id:
+            text = item.strip()
+            if not text:
                 continue
-            levels.append(
-                RuleLevel(
-                    id=level_id,
-                    label=_label_for(level_id),
-                    scope_type=level_id,
-                    order=index * 10,
-                    source_scope="config",
+            if text.startswith("{") and text.endswith("}"):
+                try:
+                    item = ast.literal_eval(text)
+                except (SyntaxError, ValueError):
+                    item = text
+            if isinstance(item, str):
+                levels.append(
+                    RuleLevel(
+                        id=item,
+                        label=_label_for(item),
+                        scope_type=item,
+                        order=index * 10,
+                        source_scope="config",
+                    )
                 )
-            )
-            continue
+                continue
         if not isinstance(item, dict):
             continue
         level_id = str(item.get("id") or item.get("name") or "").strip()
