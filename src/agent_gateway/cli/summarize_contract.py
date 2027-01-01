@@ -72,9 +72,8 @@ def summarize_contract() -> dict[str, Any]:
                     "uncaught_exception": "nonzero (Python default)",
                 },
                 "early_return_conditions": [
-                    "single-instance lock busy",
+                    "maintenance lease busy",
                     "LLM model not configured (ai.model)",
-                    "throttle window active",
                     "fetch_memories failed",
                     "no new memories in lookback window",
                     "no processable memories after filters",
@@ -92,21 +91,14 @@ def summarize_contract() -> dict[str, Any]:
             },
         },
         "lock_and_idempotency": {
-            "single_instance": {
-                "file": storage.SUMMARIZE_LOCK_FILE,
-                "path": "<GATEWAY_HOME>/summarize.lock",
+            "maintenance_lease": {
+                "path": "<tenant_state>/maintenance/{wiki,rules}-state.lock",
                 "mechanism": "advisory_file_lock",
                 "mode": "exclusive|non_blocking",
-                "busy_behavior": "returns early with skip message",
+                "busy_behavior": "maintenance.lock_busy",
+                "state": "<tenant_state>/maintenance/{wiki,rules}-state.json",
             },
-            "throttle": {
-                "file": storage.SUMMARIZE_LAST_RUN_FILE,
-                "path": "<GATEWAY_HOME>/summarize_last_run",
-                "format": "unix epoch seconds string",
-                "min_interval_seconds": constants.MIN_RUN_INTERVAL,
-                "write_when": "only after full successful article write and git commit",
-                "busy_behavior": "returns early without writing",
-            },
+            "host_scheduler_interval_seconds": constants.MIN_RUN_INTERVAL,
             "processed_bit": {
                 "field": "processed",
                 "bit": 0,
@@ -137,9 +129,8 @@ def summarize_contract() -> dict[str, Any]:
         },
         "pipeline": {
             "steps": [
-                "acquire_single_instance",
                 "config_guard",
-                "throttle_guard",
+                "maintenance_lease_wiki",
                 "retry_pending_cold_syncs",
                 "warn_dead_letters",
                 "fetch_memories",
@@ -149,10 +140,13 @@ def summarize_contract() -> dict[str, Any]:
                 "refine_groups",
                 "write_articles",
                 "mark_processed",
-                "phase3_rule_extraction",
+                "cache_groups",
                 "git_commit",
-                "mark_run_success",
-                "print_report",
+                "maintenance_lease_rules",
+                "phase3_rule_extraction",
+                "compile_rules_to_wiki",
+                "git_commit",
+                "print_adapter_reports",
             ],
             "fetch": {
                 "endpoint": "/api/memories/recent",
@@ -253,7 +247,7 @@ def summarize_contract() -> dict[str, Any]:
                 "refine_stats_prefix": "REFINE_STATS=",
                 "refine_stats_format": "json",
                 "status_messages": [
-                    "A summarize instance is already running, skipping this run",
+                    "maintenance.lock_busy",
                     "LLM model not configured (ai.model)",
                     "No new memories in the lookback window, skipping summary",
                     "No processable new memories (all processed or failing quality), skipping summary",

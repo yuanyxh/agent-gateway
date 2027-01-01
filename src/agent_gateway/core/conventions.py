@@ -304,6 +304,13 @@ ERROR_NAMESPACES: dict[str, dict[str, dict[str, int | None]]] = {
         ERROR_INVALID_REQUEST: {"http_status": 400},
         ERROR_SCOPE_INVALID: {"http_status": 400},
     },
+    "maintenance": {
+        "lock_busy": {"http_status": 409},
+        "cursor_invalid": {"http_status": 400},
+        "phase_failed": {"http_status": 500},
+        ERROR_BUDGET_EXCEEDED: {"http_status": 400},
+        "state_corrupt": {"http_status": 500},
+    },
 }
 
 MESH_ERROR_HTTP_STATUS: dict[str, int | None] = {

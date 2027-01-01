@@ -91,6 +91,11 @@
       "name": "storage",
       "file": "storage.json",
       "contract_version": 1
+    },
+    {
+      "name": "maintenance",
+      "file": "maintenance.json",
+      "contract_version": 1
     }
   ]
 }

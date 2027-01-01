@@ -40,6 +40,7 @@ from agent_gateway.services.storage.wiki_tools import (
     log_failure_context,
 )
 from agent_gateway.services.summarize.summary_rules import (
+    RULES_SOURCE_SUFFIX,
     RuleLevel,
     _parse_rules_entries,
 )
@@ -121,7 +122,7 @@ def _collect_items(
     for level in levels:
         if not re.fullmatch(AUTHORITY_PATTERN, level.id):
             continue
-        path = rules_root / f"norms_{level.id}.md"
+        path = rules_root / f"norms_{level.id}{RULES_SOURCE_SUFFIX}"
         if not path.is_file():
             continue
         size = path.stat().st_size
@@ -139,7 +140,7 @@ def _collect_items(
             skipped_levels += 1
             continue
         parsed_pages += 1
-        source = f"MCP/Rules/{path.name}"
+        source = f"wiki/Rules/{path.name}"
         updated = _utc_stamp("", path.stat().st_mtime)
         for entry in _parse_rules_entries(text):
             items.append(

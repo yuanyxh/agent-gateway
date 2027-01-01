@@ -437,6 +437,23 @@
         "scope_invalid": {
           "http_status": 400
         }
+      },
+      "maintenance": {
+        "budget_exceeded": {
+          "http_status": 400
+        },
+        "cursor_invalid": {
+          "http_status": 400
+        },
+        "lock_busy": {
+          "http_status": 409
+        },
+        "phase_failed": {
+          "http_status": 500
+        },
+        "state_corrupt": {
+          "http_status": 500
+        }
       }
     },
     "http_status_semantics": "status emitted when the code is carried in an HTTP response; null means non-HTTP payload or stdio"

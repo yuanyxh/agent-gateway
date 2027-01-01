@@ -43,6 +43,7 @@ class ContractsSyncTest(unittest.TestCase):
                 "mesh",
                 "observability",
                 "storage",
+                "maintenance",
             ],
         )
         expected = [

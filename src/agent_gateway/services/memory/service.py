@@ -2725,6 +2725,8 @@ class MemoryService:
     async def maintenance_projection_scan(
         self, limit: int | None = None, pages: int = 5
     ) -> dict[str, Any]:
+        if not await ensure_hot_memory(self.context):
+            return {"status": "error", "error": ERR_HOT_LAYER_NOT_READY}
         return dict(
             await asyncio.to_thread(
                 memory_projection.scan_pages,

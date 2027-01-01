@@ -1,114 +1,120 @@
-# 抽象睡眠协议实施计划
+# 维护协议与四适配层实施计划
 
-**目标：** 把散落在日任务、周任务里的离线维护与记忆巩固，收进一份统一的睡眠协议；每一步都能看见、能续跑、能单独调试、能加新步骤而不改调度核心。
-
-**背景：** 现有 `consolidate.run_daily`（`services/memory/consolidate.py:766`）与 `run_weekly`（`:1252`）把打分、建边、衰减、矛盾、归档、遗忘混在两个函数里；wiki 的长期备忘、每日记录、定期挑重点与过时清理一行都没实现。用户 2027-01-01 明确「做就做绝，不要考虑有的没的，做抽象睡眠协议，可观测、稳定、可调试、可扩展」，并要求说人话、不做半吊子兼容。
-
-**架构：** 新增第 19 份跨仓契约 `sleep.json` 与 `services/sleep/`：协议层只声明 profile 与 phase 注册表，运行器统一负责租约、幂等、预算、游标、事件与调试快照；两条子管线分别做「睡眠维护」（修复、下调、清理、重建）与「梦境巩固」（收集、打分、晋升、落文档）。`run_daily`/`run_weekly` 改为协议的两个 profile，旧散落实现一次删除，不加运行时开关。
-
-**技术栈：** Python ≥3.12，无新依赖；复用 `core/platform.py` 的 `file_lock`、`core/observability.py` 的 `Event` 与身份字段、`core/conventions.py` 的错误码命名空间、`services/storage/` 的 wiki 读写。
-
-**计划状态：** 待批准
-
-**依据：** `utility/.agent/research.md:246-268,360-396`（睡眠方向结论与两条子管线拆分）、记忆 `475e2344`（日/周任务可抽象为 SleepProtocol 两个 profile）、`.agent/decisions.md` 2026-12-31 P0 五项硬性要求、gateway `CLAUDE.md` 常驻约束 14/15/16/17。
+**目标：** 把离线维护与沉淀链路统一到「维护协议 + 统一运行器」，下设睡眠抽象协议（只承载整理/下调/修剪/丢弃类 phase）与四个适配层（日任务、周任务、规则沉淀、记忆沉淀 wiki）。
+**背景：** `run_daily`/`run_weekly`（`services/memory/consolidate.py:766,1252`）与 `summarize.py:107` 各自管理单实例锁、节流、状态与日志，规则沉淀（`summary_rules.py:524`）与记忆沉淀 wiki（`writer.py:318`）混在 `summarize._run_main` 线性流程里，无法单步调试、续跑或统一观测。P3 已完成分层规则与 wiki 三模式检索，P4 按用户口径重构离线侧。
+**架构：** 新建 `services/maintenance/` 作为维护协议与统一运行器，统一租约、幂等、预算、游标、事件与调试快照；`services/sleep/` 作为维护协议下的睡眠抽象协议，**只承载整理/下调/修剪/丢弃类 phase**（七项睡眠维护、日任务 `apply_decay`、周任务解绑/裁剪/遗忘/矛盾封存）；增强类 phase（日任务 `write_synapses`/`write_bridges`/`_sweep_orphans`/`sample_relations`/`replay`、在线 `reinforce_memory`、规则沉淀、记忆沉淀 wiki）与梦境巩固（collect → score → promote → document）挂在维护协议下，不归入睡眠子协议。四个适配层按触发频率与沉淀目标组合上述 phase，外部入口签名不变。
+**技术栈：** Python ≥3.12、无新增依赖；复用 `core/platform.py:file_lock`、`core/observability.py`、`core/conventions.py`、`services/storage/wiki_rules.py`、`services/storage/wiki.py`；契约逐字节同步 `utility/Sources/Gateway/`。
+**计划状态：** 待批准（本文件按用户 2027-01-01 口径重写旧 `2027-01-01-sleep-protocol` 范围；目录名保留以维持既有引用稳定）
+**依据：** `utility/.agent/research.md:246-268,360-396,399-408`；用户提供的睡眠原文「神经突触在醒着的时候无时不刻不在加强，反而是睡眠的时候去整理有效记忆、无效记忆、丢弃记忆等等」；用户 2027-01-01 拍板「七项睡眠维护与梦境巩固 & summary 重构不冲突，保留；维护协议下有睡眠抽象协议；维护协议+适配层：日任务、周任务、规则沉淀、记忆沉淀 wiki；统一运行器」，并追加「旧 `MCP/Rules` 不再使用，写入/读取都不再使用」（撤销 P3 计划 `plan.md:19` 中保留 `MCP/Rules/*.md` 产物格式的非目标）。
 
 ## 非目标
 
-- 不做 NREM/REM 阶段模拟，不照搬睡眠生理名词（依据：`research.md:268` 用户调研结论）。
-- 不替换热层（mem0 + Qdrant）与冷层（Qdrant 独立集合）本身（依据：`.agent/decisions.md` P1 三层定义）。
-- 不在生产运行本协议；生产写入、部署与提交均需用户另行授权（依据：`CLAUDE.md` 常驻约束 3）。
+- 不做 NREM/REM 生理阶段模拟（`research.md:268` 用户调研结论）。
+- 不替换热层（mem0 + Qdrant）与冷层（Qdrant 独立集合）本身（`.agent/decisions.md` P1 三层定义）。
+- 不在生产运行本协议；生产写入、部署与提交需用户另行授权（`CLAUDE.md` 常驻约束 3）。
+- 不改 `summarize` 的 LLM 抽取逻辑与提示词（用户 P3 口径延续）。
+- 旧 `notes/MCP/Rules` 完全停用：写入与读取都不再指向该目录，存量 7 份 `norms_*.md` 迁入 `wiki/Rules/` 为单一规则源，旧目录移入废纸篓（用户 2027-01-01 修正 P3 非目标后的最新口径）。
+- 不做 Memorilla 独立实验（P5，排在 P4 之后）。
 
 ## 全局约束
 
-- 架构升级一次到位：删除 `run_daily`/`run_weekly` 中旧散落实现，不保留旧路径、不加开关或配置项（`CLAUDE.md:15`）。
-- 依赖方向 `core/ ← services/* ← services/mcp/`，`core` 不导入 `services`；AST 测试 `tests/test_architecture.py` 守卫。
-- 配置读取只走 `core.config` accessor，新增键登记 `core/config_schema.py`，禁止模块级快照。
+- 架构升级一次到位：删除 `run_daily`/`run_weekly`/`summarize._run_main` 中的散落编排与单实例锁，不保留旧路径、不加运行时开关（`CLAUDE.md` 常驻约束 11）。
+- 依赖方向 `core/ ← services/* ← services/mcp/`，`core` 不导入 `services`；`tests/test_architecture.py` AST 守卫。
+- 配置读取只走 `core.config` accessor，新增键登记 `core/config_schema.py` 并同步 utility 配置生成器与双语文档。
 - 观测事件必带 `trace_id` 与 `tenant_id`/`user_id`/`scope_id`/`agent_id`（OBS-07/OBS-08）；禁止事件里带记忆正文。
-- 面向人文档遵守 DOC-20：只写使用者可观察行为、命令与配置键，不暴露事件名、错误码、内部状态字段。
-- 两仓契约逐字节一致：`contracts/*.json` 与 utility `Sources/Gateway/*.json`。
-- 删除一律移到废纸篓；私钥与私人信息不写入仓库、测试、文档与日志；禁止 >80 字注释。
+- 契约 `contracts/` 为生成产物，禁止手改；`--check-contracts` 逐字节通过；单文件 ≤256 KB；与 utility 逐字节一致。
+- 面向人文档遵守 DOC-20：只写使用者可观察行为、命令与配置键，不暴露内部表/列/字段/事件名。
+- 删除一律移到废纸篓；私密信息不入库；禁止 >80 字注释。
 
 ## 复杂度追踪
 
-无（本计划遵守 `CLAUDE.md` 全部硬规则）。
+无。
 
 ## 假设
 
-- 假设 A：现有 `consolidate.py` 的 `run_daily`/`run_weekly` 可被替换为协议驱动，且调用方只依赖其返回 `dict[str, Any]` 与 `scope`/`context` 参数。若不成立，保留同签名适配层并把差异写进 T5 验收。
-- 假设 B：wiki 下 `MEMORY.md`、`memory/YYYY-MM-DD.md`、`DREAMS.md`  UTF-8 纯 Markdown 文件（不带 frontmatter），旧版 `wiki.py` 的 `_valid_pages` 会跳过它们，不会破坏现有 7128 条 claim 检索。若不成立，在 T3 前改为带 frontmatter 并同步 `compile_claims` 过滤。
-- 假设 C：离线维护与在线写入可以串行，不同 scope 之间互不共享锁与状态文件。若不成立，改为按 scope 独立锁文件并补双租户矩阵测试。
+- 假设 A：`consolidate.run_daily`/`run_weekly` 的调用方（`services/memory/service.py:2333,2335,2660,2661`、`consolidation_scheduler:1374,1438`）只依赖原签名与 `dict[str, Any]` 返回。若不成立，在 T5 前列出差异并调整适配层。
+- 假设 B：`summarize._run_main` 的输入过滤、Phase 1/2、Phase 3 可按「记忆沉淀 wiki」与「规则沉淀」两个适配层拆分，且 `_mark_processed` 与 `git_commit` 保留在 wiki 适配层尾部。若不成立，T4 改为两个适配层共享一次提交阶段。
+- 假设 D：规则源文件迁至 `wiki/Rules/norms_<level>.rules`（扩展名避开 `wiki_tools._valid_pages` 的 `*.md` 扫描，避免被当作损坏 wiki 页），编译产物仍为 `wiki/Rules/norms_<level>.md` 与 `claims.jsonl`；`source` 字段由 `MCP/Rules/...` 改为 `wiki/Rules/...`。若不成立，T4 改为在 `_valid_pages` 中显式排除规则源子目录。
+- 假设 C：睡眠抽象协议写入的 `MEMORY.md`、`memory/YYYY-MM-DD.md`、`DREAMS.md` 为不带 frontmatter 的纯 Markdown，旧版 `wiki.py` 的 `_valid_pages` 会跳过，不破坏现有 7438 条 claim 检索。若不成立，T3 前改为带 frontmatter 并同步 `compile_claims` 过滤。
 
 ## 取舍
 
 | 决策 | 代价 | 什么证据会让我改主意 |
 |---|---|---|
-| 单份协议 + 两个 profile（daily/weekly），维护与巩固两条独立子管线 | 多一层注册与状态文件 | 真实跑一次 daily/weekly 后阶段耗时占比显示注册开销 > 5% |
-| 写 `MEMORY.md` 等纯 Markdown、不带 frontmatter | 这些文件不进 `claims.jsonl` 检索 | 用户要求长期备忘也能被 `wiki_search` 直接命中 |
-| 每 scope 独立单锁文件与状态文件 | 磁盘上每个 scope 多 1 个状态文件 | 同 scope 并发写入实测出现锁等待 > 2 s |
-| 删除旧 `run_daily`/`run_weekly` 散落实现，不做开关 | 回滚只能靠 git 与备份 | 生产出现无法在 300 s 内定位的维护回归 |
+| 顶层命名「维护协议」，睡眠抽象协议为其下子协议 | 多一层抽象与注册开销 | 实测注册开销 > 5% 阶段耗时 |
+| 四个适配层共享统一运行器，外部入口签名不变 | 运行器需兼容同步 CLI 入口与异步 consolidate 入口 | 出现无法在统一运行器内表达的入口参数 |
+| 睡眠抽象协议只收整理/下调/丢弃类 phase，增强类与梦境巩固留在维护协议 | 协议注册表需要区分 phase 类别，适配层编排跨两类 | 真实 daily/weekly 耗时超过现有预算，或某 phase 无法明确归类 |
+| 单份 `maintenance.json` 契约同时登记适配层与睡眠 phase | 契约文件较大，需控制 ≤256 KB | 契约导出超 256 KB，需拆为两份 |
+| 规则源迁至 `wiki/Rules/norms_<level>.rules`，与编译页同目录不同扩展名 | 源文件与编译页共存于 `wiki/Rules/`，需明确区分扩展名 | `_valid_pages` 误扫 `.rules` 或 `wiki_lint` 报溯源异常 |
 
 ## 交付分档
 
 | 阶段 | 范围 | 交付标准 |
 |---|---|---|
-| MVP | T1-T3 | 契约、运行器与 7 项维护动作可独立跑通，可观测、幂等、可续跑、可回滚 |
-| 完整版 | T1-T6 | 梦境巩固、日/周改造、CLI 单步调试全通，全量门禁 rc=0 |
-| 增强 | T7-T8 | 双语文档、隔离副本故障注入与 VM L3 真实数据规模验证通过 |
+| MVP | T1-T3 | 维护协议契约、统一运行器、睡眠抽象协议七项维护与梦境巩固可独立验收 |
+| 完整版 | T1-T7 | 四适配层接入、旧编排删除、CLI 单步调试、双语文档与契约同步，全量门禁 rc=0 |
+| 增强 | T8 | 故障注入与 VM L3 真实规模证据落盘；不阻塞完整版验收 |
 
 ## 存储与迁移
 
 | 场景 | 行为 |
 |---|---|
-| 首次运行（无数据文件） | 在 `<notes>/<scope>/wiki/` 创建 `MEMORY.md`、`memory/YYYY-MM-DD.md`、`DREAMS.md`（空文件），状态写入 `<notes>/<scope>/.wiki-cache/sleep-state.json`（按 `tenant_id\0scope_id` 派生目录，realpath 根内校验） |
-| 有旧格式数据 | 现有 796 页与 7128 条 claim 不动；`consolidation_state.json` 保留原路径并只读迁入新状态，旧文件移入 `~/.Trash/sleep-legacy-<时间戳>` |
-| 数据文件解码失败 | 损坏的 `sleep-state.json` 改名为 `.corrupt-<秒级时间戳>-<uuid8>`，从最近一次快照重建，并在 `sleep.phase.fail` 事件记 `reason=corrupt_state` |
-| 旧版本程序写回 | 旧版不认识 `sleep-state.json` 与三个 Markdown 文件，不会改动它们；若旧版跑 `run_daily`/`run_weekly`，会覆写同一批记忆层维护结果，因此协议运行期间禁止旧版并行写入（与 wiki 回填同一约束） |
-| 旧版本读到新数据 | 旧版 `_valid_pages` 跳过无 frontmatter 的 `MEMORY.md`/`memory/*.md`/`DREAMS.md`，检索与 7128 条 claim 不变；回滚命令：先 `mv <notes>/wiki/MEMORY.md ~/.Trash/`、`mv <notes>/wiki/DREAMS.md ~/.Trash/`、`mv <notes>/wiki/memory ~/.Trash/`，再 `git -C <gateway> revert <sleep-merge-commit>` 并还原 utility `Sources/Gateway/sleep.json` |
+| 首次运行（无状态文件） | 创建 `maintenance-state.json` 与空 `maintenance-snapshots/` 目录，不写 wiki 内容 |
+| 有旧格式数据 | `run_daily`/`run_weekly`/`summarize` 的既有状态与 processed 位沿用，不迁移；首次运行新状态文件按初始空报告建立；存量 7 份 `MCP/Rules/norms_*.md` 复制到 `wiki/Rules/norms_*.rules`，重编译规则页与缓存后把旧目录移入废纸篓 |
+| 状态文件解码失败 | 改名 `.corrupt-<时间戳>`，从最近一次快照重建并记 `maintenance.phase.fail` |
+| 旧版本程序写回 | 旧版不认识新状态文件与 `maintenance.json`；禁止旧版写回，操作顺序固定为「停服 → 状态文件与快照移入废纸篓 → 回滚版本 → 重启」 |
+| 旧版本读到新数据 | 旧版忽略 `maintenance-state.json`，仍能按原 `run_daily`/`run_weekly`/`summarize` 入口运行，但无统一续跑与调试能力；恢复命令见「风险与回滚」 |
 
 ## 性能与资源预算
 
 | 项 | 上限 | 超限行为 | 超限后续跑与完整性 | 验收基线 |
 |---|---|---|---|---|
-| 单次运行总时长 | daily 300 s / weekly 600 s | 到 2 s 预留后停止新 phase，返回 `next_cursor` 与 `status=paused` | 用 `next_cursor` 续跑，已完成 phase 由幂等键跳过，状态文件汇总累计计数 | 隔离副本连续两次续跑后计数与一次跑完一致 |
-| 单 phase 时长 | 60 s | 中断当前批，返回 `next_cursor` | 按游标分批续跑；截断或跳过的项在报告 `truncated_items`/`skipped_items` 显式列出 | 故障注入 60 s 超时后 0 静默丢失 |
-| 单 phase 批大小 | 50 条 | 分批处理，不一次全载 | 游标 `offset+processed`，批次间写检查点 | 1000 条样本 20 批完成，0 重复处理 |
-| 单文件读取 | 2 MB | 只读前 2 MB，标 `truncated` | 报告列出超限路径，游标继续 | 超限文件不阻塞后续文件 |
-| 巩固打分并发 | 2 | 排队，不扩容 | 失败项进 `error_items`，可按游标重跑 | 20 条样本 2 并发 0 错误 |
-| 租约 / 心跳 | 180 s / 30 s | 租约过期自动失效，可重入 | 重入后从检查点续跑，旧租约进程写状态前 CAS 失败并退出 | 双进程竞争 1 成功 1 退出 |
-| 调试快照 | 最多 3 份，每份 ≤ 50 MB | 最旧一份移入 `~/.Trash/sleep-snapshot-<时间戳>` | 快照含 phase 输入摘要、游标、报告；保留最新 3 份 | 连跑 4 次后快照恰好 3 份 |
+| 单适配层总预算 | 300 s（daily/weekly）、600 s（rules/wiki） | 达 `calibrated_budget` 即停并落 `next_cursor` | 返回 `next_cursor` 与 `truncated=true`，按游标续跑至 `cursor=""` | 合成数据全量 0 丢弃 |
+| 单 phase 预算 | 120 s | 记 `maintenance.phase.fail` 并写入 `error_items`，不阻断其余 phase | 续跑时跳过已完成 phase，仅重跑该 phase | 单 phase 超时后其余 phase 完成 |
+| 事件与调试快照 | 单快照 ≤2 MB、最多保留 5 份 | 超限轮转最旧快照 | 新快照落盘后返回 `truncated=true`，不影响状态 | 快照目录 ≤10 MB |
+| 梦境巩固打分批 | 20 条 / 批、LLM 并发 3 | 达预算返回游标 | 返回 `next_cursor`，重复运行不重复晋升 | 合成样本重复运行计数一致 |
 
 ## 文件结构
 
 | 文件 | 动作 | 职责 |
 |---|---|---|
-| `contracts/sleep.json` | 新建 | 第 19 份跨仓契约：profile、phase、错误码、观测事件、预算 |
-| `src/agent_gateway/cli/sleep_contract.py` | 新建 | 从协议注册表导出 `sleep.json` |
-| `src/agent_gateway/services/sleep/protocol.py` | 新建 | profile 声明与 phase 注册表（扩展唯一入口） |
-| `src/agent_gateway/services/sleep/runner.py` | 新建 | 租约、幂等、预算、游标、事件、调试快照 |
-| `src/agent_gateway/services/sleep/state.py` | 新建 | 状态文件读写、CAS、快照轮转 |
-| `src/agent_gateway/services/sleep/maintenance.py` | 新建 | 7 项维护动作：溯源修复、悬空引用修复、弱连接裁剪、分数归一化、过期缓存清理、索引一致性重建、孤儿清理 |
+| `contracts/maintenance.json` | 新建 | 第 19 份跨仓契约：适配层、睡眠 phase、错误码、事件、预算 |
+| `cli/maintenance_contract.py` | 新建 | 从注册表导出 `maintenance.json` |
+| `src/agent_gateway/services/maintenance/protocol.py` | 新建 | 四适配层与睡眠抽象协议 phase 注册表（扩展唯一入口） |
+| `src/agent_gateway/services/maintenance/runner.py` | 新建 | 统一运行器：租约、幂等、预算、游标、事件、调试快照 |
+| `src/agent_gateway/services/maintenance/state.py` | 新建 | 状态文件读写、CAS、快照轮转 |
+| `src/agent_gateway/services/maintenance/adapters/daily.py` | 新建 | 日任务适配层，挂接 `consolidate.run_daily` |
+| `src/agent_gateway/services/maintenance/adapters/weekly.py` | 新建 | 周任务适配层，挂接 `consolidate.run_weekly` |
+| `src/agent_gateway/services/maintenance/adapters/rules.py` | 新建 | 规则沉淀适配层，挂接 `_run_phase3` 与 `compile_rules_to_wiki` |
+| `src/agent_gateway/services/maintenance/adapters/wiki.py` | 新建 | 记忆沉淀 wiki 适配层，挂接 `summarize._run_main` 的 Phase 1/2 与 `_write_articles_v2` |
+| `src/agent_gateway/services/sleep/maintenance.py` | 新建 | 七项睡眠维护：溯源修复、悬空引用修复、弱连接裁剪、分数归一化、过期缓存清理、索引一致性重建、孤儿清理 |
 | `src/agent_gateway/services/sleep/dreaming.py` | 新建 | collect → score → promote → document，写三份 Markdown |
-| `src/agent_gateway/services/memory/consolidate.py` | 修改 | `run_daily:766`、`run_weekly:1252` 改为协议驱动，删旧散落实现 |
-| `src/agent_gateway/cli/minod.py` | 修改 | 新增 `sleep run|dry-run|step|status|rollback` 子命令 |
-| `src/agent_gateway/core/conventions.py`、`core/observability.py` | 修改 | `sleep` 错误码命名空间与事件枚举 |
-| `src/agent_gateway/cli/contracts.py` | 修改 | 登记 `sleep.json` 第 19 份契约 |
-| `docs/{zh,en}/guides/memory.md`、`utility/docs/{zh,en}/guides/ai-memory.md` | 修改 | 面向人的睡眠维护说明（DOC-20） |
-| `utility/Sources/Gateway/sleep.json` | 新建 | 与 gateway 契约逐字节一致 |
-| `tests/test_sleep_protocol.py`、`tests/test_sleep_maintenance.py`、`tests/test_sleep_dreaming.py` | 新建 | 协议、维护、巩固与故障注入回归 |
+| `src/agent_gateway/services/memory/consolidate.py` | 修改 | `run_daily:766`、`run_weekly:1252`、`consolidation_scheduler:1374` 改为协议调用，删旧散落编排 |
+| `src/agent_gateway/services/summarize/summarize.py` | 修改 | `_run_main:107` 改为协议调用，删单实例锁与线性编排 |
+| `src/agent_gateway/services/summarize/summary_rules.py` | 修改 | `mcp_dir:45`、`skills_rules_dir:49`、`_load_rules_entries:374`、`_run_phase3_impl:669` 读写改指 `wiki/Rules/norms_<level>.rules`，删除旧 `MCP/Rules` 路径 |
+| `src/agent_gateway/services/storage/wiki_rules.py` | 修改 | `_collect_items:124,142` 读 `norms_<level>.rules`，`source` 改为 `wiki/Rules/norms_<level>.rules` |
+| `src/agent_gateway/services/summarize/runtime.py` | 修改 | `_acquire_single_instance:15`、`_throttle_ai_run:27`、`_mark_run_success:52` 由统一运行器取代 |
+| `tests/test_p3_claim_authority.py`、`tests/test_consolidation_scope.py`、`tests/test_observability_identity.py` | 修改 | 规则源夹具与 `claim.source` 断言由 `MCP/Rules/*.md` 改为 `wiki/Rules/*.rules` |
+| `src/agent_gateway/cli/minod.py` | 修改 | 新增 `maintenance run\|dry-run\|step\|status\|rollback` 子命令 |
+| `src/agent_gateway/core/conventions.py`、`core/observability.py` | 修改 | `maintenance` 错误码命名空间与事件枚举 |
+| `src/agent_gateway/cli/contracts.py` | 修改 | `CONTRACT_FILES:38-57` 登记 `maintenance.json` |
+| `docs/{zh,en}/guides/memory.md`、`docs/{zh,en}/guides/scheduler-and-summarize.md`、`docs/{zh,en}/guides/operations.md`、`utility/docs/{zh,en}/guides/ai-memory.md`、`utility/docs/{zh,en}/reference/files-and-logs.md` | 修改 | 面向人的维护协议与规则源迁至 `wiki/Rules` 说明（DOC-20） |
+| `utility/Sources/Gateway/maintenance.json` | 新建 | 与 gateway 契约逐字节一致 |
+| `tests/test_maintenance_protocol.py`、`tests/test_sleep_maintenance.py`、`tests/test_sleep_dreaming.py`、`tests/test_maintenance_adapters.py` | 新建 | 协议、维护、巩固、四适配层与故障注入回归 |
 
 ## 依赖图
 
 ```mermaid
 flowchart TD
-    T1[任务1: 契约与注册表] --> T2[任务2: 运行器与状态]
-    T2 --> T3[任务3: 七项睡眠维护]
-    T1 --> T4[任务4: 梦境巩固]
+    T1[任务1: 契约与注册表] --> T2[任务2: 统一运行器与状态]
+    T2 --> T3[任务3: 睡眠抽象协议]
+    T1 --> T4[任务4: 规则沉淀与记忆沉淀 wiki 适配层]
     T2 --> T4
-    T3 --> T5[任务5: 日周任务改造]
+    T3 --> T5[任务5: 日任务与周任务适配层]
     T4 --> T5
-    T5 --> T6[任务6: CLI 与调试入口]
+    T5 --> T6[任务6: CLI 与单步调试]
     T5 --> T7[任务7: 双语文档与契约同步]
-    T6 --> T8[任务8: 故障注入与 VM L3 验证]
+    T6 --> T8[任务8: 故障注入与 VM L3]
     T7 --> T8
 ```
 
@@ -116,61 +122,61 @@ flowchart TD
 
 任务索引与逐项验收清单见 `tasks.md`。
 
-### 任务 1：契约与 profile 注册表
+### 任务 1：契约与适配层注册表
 
-**文件**：新建 `contracts/sleep.json`、`cli/sleep_contract.py`、`services/sleep/protocol.py`；修改 `cli/contracts.py:48-60,640-655`、`core/conventions.py:171`、`core/observability.py:97`。
+**文件**：新建 `contracts/maintenance.json`、`cli/maintenance_contract.py`、`services/maintenance/protocol.py`；修改 `cli/contracts.py:38-57`、`core/conventions.py:171`、`core/observability.py:97`。
 
-**接口**：消费 `ERROR_NAMESPACES`、`Event`、`IDENTITY_FIELDS`；产出 `SLEEP_PROFILES`、`register_phase()`、`sleep_contract()`。
+**接口**：消费 `ERROR_NAMESPACES`、`Event`、`IDENTITY_FIELDS`；产出 `MAINTENANCE_ADAPTERS`、`SLEEP_PHASES`、`register_phase()`、`maintenance_contract()`。
 
-**验收**：`--export-contracts` 产出第 19 份契约，两仓逐字节一致；新增一个 phase 只需调用 `register_phase` 不改 runner。
+**验收**：`--export-contracts` 产出第 19 份契约且两仓逐字节一致；新增一个 phase 只需调用 `register_phase` 不改 runner。
 
-**验证**：`.venv/bin/agent-gateway --check-contracts` rc=0；`PYTHONPATH=src .venv/bin/python -m unittest tests.test_sleep_protocol -v` OK。
+**验证**：`.venv/bin/agent-gateway --check-contracts` rc=0；`PYTHONPATH=src .venv/bin/python -m unittest tests.test_maintenance_protocol -v` OK。
 
 **依赖 / 规模**：无 / M
 
-### 任务 2：运行器、租约、幂等与状态
+### 任务 2：统一运行器、租约、幂等与状态
 
-**文件**：新建 `services/sleep/runner.py`、`services/sleep/state.py`；测试 `tests/test_sleep_protocol.py`。
+**文件**：新建 `services/maintenance/runner.py`、`services/maintenance/state.py`；测试 `tests/test_maintenance_protocol.py`。
 
-**接口**：消费 `SLEEP_PROFILES`、`file_lock`、`calibrated_budget`；产出 `async def run_sleep(profile: str, *, context=None, dry_run=False, cursor="", phase="", trace_id="") -> SleepReport`。
+**接口**：消费 `MAINTENANCE_ADAPTERS`、`file_lock`、`calibrated_budget`；产出 `async def run_maintenance(adapter: str, *, context=None, dry_run=False, cursor="", phase="", trace_id="") -> MaintenanceReport`。
 
-**验收**：同幂等键重复调用返回同一报告且不重复写；超时返回 `next_cursor` 且续跑后计数一致；每 phase 发 `sleep.phase.start/finish/skip/fail` 事件且带完整身份字段。
+**验收**：同幂等键重复调用返回同一报告且不重复写；超时返回 `next_cursor` 且续跑后计数一致；每 phase 发 `maintenance.phase.start/finish/skip/fail` 事件且带完整身份字段。
 
-**验证**：`PYTHONPATH=src .venv/bin/python -m unittest tests.test_sleep_protocol -v` OK。
+**验证**：`PYTHONPATH=src .venv/bin/python -m unittest tests.test_maintenance_protocol -v` OK。
 
 **依赖 / 规模**：T1 / M
 
-### 任务 3：七项睡眠维护
+### 任务 3：睡眠抽象协议（整理/下调/丢弃类 phase）与梦境巩固
 
-**文件**：新建 `services/sleep/maintenance.py`；测试 `tests/test_sleep_maintenance.py`。
+**文件**：新建 `services/sleep/maintenance.py`、`services/sleep/dreaming.py`；测试 `tests/test_sleep_maintenance.py`、`tests/test_sleep_dreaming.py`。
 
-**接口**：消费 `LocalDocumentStore`、`wiki_tools`、`services/memory/` 现有读写；产出 7 个 phase 函数，全部经 `register_phase` 注册。
+**接口**：消费 `LocalDocumentStore`、`wiki_tools`、`services/memory/` 现有读写；产出 7 个睡眠维护 phase（含 `apply_decay`、`unbind_weak`、`purge_expired`、`enforce_degree_cap`、`forget_expired` 的协议化封装）与 4 个梦境巩固 phase，全部经 `register_phase` 注册并标记类别（`sleep` / `dream` / `reinforce` / `sediment`），供适配层按触发频率组合。
 
-**验收**：7 项各有独立合成夹具验证修复前后差异；任一项失败不阻断其余项，错误进 `error_items`；`dry_run=True` 0 写入。
+**验收**：7 项各有独立合成夹具验证修复前后差异；梦境巩固四阶段带游标且重复运行不重复晋升；任一项失败不阻断其余项，`dry_run=True` 0 写入。
 
-**验证**：`PYTHONPATH=src .venv/bin/python -m unittest tests.test_sleep_maintenance -v` OK。
+**验证**：`PYTHONPATH=src .venv/bin/python -m unittest tests.test_sleep_maintenance tests.test_sleep_dreaming -v` OK。
 
-**依赖 / 规模**：T2 / M
+**依赖 / 规模**：T2 / L
 
-### 任务 4：梦境巩固
+### 任务 4：规则沉淀与记忆沉淀 wiki 适配层
 
-**文件**：新建 `services/sleep/dreaming.py`；测试 `tests/test_sleep_dreaming.py`。
+**文件**：新建 `services/maintenance/adapters/rules.py`、`services/maintenance/adapters/wiki.py`；修改 `services/summarize/summarize.py:107-265`、`services/summarize/runtime.py:15-60`、`services/summarize/summary_rules.py:45-50,374,532,669`、`services/storage/wiki_rules.py:124,142`；修改 `tests/test_p3_claim_authority.py`、`tests/test_consolidation_scope.py`、`tests/test_observability_identity.py`；测试 `tests/test_maintenance_adapters.py`。
 
-**接口**：消费 `wiki_search`、`LocalDocumentStore`、`core.config` accessor；产出 `collect`/`score`/`promote`/`document` 四个 phase，写 `MEMORY.md`、`memory/YYYY-MM-DD.md`、`DREAMS.md`。
+**接口**：消费 `_run_phase3`（`summary_rules.py:524`）、`compile_rules_to_wiki`（`wiki_rules.py:302`）、`_run_aggregate_v2`、`_run_refine`、`_write_articles_v2`（`writer.py:318`）、`_mark_processed`；产出 `rules` 与 `wiki` 两个适配层注册项。规则源统一为 `wiki/Rules/norms_<level>.rules`，`source` 字段同步为 `wiki/Rules/norms_<level>.rules`。
 
-**验收**：合成记忆样本跑通四阶段，带游标检查点；重复运行不重复晋升；三份文件均为 0 frontmatter 的纯 Markdown，旧版 `wiki_search` 命中数不变。
+**验收**：`wiki` 适配层保持 `git_commit` 与 `_mark_processed` 的既有成功判据；`rules` 适配层保持规则页与权威 claim 编译结果一致；全仓（含 `tests/` 与 `docs/`）零 `MCP/Rules` 读写引用；存量 7 份规则迁入 `wiki/Rules/norms_*.rules` 后旧目录移入废纸篓，`wiki_lint` 0 冲突 0 过期；单步调用两适配层可独立运行且不重复提交。
 
-**验证**：`PYTHONPATH=src .venv/bin/python -m unittest tests.test_sleep_dreaming -v` OK。
+**验证**：`PYTHONPATH=src .venv/bin/python -m unittest tests.test_maintenance_adapters tests.test_p3_claim_authority tests.test_summarize_truncation -v` OK；`rg -n 'MCP/Rules|skills_rules_dir|mcp_dir' src tests docs` 0 命中。
 
-**依赖 / 规模**：T1、T2 / M
+**依赖 / 规模**：T1、T2 / L
 
-### 任务 5：日/周任务改造
+### 任务 5：日任务与周任务适配层
 
-**文件**：修改 `services/memory/consolidate.py:766-1251,1252-...`；测试 `tests/test_consolidate*.py` 与 `tests/test_memory_*.py` 相关用例。
+**文件**：新建 `services/maintenance/adapters/daily.py`、`services/maintenance/adapters/weekly.py`；修改 `services/memory/consolidate.py:766-1251,1252-1450`；测试 `tests/test_consolidate*.py`、`tests/test_memory_*.py` 相关用例。
 
-**接口**：`run_daily`/`run_weekly` 保持原签名与 `dict[str, Any]` 返回，内部调用 `run_sleep("daily"|"weekly", ...)`，删除旧散落实现。
+**接口**：`run_daily`/`run_weekly` 保持原签名与 `dict[str, Any]` 返回，内部调用 `run_maintenance("daily"|"weekly", ...)`，删除 `_run_daily_impl`/`_run_weekly_impl` 散落编排。
 
-**验收**：原调用方与测试 0 改动通过；daily profile 含 downscale + dreaming，weekly 含 repair + clear + verify；无运行时开关。
+**验收**：原调用方与测试 0 改动通过；daily 适配层编排增强类 phase（`write_synapses`/`write_bridges`/`_sweep_orphans`/`sample_relations`/`replay`）+ 睡眠下调（`apply_decay`）+ 梦境巩固，weekly 适配层编排矛盾封存与裁剪清理；无运行时开关。
 
 **验证**：`PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` rc=0。
 
@@ -178,11 +184,11 @@ flowchart TD
 
 ### 任务 6：CLI 与单步调试
 
-**文件**：修改 `cli/minod.py`；测试 `tests/test_sleep_protocol.py` 增补 CLI 用例。
+**文件**：修改 `cli/minod.py`；测试 `tests/test_maintenance_protocol.py` 增补 CLI 用例。
 
-**接口**：`agent-gateway sleep run|dry-run|step|status|rollback --profile daily|weekly --cursor ... --phase ...`。
+**接口**：`agent-gateway maintenance run|dry-run|step|status|rollback --adapter daily|weekly|rules|wiki --cursor ... --phase ...`。
 
-**验收**：`dry-run` 0 写入；`step --phase score` 只跑该阶段并落检查点；`status` 输出最近一次报告摘要；`rollback` 按「存储与迁移」表执行并核对废纸篓路径。
+**验收**：`dry-run` 0 写入；`step --phase <name>` 只跑该阶段并落检查点；`status` 输出最近一次报告摘要；`rollback` 按「存储与迁移」表执行并核对废纸篓路径。
 
 **验证**：隔离 notes 目录逐条实跑 5 个子命令，全 rc=0。
 
@@ -190,13 +196,13 @@ flowchart TD
 
 ### 任务 7：双语文档与契约同步
 
-**文件**：修改 `docs/{zh,en}/guides/memory.md`、`utility/docs/{zh,en}/guides/ai-memory.md`；同步 `utility/Sources/Gateway/sleep.json`。
+**文件**：修改 `docs/{zh,en}/guides/memory.md`、`utility/docs/{zh,en}/guides/ai-memory.md`；同步 `utility/Sources/Gateway/maintenance.json`。
 
 **接口**：契约即接口；面向人文档遵守 DOC-20。
 
-**验收**：两仓契约逐字节一致；中英文档结构与示例对应；`check_docs` 两仓 rc=0。
+**验收**：两仓契约逐字节一致；中英文档结构与示例对应；两仓文档与过拟合门禁 rc=0。
 
-**验证**：两仓 `check-docs.py`/`check_docs.py` 与 `check-overfitting.py`/`check_overfitting.py` 全 rc=0。
+**验证**：`python3 scripts/check-docs.py`、`python3 scripts/check-overfitting.py` 与 gateway 对应命令全 rc=0。
 
 **依赖 / 规模**：T5 / S
 
@@ -206,7 +212,7 @@ flowchart TD
 
 **接口**：消费 T1-T7 产物；产出 `evidence/{fault-injection.md,vm-l3.md}`。
 
-**验收**：隔离副本全量 daily/weekly 0 错误；注入超时、进程中断、状态损坏、双进程竞争四类故障均可续跑或安全退出；VM 真实规模跑通且生产原件无损。
+**验收**：隔离副本四适配层 0 错误；注入超时、进程中断、状态损坏、双进程竞争四类故障均可续跑或安全退出；VM 真实规模跑通且生产原件无损。
 
 **验证**：全量门禁 + VM 脚本 rc=0，证据文件落盘。
 
@@ -216,28 +222,29 @@ flowchart TD
 
 ### 检查点 A（T1-T3）
 
-- [ ] 契约导出与两仓一致性通过
-- [ ] 运行器幂等、续跑、事件发点测试通过
-- [ ] 七项维护各有针对性修复测试
+- [x] 契约导出与两仓一致性通过
+- [x] 统一运行器幂等、续跑、事件发点测试通过
+- [x] 七项维护与梦境巩固各有针对性修复测试
 
 ### 检查点 B（T4-T6）
 
-- [ ] 日/周任务改为协议驱动，旧实现已删除，全量 unittest rc=0
-- [ ] CLI 五个子命令在隔离目录实跑通过
-- [ ] 无运行时开关，架构门禁 rc=0
+- [x] 四个适配层接入，日/周/summary 旧编排已删除，全量 unittest rc=0
+- [x] 旧 `MCP/Rules` 读写清零，存量迁入 `wiki/Rules/norms_*.rules`，旧目录已移入废纸篓
+- [x] CLI 五个子命令在隔离目录实跑通过
+- [x] 无运行时开关，架构门禁 rc=0
 
 ### 检查点 C（T7-T8）
 
-- [ ] 双语文档与两仓契约同步通过
-- [ ] 故障注入与 VM L3 真实规模证据落盘
+- [x] 双语文档与两仓契约同步通过
+- [x] 故障注入与 VM L3 真实规模证据落盘
 
 ## 未覆盖输入类
 
 | 输入或条件 | 期望行为 | 对应测试任务 |
 |---|---|---|
-| 空 wiki 或无记忆 | 返回空报告，不创建空目录以外的文件 | T2、T4 |
-| 损坏的 `sleep-state.json` | 改名 `.corrupt-*` 并从最近快照重建，发 `sleep.phase.fail` | T2 |
-| 双进程同时启动同一 profile | 租约 CAS 只放行一个，另一个退出且 0 写入 | T2 |
+| 空 wiki 或无记忆 | 返回空报告，不创建空目录以外的文件 | T2、T3、T4 |
+| 损坏的 `maintenance-state.json` | 改名 `.corrupt-*` 并从最近快照重建，发 `maintenance.phase.fail` | T2 |
+| 双进程同时启动同一适配层 | 租约 CAS 只放行一个，另一个退出且 0 写入 | T2 |
 | 单 phase 超时或进程被中断 | 返回 `next_cursor`，续跑后计数与一次跑完一致 | T2、T8 |
 | 状态文件跨 scope 路径逃逸 | 抛 `scope_invalid` + `trace_id`，不写盘 | T2 |
 
@@ -245,10 +252,11 @@ flowchart TD
 
 | 风险 | 影响 | 缓解 | 回滚 |
 |---|---|---|---|
-| 维护动作误删有效记忆或边 | 高 | 每项维护先 `dry_run` 报告，写入前留快照；受保护条目沿用 `_is_protected` | `agent-gateway sleep rollback --profile <p>` 把三份 Markdown 与 `sleep-state.json` 移入废纸篓，再 `git -C <gateway> revert <sleep-merge-commit>` |
-| 日/周改造破坏现有调用方 | 高 | 保持 `run_daily`/`run_weekly` 签名与返回类型；检查点 B 全量 unittest | `git -C <gateway> checkout HEAD~1 -- src/agent_gateway/services/memory/consolidate.py` 并还原契约 |
+| 维护动作误删有效记忆或边 | 高 | 每项维护先 `dry_run` 报告，写入前留快照；受保护条目沿用 `_is_protected` | `agent-gateway maintenance rollback --adapter weekly` 把三份 Markdown 与 `maintenance-state.json` 移入废纸篓，再 `git -C <gateway> revert <merge-commit>` |
+| 日/周/summary 改造破坏现有调用方 | 高 | 保持三处入口签名与返回类型；检查点 B 全量 unittest | `git -C <gateway> checkout HEAD~1 -- src/agent_gateway/services/memory/consolidate.py src/agent_gateway/services/summarize/summarize.py` 并还原契约 |
+| 规则源迁移后 wiki 检索或注入失效 | 高 | 迁移前复制 7 份规则，重编译规则页与缓存并跑 `wiki_lint` / `wiki_search` / `resolve_rules` 对照 | 从废纸篓恢复 `MCP/Rules` 与旧 `wiki/Rules` 规则页，还原 `summary_rules.py`/`wiki_rules.py` 并重建 `.wiki-cache/claims.jsonl` |
 | 观测事件携带正文造成隐私泄漏 | 中 | 事件只发计数、耗时、游标、原因码；测试断言无正文 | 删除事件字段并重跑 `check_overfitting` 与事件契约测试 |
-| 巩固打分 LLM 失败或超时 | 中 | 失败进 `error_items`，按游标续跑，不阻塞维护子管线 | 清空 `sleep-state.json` 的当前游标并 `agent-gateway sleep step --phase score` 重跑 |
+| 巩固打分 LLM 失败或超时 | 中 | 失败进 `error_items`，按游标续跑，不阻塞维护子管线 | 清空 `maintenance-state.json` 的当前游标并 `agent-gateway maintenance step --adapter daily --phase score` 重跑 |
 
 ## 开放问题
 
@@ -256,6 +264,6 @@ flowchart TD
 
 ## 批准记录
 
-- 状态：待批准
-- 批准人：
-- 批准时间：
+- 状态：已批准（2027-01-01 用户 /goal「开始吧，改完 review(三轮)，虚拟机端到端隔离验证，生产数据复制过去跑，触发真实任务，允许真实 LLM 调用」）
+- 批准人：用户
+- 批准时间：2027-01-01

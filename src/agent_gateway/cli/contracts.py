@@ -54,6 +54,7 @@ CONTRACT_FILES: tuple[tuple[str, str], ...] = (
     ("mesh", "mesh.json"),
     ("observability", "observability.json"),
     ("storage", "storage.json"),
+    ("maintenance", "maintenance.json"),
 )
 
 _ENV_CALLS = {
@@ -618,6 +619,8 @@ def export(dest: Path | None = None) -> Path:
     problems = check_entries()
     if problems:
         raise SystemExit("entry contract broken:\n" + "\n".join(problems))
+    from agent_gateway.cli.maintenance_contract import build as maintenance_build
+
     target = dest or (Path.cwd() / "contracts")
     target.mkdir(parents=True, exist_ok=True)
     payloads = {
@@ -647,6 +650,7 @@ def export(dest: Path | None = None) -> Path:
         "mesh": mesh_contract(),
         "observability": observability_contract(),
         "storage": storage_contract(),
+        "maintenance": maintenance_build(),
     }
     for name, filename in CONTRACT_FILES:
         _write_json(target / filename, payloads[name])

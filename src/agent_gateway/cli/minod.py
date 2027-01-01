@@ -669,6 +669,10 @@ def main(argv: list[str] | None = None) -> int:
         return usage_command(args_in[1:])
     if args_in[:1] == ["supervisor"]:
         return supervisor_command(args_in[1:])
+    if args_in[:1] == ["maintenance"]:
+        from agent_gateway.cli.maintenance import maintenance_command
+
+        return maintenance_command(args_in[1:])
 
     parser = argparse.ArgumentParser(
         prog="agent-gateway", description="AI capability layer for Utility clients"

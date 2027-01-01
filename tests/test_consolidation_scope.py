@@ -112,7 +112,7 @@ class ConsolidationScopeTest(unittest.TestCase):
             ),
             mock.patch.object(consolidate, "merge_summaries", side_effect=fake_merge),
             mock.patch(
-                "agent_gateway.services.memory.consolidate.replay.run_replay",
+                "agent_gateway.services.maintenance.adapters.daily.replay.run_replay",
                 side_effect=fake_replay,
             ),
             mock.patch.object(config, "memory_neuron_enabled", return_value=False),
@@ -420,19 +420,18 @@ class ConsolidationScopeTest(unittest.TestCase):
                     }
                 ),
             ),
-            mock.patch.object(summary_rules, "mcp_dir", return_value=self.root / "MCP"),
             mock.patch.object(
                 summary_rules,
-                "skills_rules_dir",
-                return_value=self.root / "MCP" / "Rules",
+                "wiki_rules_dir",
+                return_value=self.root / "wiki" / "Rules",
             ),
         ):
             result = summary_rules._run_phase3(
                 [{"topic": "t", "facts": "f"}], "2026-12-25", scope=self.alice
             )
             entries = summary_rules.resolve_rules(scope_filter=self.af)
-        self.assertIn("norms_org.md+1", result.get("updated", ""))
-        self.assertIn("norms_team.md+1", result.get("updated", ""))
+        self.assertIn("norms_org.rules+1", result.get("updated", ""))
+        self.assertIn("norms_team.rules+1", result.get("updated", ""))
         org = next(item for item in entries if item["level"] == "org")
         self.assertEqual(org["source_scope"], self.alice.scope_id)
         self.assertEqual(org["version"], "2")

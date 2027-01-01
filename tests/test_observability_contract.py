@@ -118,9 +118,10 @@ def _apply_env_kv(fields: dict[str, str], line: str, marker: str) -> None:
 class ObservabilityStructureTest(unittest.TestCase):
     def test_manifest_and_contract_file_registry(self) -> None:
         names = [name for name, _ in CONTRACT_FILES]
-        self.assertEqual(len(names), 18)
+        self.assertEqual(len(names), 19)
         self.assertIn("observability", names)
         self.assertIn("storage", names)
+        self.assertIn("maintenance", names)
         manifest_names = [entry["name"] for entry in manifest()["contracts"]]
         self.assertEqual(manifest_names, names)
         self.assertEqual(check_contracts(), [])
@@ -181,6 +182,10 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "storage.port.reject",
                 "storage.port.budget_exceeded",
                 "storage.admin.audit",
+                "maintenance.phase.start",
+                "maintenance.phase.finish",
+                "maintenance.phase.skip",
+                "maintenance.phase.fail",
             },
         )
         self.assertEqual(

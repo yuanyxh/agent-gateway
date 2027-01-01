@@ -453,7 +453,7 @@ class ExportedContractTest(unittest.TestCase):
         )
         manifest = json.loads((CONTRACTS_DIR / "manifest.json").read_text("utf-8"))
         self.assertEqual(len(manifest["contracts"]), len(CONTRACT_FILES))
-        self.assertEqual(len(CONTRACT_FILES), 18)
+        self.assertEqual(len(CONTRACT_FILES), 19)
 
 
 if __name__ == "__main__":

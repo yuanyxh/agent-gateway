@@ -1,8 +1,7 @@
 """summarize phase 3 rules-extraction module.
 
 Split out of summarize.py (2026-08-30, refactor phase 3): extraction, trimming, and
-rendering of rule/convention memories -> MCP/Rules/*.md. Code was moved as-is, logic
-unchanged.
+rendering of rule/convention memories -> wiki/Rules/norms_*.rules.
 """
 
 from __future__ import annotations
@@ -40,14 +39,11 @@ RULES_MAX_PER_FILE = (
 RULES_LLM_TEMPERATURE = (
     0.2  # Extraction allows generalization, consistent with aggregation
 )
+RULES_SOURCE_SUFFIX = ".rules"
 
 
-def mcp_dir() -> Path:
-    return sum_constants.notes_dir_path() / "MCP"
-
-
-def skills_rules_dir() -> Path:
-    return mcp_dir() / "Rules"
+def wiki_rules_dir() -> Path:
+    return sum_constants.extracts_dir() / "Rules"
 
 
 def rules_llm_timeout() -> float:
@@ -371,7 +367,7 @@ def _render_rules_file(level: str, entries: list[dict[str, Any]]) -> str:
 
 def _load_rules_entries(level: str) -> tuple[list[dict[str, Any]], Path]:
     """Read the existing entries of the given-level rules file; returns an empty list and the target path when the file does not exist."""
-    path = skills_rules_dir() / f"norms_{level}.md"
+    path = wiki_rules_dir() / f"norms_{level}{RULES_SOURCE_SUFFIX}"
     if not path.exists():
         return [], path
     try:
@@ -529,7 +525,7 @@ def _run_phase3(
     scope_filter: Any = None,
     context: Any = None,
 ) -> dict[str, Any]:
-    """Phase 3: extract "rule/convention" specs from this cycle's aggregated memories, writing them to MCP/Rules/*.md.
+    """Phase 3: extract "rule/convention" specs from this cycle's aggregated memories, writing them to wiki/Rules/norms_*.rules.
 
     Only extract reusable, stable, actionable knowledge; incidental bugs, one-off
     fixes, and version-bound workarounds are not extracted. Skipped when this
@@ -666,7 +662,7 @@ def _run_phase3_impl(
                     "overflow_titles": trim_meta.get("overflow_titles") or [],
                 }
             )
-        skills_rules_dir().mkdir(parents=True, exist_ok=True)
+        wiki_rules_dir().mkdir(parents=True, exist_ok=True)
         path.write_text(_render_rules_file(level, entries), encoding="utf-8")
         updated[path.name] = updated.get(path.name, 0) + 1
 

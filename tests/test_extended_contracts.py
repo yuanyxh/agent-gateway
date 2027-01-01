@@ -342,7 +342,7 @@ class SummarizeContractTest(unittest.TestCase):
             payload["entry"]["module"], "agent_gateway.services.summarize.summarize"
         )
         self.assertEqual(
-            payload["lock_and_idempotency"]["throttle"]["min_interval_seconds"],
+            payload["lock_and_idempotency"]["host_scheduler_interval_seconds"],
             sum_constants.MIN_RUN_INTERVAL,
         )
         self.assertEqual(

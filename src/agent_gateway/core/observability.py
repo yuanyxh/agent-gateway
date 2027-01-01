@@ -205,6 +205,10 @@ class Event(StrEnum):
     STORAGE_PORT_CALL = "storage.port.call"
     STORAGE_PORT_REJECT = "storage.port.reject"
     STORAGE_PORT_BUDGET_EXCEEDED = "storage.port.budget_exceeded"
+    MAINTENANCE_PHASE_START = "maintenance.phase.start"
+    MAINTENANCE_PHASE_FINISH = "maintenance.phase.finish"
+    MAINTENANCE_PHASE_SKIP = "maintenance.phase.skip"
+    MAINTENANCE_PHASE_FAIL = "maintenance.phase.fail"
 
 
 FORBIDDEN_FIELDS: tuple[str, ...] = (
@@ -1688,6 +1692,22 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 required_fields=required,
             )
         )
+    for name in (
+        Event.MAINTENANCE_PHASE_START,
+        Event.MAINTENANCE_PHASE_FINISH,
+        Event.MAINTENANCE_PHASE_SKIP,
+        Event.MAINTENANCE_PHASE_FAIL,
+    ):
+        specs.append(
+            EventSpec(
+                name=name.value,
+                channel="server",
+                format="kv",
+                marker="",
+                required_fields=["event", "trace_id", "adapter", "phase", "status"],
+                optional_fields=["reason_code", "elapsed_ms"],
+            )
+        )
     return tuple(specs)
 
 
@@ -1734,6 +1754,10 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "storage.port.reject",
             "storage.port.budget_exceeded",
             "storage.admin.audit",
+            "maintenance.phase.start",
+            "maintenance.phase.finish",
+            "maintenance.phase.skip",
+            "maintenance.phase.fail",
         ],
         rotation="general.logMaxSize/general.logBackupCount",
         privacy_tier="standard",

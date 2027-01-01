@@ -1,0 +1,213 @@
+{
+  "contract_version": 1,
+  "phase_categories": [
+    "sleep",
+    "dream",
+    "reinforce",
+    "sediment"
+  ],
+  "phases": {
+    "bridge_write": {
+      "category": "reinforce",
+      "module": "agent_gateway.services.maintenance.adapters.daily",
+      "function": "phase_bridge_write",
+      "budget_seconds": 120
+    },
+    "cache_cleanup": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_cache_cleanup",
+      "budget_seconds": 120
+    },
+    "cluster_compress": {
+      "category": "reinforce",
+      "module": "agent_gateway.services.maintenance.adapters.daily",
+      "function": "phase_cluster_compress",
+      "budget_seconds": 120
+    },
+    "contradiction_seal": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_contradiction_seal",
+      "budget_seconds": 120
+    },
+    "dangling_repair": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_dangling_repair",
+      "budget_seconds": 120
+    },
+    "decay": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_decay",
+      "budget_seconds": 120
+    },
+    "dream_collect": {
+      "category": "dream",
+      "module": "agent_gateway.services.sleep.dreaming",
+      "function": "phase_dream_collect",
+      "budget_seconds": 120
+    },
+    "dream_document": {
+      "category": "dream",
+      "module": "agent_gateway.services.sleep.dreaming",
+      "function": "phase_dream_document",
+      "budget_seconds": 120
+    },
+    "dream_promote": {
+      "category": "dream",
+      "module": "agent_gateway.services.sleep.dreaming",
+      "function": "phase_dream_promote",
+      "budget_seconds": 120
+    },
+    "dream_score": {
+      "category": "dream",
+      "module": "agent_gateway.services.sleep.dreaming",
+      "function": "phase_dream_score",
+      "budget_seconds": 120
+    },
+    "index_rebuild": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_index_rebuild",
+      "budget_seconds": 120
+    },
+    "orphan_cleanup": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_orphan_cleanup",
+      "budget_seconds": 120
+    },
+    "orphan_sweep": {
+      "category": "reinforce",
+      "module": "agent_gateway.services.maintenance.adapters.daily",
+      "function": "phase_orphan_sweep",
+      "budget_seconds": 120
+    },
+    "provenance_repair": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_provenance_repair",
+      "budget_seconds": 120
+    },
+    "relation_sample": {
+      "category": "reinforce",
+      "module": "agent_gateway.services.maintenance.adapters.daily",
+      "function": "phase_relation_sample",
+      "budget_seconds": 120
+    },
+    "relevance_score": {
+      "category": "reinforce",
+      "module": "agent_gateway.services.maintenance.adapters.daily",
+      "function": "phase_relevance_score",
+      "budget_seconds": 120
+    },
+    "replay": {
+      "category": "reinforce",
+      "module": "agent_gateway.services.maintenance.adapters.daily",
+      "function": "phase_replay",
+      "budget_seconds": 120
+    },
+    "rules_compile": {
+      "category": "sediment",
+      "module": "agent_gateway.services.maintenance.adapters.sediment",
+      "function": "phase_rules_compile",
+      "budget_seconds": 120
+    },
+    "score_normalize": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_score_normalize",
+      "budget_seconds": 120
+    },
+    "synapse_build": {
+      "category": "reinforce",
+      "module": "agent_gateway.services.maintenance.adapters.daily",
+      "function": "phase_synapse_build",
+      "budget_seconds": 120
+    },
+    "weak_prune": {
+      "category": "sleep",
+      "module": "agent_gateway.services.sleep.maintenance",
+      "function": "phase_weak_prune",
+      "budget_seconds": 120
+    },
+    "wiki_write": {
+      "category": "sediment",
+      "module": "agent_gateway.services.maintenance.adapters.sediment",
+      "function": "phase_wiki_write",
+      "budget_seconds": 120
+    }
+  },
+  "adapters": {
+    "daily": {
+      "phases": [
+        "relevance_score",
+        "synapse_build",
+        "bridge_write",
+        "orphan_sweep",
+        "relation_sample",
+        "cluster_compress",
+        "replay",
+        "decay",
+        "dream_collect",
+        "dream_score",
+        "dream_promote",
+        "dream_document"
+      ],
+      "budget_seconds": 300,
+      "trigger": "daily"
+    },
+    "rules": {
+      "phases": [
+        "rules_compile"
+      ],
+      "budget_seconds": 600,
+      "trigger": "on_demand"
+    },
+    "weekly": {
+      "phases": [
+        "contradiction_seal",
+        "orphan_cleanup",
+        "weak_prune",
+        "score_normalize",
+        "provenance_repair",
+        "dangling_repair",
+        "cache_cleanup",
+        "index_rebuild"
+      ],
+      "budget_seconds": 300,
+      "trigger": "weekly"
+    },
+    "wiki": {
+      "phases": [
+        "wiki_write"
+      ],
+      "budget_seconds": 600,
+      "trigger": "on_demand"
+    }
+  },
+  "budgets": {
+    "phase_seconds": 120,
+    "daily_seconds": 300,
+    "weekly_seconds": 300,
+    "rules_seconds": 600,
+    "wiki_seconds": 600,
+    "snapshot_max_bytes": 2097152,
+    "snapshot_max_count": 5
+  },
+  "error_codes": [
+    "lock_busy",
+    "cursor_invalid",
+    "phase_failed",
+    "budget_exceeded",
+    "state_corrupt"
+  ],
+  "events": [
+    "maintenance.phase.start",
+    "maintenance.phase.finish",
+    "maintenance.phase.skip",
+    "maintenance.phase.fail"
+  ]
+}

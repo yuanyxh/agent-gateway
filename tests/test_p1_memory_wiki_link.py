@@ -38,6 +38,7 @@ from agent_gateway.services.storage.wiki_tools import (
 )
 from agent_gateway.services.summarize import constants as sum_constants
 from agent_gateway.services.summarize import summarize as summarize_main
+from agent_gateway.services.maintenance.adapters import sediment
 from agent_gateway.services.summarize import summary_llm as sum_llm
 from agent_gateway.services.summarize import writer as summarize_writer
 
@@ -383,32 +384,28 @@ class MemoryWikiLinkTests(unittest.TestCase):
             return {}
 
         with (
-            patch.object(summarize_main, "_acquire_single_instance", return_value=True),
             patch.object(sum_llm, "is_llm_configured", return_value=True),
-            patch.object(summarize_main, "_throttle_ai_run", return_value=True),
             patch.object(
                 sum_constants,
                 "extracts_dir",
                 return_value=self.root / "wiki",
             ),
-            patch.object(summarize_main, "retry_pending_cold_syncs", return_value={}),
-            patch.object(summarize_main, "warn_dead_letters", return_value=None),
+            patch.object(sediment, "retry_pending_cold_syncs", return_value={}),
+            patch.object(sediment, "warn_dead_letters", return_value=None),
             patch.object(
-                summarize_main,
+                sediment,
                 "fetch_memories",
                 return_value=[{"id": "m-prod-1", "content": "事实", "metadata": {}}],
             ),
-            patch.object(summarize_main, "_filter_processed", side_effect=lambda x: x),
-            patch.object(summarize_main, "_filter_by_tags", side_effect=lambda x: x),
+            patch.object(sediment, "_filter_processed", side_effect=lambda x: x),
+            patch.object(sediment, "_filter_by_tags", side_effect=lambda x: x),
+            patch.object(sediment, "_filter_memory_quality", side_effect=lambda x: x),
+            patch.object(sediment, "scan_notes_structure", return_value={}),
             patch.object(
-                summarize_main, "_filter_memory_quality", side_effect=lambda x: x
-            ),
-            patch.object(summarize_main, "scan_notes_structure", return_value={}),
-            patch.object(
-                summarize_main, "_run_aggregate_v2", return_value=([{"topic": "t"}], 1)
+                sediment, "_run_aggregate_v2", return_value=([{"topic": "t"}], 1)
             ),
             patch.object(
-                summarize_main,
+                sediment,
                 "_run_refine",
                 return_value=(
                     [
@@ -422,14 +419,11 @@ class MemoryWikiLinkTests(unittest.TestCase):
                     {},
                 ),
             ),
-            patch.object(summarize_main, "_write_articles_v2", side_effect=_capture),
-            patch.object(
-                summarize_main, "pending_cold_sync_blocks", return_value=False
-            ),
-            patch.object(summarize_main, "_mark_processed", return_value=None),
-            patch.object(summarize_main, "_run_phase3", return_value={"updated": ""}),
-            patch.object(summarize_main, "git_commit", return_value=None),
-            patch.object(summarize_main, "_mark_run_success", return_value=None),
+            patch.object(sediment, "_write_articles_v2", side_effect=_capture),
+            patch.object(sediment, "pending_cold_sync_blocks", return_value=False),
+            patch.object(sediment, "_mark_processed", return_value=None),
+            patch.object(sediment, "_run_phase3", return_value={"updated": ""}),
+            patch.object(sediment, "git_commit", return_value=None),
         ):
             summarize_main._run_main()
         self.assertEqual(captured.get("source_status"), STATUS_ACTIVE)

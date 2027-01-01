@@ -54,6 +54,7 @@ from agent_gateway.services.summarize import refine as summarize_refine
 from agent_gateway.services.summarize import storage as summarize_storage
 from agent_gateway.services.summarize import summary_llm
 from agent_gateway.services.summarize import summarize as summarize_main
+from agent_gateway.services.maintenance.adapters import sediment
 from scripts import check_overfitting, reconcile_memory_facts
 from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
 from agent_gateway.services.summarize import summary_llm as sum_llm  # noqa: E402
@@ -620,45 +621,33 @@ class SummarizeStage4Tests(unittest.TestCase):
         def run_main(response: _Response) -> None:
             with (
                 mock.patch.object(sum_llm, "is_llm_configured", return_value=True),
+                mock.patch.object(sediment, "git_commit", return_value=True),
+                mock.patch.object(sediment, "_run_phase3", return_value={}),
                 mock.patch.object(
-                    summarize_main, "_acquire_single_instance", return_value=True
-                ),
-                mock.patch.object(
-                    summarize_main, "_throttle_ai_run", return_value=True
-                ),
-                mock.patch.object(summarize_main, "_mark_run_success"),
-                mock.patch.object(summarize_main, "_print_report_v2"),
-                mock.patch.object(summarize_main, "git_commit", return_value=True),
-                mock.patch.object(summarize_main, "_run_phase3", return_value={}),
-                mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "fetch_memories",
                     return_value=[{"id": "m1", "content": "fact one", "metadata": {}}],
                 ),
                 mock.patch.object(
-                    summarize_main, "_filter_processed", side_effect=lambda x: x
+                    sediment, "_filter_processed", side_effect=lambda x: x
                 ),
+                mock.patch.object(sediment, "_filter_by_tags", side_effect=lambda x: x),
                 mock.patch.object(
-                    summarize_main, "_filter_by_tags", side_effect=lambda x: x
+                    sediment, "_filter_memory_quality", side_effect=lambda x: x
                 ),
+                mock.patch.object(sediment, "scan_notes_structure", return_value=""),
                 mock.patch.object(
-                    summarize_main, "_filter_memory_quality", side_effect=lambda x: x
-                ),
-                mock.patch.object(
-                    summarize_main, "scan_notes_structure", return_value=""
-                ),
-                mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_run_aggregate_v2",
                     return_value=([{"topic": "t", "facts": "f"}], 1),
                 ),
                 mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_run_refine",
                     side_effect=lambda groups, tree: (make_write(), stats()),
                 ),
                 mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_mark_processed",
                     side_effect=lambda ids: marked.append(list(ids)),
                 ),

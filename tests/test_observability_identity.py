@@ -438,9 +438,9 @@ class IdentityIsolationTest(unittest.TestCase):
             status="active",
             diagnostics=diag,
         )
-        rules_root = Path(self.ctx_a.root) / "MCP" / "Rules"
+        rules_root = Path(self.ctx_a.root) / "wiki" / "Rules"
         rules_root.mkdir(parents=True, exist_ok=True)
-        (rules_root / "norms_global.md").write_bytes(b"### Bad\n- Norm: \xff\xfe\n")
+        (rules_root / "norms_global.rules").write_bytes(b"### Bad\n- Norm: \xff\xfe\n")
         with patch.object(wiki_layout, "notes_dir", return_value=self.ctx_a.root):
             target = Path(self.ctx_a.root) / "wiki" / page.path
             target.parent.mkdir(parents=True, exist_ok=True)

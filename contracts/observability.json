@@ -40,7 +40,11 @@
         "storage.port.call",
         "storage.port.reject",
         "storage.port.budget_exceeded",
-        "storage.admin.audit"
+        "storage.admin.audit",
+        "maintenance.phase.start",
+        "maintenance.phase.finish",
+        "maintenance.phase.skip",
+        "maintenance.phase.fail"
       ],
       "rotation": "general.logMaxSize/general.logBackupCount",
       "privacy_tier": "standard"
@@ -834,6 +838,90 @@
           "agent_id"
         ],
         "optional_fields": [],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "maintenance.phase.start": {
+        "format": "kv",
+        "marker": "",
+        "required_fields": [
+          "event",
+          "trace_id",
+          "adapter",
+          "phase",
+          "status",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
+        ],
+        "optional_fields": [
+          "reason_code",
+          "elapsed_ms"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "maintenance.phase.finish": {
+        "format": "kv",
+        "marker": "",
+        "required_fields": [
+          "event",
+          "trace_id",
+          "adapter",
+          "phase",
+          "status",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
+        ],
+        "optional_fields": [
+          "reason_code",
+          "elapsed_ms"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "maintenance.phase.skip": {
+        "format": "kv",
+        "marker": "",
+        "required_fields": [
+          "event",
+          "trace_id",
+          "adapter",
+          "phase",
+          "status",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
+        ],
+        "optional_fields": [
+          "reason_code",
+          "elapsed_ms"
+        ],
+        "controlled_fields": [],
+        "internal_trace": false
+      },
+      "maintenance.phase.fail": {
+        "format": "kv",
+        "marker": "",
+        "required_fields": [
+          "event",
+          "trace_id",
+          "adapter",
+          "phase",
+          "status",
+          "tenant_id",
+          "user_id",
+          "scope_id",
+          "agent_id"
+        ],
+        "optional_fields": [
+          "reason_code",
+          "elapsed_ms"
+        ],
         "controlled_fields": [],
         "internal_trace": false
       }

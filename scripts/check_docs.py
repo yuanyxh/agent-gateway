@@ -288,6 +288,19 @@ def _public_identifiers() -> set[str]:
             default = spec.get("default")
             if isinstance(default, str) and SNAKE_IDENTIFIER_RE.fullmatch(default):
                 allowed.add(default)
+    # Public maintenance protocol phases/adapters and convention error codes.
+    maintenance = json.loads(
+        (ROOT / "contracts/maintenance.json").read_text(encoding="utf-8")
+    )
+    allowed.update(maintenance.get("phases", {}))
+    allowed.update(maintenance.get("adapters", {}))
+    allowed.update(maintenance.get("error_codes", []))
+    conventions = json.loads(
+        (ROOT / "contracts/conventions.json").read_text(encoding="utf-8")
+    )
+    for namespace in (conventions.get("errors", {}).get("namespaces") or {}).values():
+        if isinstance(namespace, dict):
+            allowed.update(namespace)
     # Public local-classifier rule DSL and rule-file configuration keys.
     allowed.update(CLASSIFIER_CONFIG_IDENTIFIERS)
     # Public tenant-table JSON fields (GATEWAY_TENANTS).

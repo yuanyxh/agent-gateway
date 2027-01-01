@@ -62,6 +62,7 @@ from agent_gateway.services.mesh.transport import (  # noqa: E402
     Peer,
     TransportError,
 )
+from agent_gateway.services.maintenance.adapters import sediment  # noqa: E402
 from agent_gateway.services.retrieval import autocalibrate, rebuild  # noqa: E402
 from agent_gateway.services.summarize import (  # noqa: E402
     storage as summarize_storage,
@@ -911,7 +912,7 @@ class StoreConsistencyTests(unittest.TestCase):
         )
         self.assertFalse(fn([], {"groups_total": 0, "ok": 0, "dup_skip": 0}))
 
-    def test_summarize_main_marks_processed_only_for_explicit_outcomes(self) -> None:
+    def test_sediment_marks_processed_only_for_explicit_outcomes(self) -> None:
         tmp_extracts = self.root / "extracts"
         tmp_extracts.mkdir()
 
@@ -923,53 +924,41 @@ class StoreConsistencyTests(unittest.TestCase):
             with (
                 mock.patch.object(sum_llm, "is_llm_configured", return_value=True),
                 mock.patch.object(
-                    summarize_main, "_acquire_single_instance", return_value=True
-                ),
-                mock.patch.object(
-                    summarize_main, "_throttle_ai_run", return_value=True
-                ),
-                mock.patch.object(
                     sum_constants, "extracts_dir", return_value=tmp_extracts
                 ),
                 mock.patch.object(
                     sum_constants, "notes_dir_path", return_value=self.root / "notes"
                 ),
+                mock.patch.object(sediment, "scan_notes_structure", return_value=""),
                 mock.patch.object(
-                    summarize_main, "scan_notes_structure", return_value=""
-                ),
-                mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "fetch_memories",
                     return_value=[{"id": "m1", "content": "fact"}],
                 ),
                 mock.patch.object(
-                    summarize_main, "_filter_processed", side_effect=lambda m: m
+                    sediment, "_filter_processed", side_effect=lambda m: m
+                ),
+                mock.patch.object(sediment, "_filter_by_tags", side_effect=lambda m: m),
+                mock.patch.object(
+                    sediment, "_filter_memory_quality", side_effect=lambda m: m
                 ),
                 mock.patch.object(
-                    summarize_main, "_filter_by_tags", side_effect=lambda m: m
-                ),
-                mock.patch.object(
-                    summarize_main, "_filter_memory_quality", side_effect=lambda m: m
-                ),
-                mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_run_aggregate_v2",
                     return_value=([{"topic": "t"}], 1),
                 ),
                 mock.patch.object(
-                    summarize_main, "_run_refine", return_value=(writes, stats)
+                    sediment, "_run_refine", return_value=(writes, stats)
                 ),
                 mock.patch.object(
-                    summarize_main, "_write_articles_v2", side_effect=write_result
+                    sediment, "_write_articles_v2", side_effect=write_result
                 ),
-                mock.patch.object(summarize_main, "_mark_processed") as mark,
+                mock.patch.object(sediment, "_mark_processed") as mark,
                 mock.patch.object(
-                    summarize_main, "_run_phase3", return_value={"updated": ""}
+                    sediment, "_run_phase3", return_value={"updated": ""}
                 ),
-                mock.patch.object(summarize_main, "git_commit"),
-                mock.patch.object(summarize_main, "_mark_run_success"),
-                mock.patch.object(summarize_main, "_print_report_v2"),
-                mock.patch.object(summarize_main, "_collect_tags", return_value=[]),
+                mock.patch.object(sediment, "git_commit"),
+                mock.patch.object(sediment, "_collect_tags", return_value=[]),
             ):
                 summarize_main.main()
             return mark

@@ -37,6 +37,7 @@ from agent_gateway.services.retrieval import rebuild
 from agent_gateway.services.summarize import refine as summarize_refine
 from agent_gateway.services.summarize import storage as summarize_storage
 from agent_gateway.services.summarize import summarize as summarize_main
+from agent_gateway.services.maintenance.adapters import sediment
 from agent_gateway.services.summarize import constants as sum_constants  # noqa: E402
 from agent_gateway.services.summarize import summary_llm as sum_llm  # noqa: E402
 
@@ -311,38 +312,28 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
                 mock.patch.object(sum_llm, "is_llm_configured", return_value=True),
                 mock.patch.object(sum_constants, "extracts_dir", return_value=extracts),
                 mock.patch.object(
-                    summarize_main, "_acquire_single_instance", return_value=True
+                    sediment, "retry_pending_cold_syncs", return_value={}
                 ),
                 mock.patch.object(
-                    summarize_main, "_throttle_ai_run", return_value=True
-                ),
-                mock.patch.object(
-                    summarize_main, "retry_pending_cold_syncs", return_value={}
-                ),
-                mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "fetch_memories",
                     return_value=[{"id": "m1", "content": "fact one", "metadata": {}}],
                 ),
                 mock.patch.object(
-                    summarize_main, "_filter_processed", side_effect=lambda x: x
+                    sediment, "_filter_processed", side_effect=lambda x: x
                 ),
+                mock.patch.object(sediment, "_filter_by_tags", side_effect=lambda x: x),
                 mock.patch.object(
-                    summarize_main, "_filter_by_tags", side_effect=lambda x: x
+                    sediment, "_filter_memory_quality", side_effect=lambda x: x
                 ),
+                mock.patch.object(sediment, "scan_notes_structure", return_value=""),
                 mock.patch.object(
-                    summarize_main, "_filter_memory_quality", side_effect=lambda x: x
-                ),
-                mock.patch.object(
-                    summarize_main, "scan_notes_structure", return_value=""
-                ),
-                mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_run_aggregate_v2",
                     return_value=([{"topic": "t", "facts": "f"}], 1),
                 ),
                 mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_run_refine",
                     return_value=(
                         [],
@@ -355,12 +346,12 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
                     ),
                 ),
                 mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_mark_processed",
                     side_effect=lambda ids: marked.append(list(ids)),
                 ),
                 mock.patch.object(
-                    summarize_main,
+                    sediment,
                     "_write_articles_v2",
                     side_effect=lambda *args, **kwargs: written.append(args),
                 ),

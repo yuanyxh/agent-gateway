@@ -31,9 +31,7 @@ from agent_gateway.llm import client as llm_client
 from agent_gateway.services.memory import (
     anchor_rejudge,
     graph,
-    lifecycle,
     network_build,
-    replay,
     retention,
     schedule_status,
     strength,
@@ -791,114 +789,57 @@ async def _run_daily_impl(
     since: str = "",
     context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    now = now or datetime.now()
-    ctx = _ctx(context)
-    tuning = _tuning(ctx)
-    resolved_sample = (
-        tuning.relation_pair_sample if sample_size is None else sample_size
+    from agent_gateway.services.maintenance.runner import run_maintenance
+
+    params = {
+        "now": now or datetime.now(),
+        "db_path": db_path,
+        "sample_size": sample_size,
+        "since": since,
+    }
+    report = await asyncio.to_thread(
+        run_maintenance, "daily", params=params, context=context
     )
-    scored = await asyncio.to_thread(
-        score_relevance, db_path=db_path, now=now, context=ctx
-    )
-    migrated: dict[str, Any] = {}
-    repaired: dict[str, Any] = {}
-    if config.memory_neuron_enabled(ctx):
-        migrated = await asyncio.to_thread(
-            network_build.migrate_network,
-            db_path=db_path,
-            apply=True,
-            now=now,
-            context=ctx,
+    if report.truncated:
+        raise RuntimeError(
+            f"daily maintenance truncated at cursor {report.next_cursor}"
         )
-        if config.memory_neuron_maintenance_enabled(ctx):
-            migrated["reconciled"] = await asyncio.to_thread(
-                network_build.reconcile_network, db_path=db_path, context=ctx
-            )
-            migrated["decay"] = await asyncio.to_thread(
-                strength.apply_decay, now=now, db_path=db_path, context=ctx
-            )
-        if config.memory_neuron_build_enabled(ctx):
-            built = await network_build.build_synapse_candidates(
-                db_path=db_path,
-                since=since,
-                llm_limit=config.memory_neuron_llm_pairs(ctx),
-                concurrency=config.memory_neuron_review_concurrency(ctx),
-                pair_mode=config.memory_brain_pair_mode(ctx),
-                sparse_floor=config.memory_brain_sparse_floor(ctx),
-                context=ctx,
-            )
-            if built.get("llm_skipped"):
-                logger.warning(
-                    "[consolidate] LLM review unavailable; writing centroid edges"
-                )
-            repaired = {
-                "pairs": len(built["pairs"]),
-                "written": await asyncio.to_thread(
-                    network_build.write_synapses,
-                    built["decisions"],
-                    db_path=db_path,
-                    context=ctx,
-                ),
-                "calls": built["calls"],
-                "budget_exhausted": built["budget_exhausted"],
-                "llm_skipped": built.get("llm_skipped", False),
-                "vector_unavailable": built["vector_unavailable"],
-            }
-            repaired["bridges"] = await asyncio.to_thread(
-                network_build.write_bridges,
-                await asyncio.to_thread(
-                    network_build.bridge_components, db_path, context=ctx
-                ),
-                db_path=db_path,
-            )
-            repaired["orphans"] = await _sweep_orphans(
-                db_path=db_path,
-                pair_mode=config.memory_brain_pair_mode(ctx),
-                context=ctx,
-            )
-    sampled = await asyncio.to_thread(
-        sample_relations,
-        db_path=db_path,
-        now=now,
-        sample_size=resolved_sample,
-        context=ctx,
-    )
-    compressed = await compress_clusters(
-        sampled["clusters"],
-        sampled["rows"],
-        now=now,
-        db_path=db_path,
-        context=ctx,
-    )
-    merged = await merge_summaries(db_path=db_path, now=now, context=ctx)
-    replay_trace = schedule_status.start("replay")
-    try:
-        replayed = await replay.run_replay(db_path=db_path, now=now, context=ctx)
-    except Exception as exc:
-        schedule_status.finish("replay", "error", error=str(exc), trace_id=replay_trace)
-        raise
-    stopped = str(replayed.get("stopped") or "done")
-    replay_status = {
-        "done": "ok",
-        "disabled": "disabled",
-        "no_llm": "skipped",
-        "daily_budget": "skipped",
-        "budget": "timeout",
-        "time": "timeout",
-    }.get(stopped, "ok")
-    schedule_status.finish(
-        "replay", replay_status, result=replayed, trace_id=replay_trace
-    )
+    if report.error_items:
+        failed = ", ".join(
+            f"{item['phase']}: {item['reason_code']}" for item in report.error_items
+        )
+        raise RuntimeError(f"daily maintenance phases failed: {failed}")
+    phases = {item["phase"]: item.get("result") or {} for item in report.phases}
+    sampled = phases.get("relation_sample") or {}
+    compressed = phases.get("cluster_compress") or {}
+    synapse = phases.get("synapse_build") or {}
+    synapses = {
+        key: value
+        for key, value in synapse.items()
+        if key not in ("migrated", "skipped") and value is not None
+    }
+    for name in ("bridge_write", "orphan_sweep"):
+        extra = phases.get(name) or {}
+        synapses.update(
+            {key: value for key, value in extra.items() if key != "skipped"}
+        )
     return {
-        "scored": scored,
-        "pairs": len(sampled["pairs"]),
-        "edges": sampled["edges"],
-        "clusters": len(sampled["clusters"]),
-        "compressed": compressed,
-        "merged": merged,
-        "network": migrated,
-        "synapses": repaired,
-        "replay": replayed,
+        "scored": phases.get("relevance_score") or 0,
+        "pairs": len(sampled.get("pairs") or []),
+        "edges": sampled.get("edges"),
+        "clusters": len(sampled.get("clusters") or []),
+        "compressed": compressed.get("compressed"),
+        "merged": compressed.get("merged"),
+        "network": {
+            **(synapse.get("migrated") or {}),
+            **(
+                {"decay": (phases.get("decay") or {})["result"]}
+                if (phases.get("decay") or {}).get("result") is not None
+                else {}
+            ),
+        },
+        "synapses": synapses,
+        "replay": phases.get("replay") or {},
     }
 
 
@@ -1277,76 +1218,42 @@ async def _run_weekly_impl(
     dry_run: bool = False,
     context: TenantContext | None = None,
 ) -> dict[str, Any]:
-    now = now or datetime.now()
-    ctx = _ctx(context)
-    tuning = _tuning(ctx)
-    resolved_sample = (
-        tuning.contradiction_judge_budget if sample_size is None else sample_size
-    )
-    disputes = await detect_contradictions(
-        db_path=db_path,
-        now=now,
-        sample_size=resolved_sample,
-        dry_run=dry_run,
-        context=ctx,
-    )
-    archived = (
-        0
-        if dry_run
-        else await asyncio.to_thread(
-            forget_expired, db_path=db_path, now=now, context=ctx
-        )
-    )
-    network_result: dict[str, Any] = {}
-    if config.memory_neuron_enabled(ctx) and config.memory_neuron_maintenance_enabled(
-        ctx
-    ):
-        tiers = await asyncio.to_thread(
-            lifecycle.classify_tiers,
-            now=now,
-            db_path=db_path,
-            dry_run=dry_run,
-            context=ctx,
-        )
-        unbound = await asyncio.to_thread(
-            strength.unbind_weak,
-            now=now,
-            db_path=db_path,
-            dry_run=dry_run,
-            context=ctx,
-        )
-        purged = await asyncio.to_thread(
-            lifecycle.purge_expired,
-            now=now,
-            db_path=db_path,
-            dry_run=dry_run,
-            context=ctx,
-        )
-        capped = await asyncio.to_thread(
-            network_build.enforce_degree_cap,
-            db_path=db_path,
-            dry_run=dry_run,
-            context=ctx,
-        )
-        network_result = {
-            "tiers": tiers,
-            "unbound": unbound,
-            "purged": purged,
-            "capped": capped,
-        }
-    unreferenced_entities = 0
-    if not dry_run:
-        from agent_gateway.services.memory import entities as entity_store
+    from agent_gateway.services.maintenance.runner import run_maintenance
 
-        unreferenced_entities = await asyncio.to_thread(
-            entity_store.purge_unreferenced_entities_db, db_path, dry_run=False
+    params = {
+        "now": now or datetime.now(),
+        "db_path": db_path,
+        "sample_size": sample_size,
+    }
+    report = await asyncio.to_thread(
+        run_maintenance, "weekly", params=params, dry_run=dry_run, context=context
+    )
+    if report.truncated:
+        raise RuntimeError(
+            f"weekly maintenance truncated at cursor {report.next_cursor}"
         )
-        await asyncio.to_thread(store.vacuum, db_path=db_path)
+    if report.error_items:
+        failed = ", ".join(
+            f"{item['phase']}: {item['reason_code']}" for item in report.error_items
+        )
+        raise RuntimeError(f"weekly maintenance phases failed: {failed}")
+    phases = {item["phase"]: item.get("result") or {} for item in report.phases}
+    cleanup = phases.get("orphan_cleanup") or {}
+    network_result: dict[str, Any] = {}
+    if config.memory_neuron_enabled(
+        _ctx(context)
+    ) and config.memory_neuron_maintenance_enabled(_ctx(context)):
+        network_result = {
+            "tiers": (phases.get("score_normalize") or {}).get("result"),
+            "unbound": (phases.get("weak_prune") or {}).get("result"),
+            "purged": cleanup.get("purged"),
+            "capped": cleanup.get("capped"),
+        }
     return {
-        "disputes": disputes,
-        "archived": archived,
+        "disputes": (phases.get("contradiction_seal") or {}).get("result"),
+        "archived": cleanup.get("archived", 0),
         "network": network_result,
-        "unreferenced_entities": unreferenced_entities,
+        "unreferenced_entities": cleanup.get("unreferenced_entities", 0),
     }
 
 

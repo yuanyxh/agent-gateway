@@ -280,3 +280,11 @@
 - **决策**：元数据更新走 Qdrant payload 直写，无 `vector_store` 直接返回 False，不回退 `hot.update`；模型性能优化必须对拍输出等价，批宽类改动先做逐条分数对拍。
 - **范围**：通用（调用封装库写路径、ONNX/推理批处理优化）。
 - **晋升**：未评估。
+
+### 2027-01-02 维护 CLI 必须绑定生产环境，阶段结果不得携带向量原始数据
+
+- **场景**：生产迁移旧规则后，工作区快照仍报 `rules_compile invalid_request`，且生产 `daily-state.json` 膨胀到 157 MB。
+- **事实**：未带 `GATEWAY_HOME/GATEWAY_CONFIG` 时 `wiki_dir` 指向默认 `~/.config/agent-gateway/notes/wiki`，无规则源；`phase_relation_sample` 把 `sample_relations` 的 5000 条热层向量 `rows` 原样写入状态（91 MB 序列化）；`state.py` 的 2 MB 上限只管快照轮转。
+- **决策**：生产维护 CLI 必须显式带生产四项环境变量；`phase_relation_sample` 剥离 `rows`，`write_state` 对 >2 MB 状态按阶段裁剪并标 `truncated`；热层未就绪的维护 RPC 先 `ensure_hot_memory`。
+- **范围**：通用（环境绑定、状态体积护栏、惰性资源就绪守卫）。
+- **晋升**：未评估。

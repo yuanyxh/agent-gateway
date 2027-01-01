@@ -1,6 +1,6 @@
 # Scheduled maintenance and summarize
 
-Agent Gateway has two background capabilities: the scheduler worker runs memory maintenance tasks on a schedule, and the summarize service turns recent unprocessed memories into note articles written back to the notes directory. Both are launched by the host or by `agent-gateway supervisor`.
+Agent Gateway has two background capabilities: the scheduler worker runs memory maintenance tasks on a schedule, and the summarize service turns recent unprocessed memories into note articles written back to the notes directory. Both are launched by the host or by `agent-gateway supervisor`, and both share the unified maintenance protocol with four adapters (daily, weekly, rules, and memory-to-wiki summarize).
 
 ## Scheduled maintenance
 
@@ -37,11 +37,29 @@ curl -sS http://127.0.0.1:9001/api/memory/schedules
 
 The endpoint returns each job's enabled flag, current status, latest start and finish times with duration, latest error and trace identifier, latest result, next scheduled run, and interval in seconds. Each finished job writes a structured run log.
 
+## Unified maintenance protocol
+
+The daily, weekly, rules, and memory-to-wiki summarize jobs are all adapters of the maintenance protocol; a unified runner executes their registered phases in order. Phases fall into four categories: `sleep` organizes, downscales, prunes, and cleans up (contradiction sealing, weak-link unbinding, expiry cleanup, synapse decay); `dream` consolidates dreams and writes notes; `reinforce` builds and strengthens synapses (relevance scoring, link building, bridging, cluster compression, replay); `sediment` produces rule and memory articles. Connections strengthen while the agent is awake, and maintenance sorts useful from useless memories; building and strengthening therefore belong to the `reinforce` side, not `sleep`.
+
+```bash
+agent-gateway maintenance run --adapter daily
+agent-gateway maintenance dry-run --adapter weekly
+agent-gateway maintenance step --adapter daily --phase dream_promote
+agent-gateway maintenance status --adapter rules
+agent-gateway maintenance rollback --adapter wiki
+```
+
+The runner shares an exclusive lease, per-phase and total budgets, a cursor, and an optional idempotency key per adapter. Each phase emits start, finish, skip, and fail events; a single phase failure records `partial` and continues with the remaining phases. State and snapshots live under the tenant state's `maintenance/` directory; a corrupt state file is renamed and recovered from the latest snapshot, and `rollback` moves the state file to the trash.
+
 ## Daily summarize
 
-The summarize service aggregates and refines recent unprocessed memories into articles under `<notes dir>/wiki/`, writes rule-like memories to `<notes dir>/MCP/Rules/`, and finally runs a git commit in the notes directory.
+The summarize service aggregates and refines recent unprocessed memories into articles under `<notes dir>/wiki/`, writes rule-like memories to `<notes dir>/wiki/Rules/norms_*.rules` and compiles `<notes dir>/wiki/Rules/norms_*.md`, then runs a git commit in the notes directory. The legacy `MCP/Rules/` directory is retired and no longer read or written; migrate existing rules once with the command below, which copies them to the new path, recompiles rule pages, and moves the old directory to the trash:
 
-The trigger is a synchronous `main()` with no command-line arguments; full success and early skips return exit code 0, an invalid tenant environment returns exit code 2, while uncaught exceptions return non-zero:
+```bash
+agent-gateway maintenance migrate-rules --from <legacy rules dir> --to <notes dir>/wiki/Rules --wiki-root <notes dir>/wiki
+```
+
+The trigger is a synchronous `main()` with no command-line arguments; an invalid tenant environment returns exit code 2, otherwise it returns 0 and prints the runner reports:
 
 ```bash
 python -c "import sys; from agent_gateway.services.summarize.summarize import main; sys.exit(main())"
@@ -59,12 +77,12 @@ Prerequisites:
 
 Pipeline:
 
-1. Acquire the single-instance lock `<GATEWAY_HOME>/summarize.lock` and skip if busy; check the LLM model (log `CONFIG` and skip if missing); skip if less than 6 hours have passed since the last full success.
+1. Check the LLM model (log `CONFIG` and skip if missing), then run the `wiki` and `rules` adapters in order through the unified maintenance runner; a `wiki` failure stops the round before `rules`.
 2. Retry pending cold-layer syncs and report dead letters, then page through `/api/memories/recent` (lookback `summary.memoryDays` days, `summary.memoryLimit` per page).
 3. Filter out processed, non-`active`, non-public memories, those matching `notes.excludeTags`, and those failing quality checks.
 4. Aggregate into groups (multiple merge rounds), then per group generate keywords, search existing notes, decide merge or new, and generate content.
 5. Write or append `<notes dir>/wiki/<slug>.md`; when every group has an explicit outcome and no pending cold sync blocks, mark consumed memories as processed.
-6. Extract rule-like memories to `<notes dir>/MCP/Rules/`, run git add/commit in `<notes dir>`, then record the success time at the end of the run and print the report.
+6. Extract rule-like memories to `<notes dir>/wiki/Rules/norms_*.rules` and compile rule pages, run git add/commit in `<notes dir>`, and print `WIKI_ADAPTER=` and `RULES_ADAPTER=` reports.
 
 Common configuration (full defaults in the [configuration reference](../configuration.md)):
 
@@ -89,9 +107,9 @@ Common configuration (full defaults in the [configuration reference](../configur
 
 Outputs and troubleshooting:
 
-- Articles live under the notes directory's `wiki/` (with page frontmatter) and rules under `MCP/Rules/`; stdout prints one machine-readable run summary line.
+- Articles live under the notes directory's `wiki/` (with page frontmatter), rule sources under `wiki/Rules/norms_*.rules`, and compiled rule pages under `wiki/Rules/norms_*.md`; stdout prints machine-readable `WIKI_ADAPTER=` and `RULES_ADAPTER=` reports.
 - The error log is `<notes dir>/pipeline_error_log.jsonl`, with one timestamped error record per line (UTC).
-- The success timestamp is `<GATEWAY_HOME>/summarize_last_run`; the lock file is `<GATEWAY_HOME>/summarize.lock`.
+- Runner state and snapshots live in the tenant state's `maintenance/` directory with its lease lock; use `agent-gateway maintenance rollback` to recover.
 - A partial group failure leaves memories unprocessed so the next run retries them; a git failure does not roll back written articles and writes the error to the error log.
 
 Manual run example:
@@ -105,9 +123,9 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 | Symptom | Action |
 | --- | --- |
-| Outputs `A summarize instance is already running` | Another instance holds the lock; wait or check the running process |
+| Outputs `lock_busy` | Another instance holds the maintenance lease; wait or check the running process |
 | Outputs `LLM model not configured` | Configure `llm.model` or `SUMMARY_MODEL` |
-| Does not run again within 6 hours | The throttle window is fixed; delete `<GATEWAY_HOME>/summarize_last_run` to rerun immediately |
+| State needs recovery | Run `agent-gateway maintenance rollback --adapter wiki` or `--adapter rules` to move the state to the trash |
 | Reports memory fetch failure | Check `MEMORY_SERVER_URL` and whether the gateway and memory worker are ready |
 | Reports no new or no usable memories, or all groups fail or are too short | Check lookback days, processed flags, excluded tags, quality filtering, and LLM configuration |
 | Git commit fails | Confirm the notes directory is a git repository and can commit; the error goes to the error log and written articles remain |

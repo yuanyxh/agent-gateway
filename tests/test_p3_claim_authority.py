@@ -240,7 +240,7 @@ class P3ClaimAuthorityTests(unittest.TestCase):
 
         rules_root = self.root / "MCP" / "Rules"
         rules_root.mkdir(parents=True, exist_ok=True)
-        oversize = rules_root / "norms_global.md"
+        oversize = rules_root / "norms_global.rules"
         oversize.write_text(
             "### Oversized\n" + ("x" * (5 * 1024 * 1024 + 16)), encoding="utf-8"
         )
@@ -276,7 +276,7 @@ class P3ClaimAuthorityTests(unittest.TestCase):
                 }
                 for index in range(3)
             ]
-            (rules_root / f"norms_{level_id}.md").write_text(
+            (rules_root / f"norms_{level_id}.rules").write_text(
                 _render_rules_file(level_id, entries), encoding="utf-8"
             )
         wiki_root = self.root / "wiki"
@@ -303,7 +303,7 @@ class P3ClaimAuthorityTests(unittest.TestCase):
                 self.assertEqual(claim.authority, expected)
                 self.assertEqual(claim.valid_from, "")
                 self.assertEqual(claim.valid_until, "")
-                self.assertEqual(claim.source, f"MCP/Rules/{path.name}")
+                self.assertEqual(claim.source, f"wiki/Rules/norms_{expected}.rules")
         again = compile_rules_to_wiki(rules_root, wiki_root, trace_id=TRACE_ID)
         self.assertEqual(again.claims, 6)
         self.assertEqual({path.name: path.read_bytes() for path in pages}, first_hashes)
@@ -802,7 +802,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
         ]
         from agent_gateway.services.summarize.summary_rules import _render_rules_file
 
-        (rules_root / "norms_global.md").write_text(
+        (rules_root / "norms_global.rules").write_text(
             _render_rules_file("global", entries), encoding="utf-8"
         )
         cursor = ""
@@ -826,7 +826,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
         self.assertEqual(
             sum(len(wiki_layout.parse_wiki_page(path).claims) for path in shards), 70
         )
-        (rules_root / "norms_user.md").write_bytes(
+        (rules_root / "norms_user.rules").write_bytes(
             b"### Corrupt\n- Norm: \xff\xfe bad utf8\n"
         )
         bad = compile_rules_to_wiki(rules_root, self.root / "wiki", trace_id=TRACE_ID)
@@ -842,7 +842,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
         rules_root.mkdir(parents=True, exist_ok=True)
         from agent_gateway.services.summarize.summary_rules import _render_rules_file
 
-        (rules_root / "norms_global.md").write_text(
+        (rules_root / "norms_global.rules").write_text(
             _render_rules_file(
                 "global",
                 [
@@ -1170,10 +1170,10 @@ class P3ReviewHardeningTests(unittest.TestCase):
             "date": "2026-12-30",
             "keywords": [],
         }
-        (rules_root / "norms_global.md").write_text(
+        (rules_root / "norms_global.rules").write_text(
             _render_rules_file("global", [entry]), encoding="utf-8"
         )
-        (rules_root / "norms_user.md").write_text(
+        (rules_root / "norms_user.rules").write_text(
             _render_rules_file("user", [entry]), encoding="utf-8"
         )
         principal = Principal(
@@ -1375,7 +1375,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
             }
             for index in range(70)
         ]
-        (rules_root / "norms_project.md").write_text(
+        (rules_root / "norms_project.rules").write_text(
             _render_rules_file("project", entries), encoding="utf-8"
         )
         ctx = TenantContext("tenant-a", "alice", str(self.root))
@@ -1391,7 +1391,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
             self.assertTrue(
                 (self.root / "wiki" / "Rules" / "norms_project-1.md").is_file()
             )
-            (rules_root / "norms_project.md").write_text(
+            (rules_root / "norms_project.rules").write_text(
                 _render_rules_file("project", entries[:2]), encoding="utf-8"
             )
             second = compile_rules_to_wiki(
@@ -1545,7 +1545,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
             }
             for index in range(70)
         ]
-        (rules_root / "norms_project.md").write_text(
+        (rules_root / "norms_project.rules").write_text(
             _render_rules_file("project", entries), encoding="utf-8"
         )
         ctx = TenantContext("tenant-a", "alice", str(self.root))
@@ -1572,7 +1572,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
                 trace_id=TRACE_ID,
             )
             self.assertEqual(third.next_cursor, "")
-            (rules_root / "norms_project.md").write_text(
+            (rules_root / "norms_project.rules").write_text(
                 _render_rules_file("project", entries[:40]), encoding="utf-8"
             )
             resumed = compile_rules_to_wiki(
@@ -1594,7 +1594,7 @@ class P3ReviewHardeningTests(unittest.TestCase):
             self.assertFalse(
                 any("Rule 64" in item or "Rule 69" in item for item in remaining)
             )
-            (rules_root / "norms_project.md").write_text(
+            (rules_root / "norms_project.rules").write_text(
                 _render_rules_file("project", []), encoding="utf-8"
             )
             compile_rules_to_wiki(

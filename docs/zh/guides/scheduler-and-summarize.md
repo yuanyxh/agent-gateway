@@ -1,6 +1,6 @@
 # 定时维护与每日摘要
 
-Agent Gateway 有两类后台能力：调度 worker 按周期执行记忆维护任务；摘要服务把近期未处理的记忆整理成笔记文章写回笔记库。两者由宿主或 `agent-gateway supervisor` 拉起。
+Agent Gateway 有两类后台能力：调度 worker 按周期执行记忆维护任务；摘要服务把近期未处理的记忆整理成笔记文章写回笔记库。两者由宿主或 `agent-gateway supervisor` 拉起，并共用统一维护协议与四个适配层（日任务、周任务、规则沉淀、记忆沉淀 wiki）。
 
 ## 定时维护任务
 
@@ -37,11 +37,29 @@ curl -sS http://127.0.0.1:9001/api/memory/schedules
 
 接口返回各任务的启用状态、当前状态、最近开始与结束时间及耗时、最近错误与追踪标识、最近结果、下次预计运行时间与周期秒数。每次任务结束会写入结构化运行日志。
 
+## 统一维护协议
+
+日任务、周任务、规则沉淀、记忆沉淀 wiki 都是维护协议的适配层，由统一运行器依次执行注册的阶段。阶段按语义分为四类：`sleep` 负责整理、下调、修剪与清理（如矛盾封存、弱连接解绑、过期清理、突触衰减），`dream` 负责梦境巩固与笔记整理，`reinforce` 负责建立与加强突触连接（相关性评分、建边、桥接、聚类压缩、回放），`sediment` 负责沉淀规则与记忆文章。醒着时不断强化连接，维护时才整理有效与无效记忆；因此建边与强化不属于 `sleep` 侧。
+
+```bash
+agent-gateway maintenance run --adapter daily
+agent-gateway maintenance dry-run --adapter weekly
+agent-gateway maintenance step --adapter daily --phase dream_promote
+agent-gateway maintenance status --adapter rules
+agent-gateway maintenance rollback --adapter wiki
+```
+
+运行器按适配层共享排他租约、阶段预算、总预算、游标与可选幂等键；每个阶段产出开始、完成、跳过、失败事件，单阶段异常记录为 `partial` 并继续后续阶段，不阻断其余阶段。状态与快照保存在租户状态的 `maintenance/` 目录，状态损坏时自动改名并从最近快照恢复；`rollback` 将状态文件移入废纸篓。
+
 ## 每日摘要
 
-摘要服务把近期未处理的记忆聚合、精炼为文章写入 `<笔记目录>/wiki/`，把规则类记忆写入 `<笔记目录>/MCP/Rules/`，最后在笔记目录执行 git 提交。
+摘要服务把近期未处理的记忆聚合、精炼为文章写入 `<笔记目录>/wiki/`，把规则类记忆写入 `<笔记目录>/wiki/Rules/norms_*.rules` 并编译为 `<笔记目录>/wiki/Rules/norms_*.md`，最后在笔记目录执行 git 提交。旧的 `MCP/Rules/` 已停用，不再读写；存量规则用一次性迁移命令复制到新路径、重编译规则页并把旧目录移入废纸篓：
 
-触发入口为同步 `main()`，没有任何命令行参数；完整成功与提前跳过都返回退出码 0，租户环境变量无效返回退出码 2，未捕获异常返回非 0：
+```bash
+agent-gateway maintenance migrate-rules --from <旧规则目录> --to <笔记目录>/wiki/Rules --wiki-root <笔记目录>/wiki
+```
+
+触发入口为同步 `main()`，没有任何命令行参数；租户环境变量无效返回退出码 2，其余情况返回 0 并打印维护运行器报告：
 
 ```bash
 python -c "import sys; from agent_gateway.services.summarize.summarize import main; sys.exit(main())"
@@ -55,12 +73,12 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 执行流程：
 
-1. 获取单实例锁 `<GATEWAY_HOME>/summarize.lock`，被占用时跳过；校验 LLM 模型（缺失记 `CONFIG` 并跳过）；距上次完整成功不足 6 小时时跳过。
+1. 校验 LLM 模型（缺失记 `CONFIG` 并跳过），随后通过统一维护协议依次运行 `wiki`、`rules` 两个适配层；`wiki` 出现异常时中止本轮，不继续 `rules`。
 2. 重试待补偿的冷层同步并统计死信，然后分页拉取 `/api/memories/recent`（回看 `summary.memoryDays` 天，每次 `summary.memoryLimit` 条）。
 3. 过滤已处理、非 `active`、非公开、命中 `notes.excludeTags` 与未通过质量判定的记忆。
 4. 聚合为分组（多轮归并），逐组生成关键词、检索已有文章、判断合并或新建并生成内容。
 5. 写入或追加 `<笔记目录>/wiki/<slug>.md`；所有分组都有明确结果且没有待同步冷层阻塞时，把消费的记忆标记为已处理。
-6. 抽取规则类记忆到 `<笔记目录>/MCP/Rules/`，在 `<笔记目录>` 执行 git add/commit，流程末尾记录成功时间并打印报告。
+6. 抽取规则类记忆到 `<笔记目录>/wiki/Rules/norms_*.rules` 并编译规则页，在 `<笔记目录>` 执行 git add/commit，标准输出打印 `WIKI_ADAPTER=` 与 `RULES_ADAPTER=` 报告。
 
 常用配置（完整默认值见[配置参考](../configuration.md)）：
 
@@ -85,9 +103,9 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 输出与排错：
 
-- 文章位于笔记目录的 `wiki/`（带页面元信息头），规则位于 `MCP/Rules/`；标准输出会打印一行机器可读的运行统计摘要。
+- 文章位于笔记目录的 `wiki/`（带页面元信息头），规则源位于 `wiki/Rules/norms_*.rules`，编译产物位于 `wiki/Rules/norms_*.md`；标准输出打印 `WIKI_ADAPTER=` 与 `RULES_ADAPTER=` 的机器可读报告。
 - 错误日志为 `<笔记目录>/pipeline_error_log.jsonl`，每行记录一条带 UTC 时间的错误。
-- 成功时间记录在 `<GATEWAY_HOME>/summarize_last_run`，锁文件为 `<GATEWAY_HOME>/summarize.lock`。
+- 运行器状态与快照位于租户状态的 `maintenance/` 目录，租约由其锁文件维护；回滚用 `agent-gateway maintenance rollback`。
 - 部分分组失败时不会标记 processed，下一轮会重试未消费的记忆；git 失败不回滚已写入文章，错误写入错误日志。
 
 手动运行示例：
@@ -101,9 +119,9 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 
 | 现象 | 处理 |
 | --- | --- |
-| 输出 `A summarize instance is already running` | 已有实例持有锁，等待或确认进程状态 |
+| 输出 `lock_busy` | 已有实例持有维护租约，等待或确认进程状态 |
 | 输出 `LLM model not configured` | 配置 `llm.model` 或 `SUMMARY_MODEL` |
-| 6 小时内没有再次执行 | 固定节流窗口，需要立即重跑时删除 `<GATEWAY_HOME>/summarize_last_run` |
+| 状态异常需要重跑 | 使用 `agent-gateway maintenance rollback --adapter wiki` 或 `--adapter rules` 将状态移入废纸篓 |
 | 提示拉取记忆失败 | 检查 `MEMORY_SERVER_URL` 与网关、记忆 worker 是否就绪 |
 | 提示无新记忆或无可用记忆，或所有分组失败、内容过短 | 检查回看天数、processed 标记、排除标签、质量过滤与 LLM 配置 |
 | git 提交失败 | 确认笔记目录是 git 仓库且可提交；错误写入错误日志，已写入文章保留 |

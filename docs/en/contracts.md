@@ -9,7 +9,7 @@ This page is for gateway maintainers and host developers who consume the contrac
 - Consumers (hosts, servers, and external integrations) read only `contracts/*.json` and never scan `src/` to infer config keys, routes, tools, or data files; source refactors must not break consumers.
 - `agent-gateway` exports and commits contract files, and consumers negotiate using the top-level version (currently 1). Reject unknown versions and ask the user to upgrade instead of guessing fields.
 - `contracts/` contains generated files; never edit them by hand. Every change goes through single sources plus export commands, and `--check-contracts` verifies byte-for-byte equality.
-- `manifest.json` lists the 18 contract files with names, filenames, and versions in a fixed order; the manifest itself is generated and verified too.
+- `manifest.json` lists the 19 contract files with names, filenames, and versions in a fixed order; the manifest itself is generated and verified too.
 
 ## Contract List
 
@@ -33,6 +33,7 @@ This page is for gateway maintainers and host developers who consume the contrac
 | 16 | `mesh` | `mesh.json` | Mesh cards, messages, routes, error codes, and status mappings |
 | 17 | `observability` | `observability.json` | Observability channels, event fields, privacy constraints, traces, and error vocabulary |
 | 18 | `storage` | `storage.json` | Narrow-waist domain contracts, 13 capability-defined storage ports, calibrated local reference adapter budgets, diagnostics, and observability declarations |
+| 19 | `maintenance` | `maintenance.json` | Unified maintenance protocol phase categories, phase and adapter registry, budgets, error codes, and events |
 
 Every contract file carries top-level version 1 and stays under 256 KB (262144 bytes); JSON uses UTF-8, 2-space indentation, and a trailing newline. `observability.json` centralizes logging and observability conventions for all services, and other contracts derive their log fields from it.
 
