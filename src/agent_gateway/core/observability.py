@@ -174,7 +174,6 @@ class Event(StrEnum):
     ERROR_LOG = "error_log"
     RETRIEVAL_TRACE = "retrieval_trace"
     PROJECT_CONFIG_INVALID = "project_config_invalid"
-    PROJECT_CONFIG_SECRET_REJECTED = "project_config_secret_rejected"
     PROJECT_CONFIG_LOADED = "project_config_loaded"
     PROJECT_PATH_DENIED = "project_path_denied"
     AUTH_DENIED = "auth_denied"
@@ -1463,17 +1462,6 @@ def _build_specs() -> tuple[EventSpec, ...]:
     )
     specs.append(
         EventSpec(
-            name="project_config_secret_rejected",
-            channel="graph",
-            format="json",
-            marker="",
-            required_fields=["ts", "msg", "event", "key"],
-            optional_fields=[],
-            controlled_fields=[],
-        )
-    )
-    specs.append(
-        EventSpec(
             name="project_config_loaded",
             channel="graph",
             format="json",
@@ -1860,7 +1848,6 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "graph_parser_unavailable",
             "graph_internal_error",
             "project_config_invalid",
-            "project_config_secret_rejected",
             "project_config_loaded",
             "project_path_denied",
         ],

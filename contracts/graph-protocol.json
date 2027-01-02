@@ -300,7 +300,6 @@
     "current_version": 2,
     "missing_or_invalid": "missing file returns default silently; invalid content returns default and logs project_config_invalid",
     "hot_reload": "cache key (path, mtime_ns, ctime_ns, size, inode); written files invalidate cache",
-    "secret_keys": "token|secret|password|authorization|apiKey|api_key|accessKey|access_key|privateKey|private_key|credential (case-insensitive) rejected; logged as project_config_secret_rejected",
     "fields": {
       "version": {
         "type": "integer",

@@ -5,11 +5,13 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 
 from agent_gateway.services.edge import routes as server
+from agent_gateway.services.fetch import http
 from agent_gateway.services.read import read_service
 from agent_gateway.services.retrieval import trace as retrieval_trace
 
@@ -64,28 +66,39 @@ class ReadFailureTraceTest(unittest.TestCase):
             read_service._exception_code(http.Paywall("p")), ("paywall", True)
         )
 
-    def test_paywall_markers_detected_in_assess_and_http(self) -> None:
-        from agent_gateway.services.fetch import http
-
-        page = "Subscription required. This article is for subscribers only."
-        self.assertEqual(read_service._assess(page), "paywall")
-        self.assertTrue(http.looks_like_paywall(page))
-        self.assertFalse(http.looks_like_paywall("A normal technical article."))
-        long_article = ("Technical paragraph about systems engineering.\n\n" * 60) + (
-            "Already a subscriber? Sign in. Subscribe to read more."
-        )
-        self.assertFalse(http.looks_like_paywall(long_article))
-        self.assertEqual(read_service._assess(long_article), "ok")
-        long_discussion = ("Discussion of paywalls. " * 80) + (
-            " This article explains why subscription required banners exist."
-        )
-        self.assertFalse(http.looks_like_paywall(long_discussion))
+    def test_short_body_is_discarded_by_length_only(self) -> None:
+        self.assertEqual(read_service._assess(""), "empty")
+        self.assertEqual(read_service._assess("short body"), "short")
         self.assertEqual(
-            read_service._dominant_failure([{"status": "paywall"}]), "paywall"
+            read_service._assess("A normal technical article about systems. " * 10),
+            "ok",
+        )
+        self.assertEqual(
+            read_service._dominant_failure([{"status": "short"}]), "too_short"
+        )
+        self.assertEqual(
+            read_service._dominant_failure([{"error_code": "paywall"}]), "paywall"
         )
         self.assertEqual(
             read_service._dominant_failure([{"error_code": "http_403"}]), "blocked"
         )
+        self.assertEqual(
+            read_service._exception_code(http.Blocked("challenge status 202")),
+            ("blocked", True),
+        )
+
+    def test_all_tiers_short_returns_failure(self) -> None:
+        with mock.patch.object(
+            read_service,
+            "_fetch_local",
+            return_value=("https://x.example", "too short"),
+        ):
+            result = read_service.read_url("https://x.example")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "all_tiers_failed")
+        self.assertEqual(result["failure_kind"], "too_short")
+        attempts = cast(list[dict[str, Any]], result["attempts"])
+        self.assertEqual(attempts[0]["status"], "short")
 
 
 class RendererFailureTest(unittest.TestCase):

@@ -109,15 +109,6 @@ def selftest() -> None:
         gibberish[0]["score"] < engine_layer._min_score(),
         str(gibberish[0]),
     )
-    check(
-        "challenge: detector",
-        w._looks_like_challenge("<title>Verify you are human</title>"),
-    )
-    check(
-        "challenge: normal page",
-        not w._looks_like_challenge("<title>Python asyncio</title><p>guide</p>"),
-    )
-
     w.reset_engine_health()
     started = time.monotonic()
     w._respect_rate("selftest", 0.2)
@@ -203,16 +194,15 @@ def selftest() -> None:
         str(baidu_parsed[:1]),
     )
 
-    baidu_sdata = (
+    baidu_abstract = (
         '<div class="result c-container"><h3>'
         '<a href="http://www.baidu.com/link?url=x">T8</a></h3>'
-        '<!--s-data:{"summaryData":{"generalLines":['
-        '{"data":[{"text":"<em>北京</em>英语摘要"}]}]}}-->'
+        '<div class="c-abstract"><em>北京</em>英语摘要</div>'
         '<span mu="https://real.test/b"></span></div></body>'
     )
-    sdata_parsed = w._parse_baidu(baidu_sdata)
+    sdata_parsed = w._parse_baidu(baidu_abstract)
     check(
-        "baidu: s-data summary",
+        "baidu: c-abstract summary",
         len(sdata_parsed) == 1 and "北京英语摘要" in sdata_parsed[0]["snippet"],
         str(sdata_parsed)[:160],
     )
@@ -372,9 +362,9 @@ def selftest() -> None:
         == "unsupported_site",
     )
 
-    original_local, original_proxy = r._fetch_local, r._fetch_proxy
+    original_local = r._fetch_local
     captured: list[str] = []
-    article = "# Title\n\n" + "\n".join(f"line {i}" for i in range(20))
+    article = "# Title\n\n" + "\n".join(f"line {i}" for i in range(40))
     try:
 
         def fake_local(url: str) -> tuple[str, str]:
@@ -382,9 +372,6 @@ def selftest() -> None:
             return "https://x.test/final", article
 
         r._fetch_local = fake_local
-        r._fetch_proxy = lambda url, base: (_ for _ in ()).throw(
-            AssertionError("proxy must not be called")
-        )
         ok = r.read_url("https://github.com/o/r/blob/main/README.md")
         check(
             "read: github blob -> raw",
@@ -394,36 +381,17 @@ def selftest() -> None:
         )
         check("read: local success", ok.get("ok") is True and ok.get("tier") == "local")
 
-        r._fetch_local = lambda url: (url, "Sign in to continue")
-        blocked = r.read_url("https://x.test/private")
-        check(
-            "read: login shell fails without proxy",
-            blocked.get("ok") is False
-            and blocked.get("error_code") == "all_tiers_failed"
-            and any(
-                a.get("status") == "shell"
-                for a in cast(list[dict[str, object]], blocked.get("attempts", []))
-            ),
-            str(blocked)[:200],
-        )
-
-        r._fetch_proxy = lambda url, base: (url, article)
-        proxied = r.read_url("https://x.test/private", use_proxy=True)
-        check(
-            "read: proxy fallback",
-            proxied.get("ok") is True and proxied.get("tier") == "defuddle",
-            str(proxied)[:160],
-        )
-
         r._fetch_local = lambda url: (url, "short")
-        thin = r.read_url("https://x.test/short")
+        short = r.read_url("https://x.test/short")
         check(
-            "read: thin content warns",
-            thin.get("ok") is True and bool(thin.get("warnings")),
-            str(thin)[:160],
+            "read: short content discarded",
+            short.get("ok") is False
+            and short.get("error_code") == "all_tiers_failed"
+            and short.get("failure_kind") == "too_short",
+            str(short)[:200],
         )
     finally:
-        r._fetch_local, r._fetch_proxy = original_local, original_proxy
+        r._fetch_local = original_local
 
 
 def live() -> None:

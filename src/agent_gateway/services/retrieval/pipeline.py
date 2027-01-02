@@ -9,7 +9,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
-from agent_gateway.core.config_defaults import RETRIEVAL_DEFAULTS
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.scope import bind_scope_filter, current_scope_filter
 from agent_gateway.core.tenant import TenantContext, bind_tenant_context
@@ -47,19 +46,6 @@ Reranker = Callable[[Query, list[RetrievedItem]], list[RetrievedItem]]
 #: Candidate order is provenance first: a near miss is a stronger entry point
 #: than a row the caller's own filter excluded.
 CANDIDATE_PRIORITY = {"below_floor": 0, "filter_miss": 1}
-
-
-def _rerank_rescue_stopwords(
-    context: TenantContext | None = None,
-) -> frozenset[str]:
-    return frozenset(
-        tuning.list_value(
-            "pipeline.rerankRescue.stopwords", _DEFAULT_STOPWORDS, context=context
-        )
-    )
-
-
-_DEFAULT_STOPWORDS = list(RETRIEVAL_DEFAULTS["pipeline.rerankRescue.stopwords"])
 
 
 def _term_coverage(content: str, needles: list[str]) -> float:
@@ -452,10 +438,7 @@ class Pipeline:
                 if self.layered:
                     ranked_ids = {item.id for item in ranked}
                     text = query.root_text or query.text
-                    stopwords = _rerank_rescue_stopwords(self._context)
-                    needles = [
-                        term for term in split_terms(text) if term not in stopwords
-                    ]
+                    needles = split_terms(text)
                     need = (
                         1.0 if len(needles) <= 2 else (len(needles) - 1) / len(needles)
                     )

@@ -17,6 +17,7 @@ from agent_gateway.core.platform import (
     logical_splitext,
     normalize_separators,
 )
+from agent_gateway.services.graph.adapters import path_aliases
 from agent_gateway.services.graph.constants import (
     CALLABLE_KINDS,
     EXTERNAL_CALL_NAMES,
@@ -206,7 +207,7 @@ def _module_file_matches(module_path: str, paths: PathIndex) -> list[str]:
     return found
 
 
-JS_ALIASES = ("@/", "~/")
+JS_ALIASES = path_aliases("javascript")
 
 
 def _js_tail_matches(tail: str, paths: PathIndex) -> list[str]:

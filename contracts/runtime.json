@@ -55,7 +55,7 @@
       },
       "health_response_expected": {
         "status": "ok",
-        "service": "demo-mcp"
+        "service": "mino-brain"
       },
       "ready_signals": {
         "values": [
@@ -211,7 +211,7 @@
     }
   },
   "fixed_identifiers": {
-    "mcp_service": "demo-mcp",
+    "mcp_service": "mino-brain",
     "gateway_edge_service": "gateway-edge",
     "role_services": {
       "gatewayEdge": "gateway-edge",
@@ -256,7 +256,7 @@
           "memory_network",
           "quality"
         ],
-        "expected_service": "demo-mcp",
+        "expected_service": "mino-brain",
         "degraded_fields": [
           "memory_network.error",
           "quality.error"

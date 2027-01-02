@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 398,
+  "key_count": 390,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -4254,134 +4254,6 @@
       },
       "description": ""
     },
-    "read.shellMarkers": {
-      "path": "read.shellMarkers",
-      "type": "array",
-      "default": [
-        "sign in to continue",
-        "please sign in",
-        "log in to continue",
-        "请登录",
-        "登录后查看",
-        "just a moment...",
-        "checking your browser",
-        "enable javascript",
-        "verify you are human",
-        "访问验证"
-      ],
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
-    "read.shortLoginMarkers": {
-      "path": "read.shortLoginMarkers",
-      "type": "array",
-      "default": [
-        "登录",
-        "注册",
-        "log in",
-        "sign up"
-      ],
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
-    "read.paywallStrongMarkers": {
-      "path": "read.paywallStrongMarkers",
-      "type": "array",
-      "default": [
-        "subscription required",
-        "subscribers only",
-        "subscribe to continue",
-        "subscribe to keep reading",
-        "this article is for subscribers",
-        "付费阅读",
-        "订阅后查看",
-        "仅限订阅者"
-      ],
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
-    "read.paywallWeakMarkers": {
-      "path": "read.paywallWeakMarkers",
-      "type": "array",
-      "default": [
-        "subscribe to read",
-        "become a subscriber",
-        "already a subscriber",
-        "behind a paywall",
-        "premium content",
-        "付费墙",
-        "订阅会员"
-      ],
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
-    "read.challengeMarkers": {
-      "path": "read.challengeMarkers",
-      "type": "array",
-      "default": [
-        "verify you are human",
-        "unusual traffic",
-        "are you a robot",
-        "enable javascript",
-        "security check",
-        "captcha",
-        "访问验证",
-        "请输入验证码",
-        "滑动验证"
-      ],
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
     "read.urlRewrites": {
       "path": "read.urlRewrites",
       "type": "array",
@@ -4399,67 +4271,10 @@
       "constraints": {},
       "description": ""
     },
-    "read.shortPageChars": {
-      "path": "read.shortPageChars",
-      "type": "integer",
-      "default": 1500,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 1
-      },
-      "description": ""
-    },
-    "read.headChars": {
-      "path": "read.headChars",
-      "type": "integer",
-      "default": 8000,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 1
-      },
-      "description": ""
-    },
     "read.minChars": {
       "path": "read.minChars",
       "type": "integer",
       "default": 200,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "host",
-      "writable_by": [
-        "host"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {
-        "min": 0
-      },
-      "description": ""
-    },
-    "read.minLines": {
-      "path": "read.minLines",
-      "type": "integer",
-      "default": 5,
       "env": null,
       "env_serialization": null,
       "yaml_fallback": false,
@@ -5234,38 +5049,6 @@
       "path": "retrieval.pipeline.rerankRescue.maxTokens",
       "type": "integer",
       "default": 3,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
-    "retrieval.pipeline.rerankRescue.stopwords": {
-      "path": "retrieval.pipeline.rerankRescue.stopwords",
-      "type": "array",
-      "default": [
-        "the",
-        "a",
-        "an",
-        "of",
-        "to",
-        "in",
-        "on",
-        "at",
-        "by",
-        "for",
-        "is",
-        "and",
-        "or",
-        "with"
-      ],
       "env": null,
       "env_serialization": null,
       "yaml_fallback": false,
@@ -6501,7 +6284,13 @@
           "parser": "marginalia",
           "min_interval": 1.5,
           "warmup": false
-        }
+        },
+        "adFilters": [
+          "baidu\\.php",
+          "e\\.baidu\\.com",
+          "nourl\\.ubs\\.baidu\\.com",
+          "recommend_list\\.baidu\\.com"
+        ]
       },
       "env": "GATEWAY_SEARCH_ENGINES",
       "env_serialization": "json",
@@ -6516,6 +6305,33 @@
       "nullable": false,
       "constraints": {
         "additional_properties": "engine"
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "search.engines.adFilters": {
+      "path": "search.engines.adFilters",
+      "type": "array",
+      "default": [
+        "baidu\\.php",
+        "e\\.baidu\\.com",
+        "nourl\\.ubs\\.baidu\\.com",
+        "recommend_list\\.baidu\\.com"
+      ],
+      "env": "GATEWAY_SEARCH_ENGINES",
+      "env_serialization": "json",
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "items": {
+          "type": "string"
+        }
       },
       "description": "env-mapped configuration with YAML fallback"
     },
@@ -7741,7 +7557,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 233,
+      "count": 232,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7906,7 +7722,6 @@
         "retrieval.pipeline.perArmLimit",
         "retrieval.pipeline.rerankRescue.enabled",
         "retrieval.pipeline.rerankRescue.maxTokens",
-        "retrieval.pipeline.rerankRescue.stopwords",
         "retrieval.pipeline.termVariants",
         "retrieval.recall.floorFallback.enabled",
         "retrieval.recall.floorFallbackRatio",
@@ -7979,19 +7794,11 @@
       ]
     },
     "host": {
-      "count": 25,
+      "count": 17,
       "keys": [
         "graph.languages",
         "graph.stateDir",
-        "read.challengeMarkers",
-        "read.headChars",
         "read.minChars",
-        "read.minLines",
-        "read.paywallStrongMarkers",
-        "read.paywallWeakMarkers",
-        "read.shellMarkers",
-        "read.shortLoginMarkers",
-        "read.shortPageChars",
         "read.urlRewrites",
         "server.mcp.bind",
         "server.mcp.enabled",
@@ -8009,7 +7816,7 @@
       ]
     },
     "shared": {
-      "count": 140,
+      "count": 141,
       "keys": [
         "language",
         "llm.model",
@@ -8083,6 +7890,7 @@
         "read.unsupportedHosts",
         "search",
         "search.engines",
+        "search.engines.adFilters",
         "search.engines.baidu.enabled",
         "search.engines.baidu.endpoint",
         "search.engines.baidu.home",
@@ -8157,6 +7965,7 @@
   "search_keys": [
     "search",
     "search.engines",
+    "search.engines.adFilters",
     "search.engines.baidu.enabled",
     "search.engines.baidu.endpoint",
     "search.engines.baidu.home",

@@ -87,7 +87,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
 | 项目配置与图协议 | `core/project_config.py`、`core/project_registry.py`、`core/project_paths.py`、图解析器与常量 | 重导 `graph-protocol.json`、`conventions.json`、`graph.json`；项目配置测试 |
 | 存储端口与 wiki | `core/storage_ports.py`、`services/storage/` 的 13 个本地参考适配器、预算标定与观测发点、wiki 落盘与编译缓存 | 重导 `storage.json`、`tools.json`、`observability.json`；双租户隔离矩阵与端口契约测试 |
 
-通用门禁：改变对外契约、配置键、失败分类、提示词或错误码时，同一次改动更新 README 双语、`docs/{zh,en}`、`CLAUDE.md` 与受影响的契约，并通过 `ruff`、`mypy`、全量测试、`check_overfitting.py`、`check_docs.py`、`--check-contracts`、`--check-config-schema` 与隔离 `--check`。
+通用门禁：改变对外契约、配置键、失败分类、提示词或错误码时，同一次改动更新 README 双语、`docs/{zh,en}`、`CLAUDE.md` 与受影响的契约，并通过 `ruff`、`mypy`、全量测试、`check_overfitting.py`（含对 `tests/eval/` 的 `--include-ignored` 扫描与本机私有词表）、`check_docs.py`、`--check-contracts`、`--check-config-schema` 与隔离 `--check`。
 
 ## 文档检查脚本
 

@@ -81,12 +81,12 @@
 | `project_lookup` | — | `query`、`path`/`project_id`、`file_path`、`kind`、`limit=50`、`include_callers=false` | 查找符号或文件定义，传 `include_callers=true` 时附带一跳调用者；省略 `query` 返回图概览或文件列表 |
 | `project_impact` | `target` | `direction=callers`、`depth=2`、`limit=30`、`includeStale=false`、`path`/`project_id` | 多跳分析调用者或被调用者影响范围 |
 | `websearch_engine` | `query` | `limit=5`、`fetch_top=0`、`max_chars=6000`、`engines` | 多引擎搜索，`fetch_top` 最多 3 篇正文 |
-| `read_url` | `url` | `max_chars=0`（不限）、`use_proxy=false` | 读取网页并转换为 Markdown |
+| `read_url` | `url` | `max_chars=0`（不限）、`render=false` | 读取网页并转换为 Markdown |
 | `tool_resource` | `parentName`、`path` | — | 读取技能目录下的 `references/` 或 `scripts/` 文件 |
 | `usage_cost` | — | `date`（默认所选时区今天）、`timezone`（默认系统当前时区）、`days=0`（默认仅截止日期当天；`N` 从截止日期往前数 `N` 天，含首尾） | 按天或回溯区间查询各上游提供方与模型的用量与计算费用 |
 
 - `project_impact` 的 `direction` 取 `callers`、`callees`、`both`；`target` 可为符号名、`Class.method`、文件路径或 `file:<path>`。
-- `read_url` 的 `use_proxy=true` 只在本地提取失败或遇到登录壳时尝试第三方阅读器，仅用于公开、非敏感 URL；付费墙、拦截与渲染层细节见[网页读取与搜索](../guides/web-access.md)。
+- `read_url` 的 `render=true` 在本地提取失败或正文过短时尝试宿主渲染器；付费墙、拦截与长度判据细节见[网页读取与搜索](../guides/web-access.md)。
 - 项目图工具返回 `status`（`ok`、`no_match`、`error`）与 `trace_id`，错误码见下方。
 
 ## Mesh 工具

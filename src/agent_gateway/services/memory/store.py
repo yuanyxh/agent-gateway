@@ -825,16 +825,10 @@ def backfill_functional_v7(connection: sqlite3.Connection) -> int:
     }
     if not {"slot", "functional"} <= columns:
         return 0
-    from agent_gateway.services.memory import facts as fact_rules
-
-    legacy_single = sorted(fact_rules.LEGACY_SINGLE_VALUE_SLOTS)
-    placeholders = ",".join("?" for _ in legacy_single)
     cursor = connection.execute(
         "UPDATE memory_edges SET functional=0, slot='' "
         "WHERE type='fact' AND functional IS NULL "
-        "AND lower(trim(slot)) != '' "
-        f"AND lower(trim(slot)) NOT IN ({placeholders})",
-        legacy_single,
+        "AND lower(trim(slot)) != ''"
     )
     return cursor.rowcount
 

@@ -91,7 +91,7 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema
 
 **Shared gate:** when external contracts, config keys, failure kinds, prompts, or error codes change, update README in both languages, `docs/{zh,en}`, `CLAUDE.md`, and affected contracts in the same change.
 
-Pass `ruff`, `mypy`, the full test suite, `check_overfitting.py`, `check_docs.py`, `--check-contracts`, `--check-config-schema`, and the isolated `--check`.
+Pass `ruff`, `mypy`, the full test suite, `check_overfitting.py` (including the `--include-ignored` scan of `tests/eval/` with the local private denylist), `check_docs.py`, `--check-contracts`, `--check-config-schema`, and the isolated `--check`.
 
 ## Documentation Check Script
 

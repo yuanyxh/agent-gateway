@@ -3,7 +3,7 @@
   "contract_version": 1,
   "conventions_file": "conventions.json",
   "server": {
-    "name": "demo-mcp",
+    "name": "mino-brain",
     "version": "1.0.0",
     "transport": "mcp-streamable-http",
     "result_shape": {
@@ -1893,11 +1893,6 @@
             "default": 0,
             "description": "Max Markdown chars to return; 0 = unlimited (default)",
             "type": "integer"
-          },
-          "use_proxy": {
-            "default": false,
-            "description": "Allow third-party readers (defuddle.md, r.jina.ai) when local extraction fails or is a login shell; only for public, non-sensitive URLs",
-            "type": "boolean"
           }
         },
         "required": [
@@ -1910,12 +1905,10 @@
       ],
       "properties": [
         "max_chars",
-        "url",
-        "use_proxy"
+        "url"
       ],
       "defaults": {
-        "max_chars": 0,
-        "use_proxy": false
+        "max_chars": 0
       },
       "category": "web",
       "source": "services.mcp.server_tools.register_tools",

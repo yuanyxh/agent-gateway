@@ -82,34 +82,6 @@ class ProjectConfigTests(unittest.TestCase):
             any("project_config_invalid" in line for line in captured.output)
         )
 
-    def test_secret_keys_are_rejected_recursively(self) -> None:
-        self._write(
-            {
-                "version": 2,
-                "project": {"id": "p", "name": "n", "Token": "abc"},
-                "extras": {
-                    "authorization": "Bearer x",
-                    "keep": 1,
-                    "apiKey": "sk-secret",
-                },
-                "graphs": {
-                    "password": "p",
-                    "mySecret": "s",
-                    "api_key": "k",
-                    "accessKey": "ak",
-                    "private_key": "pk",
-                    "credentials": "c",
-                },
-            }
-        )
-        with self.assertLogs("graph", level="WARNING") as captured:
-            config = project_config.load_project_config(str(self.root))
-        joined = "\n".join(captured.output)
-        self.assertIn("project_config_secret_rejected", joined)
-        self.assertNotIn("sk-secret", joined)
-        self.assertEqual(config.project_id, "p")
-        self.assertEqual(config.unknown, {"extras": {"keep": 1}, "graphs": {}})
-
     def test_nested_unknown_sections_round_trip(self) -> None:
         self._write(
             {

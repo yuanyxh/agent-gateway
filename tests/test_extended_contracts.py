@@ -497,7 +497,7 @@ class PromptAndRuntimeContractTest(unittest.TestCase):
         mcp = runtime["services"]["gatewayEdge"]
         self.assertEqual(
             mcp["health_response_expected"],
-            {"status": "ok", "service": "demo-mcp"},
+            {"status": "ok", "service": "mino-brain"},
         )
         self.assertEqual(
             mcp["ready_signals"]["values"],
@@ -505,7 +505,7 @@ class PromptAndRuntimeContractTest(unittest.TestCase):
         )
         self.assertEqual(
             runtime["health"]["endpoints"]["gatewayEdge"]["expected_service"],
-            "demo-mcp",
+            "mino-brain",
         )
         self.assertEqual(
             runtime["fixed_identifiers"]["mesh_gateway_name"], "agent-gateway"

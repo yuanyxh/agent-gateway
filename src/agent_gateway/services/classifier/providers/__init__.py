@@ -11,6 +11,7 @@ from typing import cast
 import yaml
 
 from agent_gateway.core.types import JsonValue, require_object
+from agent_gateway.services.classifier import cli_adapters  # noqa: F401 - register built-ins
 from agent_gateway.services.classifier.models import ActionInput
 
 ExtractFn = Callable[[ActionInput, Mapping[str, JsonValue]], Mapping[str, JsonValue]]

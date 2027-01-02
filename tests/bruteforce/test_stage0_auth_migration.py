@@ -217,8 +217,6 @@ class Stage0BruteforceTests(unittest.TestCase):
             os.utime(target, ns=(index, index))
             config = load_project_config(str(self.root))
             self.assertIsInstance(config.graph_includes, tuple)
-            self.assertNotIn("token", config.unknown)
-            self.assertNotIn("apiKey", config.unknown)
 
 
 if __name__ == "__main__":

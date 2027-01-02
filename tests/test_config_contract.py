@@ -223,7 +223,6 @@ class ConfigContractTest(unittest.TestCase):
                 "memory.protectImportance": None,
                 "logging.maxSize": 10 * 1024 * 1024,
                 "read.minChars": 200,
-                "read.minLines": 5,
                 "quality.rules.minProseChars": 400,
                 "quality.rules.nonArticleCap": 45.0,
                 "quality.cache.maxEntries": 20000,

@@ -10,7 +10,9 @@ from agent_gateway.core.conventions import (
     CONFIG_FILE_NAME,
     CONTRACT_VERSION,
     DEFAULT_GATEWAY_CACHE,
+    DEFAULT_EDGE_PORT,
     DEFAULT_GATEWAY_HOME,
+    DEFAULT_PROXY_PORT,
     GATEWAY_CACHE_ENV,
     GATEWAY_HOME_ENV,
     HEALTH_STATUSES,
@@ -235,7 +237,6 @@ def graph_protocol_contract() -> dict[str, Any]:
             "current_version": 2,
             "missing_or_invalid": "missing file returns default silently; invalid content returns default and logs project_config_invalid",
             "hot_reload": "cache key (path, mtime_ns, ctime_ns, size, inode); written files invalidate cache",
-            "secret_keys": "token|secret|password|authorization|apiKey|api_key|accessKey|access_key|privateKey|private_key|credential (case-insensitive) rejected; logged as project_config_secret_rejected",
             "fields": {
                 "version": {"type": "integer", "default": 2},
                 "project": {
@@ -411,9 +412,9 @@ def runtime_contract() -> dict[str, Any]:
                 "state_path_under_home": (f"{RUNTIME_DIR}/{SERVICE_GATEWAY_EDGE}.json"),
                 "port": {
                     "config_key": "server.mcp.port",
-                    "launcher_base_port": 9001,
+                    "launcher_base_port": DEFAULT_EDGE_PORT,
                     "env": "MCP_PORT",
-                    "module_default": 9001,
+                    "module_default": DEFAULT_EDGE_PORT,
                 },
                 "bind": {
                     "config_key": "server.mcp.bind",
@@ -505,9 +506,9 @@ def runtime_contract() -> dict[str, Any]:
                 ),
                 "port": {
                     "config_key": "server.proxy.port",
-                    "launcher_base_port": 8613,
+                    "launcher_base_port": DEFAULT_PROXY_PORT,
                     "env": "MODEL_PROXY_PORT",
-                    "module_default": 8613,
+                    "module_default": DEFAULT_PROXY_PORT,
                 },
                 "bind": {"default": "127.0.0.1"},
                 "health_path": "/health",

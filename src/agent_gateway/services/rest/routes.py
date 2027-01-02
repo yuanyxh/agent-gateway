@@ -48,12 +48,11 @@ from agent_gateway.services.summarize import text as summarize_service
 HEALTH_PROBE_BUDGET_S = HEALTH_TIMEOUT_S + 0.2
 
 
-def read_args(arguments: dict[str, Any]) -> tuple[str, int, bool, bool]:
+def read_args(arguments: dict[str, Any]) -> tuple[str, int, bool]:
     """Shared by the `read_url` MCP tool and `/api/read`; one place owns defaults."""
     return (
         str(arguments.get("url", "")).strip(),
         normalize_max_chars(int_arg(arguments, "max_chars", DEFAULT_READ_MAX_CHARS)),
-        arguments.get("use_proxy", False) is True,
         arguments.get("render", False) is True,
     )
 

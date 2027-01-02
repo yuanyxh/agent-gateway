@@ -16,8 +16,8 @@ from agent_gateway.services.memory import store
 
 SELF_ROLE = "self"
 SELF_ENTITY_NAME = "self"
-LEGACY_SELF_ENTITY_NAME = "用户"
-SELF_ENTITY_ID = entity_store.entity_id(LEGACY_SELF_ENTITY_NAME)
+# Frozen UUID5 identity of the historical self entity; keep stable for existing edges.
+SELF_ENTITY_ID = "a47d4814-6a4e-5be6-a989-9da9705bf2d3"
 _SELF_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "agent-gateway/memory/self")
 
 

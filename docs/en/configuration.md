@@ -172,7 +172,7 @@ Service cards, message routing, peer forwarding, and security boundaries are cov
 | `memory.qdrantPath` | `<GATEWAY_HOME>/data/qdrant` | Local Qdrant data directory; env `QDRANT_PATH` |
 | `memory.qdrantUrl` | `""` | Shared Qdrant URL; empty uses the local directory; env `QDRANT_URL` |
 | `memory.qdrantApiKey` | `""` | Shared Qdrant API key; env `QDRANT_API_KEY` |
-| `memory.embedder.model` | Built-in default | Embedding model; changing it requires reindexing (see the contract and retrieval guide); env `EMBEDDER_MODEL` |
+| `memory.embedder.model` | `sentence-transformers/all-MiniLM-L6-v2` | Default embedding model; changing it requires reindexing (see the contract and retrieval guide); env `EMBEDDER_MODEL` |
 | `memory.embedder.cacheDir` | `<GATEWAY_CACHE>/fastembed` | Embedding model cache directory; env `FASTEMBED_CACHE_PATH` |
 | `memory.embedder.idleUnloadSeconds` | `0` | Idle seconds before unloading the embedder; `0` keeps it resident; env `EMBEDDER_IDLE_UNLOAD_SECONDS` |
 | `memory.projects` | `[]` | Project names used to infer the project dimension from paths; env `MEMORY_PROJECTS` |
@@ -238,7 +238,8 @@ Anchor validation, profile summaries, and recall injection are covered in [Memor
 | Key | Default | Notes |
 | --- | --- | --- |
 | `search.order` | see config template | Engine order per query language (`cjk` and `latin`); env `GATEWAY_SEARCH_ORDER` |
-| `search.engines` | 7 built-in engines | Search engines with fields `enabled`, `endpoint`, `home`, `parser`, `min_interval`, `warmup`; `enabled: false` removes an engine; env `GATEWAY_SEARCH_ENGINES` |
+| `search.engines` | 7 built-in engines and general ad filters | Search engines with fields `enabled`, `endpoint`, `home`, `parser`, `min_interval`, `warmup`; `enabled: false` removes an engine; env `GATEWAY_SEARCH_ENGINES` |
+| `search.engines.adFilters` | 4 default ad-domain regexes | General URL filter regex array applied to all engines; env `GATEWAY_SEARCH_ENGINES` |
 | `search.providers` | `{}` | External search commands with `command` (string or array supporting `{q}` and `{limit}`) and `timeout`; env `GATEWAY_SEARCH_PROVIDERS` |
 | `search.runtime.timeoutSeconds` | `25.0` | Overall time budget for one search (seconds); env `GATEWAY_SEARCH_RUNTIME` |
 | `search.runtime.parallel` | `false` | Whether engines run in parallel, plus parallel `concurrency` (default 4); env `GATEWAY_SEARCH_RUNTIME` |
@@ -312,16 +313,9 @@ The pipeline, reranking, relevance floors, and diagnostics are covered in [Retri
 | --- | --- | --- |
 | `read.unsupportedHosts` | `[]` | Rejected host names; matches report an unsupported site; env `READ_UNSUPPORTED_HOSTS` |
 | `read.urlRewrites` | `[]` | URL rewrite rules |
-| `read.shellMarkers` | Built-in list | Login shell markers; see the config contract |
-| `read.shortLoginMarkers` | Built-in list | Short login page markers; see the config contract |
-| `read.paywallStrongMarkers` | Built-in list | Strong paywall markers; see the config contract |
-| `read.paywallWeakMarkers` | Built-in list | Weak paywall markers; see the config contract |
-| `read.challengeMarkers` | Built-in list | Human-check and challenge page markers; see the config contract |
-| `read.shortPageChars` | `1500` | Character limit for treating a page as short |
-| `read.headChars` | `8000` | Leading characters considered for page heuristics |
-| `read.minChars` | `200` | Minimum prose characters and minimum prose lines `minLines` (default 5) |
+| `read.minChars` | `200` | Minimum converted body characters; shorter bodies are discarded as `short` |
 
-The host renderer is configured with the `GATEWAY_RENDER_PROVIDER` environment variable as `{"command": [...], "timeout": 30}`; when unset, reading falls back to built-in fetch tiers. Tiers, paywall classification, and search are covered in [Web access](guides/web-access.md).
+The host renderer is configured with the `GATEWAY_RENDER_PROVIDER` environment variable as `{"command": [...], "timeout": 30}`; when unset, reading falls back to built-in fetch tiers. Tiers, failure classification, and search are covered in [Web access](guides/web-access.md).
 
 ## Summarize
 

@@ -1,9 +1,8 @@
 """Built-in URL reader.
 
-Runs a privacy-first cascade: fetch and convert locally first; only when the
-caller opts into ``use_proxy`` are defuddle.md and r.jina.ai tried. Every
-failure returns a structured payload with per-tier attempts and a hint, so the
-agent can tell "network failed" apart from "the page is a login shell".
+Runs a privacy-first cascade: fetch and convert locally first, then try the
+host-injected renderer when ``render`` is enabled. Every failure returns a
+structured payload with per-tier attempts and a hint.
 
 PDF extraction is intentionally unsupported: the runtime has no PDF library and
 silently returning decoded binary would be worse than a clear error.
@@ -34,7 +33,6 @@ from agent_gateway.core.conventions import (
     ERROR_HTTP_429,
     ERROR_HTTP_ERROR,
     ERROR_INVALID_URL,
-    ERROR_LOGIN_SHELL,
     ERROR_NETWORK_ERROR,
     ERROR_NETWORK_SSL,
     ERROR_PAYWALL,
@@ -55,48 +53,17 @@ logger = setup_logging("read")
 
 RENDER_PROVIDER_ENV = "GATEWAY_RENDER_PROVIDER"
 
-_MIN_CHARS = 200
-_MIN_LINES = 5
-_DEFAULT_SHELL_MARKERS = (
-    "sign in to continue",
-    "please sign in",
-    "log in to continue",
-    "请登录",
-    "登录后查看",
-    "just a moment...",
-    "checking your browser",
-    "enable javascript",
-    "verify you are human",
-    "访问验证",
-)
-_DEFAULT_SHORT_LOGIN_MARKERS = ("登录", "注册", "log in", "sign up")
+_DEFAULT_MIN_CHARS = 200
 
 
 def _assess(text: str) -> str:
-    """Classify converted content as ok / thin / shell / empty."""
+    """Classify converted content as ok / short / empty by length only."""
     stripped = (text or "").strip()
     if not stripped:
         return "empty"
-    if http.looks_like_paywall(stripped):
-        return ERROR_PAYWALL
-    shell_markers = config.yaml_value("read.shellMarkers", _DEFAULT_SHELL_MARKERS)
-    short_markers = config.yaml_value(
-        "read.shortLoginMarkers", _DEFAULT_SHORT_LOGIN_MARKERS
-    )
-    short_page = config.yaml_value("read.shortPageChars", 1500)
-    head_chars = config.yaml_value("read.headChars", 8000)
-    min_chars = config.yaml_value("read.minChars", _MIN_CHARS)
-    min_lines = config.yaml_value("read.minLines", _MIN_LINES)
-    head = stripped[: max(1, int(head_chars))].lower()
-    if any(str(marker).lower() in head for marker in shell_markers):
-        return "shell"
-    if len(stripped) < short_page and any(
-        str(marker).lower() in head for marker in short_markers
-    ):
-        return "shell"
-    lines = [line for line in stripped.splitlines() if line.strip()]
-    if len(stripped) < min_chars or len(lines) < min_lines:
-        return "thin"
+    min_chars = config.yaml_value("read.minChars", _DEFAULT_MIN_CHARS)
+    if len(stripped) < int(min_chars):
+        return "short"
     return "ok"
 
 
@@ -197,6 +164,8 @@ def _exception_code(exc: Exception) -> tuple[str, bool]:
     """
     if isinstance(exc, http.Paywall):
         return ERROR_PAYWALL, True
+    if isinstance(exc, http.Blocked):
+        return ERROR_BLOCKED, True
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code in (404, 410):
             return (ERROR_HTTP_404 if exc.code == 404 else ERROR_HTTP_410), True
@@ -228,10 +197,7 @@ def _exception_code(exc: Exception) -> tuple[str, bool]:
 def _dominant_failure(attempts: list[dict[str, object]]) -> str:
     if any(a.get("error_code") == ERROR_INVALID_URL for a in attempts):
         return ERROR_INVALID_URL
-    if any(
-        a.get("error_code") == ERROR_PAYWALL or a.get("status") == ERROR_PAYWALL
-        for a in attempts
-    ):
+    if any(a.get("error_code") == ERROR_PAYWALL for a in attempts):
         return ERROR_PAYWALL
     for code in (ERROR_NETWORK_SSL, ERROR_NETWORK_ERROR, ERROR_FETCH_FAILED):
         if any(a.get("error_code") == code for a in attempts):
@@ -245,8 +211,8 @@ def _dominant_failure(attempts: list[dict[str, object]]) -> str:
             return code
     if any(a.get("status") == "empty" for a in attempts):
         return ERROR_EMPTY_CONTENT
-    if any(a.get("status") == "shell" for a in attempts):
-        return ERROR_LOGIN_SHELL
+    if any(a.get("status") == "short" for a in attempts):
+        return "too_short"
     if any(
         a.get("error_code") in (ERROR_HTTP_401, ERROR_HTTP_403, ERROR_HTTP_429)
         for a in attempts
@@ -273,24 +239,10 @@ def _fetch_local(url: str) -> tuple[str, str]:
         retries=1,
         rate_key="host:" + host,
         interval=0.8,
-        detect_challenge=False,
     )
     if raw.lstrip().startswith("%PDF-"):
         raise ValueError("PDF response is not supported")
     return final, md_article.extract_article(raw, base_url=final)
-
-
-def _fetch_proxy(url: str, base: str) -> tuple[str, str]:
-    final, text, _ = http.get_text(
-        base + url,
-        profile="read-proxy",
-        timeout=30,
-        retries=1,
-        detect_challenge=False,
-    )
-    if text.lstrip().startswith("%PDF-"):
-        raise ValueError("PDF response is not supported")
-    return final, text
 
 
 @dataclass(frozen=True)
@@ -417,10 +369,9 @@ def _fetch_rendered(url: str) -> tuple[str, str]:
 def read_url(
     url: str,
     max_chars: int = 0,
-    use_proxy: bool = False,
     render: bool = False,
 ) -> dict[str, object]:
-    """Read ``url`` as Markdown with a local-first, opt-in proxy cascade."""
+    """Read ``url`` as Markdown with a local-first, opt-in renderer cascade."""
     requested = (url or "").strip()
     if not requested:
         return _failure(
@@ -459,7 +410,6 @@ def read_url(
     max_chars = normalize_max_chars(max_chars)
     attempts: list[dict[str, object]] = []
     warnings: list[str] = []
-    local_thin: tuple[str, str] | None = None
 
     try:
         final_url, local_text = _fetch_local(fetch_url)
@@ -477,7 +427,7 @@ def read_url(
             hint = (
                 "content requires a subscription or login"
                 if code == ERROR_PAYWALL
-                else "verify the URL; a 404/410 will not improve through proxy tiers"
+                else "verify the URL; a 404/410 will not improve through fallback tiers"
             )
             return _failure(
                 requested=requested,
@@ -500,54 +450,6 @@ def read_url(
                 warnings=warnings,
                 attempts=attempts,
             )
-        if state == "thin":
-            local_thin = (final_url, local_text)
-
-    proxy_thin: tuple[str, str, str] | None = None
-    if use_proxy:
-        for tier, base in (
-            ("defuddle", "https://defuddle.md/"),
-            ("jina", "https://r.jina.ai/"),
-        ):
-            try:
-                final_url, text = _fetch_proxy(fetch_url, base)
-            except Exception as exc:
-                code, _terminal = _exception_code(exc)
-                attempts.append(
-                    {
-                        "tier": tier,
-                        "status": "failed",
-                        "error_code": code,
-                        "reason": f"{type(exc).__name__}: {exc}",
-                    }
-                )
-                continue
-            state = _assess(text)
-            attempts.append({"tier": tier, "status": state, "chars": len(text)})
-            if state == "ok":
-                return _success(
-                    requested=requested,
-                    final_url=final_url,
-                    text=text,
-                    tier=tier,
-                    max_chars=max_chars,
-                    warnings=warnings,
-                    attempts=attempts,
-                )
-            if state == "thin":
-                if render:
-                    proxy_thin = (final_url, text, tier)
-                    break
-                warnings.append("proxy returned short content; it may be incomplete")
-                return _success(
-                    requested=requested,
-                    final_url=final_url,
-                    text=text,
-                    tier=tier,
-                    max_chars=max_chars,
-                    warnings=warnings,
-                    attempts=attempts,
-                )
 
     if render:
         try:
@@ -575,11 +477,7 @@ def read_url(
             attempts.append(
                 {"tier": "render", "status": state, "chars": len(rendered_text)}
             )
-            if state in ("ok", "thin"):
-                if state == "thin":
-                    warnings.append(
-                        "rendered page is still short; content may be incomplete"
-                    )
+            if state == "ok":
                 return _success(
                     requested=requested,
                     final_url=final_url,
@@ -590,38 +488,6 @@ def read_url(
                     attempts=attempts,
                 )
 
-    if proxy_thin is not None:
-        warnings.append("proxy returned short content; it may be incomplete")
-        final_url, text, tier = proxy_thin
-        return _success(
-            requested=requested,
-            final_url=final_url,
-            text=text,
-            tier=tier,
-            max_chars=max_chars,
-            warnings=warnings,
-            attempts=attempts,
-        )
-
-    if local_thin is not None:
-        warnings.append(
-            "content is short; the page may be a shell or require JavaScript"
-        )
-        if use_proxy or render:
-            warnings.append(
-                "local extraction was kept because fallback tiers did not improve it"
-            )
-        final_url, local_text = local_thin
-        return _success(
-            requested=requested,
-            final_url=final_url,
-            text=local_text,
-            tier="local",
-            max_chars=max_chars,
-            warnings=warnings,
-            attempts=attempts,
-        )
-
     failure_kind = _dominant_failure(attempts)
     if failure_kind == ERROR_PAYWALL:
         hint = "content requires a subscription or login; it is behind a paywall"
@@ -630,17 +496,16 @@ def read_url(
     elif failure_kind == ERROR_NETWORK_ERROR:
         hint = "the network request failed; check connectivity or retry later"
     elif failure_kind == ERROR_INVALID_URL:
-        hint = "the URL is invalid; fix or clean the URL and do not retry via proxy"
+        hint = "the URL is invalid; fix or clean the URL and do not retry"
     elif failure_kind in (
         ERROR_RENDERER_UNAVAILABLE,
         ERROR_RENDER_TIMEOUT,
         ERROR_RENDER_FAILED,
     ):
         hint = "the renderer could not produce content; verify the page or renderer command"
-    elif not use_proxy:
+    elif failure_kind == "too_short" or failure_kind == ERROR_EMPTY_CONTENT:
         hint = (
-            "the page may be JavaScript-rendered or login-protected; retry with "
-            "use_proxy=true only if the URL is public and non-sensitive"
+            "extracted content is too short; retry with render=true for dynamic pages"
         )
     else:
         hint = "all tiers failed; open the URL in a browser to verify it is reachable"

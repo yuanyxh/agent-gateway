@@ -735,15 +735,11 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
                 description=param_text("param.read_max_chars"),
             ),
         ] = DEFAULT_READ_MAX_CHARS,
-        use_proxy: Annotated[
-            bool,
-            Field(default=False, description=param_text("param.read_use_proxy")),
-        ] = False,
     ) -> str:
         return await _run(
             handlers,
             "read_url",
-            {"url": url, "max_chars": max_chars, "use_proxy": use_proxy},
+            {"url": url, "max_chars": max_chars},
         )
 
     @tool(name="usage_cost", description=TOOL_DESCRIPTIONS["usage_cost"])

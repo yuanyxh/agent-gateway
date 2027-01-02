@@ -17,6 +17,7 @@ import urllib.parse
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from agent_gateway.core import config
 from agent_gateway.core.url_identity import url_id
 from agent_gateway.services.fetch import http
 from agent_gateway.services.markdown import article as md_article
@@ -25,7 +26,6 @@ from agent_gateway.services.search import engines as engine_layer
 from agent_gateway.services.search.engines import SEARCH_BUDGET, TIMEOUT
 
 MAX_TOTAL_CHARS = 16000
-MIN_PAGE_CHARS = 200
 PAGE_BUDGET = 25.0
 PAGE_TIMEOUT = 15
 
@@ -43,7 +43,6 @@ _parse_baidu = engine_layer._parse_baidu
 is_engine_page = engine_layer.is_engine_page
 _is_engine_page = is_engine_page
 _score_results = engine_layer._score_results
-_looks_like_challenge = http._looks_like_challenge
 _respect_rate = http.respect_rate
 _opener = http._opener
 _proxy_map = http._proxy_map
@@ -91,7 +90,6 @@ def fetch_markdown(
         retries=1,
         rate_key="host:" + host,
         interval=0.8,
-        detect_challenge=False,
     )
     markdown = md_article.extract_article(raw, base_url=final, max_chars=max_chars)
     return {"url": final, "markdown": markdown, "chars": len(markdown)}
@@ -146,7 +144,8 @@ def websearch(
                 max_chars=min(max_chars, budget),
                 timeout=min(PAGE_TIMEOUT, remaining),
             )
-            if page["chars"] < MIN_PAGE_CHARS:
+            min_chars = int(config.yaml_value("read.minChars", 200))
+            if page["chars"] < min_chars:
                 page_errors.append(
                     {
                         "url": result["url"],

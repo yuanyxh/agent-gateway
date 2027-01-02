@@ -56,7 +56,7 @@ curl -sS http://127.0.0.1:9001/api/runtime/status
 | --- | --- | --- |
 | 提示词修改后不生效 | 进程内缓存了提示词模板 | 调用 `curl -sS -X POST http://127.0.0.1:9001/api/prompts/reload`（需 admin 或 local），检查覆盖文件位置与 front-matter 的 `group` |
 | 质量评分失败 | 失败原因可能是熔断中、LLM 不可用、响应非法或没有可用引擎；日志记录响应非法原因（如引文未通过核验）与尝试次数，不记录正文 | 检查 `quality.*` 配置、LLM 目标与超时；熔断冷却后重试 |
-| `read_url` 失败 | 失败原因分为订阅墙（本地 tier 直接终止）、普通拦截（代理 tier 也失败）或渲染不可用（渲染命令未配置/失败） | 核对 `read.unsupportedHosts`、`read.urlRewrites` 与 `GATEWAY_RENDER_PROVIDER`；付费墙站点无法绕过；渲染失败时应回退原有 tier，检查命令日志 |
+| `read_url` 失败 | 失败原因分为订阅墙（HTTP 402）、站点拦截（HTTP 202/401/403/429）、渲染不可用（渲染命令未配置/失败）或正文为空/过短（短于 `read.minChars`） | 核对 `read.unsupportedHosts`、`read.urlRewrites`、`read.minChars` 与 `GATEWAY_RENDER_PROVIDER`；付费墙站点无法绕过；检查渲染命令日志 |
 | Mesh 报错 | 服务不存在（无卡片）、目标离线或心跳过期、缺少或错误 token、对端不可达 | 用 `service_list` / `service_probe` 确认卡片与心跳；`/mesh/*` 配置 `server.mesh.token` 后必须携带 Bearer；`service_send` 不重试，由调用方决定重发 |
 | `summarize` 提前退出 | 维护租约被占用（`maintenance.lock_busy`）、宿主任务间隔未满 6 小时、未配置 `llm.model` 或无可处理记忆 | 等待前一实例结束或执行 `agent-gateway maintenance rollback --adapter wiki`；检查 `llm.model`、排除标签与质量门；查看 `<笔记目录>/pipeline_error_log.jsonl` 与 `summarize*.log` |
 

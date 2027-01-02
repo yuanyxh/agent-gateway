@@ -23,7 +23,7 @@ git config core.hooksPath .githooks
 | Lint | `.venv/bin/ruff check src tests scripts` |
 | Type check | `.venv/bin/mypy` |
 | Unit tests | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` |
-| Anti-overfitting check | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` |
+| Anti-overfitting check | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py`; add `--include-ignored --p0-only --repo <dir>` to scan ignored directories for P0 privacy findings |
 | Docs check | `PYTHONPATH=src .venv/bin/python scripts/check_docs.py` (structure, links, bilingual symmetry, contract coverage, and DOC-20 internal identifier allowlist) |
 | Contract check | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts` |
 | Config schema check | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema` |
@@ -45,7 +45,7 @@ env -u GATEWAY_CONFIG GATEWAY_HOME="$TMP" GATEWAY_CACHE="$TMP/cache" QDRANT_PATH
 
 After enabling `git config core.hooksPath .githooks`, commits run:
 
-- `pre-commit`: calls `.githooks/run_checks.py`, running `ruff format --check src tests scripts`, `ruff check src tests scripts`, `mypy`, `scripts/check_overfitting.py`, `scripts/check_docs.py`, `tests/test_platform_guard.py`, `--check-contracts`, and `--check-config-schema`.
+- `pre-commit`: calls `.githooks/run_checks.py`, running `ruff format --check src tests scripts`, `ruff check src tests scripts`, `mypy`, `scripts/check_overfitting.py`, `scripts/check_docs.py`, `scripts/check_ports.py`, `tests/test_platform_guard.py`, `--check-contracts`, and `--check-config-schema`, plus an `--include-ignored` scan when `tests/eval/` exists. The private denylist is read from `<home>/.config/utility/overfitting-denylist.txt` (override with `GATEWAY_OVERFITTING_DENYLIST`) and never checked into the repository.
 
   It prefers tools under `.venv/bin/` and falls back to system commands.
 
@@ -102,7 +102,7 @@ See the change synchronization table in [Cross-Repository Contracts](contracts.m
 ## Engineering Rules Summary
 
 - **Original content input**: LLM calls, quality scoring, grouping, contradiction, merging, and evaluation must use the original body text, never display fields such as `title` or `snippet`; truncation must name a budget and mark `truncated` or `degraded`.
-- **Anti-overfitting**: no fitted thresholds without evaluation evidence and no vendor model names; examples use synthetic neutral data and placeholder paths; false positives are registered via `scripts/overfitting-whitelist.json` or `overfit-allow:` comments.
+- **Anti-overfitting**: no fitted thresholds without evaluation evidence and no vendor model names; examples use synthetic neutral data and placeholder paths; false positives are registered via `scripts/overfitting-whitelist.json` or `overfit-allow:` comments; private terms and production samples stay in untracked local config or outside the repository.
 - **Type boundaries**: configuration, REST/MCP, snapshot, and mesh/proxy inputs go through `JsonValue`, `BoundaryError`, and `require_*` in `core/types.py`; no unexplained `cast(Any)`, `type: ignore`, or dynamic access.
 - **Upgrade in one step**: replace old implementations directly; keep no legacy paths, compatibility switches, or fallback config items.
 - **Prompt rules**: prompts live in `src/agent_gateway/prompts/<lang>/` with a `group` in front-matter; after edits or additions, re-export `contracts/prompts.json` and sync host copies.

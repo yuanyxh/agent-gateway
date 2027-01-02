@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,11 +24,6 @@ from agent_gateway.core.types import JsonValue
 logger = logging.getLogger("graph")
 
 _RETRIEVAL_MODES = frozenset({"personal", "authorized", "global"})
-_SECRET_KEY = re.compile(
-    r"token|secret|password|authorization|api[_-]?key|access[_-]?key|"
-    r"private[_-]?key|credential",
-    re.I,
-)
 _TOP_LEVEL_V2 = frozenset({"version", "project", "ownership", "memory", "graph"})
 _SECTION_KEYS: dict[str, frozenset[str]] = {
     "project": frozenset({"id", "name"}),
@@ -93,21 +87,6 @@ def _log(
     logger.log(level, json.dumps(payload, ensure_ascii=False))
 
 
-def _strip_secrets(value: JsonValue, path: str = "") -> JsonValue:
-    if isinstance(value, dict):
-        cleaned: dict[str, JsonValue] = {}
-        for key, item in value.items():
-            dotted = f"{path}.{key}" if path else key
-            if _SECRET_KEY.search(key):
-                _log(Event.PROJECT_CONFIG_SECRET_REJECTED, {"key": dotted})
-                continue
-            cleaned[key] = _strip_secrets(item, dotted)
-        return cleaned
-    if isinstance(value, list):
-        return [_strip_secrets(item, path) for item in value]
-    return value
-
-
 def _section_unknown(
     data: dict[str, JsonValue], sections: dict[str, dict[str, JsonValue]]
 ) -> dict[str, dict[str, JsonValue]]:
@@ -124,7 +103,7 @@ def _section_unknown(
 
 
 def _parse(raw: JsonValue) -> ProjectConfig:
-    data = _object(_strip_secrets(raw))
+    data = _object(raw)
     version_node = data.get("version")
     version = (
         version_node

@@ -21,7 +21,7 @@ from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.core import models  # noqa: E402
 from agent_gateway.core.settings import StorageLayout  # noqa: E402
 from agent_gateway.core.tenant import TenantContext  # noqa: E402
-from agent_gateway.services.memory import anchors, entities, store  # noqa: E402
+from agent_gateway.services.memory import anchors, anchor_facts, entities, store  # noqa: E402
 from agent_gateway.services.memory import anchor_recall  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,9 +34,12 @@ _SPEC.loader.exec_module(backfill)
 
 
 def _insert_entity(
-    connection: sqlite3.Connection, name: str, aliases: list[str] | None = None
+    connection: sqlite3.Connection,
+    name: str,
+    aliases: list[str] | None = None,
+    entity_id: str | None = None,
 ) -> str:
-    entity_id = entities.entity_id(name)
+    entity_id = entity_id or entities.entity_id(name)
     connection.execute(
         "INSERT OR IGNORE INTO entities "
         "(entity_id, name, type, aliases, metadata, created_at, updated_at) "
@@ -72,8 +75,10 @@ def _seed_legacy(db_path: str) -> None:
                     json.dumps({"fact": fact, "importance": 5}, ensure_ascii=False),
                 ),
             )
-        self_legacy = _insert_entity(connection, "我")
-        user_canonical = _insert_entity(connection, "用户", ["我", "自己"])
+        self_legacy = _insert_entity(connection, "u-test")
+        user_canonical = _insert_entity(
+            connection, "self", ["自己"], entity_id=anchor_facts.SELF_ENTITY_ID
+        )
         qinghe = _insert_entity(connection, "青禾")
         wuzhifeng = _insert_entity(connection, "云岭")
         for memory_id, entity_id in (
@@ -217,17 +222,17 @@ class AnchorScenarioTest(unittest.TestCase):
             ).fetchall()
             self.assertEqual(len(anchors_rows), 2)
             self.assertIn(
-                (entities.entity_id("用户"), "active", 1, 1, "self"),
+                (anchor_facts.SELF_ENTITY_ID, "active", 1, 1, "self"),
                 anchors_rows,
             )
             alias_row = connection.execute(
-                "SELECT entity_id FROM entity_aliases WHERE alias_key='我' AND owner_user_id=''"
+                "SELECT entity_id FROM entity_aliases WHERE alias_key='自己' AND owner_user_id=''"
             ).fetchone()
-            self.assertEqual(alias_row[0], entities.entity_id("用户"))
+            self.assertEqual(alias_row[0], anchor_facts.SELF_ENTITY_ID)
             merged_edges = connection.execute(
                 "SELECT metadata, supports FROM memory_edges "
                 "WHERE from_id=? AND to_id=? AND predicate='lives_in'",
-                (entities.entity_id("用户"), entities.entity_id("青禾")),
+                (anchor_facts.SELF_ENTITY_ID, entities.entity_id("青禾")),
             ).fetchall()
             self.assertEqual(len(merged_edges), 1)
             evidence = set(json.loads(merged_edges[0][0])["evidence"])
@@ -252,15 +257,23 @@ class AnchorScenarioTest(unittest.TestCase):
 
     def test_recall_profile_and_fuzzy_match_after_backfill(self) -> None:
         backfill.run(self.db, user_id="u-test")
+        with store.connect(self.db) as connection:
+            anchors.record_self_alias(
+                connection,
+                anchor_facts.SELF_ENTITY_ID,
+                "自己",
+                role=anchors.ALIAS_ROLE_SELF_REF,
+                source=anchors.ALIAS_SOURCE_EXTRACT,
+            )
         profiles, _ = anchor_recall.recall_anchors(
-            "我准备从青禾去看云岭雾凇",
+            "自己准备从青禾去看云岭雾凇",
             user_id="u-test",
             fuzzy=False,
             db_path=self.db,
         )
         by_name = {profile["name"]: profile for profile in profiles}
         self.assertIn("self", by_name)
-        self.assertEqual(by_name["self"]["matched_alias"], "我")
+        self.assertEqual(by_name["self"]["matched_alias"], "自己")
         facts = by_name["self"]["facts"]
         self.assertEqual(
             [(item["predicate"], item["object"]) for item in facts],
@@ -285,8 +298,10 @@ class AnchorScenarioTest(unittest.TestCase):
     def test_dry_run_excludes_implicit_self_and_matches_real_count(self) -> None:
         connection = sqlite3.connect(self.db)
         try:
-            for name in ("用户", "我"):
-                entity_id = entities.entity_id(name)
+            for entity_id in (
+                anchor_facts.SELF_ENTITY_ID,
+                entities.entity_id("u-test"),
+            ):
                 for memory_id in ("m1", "m2", "m3"):
                     connection.execute(
                         "INSERT OR IGNORE INTO entity_mentions "
@@ -321,7 +336,7 @@ class AnchorScenarioTest(unittest.TestCase):
         self.assertEqual(dry["aliases_added"], 0)
         self.assertEqual(dry["merged_self_entities"], 0)
         self.assertEqual(dry["embeddings_updated"], real["embeddings_updated"])
-        self.assertEqual(real["default_anchor"], entities.entity_id("用户"))
+        self.assertEqual(real["default_anchor"], anchor_facts.SELF_ENTITY_ID)
 
     def test_dry_run_force_matches_real_force(self) -> None:
         backfill.run(self.db, user_id="u-test")

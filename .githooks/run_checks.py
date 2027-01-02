@@ -38,6 +38,7 @@ def run_checks(*, include_tests: bool = False, include_build: bool = False) -> i
         [_tool("mypy")],
         [python, "scripts/check_overfitting.py"],
         [python, "scripts/check_docs.py"],
+        [python, "scripts/check_ports.py"],
         [python, "-m", "unittest", "tests.test_platform_guard"],
         [python, "-m", "unittest", "tests.test_observability_identity"],
         [python, "-m", "unittest", "tests.test_p3_claim_authority"],
@@ -54,6 +55,17 @@ def run_checks(*, include_tests: bool = False, include_build: bool = False) -> i
             "--check-config-schema",
         ],
     ]
+    if (ROOT / "tests" / "eval").is_dir():
+        commands.append(
+            [
+                python,
+                "scripts/check_overfitting.py",
+                "--include-ignored",
+                "--p0-only",
+                "--repo",
+                "tests/eval",
+            ]
+        )
     if include_tests:
         commands.append(
             [python, "-m", "unittest", "discover", "-s", "tests", "-t", "."]

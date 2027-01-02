@@ -365,7 +365,7 @@ class V7MigrationTests(unittest.TestCase):
             ).fetchall()
         self.assertIn("functional", columns)
         self.assertEqual(rows[0], ("", 0, None))
-        self.assertEqual(rows[1], ("residence", None, None))
+        self.assertEqual(rows[1], ("", 0, None))
         self.assertEqual(
             len(list(Path(self._tmp.name).glob("memory_graph.pre-v7-*.sqlite"))), 1
         )
@@ -446,7 +446,7 @@ class V7MigrationTests(unittest.TestCase):
         by_predicate: dict[str, list[str | None]] = {}
         for predicate, valid_to in rows:
             by_predicate.setdefault(predicate, []).append(valid_to)
-        self.assertEqual(by_predicate["likes"], [None, None])
+        self.assertEqual(by_predicate["likes"], ["2026-12-02T00:00:00", None])
         self.assertEqual(by_predicate["moved"], [None, None])
         self.assertEqual(
             sorted(x is None for x in by_predicate["live_in"]), [False, True]

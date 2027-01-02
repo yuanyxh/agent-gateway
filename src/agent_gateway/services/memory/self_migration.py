@@ -9,20 +9,6 @@ from typing import Any
 from agent_gateway.core.types import parse_json_object
 from agent_gateway.services.memory import anchors, entity_merge, store
 from agent_gateway.services.memory import anchor_facts
-from agent_gateway.services.memory.anchor_facts import LEGACY_SELF_ENTITY_NAME
-
-# Frozen v7 stored-row compatibility; migration-only, not runtime classification.
-_V7_LEGACY_SELF_REF_ALIASES = ("我", "自己", "me", "my", "i", "myself")
-_V7_LEGACY_SELF_ENTITY_NAMES = (LEGACY_SELF_ENTITY_NAME, "我", "user")
-
-
-def _v7_legacy_self_ref_keys() -> frozenset[str]:
-    return frozenset(
-        anchor_facts.normalize_alias(alias) for alias in _V7_LEGACY_SELF_REF_ALIASES
-    )
-
-
-_V7_LEGACY_SELF_REF_KEYS = _v7_legacy_self_ref_keys()
 
 
 def _now() -> str:
@@ -45,9 +31,6 @@ def _match_keys(identity_keys: set[str]) -> set[str]:
     keys = set(identity_keys)
     keys.add(anchor_facts.SELF_ENTITY_NAME)
     keys.add(anchor_facts.SELF_ROLE)
-    keys.update(
-        anchor_facts.normalize_alias(name) for name in _V7_LEGACY_SELF_ENTITY_NAMES
-    )
     return {key for key in keys if key}
 
 
@@ -121,8 +104,6 @@ def _classify_alias(
     key = anchor_facts.normalize_alias(alias_key or alias)
     if key in identity_keys:
         return anchors.ALIAS_ROLE_SELF_NAME, anchors.ALIAS_SOURCE_IDENTITY
-    if key in _V7_LEGACY_SELF_REF_KEYS:
-        return anchors.ALIAS_ROLE_SELF_REF, anchors.ALIAS_SOURCE_LEGACY
     return anchors.ALIAS_ROLE_SELF_LABEL, anchors.ALIAS_SOURCE_LEGACY
 
 

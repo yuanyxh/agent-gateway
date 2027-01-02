@@ -789,11 +789,6 @@ def build_tools() -> list[Tool]:
                         "default": DEFAULT_READ_MAX_CHARS,
                         "description": param_text("param.read_max_chars"),
                     },
-                    "use_proxy": {
-                        "type": "boolean",
-                        "default": False,
-                        "description": param_text("param.read_use_proxy"),
-                    },
                 },
                 "required": ["url"],
             },

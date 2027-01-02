@@ -9,6 +9,7 @@ from agent_gateway.core.config_schema import config_ref
 from agent_gateway.core.observability import TABLE_FIELDS
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
+    DEFAULT_PROXY_PORT,
     ERROR_NAMESPACES,
     TRACE_ID_HEADER,
     TRACE_ID_PATTERN,
@@ -205,7 +206,7 @@ def proxy_contract() -> dict[str, Any]:
             "port_config_key": "server.proxy.port",
             "port_env": "MODEL_PROXY_PORT",
             "port_env_runtime": True,
-            "module_default_port": 8613,
+            "module_default_port": DEFAULT_PROXY_PORT,
             "max_request_body_bytes": 64 * 1024 * 1024,
         },
         "routes": routes,

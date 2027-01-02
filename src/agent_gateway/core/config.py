@@ -32,6 +32,7 @@ from typing import overload
 
 from agent_gateway.core import config_loader, paths
 from agent_gateway.core.config_defaults import AnchorRelevanceConfig
+from agent_gateway.core.conventions import DEFAULT_PROXY_PORT
 from agent_gateway.core.llm_contract import INTERNAL_TOKEN_ENV
 from agent_gateway.core.numbers import coerce_float, coerce_int
 from agent_gateway.core.tenant import (
@@ -339,7 +340,9 @@ def yaml_value(
     return value
 
 
-def model_proxy_port(context: TenantContext | None = None, default: int = 8613) -> int:
+def model_proxy_port(
+    context: TenantContext | None = None, default: int = DEFAULT_PROXY_PORT
+) -> int:
     """Local model-proxy port: MODEL_PROXY_PORT (local tenant) -> server.proxy.port -> default."""
     if _env_allowed(context):
         raw = (os.environ.get("MODEL_PROXY_PORT") or "").strip()

@@ -23,7 +23,7 @@ git config core.hooksPath .githooks
 | 静态检查 | `.venv/bin/ruff check src tests scripts` |
 | 类型检查 | `.venv/bin/mypy` |
 | 单元测试 | `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .` |
-| 反过拟合检查 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py` |
+| 反过拟合检查 | `PYTHONPATH=src .venv/bin/python scripts/check_overfitting.py`；扫描被忽略目录追加 `--include-ignored --p0-only --repo <目录>` 只拦截隐私 P0 |
 | 文档检查 | `PYTHONPATH=src .venv/bin/python scripts/check_docs.py`（结构、链接、双语对称、契约覆盖与 DOC-20 内部标识符白名单） |
 | 契约校验 | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-contracts` |
 | 配置 schema 校验 | `PYTHONPATH=src .venv/bin/python -m agent_gateway.cli.minod --check-config-schema` |
@@ -45,7 +45,7 @@ env -u GATEWAY_CONFIG GATEWAY_HOME="$TMP" GATEWAY_CACHE="$TMP/cache" QDRANT_PATH
 
 启用 `git config core.hooksPath .githooks` 后，提交前自动执行：
 
-- `pre-commit`：调用 `.githooks/run_checks.py`，依次执行 `ruff format --check src tests scripts`、`ruff check src tests scripts`、`mypy`、`scripts/check_overfitting.py`、`scripts/check_docs.py`、`tests/test_platform_guard.py`、`--check-contracts` 与 `--check-config-schema`；优先使用 `.venv/bin/` 下的工具，不存在时回退系统命令。
+- `pre-commit`：调用 `.githooks/run_checks.py`，依次执行 `ruff format --check src tests scripts`、`ruff check src tests scripts`、`mypy`、`scripts/check_overfitting.py`、`scripts/check_docs.py`、`scripts/check_ports.py`、`tests/test_platform_guard.py`、`--check-contracts` 与 `--check-config-schema`，并对存在的 `tests/eval/` 执行 `--include-ignored` 扫描；私有词表读取 `<home>/.config/utility/overfitting-denylist.txt`（可用 `GATEWAY_OVERFITTING_DENYLIST` 覆盖），不进入仓库；优先使用 `.venv/bin/` 下的工具，不存在时回退系统命令。
 - `commit-msg`：调用 `.githooks/run_checks.py --commit-msg`，校验首行符合 `类型(范围): 摘要`，允许类型为 `feat`、`fix`、`refactor`、`test`、`docs`、`chore`、`perf`、`build`；`Merge ...`、`Revert ...`、`fixup! ...`、`squash! ...` 直接放行。
 
 ## 持续集成
@@ -89,7 +89,7 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests/graph -t .
 ## 工程规则摘要
 
 - **原始正文输入**：LLM、质量门、分组、矛盾、合并与评估必须使用原始正文，禁止使用 `title`、`snippet` 等展示字段；截断必须命名预算并标注 `truncated` 或 `degraded`。
-- **反过拟合**：禁止写入无评测来源的固化阈值与厂商模型名；示例使用合成中性数据与占位路径；误报通过 `scripts/overfitting-whitelist.json` 或 `overfit-allow:` 注释登记。
+- **反过拟合**：禁止写入无评测来源的固化阈值与厂商模型名；示例使用合成中性数据与占位路径；误报通过 `scripts/overfitting-whitelist.json` 或 `overfit-allow:` 注释登记；真实私有词与本不该入库的样本只保留在本机未跟踪配置或移出仓库。
 - **类型检查**：配置、REST/MCP、快照与 mesh/proxy 入参统一走 `core/types.py` 的 `JsonValue`、`BoundaryError` 与 `require_*`，禁止无理由的 `cast(Any)`、`type: ignore` 与动态访问。
 - **升级一次到位**：架构与逻辑升级直接替换旧实现，不保留旧路径、兼容开关或降级配置项。
 - **提示词规范**：提示词位于包内 `src/agent_gateway/prompts/<lang>/`，front-matter 声明 `group`；修改或增删提示词后重导 `contracts/prompts.json` 并同步宿主副本。

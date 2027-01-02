@@ -265,10 +265,21 @@ def _note_balance_exhausted(state: _ProxyState, status: int, body: bytes) -> Non
 
 def _reasoning_tools_unsupported(body: bytes) -> bool:
     text = body.decode("utf-8", errors="replace").lower()
-    return (
+    if (
         "function tools" in text
         and "reasoning" in text
         and ("not supported" in text or "not allowed" in text)
+    ):
+        return True
+    return (
+        "reasoning_effort" in text
+        and "tools" in text
+        and (
+            "not supported" in text
+            or "unsupported" in text
+            or "not allowed" in text
+            or "cannot be used" in text
+        )
     )
 
 

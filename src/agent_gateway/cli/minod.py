@@ -17,6 +17,7 @@ from typing import Any
 
 from agent_gateway.cli import env_builder
 from agent_gateway.core import config, config_loader, daemon, ports
+from agent_gateway.core.conventions import DEFAULT_EDGE_PORT, DEFAULT_PROXY_PORT
 from agent_gateway.core.llm_contract import INTERNAL_TOKEN_ENV
 from agent_gateway.core.platform import (
     pid_alive,
@@ -34,8 +35,8 @@ MIN_PYTHON = (3, 12)
 
 #: service -> (config key for an explicit port, default start port)
 SERVICE_PORTS = {
-    daemon.SERVICE_GATEWAY_EDGE: ("server.mcp.port", 9001),
-    daemon.SERVICE_PROXY: ("server.proxy.port", 8613),
+    daemon.SERVICE_GATEWAY_EDGE: ("server.mcp.port", DEFAULT_EDGE_PORT),
+    daemon.SERVICE_PROXY: ("server.proxy.port", DEFAULT_PROXY_PORT),
 }
 
 #: service -> module exposing `main()`
@@ -104,9 +105,9 @@ def _environment(
 ) -> dict[str, str]:
     env = dict(os.environ)
     if service == daemon.SERVICE_GATEWAY_EDGE:
-        env.update(env_builder.mcp_environment(port or 9001, context))
+        env.update(env_builder.mcp_environment(port or DEFAULT_EDGE_PORT, context))
     elif service == daemon.SERVICE_PROXY:
-        env.update(env_builder.proxy_environment(port or 8613, context))
+        env.update(env_builder.proxy_environment(port or DEFAULT_PROXY_PORT, context))
     else:
         env.update(env_builder.worker_environment(context))
     if service != daemon.SERVICE_PROXY:

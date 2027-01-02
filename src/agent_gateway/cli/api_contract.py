@@ -163,7 +163,6 @@ def _routes() -> list[dict[str, Any]]:
                     "max_chars": _field(
                         "integer", default=0, min=0, description="0 = unlimited"
                     ),
-                    "use_proxy": _field("boolean", default=False),
                     "render": _field("boolean", default=False),
                 }
             },

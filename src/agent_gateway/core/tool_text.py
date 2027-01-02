@@ -135,10 +135,6 @@ PARAM_DESCRIPTIONS: dict[str, str] = {
     "param.engines": "Optional comma-separated engines; default is a language-aware cascade",
     "param.read_url": "Absolute http/https URL to read",
     "param.read_max_chars": "Max Markdown chars to return; 0 = unlimited (default)",
-    "param.read_use_proxy": (
-        "Allow third-party readers (defuddle.md, r.jina.ai) when local extraction "
-        "fails or is a login shell; only for public, non-sensitive URLs"
-    ),
     "param.usage_cost_date": (
         "Optional date in YYYY-MM-DD; defaults to today in the selected timezone"
     ),

@@ -47,12 +47,11 @@ class MultilingualSelfTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_self_entity_id_matches_legacy_name_uuid5(self) -> None:
+    def test_self_entity_id_is_frozen_uuid5(self) -> None:
         self.assertEqual(
             anchor_facts.SELF_ENTITY_ID,
-            entities.entity_id(anchor_facts.LEGACY_SELF_ENTITY_NAME),
+            "a47d4814-6a4e-5be6-a989-9da9705bf2d3",
         )
-        self.assertEqual(anchor_facts.SELF_ENTITY_ID, entities.entity_id("用户"))
 
     def test_self_role_preserves_surface_aliases_and_recall(self) -> None:
         canonical = anchors.ensure_default_anchors("u1", db_path=self.db)
@@ -211,7 +210,7 @@ class MultilingualSelfTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(canonical_name, "self")
         self.assertEqual(
-            roles["我"], (anchors.ALIAS_ROLE_SELF_REF, anchors.ALIAS_SOURCE_LEGACY)
+            roles["我"], (anchors.ALIAS_ROLE_SELF_LABEL, anchors.ALIAS_SOURCE_LEGACY)
         )
         self.assertEqual(
             roles["用户"],
@@ -232,10 +231,7 @@ class MultilingualSelfTest(unittest.TestCase):
         matched = anchors.resolve_anchors(
             "我准备出发", user_id="u1", fuzzy=False, recall=True, db_path=self.db
         )
-        self.assertEqual(
-            [(item["name"], item["matched_alias"]) for item in matched],
-            [("self", "我")],
-        )
+        self.assertEqual(matched, [])
 
 
 class SelfMigrationScriptTest(unittest.TestCase):
@@ -337,9 +333,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             candidates = set(self_migration.candidate_ids(connection, identity_keys))
         expected = {
-            entities.entity_id("User"),
             entities.entity_id("alice"),
-            entities.entity_id("我"),
             entities.entity_id("self"),
             entities.entity_id("自定义身份"),
         }
@@ -354,7 +348,7 @@ class SelfMigrationScriptTest(unittest.TestCase):
         with store.connect(self.db) as connection:
             rows = connection.execute(
                 "SELECT entity_id, metadata FROM entities "
-                "WHERE entity_id IN (?, ?, ?, ?, ?, ?, ?)",
+                "WHERE entity_id IN (?, ?, ?, ?, ?)",
                 (*sorted(expected), false_id, unrelated_id),
             ).fetchall()
             false_alias = connection.execute(
@@ -372,11 +366,11 @@ class SelfMigrationScriptTest(unittest.TestCase):
         dry = migrate_script.run(self.db, dry_run=True, user_id="alice", limit=1)
         self.assertTrue(dry["dry_run"])
         self.assertIsNone(dry["backup"])
-        self.assertEqual(dry["candidates"], 2)
+        self.assertEqual(dry["candidates"], 1)
         self.assertEqual(dry["selected"], 1)
-        self.assertTrue(dry["truncated"])
-        self.assertEqual(dry["remaining"], 1)
-        self.assertTrue(dry["next_cursor"])
+        self.assertFalse(dry["truncated"])
+        self.assertEqual(dry["remaining"], 0)
+        self.assertFalse(dry["next_cursor"])
         self.assertEqual(list(Path(self._tmp.name).glob("*.pre-self-migration-*")), [])
         with store.connect(self.db) as connection:
             name = connection.execute(
@@ -393,13 +387,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
         finally:
             backup.close()
         self.assertEqual(first["merged"], 1)
-        self.assertTrue(first["truncated"])
-        self.assertTrue(first["next_cursor"])
-        second = migrate_script.run(
-            self.db, user_id="alice", limit=1, cursor=first["next_cursor"]
-        )
-        self.assertEqual(second["merged"], 1)
-        self.assertFalse(second["truncated"])
+        self.assertFalse(first["truncated"])
+        self.assertFalse(first["next_cursor"])
         third = migrate_script.run(self.db, user_id="alice", limit=10)
         self.assertEqual(third["merged"], 0)
         self.assertEqual(third["candidates"], 0)
@@ -429,16 +418,16 @@ class SelfMigrationScriptTest(unittest.TestCase):
                 ).fetchall()
             }
             sources = connection.execute(
-                "SELECT entity_id, metadata FROM entities WHERE entity_id IN (?, ?)",
-                (entities.entity_id("User"), entities.entity_id("alice")),
+                "SELECT entity_id, metadata FROM entities WHERE entity_id=?",
+                (entities.entity_id("alice"),),
             ).fetchall()
         self.assertEqual(canonical, "self")
         self.assertEqual(tuple(anchor), ("self", 1, 1, "active"))
-        self.assertEqual(edge[0], anchor_facts.SELF_ENTITY_ID)
+        self.assertEqual(edge[0], entities.entity_id("User"))
         self.assertEqual(mention[0], anchor_facts.SELF_ENTITY_ID)
         self.assertEqual(
             aliases[("我", "alice")],
-            (anchors.ALIAS_ROLE_SELF_REF, anchors.ALIAS_SOURCE_LEGACY),
+            (anchors.ALIAS_ROLE_SELF_LABEL, anchors.ALIAS_SOURCE_LEGACY),
         )
         self.assertEqual(
             aliases[("用户", "alice")],
@@ -446,10 +435,6 @@ class SelfMigrationScriptTest(unittest.TestCase):
         )
         self.assertEqual(
             aliases[("user", "alice")],
-            (anchors.ALIAS_ROLE_SELF_LABEL, anchors.ALIAS_SOURCE_LEGACY),
-        )
-        self.assertEqual(
-            aliases[("user", "")],
             (anchors.ALIAS_ROLE_SELF_LABEL, anchors.ALIAS_SOURCE_LEGACY),
         )
         self.assertEqual(
@@ -467,8 +452,8 @@ class SelfMigrationScriptTest(unittest.TestCase):
         self.assertEqual(
             anchors.resolve_anchors(
                 "我准备出门", user_id="alice", fuzzy=False, recall=True, db_path=self.db
-            )[0]["name"],
-            "self",
+            ),
+            [],
         )
         self.assertEqual(
             anchors.resolve_anchors(

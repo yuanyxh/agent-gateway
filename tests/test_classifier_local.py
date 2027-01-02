@@ -141,7 +141,7 @@ class PythonHeredocPathSafetyTest(unittest.TestCase):
         from unittest import mock
 
         from agent_gateway.core import platform as plat
-        from agent_gateway.services.classifier.providers.python_heredoc import (
+        from agent_gateway.services.classifier.cli_adapters.python_heredoc import (
             _path_is_safe,
         )
 

@@ -14,6 +14,7 @@ from agent_gateway.core import daemon
 from agent_gateway.core.platform import install_async_stop_handlers
 from agent_gateway.core.auth import AuthConfigError, AuthError
 from agent_gateway.core.conventions import (
+    DEFAULT_EDGE_PORT,
     ERROR_INVALID_REQUEST,
     PACKAGE_NAME,
 )
@@ -115,12 +116,13 @@ def validate_tenant_security(
 
 def _port(context: TenantContext) -> int:
     raw = os.environ.get("MCP_PORT") or str(
-        gateway_config.raw("server.mcp.port", 9001, context=context) or 9001
+        gateway_config.raw("server.mcp.port", DEFAULT_EDGE_PORT, context=context)
+        or DEFAULT_EDGE_PORT
     )
     try:
         return int(raw)
     except ValueError:
-        return 9001
+        return DEFAULT_EDGE_PORT
 
 
 def _bind_host(context: TenantContext) -> str:

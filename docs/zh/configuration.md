@@ -230,7 +230,8 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `search.order` | 见配置模板 | 按查询语言排列的引擎顺序（`cjk` 与 `latin`）；env `GATEWAY_SEARCH_ORDER` |
-| `search.engines` | 内置 7 个引擎 | 搜索引擎配置，字段 `enabled`、`endpoint`、`home`、`parser`、`min_interval`、`warmup`；`enabled: false` 移除引擎；env `GATEWAY_SEARCH_ENGINES` |
+| `search.engines` | 内置 7 个引擎与通用广告过滤 | 搜索引擎配置，字段 `enabled`、`endpoint`、`home`、`parser`、`min_interval`、`warmup`；`enabled: false` 移除引擎；env `GATEWAY_SEARCH_ENGINES` |
+| `search.engines.adFilters` | 4 条默认广告域名正则 | 通用 URL 过滤正则数组，对所有引擎生效；env `GATEWAY_SEARCH_ENGINES` |
 | `search.providers` | `{}` | 外部搜索命令，字段 `command`（字符串或数组，支持 `{q}` 与 `{limit}`）与 `timeout`；env `GATEWAY_SEARCH_PROVIDERS` |
 | `search.runtime.timeoutSeconds` | `25.0` | 一轮搜索的总时间上限（秒）；env `GATEWAY_SEARCH_RUNTIME` |
 | `search.runtime.parallel` | `false` | 是否并行调度多个引擎，以及并行最大并发数 `concurrency`（默认 4）；env `GATEWAY_SEARCH_RUNTIME` |
@@ -302,16 +303,9 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | --- | --- | --- |
 | `read.unsupportedHosts` | `[]` | 拒绝读取的站点主机名，命中时按不支持的站点报错；env `READ_UNSUPPORTED_HOSTS` |
 | `read.urlRewrites` | `[]` | URL 重写规则列表 |
-| `read.shellMarkers` | 内置列表 | 登录壳页面标记，见配置契约 |
-| `read.shortLoginMarkers` | 内置列表 | 短登录页标记，见配置契约 |
-| `read.paywallStrongMarkers` | 内置列表 | 强付费墙标记，见配置契约 |
-| `read.paywallWeakMarkers` | 内置列表 | 弱付费墙标记，见配置契约 |
-| `read.challengeMarkers` | 内置列表 | 人机验证与拦截页标记，见配置契约 |
-| `read.shortPageChars` | `1500` | 短页面字符数判定上限 |
-| `read.headChars` | `8000` | 参与页面判定的头部字符数 |
-| `read.minChars` | `200` | 正文有效字符下限与有效行数下限 `minLines`（默认 5） |
+| `read.minChars` | `200` | 转换后正文最短字符数；短于该值判为 `short` 并丢弃 |
 
-宿主渲染器由环境变量 `GATEWAY_RENDER_PROVIDER` 配置，值为 `{"command": [...], "timeout": 30}`；未配置时回退内置抓取层级。读取层级、付费墙分类与搜索见[网页访问](guides/web-access.md)。
+宿主渲染器由环境变量 `GATEWAY_RENDER_PROVIDER` 配置，值为 `{"command": [...], "timeout": 30}`；未配置时回退内置抓取层级。读取层级、失败分类与搜索见[网页访问](guides/web-access.md)。
 
 ## 摘要
 

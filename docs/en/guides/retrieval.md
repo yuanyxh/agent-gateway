@@ -66,7 +66,7 @@ memory:
 
 | Group | Purpose |
 | --- | --- |
-| `retrieval.pipeline.*` | Per-arm limits, term variants, field boosts, rerank rescue switches, and stopwords |
+| `retrieval.pipeline.*` | Per-arm limits, term variants, field boosts, and rerank rescue switches |
 | `retrieval.lexical.*` | Lexical fallback switch, score range, and distinctiveness limits |
 | `retrieval.recall.*` | Floor fallback ratio, notes lexical coverage, notes semantic candidates, and heat weight |
 | `retrieval.associative.*` | Associative hop decay, visit limits, edges per neuron, and tier penalties |

@@ -88,7 +88,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
             for eid, name, scope in (
                 (self.old_personal, "self", self.personal),
                 (self.old_shared, "self", self.shared),
-                (self.old_legacy, "用户", self.legacy_scope),
+                (self.old_legacy, "self#legacy", self.legacy_scope),
                 ("person:alice-friend", "alice-friend", self.personal),
                 ("person:bob-friend", "bob-friend", self.shared),
                 ("person:legacy-fact", "legacy-fact", self.legacy_scope),
@@ -243,7 +243,7 @@ class SchemaV13MigrationTest(unittest.TestCase):
                 (self.old_legacy,),
             ).fetchone()[0]
             self.assertIsNotNone(row)
-            self.assertFalse(str(row[0]).strip().lower() in ("self", "用户", "我"))
+            self.assertNotEqual(str(row[0]).strip().lower(), "self")
             self.assertEqual(anchor, ("legacy_self", 0))
             self.assertEqual(facts, 1)
             scope_filter = ScopeFilter(
@@ -1027,7 +1027,7 @@ class SchemaV13SelfRepairTest(unittest.TestCase):
             conn.execute(
                 "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
                 "created_at, updated_at, scope_id, owner_user_id) "
-                "VALUES ('legacy-me', '我', 'person', '[]', '{}', ?, ?, ?, '')",
+                "VALUES ('legacy-me', 'self', 'person', '[]', '{}', ?, ?, ?, '')",
                 (self.now, self.now, self.scope),
             )
             conn.execute(

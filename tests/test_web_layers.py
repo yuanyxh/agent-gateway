@@ -278,6 +278,66 @@ class EngineParserTest(unittest.TestCase):
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0]["url"], "https://example.com/real")
 
+    def test_ad_filters_are_generic_and_configurable(self) -> None:
+
+        custom = [r"custom-ads\.example"]
+        with patch.object(
+            core_config,
+            "yaml_value",
+            side_effect=lambda path, default: (
+                custom if path == "search.engines.adFilters" else default
+            ),
+        ):
+            self.assertTrue(engines.is_ad_url("https://custom-ads.example/click"))
+            self.assertFalse(
+                engines.is_ad_url("https://www.baidu.com/baidu.php?url=ad")
+            )
+            raw = (
+                '<div class="result c-container"><h3>'
+                '<a href="https://custom-ads.example/click">Ad</a></h3></div>'
+            )
+            self.assertEqual(engines._parse_baidu(raw), [])
+
+    def test_ad_filters_apply_to_every_engine(self) -> None:
+        custom = [r"custom-ads\.example"]
+        payload = [
+            {"title": "Ad", "url": "https://custom-ads.example/click", "snippet": ""},
+            {"title": "Real", "url": "https://example.com/article", "snippet": ""},
+        ]
+        with (
+            patch.object(
+                core_config,
+                "yaml_value",
+                side_effect=lambda path, default: (
+                    custom if path == "search.engines.adFilters" else default
+                ),
+            ),
+            patch.object(
+                engines, "_run_engine", return_value=(payload, {"status": "ok"})
+            ),
+        ):
+            results, _ = engines.search_report("real article", engines=["bing"])
+        self.assertEqual([r["url"] for r in results], ["https://example.com/article"])
+
+    def test_ad_filters_honor_env_and_skip_blank_patterns(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "GATEWAY_SEARCH_ENGINES": json.dumps(
+                    {"adFilters": ["", "envads\\.example"]}
+                )
+            },
+        ):
+            self.assertTrue(engines.is_ad_url("https://envads.example/click"))
+            self.assertFalse(engines.is_ad_url("https://example.com/article"))
+            self.assertFalse(
+                engines.is_ad_url("https://www.baidu.com/baidu.php?url=ad")
+            )
+
+    def test_google_search_page_is_filtered(self) -> None:
+        self.assertTrue(engines.is_engine_page("https://www.google.com/search?q=foo"))
+        self.assertTrue(engines.is_engine_page("https://google.com/search?q=foo"))
+
     def test_ascii_tokens_match_whole_words_only(self) -> None:
         ranked = engines._score_results(
             [
@@ -349,12 +409,9 @@ class FetchLayerTest(LocalServerTest):
         with self.assertRaises(http.Blocked):
             http.get_text(self.base + "/challenge", retries=0)
 
-    def test_page_fetch_can_skip_marker_detection(self) -> None:
-        # Wikipedia contains "Enable JavaScript" in a noscript block. Treating
-        # that as a challenge made a healthy article impossible to read.
-        _, text, _ = http.get_text(
-            self.base + "/js-notice", retries=0, detect_challenge=False
-        )
+    def test_js_notice_status_200_is_not_blocked(self) -> None:
+        _, text, status = http.get_text(self.base + "/js-notice", retries=0)
+        self.assertEqual(status, 200)
         self.assertIn("Reliable Systems", text)
 
     def test_missing_page_raises(self) -> None:
@@ -391,9 +448,10 @@ class ReadServiceTest(LocalServerTest):
         ):
             result = read.read_url("https://x.com/someone")
         self.assertFalse(result["ok"])
-        self.assertEqual(_attempts(result)[0]["status"], "shell")
+        self.assertEqual(_attempts(result)[0]["status"], "short")
+        self.assertEqual(result["failure_kind"], "too_short")
 
-    def test_noscript_javascript_notice_is_not_a_shell(self) -> None:
+    def test_noscript_javascript_notice_is_readable(self) -> None:
         result = read.read_url(self.base + "/js-notice")
         self.assertTrue(result["ok"], result)
         self.assertNotIn("Enable JavaScript", _str_field(result, "markdown"))
@@ -405,36 +463,11 @@ class ReadServiceTest(LocalServerTest):
         self.assertEqual(_attempts(result)[0]["status"], "empty")
         self.assertIn("hint", result)
 
-    def test_login_shell_fails_without_proxy(self) -> None:
-        with patch.object(read, "_fetch_proxy") as proxy:
-            result = read.read_url(self.base + "/shell")
-        proxy.assert_not_called()
+    def test_short_shell_fails(self) -> None:
+        result = read.read_url(self.base + "/shell")
         self.assertFalse(result["ok"])
-        self.assertEqual(_attempts(result)[0]["status"], "shell")
-
-    def test_login_shell_uses_proxy_when_opted_in(self) -> None:
-        body = "# Recovered\n\n" + "\n".join(f"line {i}" for i in range(20))
-
-        def fake_proxy(url: str, base: str) -> tuple[str, str]:
-            return url, body
-
-        with patch.object(read, "_fetch_proxy", fake_proxy):
-            result = read.read_url(self.base + "/shell", use_proxy=True)
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["tier"], "defuddle")
-        self.assertIn("Recovered", _str_field(result, "markdown"))
-
-    def test_all_proxy_tiers_fail(self) -> None:
-        def broken(url: str, base: str) -> None:
-            raise RuntimeError("blocked")
-
-        with patch.object(read, "_fetch_proxy", broken):
-            result = read.read_url(self.base + "/shell", use_proxy=True)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error_code"], "all_tiers_failed")
-        self.assertEqual(
-            [a["tier"] for a in _attempts(result)], ["local", "defuddle", "jina"]
-        )
+        self.assertEqual(_attempts(result)[0]["status"], "short")
+        self.assertEqual(result["failure_kind"], "too_short")
 
     def test_render_is_skipped_when_local_succeeds(self) -> None:
         with patch.object(read, "_fetch_rendered") as render:
@@ -442,8 +475,8 @@ class ReadServiceTest(LocalServerTest):
         render.assert_not_called()
         self.assertEqual(result["tier"], "local")
 
-    def test_thin_page_falls_back_to_render(self) -> None:
-        body = "# Rendered\n\n" + "\n".join(f"line {i}" for i in range(20))
+    def test_short_page_falls_back_to_render(self) -> None:
+        body = "# Rendered\n\n" + "\n".join(f"line {i}" for i in range(40))
         with (
             patch.object(
                 read,
@@ -457,74 +490,7 @@ class ReadServiceTest(LocalServerTest):
         self.assertEqual(result["tier"], "render")
         self.assertEqual(_attempts(result)[-1]["tier"], "render")
 
-    def test_render_runs_after_proxy_tiers(self) -> None:
-        body = "# Rendered\n\n" + "\n".join(f"line {i}" for i in range(20))
-
-        def broken(url: str, base: str) -> None:
-            raise RuntimeError("blocked")
-
-        with (
-            patch.object(
-                read,
-                "_fetch_local",
-                lambda url: (url, md.html_to_markdown("<p>short</p>")),
-            ),
-            patch.object(read, "_fetch_proxy", broken),
-            patch.object(read, "_fetch_rendered", lambda url: (url, body)),
-        ):
-            result = read.read_url(
-                "https://example.com/shell", use_proxy=True, render=True
-            )
-        self.assertTrue(result["ok"])
-        self.assertEqual(
-            [a["tier"] for a in _attempts(result)],
-            ["local", "defuddle", "jina", "render"],
-        )
-
-    def test_proxy_thin_continues_to_render(self) -> None:
-        body = "# Rendered\n\n" + "\n".join(f"line {i}" for i in range(20))
-        thin = "# Short\n\nonly one line"
-        with (
-            patch.object(
-                read,
-                "_fetch_local",
-                lambda url: (url, md.html_to_markdown("<p>short</p>")),
-            ),
-            patch.object(read, "_fetch_proxy", lambda url, base: (url, thin)),
-            patch.object(read, "_fetch_rendered", lambda url: (url, body)),
-        ):
-            result = read.read_url(
-                "https://example.com/shell", use_proxy=True, render=True
-            )
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["tier"], "render")
-        self.assertEqual(
-            [a["tier"] for a in _attempts(result)], ["local", "defuddle", "render"]
-        )
-
-    def test_proxy_thin_is_kept_when_render_fails(self) -> None:
-        thin = "# Short\n\nonly one line"
-        with (
-            patch.object(
-                read,
-                "_fetch_local",
-                lambda url: (url, md.html_to_markdown("<p>short</p>")),
-            ),
-            patch.object(read, "_fetch_proxy", lambda url, base: (url, thin)),
-            patch.object(
-                read,
-                "_fetch_rendered",
-                side_effect=read.RenderError("render_failed", "empty html"),
-            ),
-        ):
-            result = read.read_url(
-                "https://example.com/shell", use_proxy=True, render=True
-            )
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["tier"], "defuddle")
-        self.assertIn("warnings", result)
-
-    def test_render_failure_keeps_local_thin(self) -> None:
+    def test_render_failure_discards_local_short(self) -> None:
         with (
             patch.object(
                 read,
@@ -538,8 +504,9 @@ class ReadServiceTest(LocalServerTest):
             ),
         ):
             result = read.read_url("https://example.com/shell", render=True)
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["tier"], "local")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_kind"], "renderer_unavailable")
+        self.assertEqual(_attempts(result)[0]["status"], "short")
         self.assertEqual(_attempts(result)[-1]["error_code"], "renderer_unavailable")
 
     def test_render_provider_command_from_env(self) -> None:
@@ -564,16 +531,13 @@ class ReadServiceTest(LocalServerTest):
         self.assertEqual(final, "https://example.com/final")
         self.assertIn("render line", text)
 
-    def test_http_404_is_terminal_and_skips_proxy(self) -> None:
+    def test_http_404_is_terminal(self) -> None:
         def missing(url: str) -> None:
             raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
 
-        with (
-            patch.object(read, "_fetch_local", missing),
-            patch.object(read, "_fetch_proxy") as proxy,
-        ):
-            result = read.read_url("https://example.com/missing", use_proxy=True)
-        proxy.assert_not_called()
+        with patch.object(read, "_fetch_local", missing):
+            result = read.read_url("https://example.com/missing")
+        self.assertEqual(_attempts(result), _attempts(result)[:1])
         self.assertFalse(result["ok"])
         self.assertEqual(result["error_code"], "http_404")
         self.assertEqual(_attempts(result)[0]["error_code"], "http_404")
@@ -591,14 +555,14 @@ class ReadServiceTest(LocalServerTest):
         self.assertEqual(_attempts(result)[0]["error_code"], "network_ssl")
         self.assertIn("TLS", _str_field(result, "hint"))
 
-    def test_thin_page_success_with_warning(self) -> None:
+    def test_short_page_is_discarded(self) -> None:
         body = "<html><body><p>short</p></body></html>"
         with patch.object(
             read, "_fetch_local", lambda url: (url, md.html_to_markdown(body))
         ):
             result = read.read_url("https://example.com/short")
-        self.assertTrue(result["ok"])
-        self.assertIn("warnings", result)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["failure_kind"], "too_short")
 
     def test_pdf_rejected_before_network(self) -> None:
         with patch.object(read, "_fetch_local") as fetch:
@@ -617,7 +581,7 @@ class ReadServiceTest(LocalServerTest):
             )
 
     def test_lookalike_host_is_not_rejected(self) -> None:
-        body = "# Article\n\n" + "\n".join(f"line {i}" for i in range(20))
+        body = "# Article\n\n" + "\n".join(f"line {i}" for i in range(40))
         with (
             patch.dict(os.environ, {"READ_UNSUPPORTED_HOSTS": '["feishu.cn"]'}),
             patch.object(read, "_fetch_local", lambda url: (url, body)),
@@ -632,7 +596,7 @@ class ReadServiceTest(LocalServerTest):
 
     def test_configured_url_rewrite_applied(self) -> None:
         captured: list[str] = []
-        body = "# Readme\n\n" + "\n".join(f"line {i}" for i in range(20))
+        body = "# Readme\n\n" + "\n".join(f"line {i}" for i in range(40))
         rewrites = [
             {
                 "pattern": r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$",

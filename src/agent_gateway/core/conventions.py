@@ -33,8 +33,10 @@ MESSAGE_ID_PATTERN = r"^[0-9a-f]{32}$"
 SERVICE_ID_PATTERN = r"^[A-Za-z0-9._-]{1,64}$"
 URL_ID_PATTERN = r"^[0-9a-f]{16}$"
 GATEWAY_ID_PREFIX = "gw-"
-MCP_SERVICE_NAME = "demo-mcp"
+MCP_SERVICE_NAME = "mino-brain"
 MESH_GATEWAY_NAME = "agent-gateway"
+DEFAULT_EDGE_PORT = 9001
+DEFAULT_PROXY_PORT = 8613
 
 ERROR_INVALID_REQUEST = "invalid_request"
 ERROR_INTERNAL = "internal_error"

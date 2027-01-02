@@ -21,6 +21,7 @@ from agent_gateway.core.config_defaults import (
     QUALITY_PIPELINE,
     RETRIEVAL_DEFAULTS,
     RuleConfig,
+    SEARCH_AD_FILTERS,
     SEARCH_ENGINE_DEFAULTS,
     SEARCH_ORDER_DEFAULTS,
     SEARCH_RUNTIME_DEFAULTS,
@@ -29,6 +30,8 @@ from agent_gateway.core.conventions import (
     CONFIG_FILE_ENV,
     CONFIG_FILE_NAME,
     CONTRACT_VERSION,
+    DEFAULT_EDGE_PORT,
+    DEFAULT_PROXY_PORT,
 )
 from agent_gateway.core.models import DEFAULT_MODEL_ID
 
@@ -1030,69 +1033,8 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
             )
         )
 
-    for path, items in (
-        (
-            "read.shellMarkers",
-            [
-                "sign in to continue",
-                "please sign in",
-                "log in to continue",
-                "请登录",
-                "登录后查看",
-                "just a moment...",
-                "checking your browser",
-                "enable javascript",
-                "verify you are human",
-                "访问验证",
-            ],
-        ),
-        ("read.shortLoginMarkers", ["登录", "注册", "log in", "sign up"]),
-        (
-            "read.paywallStrongMarkers",
-            [
-                "subscription required",
-                "subscribers only",
-                "subscribe to continue",
-                "subscribe to keep reading",
-                "this article is for subscribers",
-                "付费阅读",
-                "订阅后查看",
-                "仅限订阅者",
-            ],
-        ),
-        (
-            "read.paywallWeakMarkers",
-            [
-                "subscribe to read",
-                "become a subscriber",
-                "already a subscriber",
-                "behind a paywall",
-                "premium content",
-                "付费墙",
-                "订阅会员",
-            ],
-        ),
-        (
-            "read.challengeMarkers",
-            [
-                "verify you are human",
-                "unusual traffic",
-                "are you a robot",
-                "enable javascript",
-                "security check",
-                "captcha",
-                "访问验证",
-                "请输入验证码",
-                "滑动验证",
-            ],
-        ),
-        ("read.urlRewrites", []),
-    ):
-        list_key(path, items, owner=OWNER_HOST)
-    int_key("read.shortPageChars", 1500, low=1, owner=OWNER_HOST)
-    int_key("read.headChars", 8000, low=1, owner=OWNER_HOST)
+    list_key("read.urlRewrites", [], owner=OWNER_HOST)
     int_key("read.minChars", 200, low=0, owner=OWNER_HOST)
-    int_key("read.minLines", 5, low=0, owner=OWNER_HOST)
 
     str_key(
         "graph.stateDir",
@@ -1123,7 +1065,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     bool_key("server.mcp.enabled", False, owner=OWNER_HOST)
     int_key(
         "server.mcp.port",
-        9001,
+        DEFAULT_EDGE_PORT,
         low=1,
         high=65535,
         owner=OWNER_HOST,
@@ -1135,7 +1077,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     bool_key("server.proxy.enabled", False, owner=OWNER_HOST)
     int_key(
         "server.proxy.port",
-        8613,
+        DEFAULT_PROXY_PORT,
         low=1,
         high=65535,
         owner=OWNER_HOST,
@@ -1508,10 +1450,17 @@ def _add_search_keys(keys: dict[str, ConfigKeySpec]) -> None:
     )
     keys["search.engines"] = entry(
         "search.engines",
-        engine_defaults,
+        {**engine_defaults, "adFilters": SEARCH_AD_FILTERS},
         "object",
         env="GATEWAY_SEARCH_ENGINES",
         constraints={"additional_properties": "engine"},
+    )
+    keys["search.engines.adFilters"] = entry(
+        "search.engines.adFilters",
+        SEARCH_AD_FILTERS,
+        "array",
+        env="GATEWAY_SEARCH_ENGINES",
+        constraints={"items": {"type": "string"}},
     )
     for name, spec in engine_defaults.items():
         base = f"search.engines.{name}"

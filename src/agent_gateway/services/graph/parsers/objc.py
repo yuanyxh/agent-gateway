@@ -12,9 +12,10 @@ from agent_gateway.services.graph.model import (
     Reference,
     SymbolDef,
 )
+from agent_gateway.services.graph.adapters import system_prefixes
 from agent_gateway.services.graph.parsers.common import compact as _compact
 
-SYSTEM_PREFIXES = ("NS", "UI", "CA", "CF")
+SYSTEM_PREFIXES = system_prefixes("objc")
 
 SKIP_SELECTORS = frozenset(
     {

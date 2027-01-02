@@ -147,7 +147,6 @@
         "graph_parser_unavailable",
         "graph_internal_error",
         "project_config_invalid",
-        "project_config_secret_rejected",
         "project_config_loaded",
         "project_path_denied"
       ],
@@ -2218,23 +2217,6 @@
           "msg",
           "event",
           "error",
-          "tenant_id",
-          "user_id",
-          "scope_id",
-          "agent_id"
-        ],
-        "optional_fields": [],
-        "controlled_fields": [],
-        "internal_trace": false
-      },
-      "project_config_secret_rejected": {
-        "format": "json",
-        "marker": "",
-        "required_fields": [
-          "ts",
-          "msg",
-          "event",
-          "key",
           "tenant_id",
           "user_id",
           "scope_id",

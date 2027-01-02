@@ -19,18 +19,9 @@ CLIENT_TEXT_CONTRACT_KEYS: tuple[str, ...] = (
     "injected_tags",
 )
 
-DEFAULT_CONTINUATION_PREFIXES: tuple[str, ...] = (
-    "This session is being continued from a previous conversation",
-)
-DEFAULT_SUMMARY_PREFIXES: tuple[str, ...] = ("Summary:",)
-DEFAULT_INJECTED_TAGS: tuple[str, ...] = (
-    "system-reminder",
-    "local-command-caveat",
-    "local-command-stdout",
-    "command-name",
-    "command-message",
-    "command-args",
-)
+DEFAULT_CONTINUATION_PREFIXES: tuple[str, ...] = ()
+DEFAULT_SUMMARY_PREFIXES: tuple[str, ...] = ()
+DEFAULT_INJECTED_TAGS: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

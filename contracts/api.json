@@ -234,10 +234,6 @@
             "min": 0,
             "description": "0 = unlimited"
           },
-          "use_proxy": {
-            "type": "boolean",
-            "default": false
-          },
           "render": {
             "type": "boolean",
             "default": false

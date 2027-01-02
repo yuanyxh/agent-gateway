@@ -200,7 +200,6 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "graph_parser_unavailable",
                 "graph_internal_error",
                 "project_config_invalid",
-                "project_config_secret_rejected",
                 "project_config_loaded",
                 "project_path_denied",
             },

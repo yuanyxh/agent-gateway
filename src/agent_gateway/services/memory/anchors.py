@@ -669,8 +669,7 @@ def auto_promote(
             str(row[0])
             for row in connection.execute(
                 "SELECT entity_id FROM anchors WHERE role='self' "
-                "UNION SELECT entity_id FROM entities "
-                "WHERE lower(name) IN ('self', '用户')"
+                "UNION SELECT entity_id FROM entities WHERE lower(name)='self'"
             )
         )
         candidates -= self_ids

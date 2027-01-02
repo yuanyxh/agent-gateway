@@ -9,9 +9,6 @@ from typing import Any
 
 from agent_gateway.services.memory import anchor_facts
 
-# overfit-allow: legacy pre-role self-name compatibility for data cleanup (runtime self-repair)
-_SELF_NAMES = {"self", "用户", "我", "user"}
-
 
 def _personal_user(scope_id: str) -> str:
     scope = str(scope_id or "")
@@ -26,7 +23,7 @@ def _personal_user(scope_id: str) -> str:
 def _is_self_entity(
     connection: sqlite3.Connection, entity_id: str, scope_id: str, name: str
 ) -> bool:
-    if anchor_facts.is_reserved_self_name(name) or name.strip().lower() in _SELF_NAMES:
+    if anchor_facts.is_reserved_self_name(name):
         return True
     legacy = connection.execute(
         "SELECT 1 FROM anchors WHERE entity_id=? AND scope_id=? AND role='legacy_self'",
@@ -715,7 +712,7 @@ def _degrade_legacy_self(
         (now, entity_id, scope_id),
     )
     connection.execute(
-        "UPDATE entities SET name=CASE WHEN lower(name) IN ('self','用户','我','user') "
+        "UPDATE entities SET name=CASE WHEN lower(name)='self' "
         "THEN 'self#legacy:' || entity_id ELSE name END WHERE entity_id=?",
         (entity_id,),
     )
@@ -899,7 +896,7 @@ def _reconcile_candidates(
                 ),
             )
         )
-        names = sorted(_SELF_NAMES)
+        names = [anchor_facts.SELF_ENTITY_NAME]
         marks = ",".join("?" for _ in names)
         queries.append(
             (

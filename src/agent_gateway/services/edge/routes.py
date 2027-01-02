@@ -15,7 +15,7 @@ from mcp.server import MCPServer
 from mcp.types import TextContent
 
 from agent_gateway.core import config as gateway_config
-from agent_gateway.core.conventions import MCP_SERVICE_NAME
+from agent_gateway.core.conventions import DEFAULT_EDGE_PORT, MCP_SERVICE_NAME
 from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
@@ -128,7 +128,7 @@ def _derive_remote_security(
     *,
     context: TenantContext | None = None,
 ) -> tuple[list[str], list[str]]:
-    listen_port = int(port if port is not None else 9001)
+    listen_port = int(port if port is not None else DEFAULT_EDGE_PORT)
     resolved = context if context is not None else current_tenant_context()
     bind_host = bind_host or str(
         gateway_config.raw("server.mcp.bind", "127.0.0.1", context=resolved)
@@ -325,11 +325,11 @@ async def _handle_websearch_engine(
 
 async def _handle_read_url(arguments: dict[str, Any]) -> list[TextContent]:
     arguments.pop("_ctx", None)
-    url, max_chars, use_proxy, render = read_args(arguments)
+    url, max_chars, render = read_args(arguments)
     started = time.perf_counter()
     from agent_gateway.services.read.read_service import read_url
 
-    result = await asyncio.to_thread(read_url, url, max_chars, use_proxy, render)
+    result = await asyncio.to_thread(read_url, url, max_chars, render)
     trace_id = _record_web_trace(
         "read_url",
         url,

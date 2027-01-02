@@ -156,20 +156,11 @@ def merge_fact_columns(
     )
 
 
-LEGACY_SINGLE_VALUE_SLOTS = frozenset(
-    {"residence", "spouse", "birthday", "employer", "occupation"}
-)
-LEGACY_MULTI_VALUE_SLOTS = frozenset({"preference"})
-
-
 def is_functional(slot: str, functional: Any) -> bool:
     flag = normalize_flag(functional)
     if flag is not None:
         return bool(flag)
-    slot_text = normalize_slot(slot)
-    if not slot_text or slot_text in LEGACY_MULTI_VALUE_SLOTS:
-        return False
-    return True
+    return bool(normalize_slot(slot))
 
 
 def _valid_from_ts(value: str | None) -> float:

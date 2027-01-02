@@ -20,6 +20,7 @@ from agent_gateway.core.auth import (
     missing_token_error,
 )
 from agent_gateway.core.conventions import (
+    DEFAULT_EDGE_PORT,
     ERROR_INVALID_TOKEN,
     HEALTH_STATUS_OK,
     MCP_SERVICE_NAME,
@@ -119,12 +120,13 @@ class EdgeApplication:
         import os
 
         raw = os.environ.get("MCP_PORT") or str(
-            gateway_config.raw("server.mcp.port", 9001, context=context) or 9001
+            gateway_config.raw("server.mcp.port", DEFAULT_EDGE_PORT, context=context)
+            or DEFAULT_EDGE_PORT
         )
         try:
             return int(raw)
         except ValueError:
-            return 9001
+            return DEFAULT_EDGE_PORT
 
     def security_for(self, context: TenantContext) -> dict[str, Any]:
         bind_host = self._bind_host(context)

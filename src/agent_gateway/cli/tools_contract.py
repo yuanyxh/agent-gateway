@@ -11,6 +11,7 @@ from mcp.types import TextContent
 
 from agent_gateway.core.conventions import (
     CONTRACT_VERSION,
+    MCP_SERVICE_NAME,
     ERROR_NAMESPACES,
     TOOL_STATUS_ERROR,
     TOOL_STATUS_NO_MATCH,
@@ -223,7 +224,7 @@ def tools_contract() -> dict[str, Any]:
         "contract_version": CONTRACT_VERSION,
         "conventions_file": "conventions.json",
         "server": {
-            "name": "demo-mcp",
+            "name": MCP_SERVICE_NAME,
             "version": "1.0.0",
             "transport": "mcp-streamable-http",
             "result_shape": {

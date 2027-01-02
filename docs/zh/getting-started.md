@@ -96,7 +96,7 @@ curl -s http://127.0.0.1:9001/health
 ```
 
 ```json
-{"status": "ok", "service": "demo-mcp", "ready": true, "tenant_id": "local"}
+{"status": "ok", "service": "mino-brain", "ready": true, "tenant_id": "local"}
 ```
 
 健康检查显示就绪表示记忆与调度 worker 均可用；也可以用 `agent-gateway runtime health --json` 检查同一接口。

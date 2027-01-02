@@ -924,7 +924,7 @@ class RerankFallbackTest(unittest.TestCase):
         self.assertTrue(out["results"][0]["rerank_rescued"])
         self.assertEqual(out["status"], "weak_match")
 
-    def test_stopwords_do_not_count_as_covered_terms(self) -> None:
+    def test_rescue_coverage_counts_all_terms_without_stopword_filter(self) -> None:
         pipeline = Pipeline(
             name="t",
             arms=[FakeArm("a", [item("s", 0.9, content="the memory cache")])],
@@ -936,8 +936,8 @@ class RerankFallbackTest(unittest.TestCase):
 
         out = pipeline.run_query(Query(text="the memory group", language="en"), limit=2)
 
-        self.assertEqual(out["results"], [])
-        self.assertEqual(out["candidates"], [])
+        self.assertEqual([row["id"] for row in out["results"]], ["s"])
+        self.assertTrue(out["results"][0]["rerank_rescued"])
 
     def test_cjk_bigrams_tolerate_one_word_boundary_miss(self) -> None:
         pipeline = Pipeline(

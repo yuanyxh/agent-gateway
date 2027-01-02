@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 from agent_gateway.core import config
+from agent_gateway.core.conventions import DEFAULT_EDGE_PORT
 from agent_gateway.core.tenant import TenantContext
 
 
@@ -52,7 +53,9 @@ def runtime_command(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     context = TenantContext.default_local()
-    port = args.port or int(config.cfg_int("server.mcp.port", 9001, context=context))
+    port = args.port or int(
+        config.cfg_int("server.mcp.port", DEFAULT_EDGE_PORT, context=context)
+    )
     base = args.url.rstrip("/") if args.url else f"http://127.0.0.1:{port}"
     url = f"{base}/health" if args.action == "health" else f"{base}/api/runtime/status"
     token = args.token or str(

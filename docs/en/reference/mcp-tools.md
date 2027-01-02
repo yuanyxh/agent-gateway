@@ -83,12 +83,12 @@ Other dimension fields `episode_id`, `project`, `project_id`, `project_path`, `t
 | `project_lookup` | — | `query`, `path`/`project_id`, `file_path`, `kind`, `limit=50`, `include_callers=false` | Locate a symbol or file definition; pass `include_callers=true` to include one-hop callers; omit `query` for an overview or file list |
 | `project_impact` | `target` | `direction=callers`, `depth=2`, `limit=30`, `includeStale=false`, `path`/`project_id` | Analyze multi-hop caller or callee impact |
 | `websearch_engine` | `query` | `limit=5`, `fetch_top=0`, `max_chars=6000`, `engines` | Search multiple engines; `fetch_top` fetches up to 3 pages |
-| `read_url` | `url` | `max_chars=0` (unlimited), `use_proxy=false` | Read a page as Markdown |
+| `read_url` | `url` | `max_chars=0` (unlimited), `render=false` | Read a page as Markdown |
 | `tool_resource` | `parentName`, `path` | — | Read a file under a skill's `references/` or `scripts/` |
 | `usage_cost` | — | `date` (defaults to today in the selected timezone), `timezone` (defaults to the current system timezone), `days=0` (end date only by default; `N` counts back `N` days from the end date inclusive) | Query daily or lookback-range usage and computed cost per upstream provider and model |
 
 - `project_impact` accepts `direction` values `callers`, `callees`, and `both`; `target` can be a symbol name, `Class.method`, file path, or `file:<path>`.
-- `read_url` with `use_proxy=true` tries third-party readers only when local extraction fails or hits a login shell, and only for public, non-sensitive URLs. Paywalls, blocking, and render tiers are covered in [Web access](../guides/web-access.md).
+- `read_url` with `render=true` tries the host renderer when local extraction fails or yields short content. Paywalls, blocking, and length assessment are covered in [Web access](../guides/web-access.md).
 - Project graph tools return `status` (`ok`, `no_match`, `error`) and `trace_id`; see the error codes below.
 
 ## Mesh Tools

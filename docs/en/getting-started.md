@@ -96,7 +96,7 @@ curl -s http://127.0.0.1:9001/health
 ```
 
 ```json
-{"status": "ok", "service": "demo-mcp", "ready": true, "tenant_id": "local"}
+{"status": "ok", "service": "mino-brain", "ready": true, "tenant_id": "local"}
 ```
 
 A ready health check means both the memory and scheduler workers are available. You can query the same endpoint with `agent-gateway runtime health --json`.

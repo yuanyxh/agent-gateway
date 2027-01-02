@@ -259,7 +259,7 @@ class EdgeTenantRoutingTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             payload = response.json()
             self.assertEqual(payload["status"], "ok")
-            self.assertEqual(payload["service"], "demo-mcp")
+            self.assertEqual(payload["service"], "mino-brain")
             self.assertTrue(payload["ready"])
             self.assertEqual(payload["memory_network"], {"tenant_id": "t1"})
             self.assertEqual(payload["components"]["memory_worker"]["status"], "ok")

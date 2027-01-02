@@ -14,22 +14,6 @@ RETRIEVAL_DEFAULTS: dict[str, Any] = {
     "pipeline.boost.maxFields": 3,
     "pipeline.rerankRescue.enabled": True,
     "pipeline.rerankRescue.maxTokens": 3,
-    "pipeline.rerankRescue.stopwords": [
-        "the",
-        "a",
-        "an",
-        "of",
-        "to",
-        "in",
-        "on",
-        "at",
-        "by",
-        "for",
-        "is",
-        "and",
-        "or",
-        "with",
-    ],
     "rerank.minScore": 0.0,
     "lexical.enabled": True,
     "lexical.maxScore": 0.60,
@@ -111,6 +95,13 @@ RETRIEVAL_TUNING_DEFAULTS: dict[str, Any] = {
     for key, value in RETRIEVAL_DEFAULTS.items()
     if key not in _RETRIEVAL_SCHEMA_ONLY_KEYS
 }
+
+SEARCH_AD_FILTERS: list[str] = [
+    "baidu\\.php",
+    "e\\.baidu\\.com",
+    "nourl\\.ubs\\.baidu\\.com",
+    "recommend_list\\.baidu\\.com",
+]
 
 SEARCH_ENGINE_DEFAULTS: dict[str, dict[str, Any]] = {
     "bing": {

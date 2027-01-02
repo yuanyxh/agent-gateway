@@ -127,13 +127,13 @@ UTILITY_PROFILE = Profile(
 GATEWAY_PROFILE = Profile(
     name="gateway",
     personal_path=re.compile(
-        r"(?:/Users/(?!user\b|example\b|shared\b|runner\b|demo\b|yourname\b)[A-Za-z0-9._-]+/"
+        r"(?:/Users/(?!user\b|example\b|shared\b|runner\b|demo\b|yourname\b|lume\b)[A-Za-z0-9._-]+/"
         r"|[A-Za-z]:\\\\Users\\\\[^\\\s]+"
         r"|(?:~|\$HOME)/Documents/(?!demo-workspace(?:/|\b))"
         r"|(?:~|\$HOME)/\.config/utility)"
     ),
     env_prefix="GATEWAY_OVERFITTING",
-    denylist_default="",
+    denylist_default="~/.config/utility/overfitting-denylist.txt",
     test_markers=("/tests/", "/test/", "/examples/"),
     source_markers=("/src/", "/scripts/"),
     skip_paths=(
@@ -203,17 +203,19 @@ def load_private_terms(profile: Profile | None = None) -> list[str]:
     return sorted(set(terms), key=len, reverse=True)
 
 
-def tracked_files(repo: str) -> list[str]:
-    try:
-        out = subprocess.check_output(
-            ["git", "-C", repo, "ls-files", "-co", "--exclude-standard"],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stderr=subprocess.DEVNULL,
-        )
-    except Exception:
-        out = ""
+def tracked_files(repo: str, include_ignored: bool = False) -> list[str]:
+    out = ""
+    if not include_ignored:
+        try:
+            out = subprocess.check_output(
+                ["git", "-C", repo, "ls-files", "-co", "--exclude-standard"],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            out = ""
     if out:
         files = [os.path.join(repo, f) for f in out.splitlines() if f]
     else:
@@ -498,6 +500,8 @@ def scan_truncation(rel: str, text: str, lines: list[str], report: ScanReport) -
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", action="append", default=[])
+    parser.add_argument("--include-ignored", action="store_true")
+    parser.add_argument("--p0-only", action="store_true")
     parser.add_argument("--max-print", type=int, default=200)
     args = parser.parse_args()
     repos = args.repo or [os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
@@ -514,8 +518,10 @@ def main() -> int:
             print("[overfitting] note: no private denylist configured", file=sys.stderr)
             noted.add(profile.name)
         report = ScanReport()
-        for path in tracked_files(repo):
+        for path in tracked_files(repo, include_ignored=args.include_ignored):
             scan_file(repo, path, terms, report, profile)
+        if args.p0_only:
+            report.findings = [f for f in report.findings if f.severity == "P0"]
         counts: dict[str, int] = {}
         for finding in report.findings:
             counts[finding.severity] = counts.get(finding.severity, 0) + 1

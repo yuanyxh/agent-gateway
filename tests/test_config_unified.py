@@ -240,7 +240,7 @@ class ProxyClientMappingTest(unittest.TestCase):
 
     def test_client_text_invalid_mapping_and_fields(self) -> None:
         text = ClientText.from_mapping("bad")
-        self.assertTrue(text.injected_tags)
+        self.assertEqual(text.injected_tags, ())
         partial = ClientText.from_mapping(
             {
                 "replace_defaults": True,
@@ -460,10 +460,7 @@ class UnifiedConfigTest(unittest.TestCase):
         self.assertIn("T", payload["client_text"]["injected_tags"])
         self.assertEqual(payload["client_loader"]["adapter_ids"], ["custom"])
         self.assertFalse(payload["client_loader"]["text_replace_defaults"])
-        self.assertIn(
-            "This session is being continued from a previous conversation",
-            payload["client_loader"]["continuation_prefixes"],
-        )
+        self.assertEqual(payload["client_loader"]["continuation_prefixes"], ["P"])
         mcp_env = payload["env_builder"]["mcp"]
         self.assertEqual(mcp_env["QDRANT_PATH"], custom_qdrant)
         self.assertEqual(mcp_env["FASTEMBED_CACHE_PATH"], custom_cache)

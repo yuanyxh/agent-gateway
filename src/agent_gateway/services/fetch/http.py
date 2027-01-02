@@ -19,8 +19,6 @@ import urllib.request
 import zlib
 from collections.abc import Mapping
 
-from agent_gateway.core import config
-
 UA_POOL = (
     (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -37,18 +35,6 @@ UA_POOL = (
 )
 TIMEOUT = 20
 
-_CHALLENGE_MARKERS = (
-    "verify you are human",
-    "unusual traffic",
-    "are you a robot",
-    "enable javascript",
-    "security check",
-    "captcha",
-    "访问验证",
-    "请输入验证码",
-    "滑动验证",
-)
-
 _meta_lock = threading.Lock()
 _openers: dict[str, urllib.request.OpenerDirector] = {}
 _uas: dict[str, str] = {}
@@ -57,54 +43,11 @@ _rate_next: dict[str, float] = {}
 
 
 class Blocked(Exception):
-    """The server answered with a challenge page instead of content."""
+    """The server answered with a challenge status instead of content."""
 
 
 class Paywall(Exception):
-    """The server answered with a subscription or paywall page."""
-
-
-_STRONG_PAYWALL_MARKERS = (
-    "subscription required",
-    "subscribers only",
-    "subscribe to continue",
-    "subscribe to keep reading",
-    "this article is for subscribers",
-    "付费阅读",
-    "订阅后查看",
-    "仅限订阅者",
-)
-
-_WEAK_PAYWALL_MARKERS = (
-    "subscribe to read",
-    "become a subscriber",
-    "already a subscriber",
-    "behind a paywall",
-    "premium content",
-    "付费墙",
-    "订阅会员",
-)
-
-
-def _markers(path: str, defaults: tuple[str, ...]) -> tuple[str, ...]:
-    value = config.raw(path, list(defaults))
-    if isinstance(value, list):
-        cleaned = tuple(str(item).lower() for item in value if str(item).strip())
-        if cleaned:
-            return cleaned
-    return defaults
-
-
-def looks_like_paywall(text: str) -> bool:
-    body = (text or "").strip()
-    head = body[:20000].lower()
-    strong_markers = _markers("read.paywallStrongMarkers", _STRONG_PAYWALL_MARKERS)
-    weak_markers = _markers("read.paywallWeakMarkers", _WEAK_PAYWALL_MARKERS)
-    strong = sum(1 for marker in strong_markers if marker in head)
-    weak = sum(1 for marker in weak_markers if marker in head)
-    if len(body) < 1500:
-        return strong + weak > 0
-    return strong >= 2 or (strong >= 1 and weak >= 2)
+    """The server answered with a subscription status instead of content."""
 
 
 def _proxy_map() -> dict[str, str]:
@@ -204,19 +147,12 @@ def respect_rate(key: str, interval: float) -> None:
         time.sleep(wait)
 
 
-def _looks_like_challenge(raw: str) -> bool:
-    head = (raw or "")[:8000].lower()
-    markers = _markers("read.challengeMarkers", _CHALLENGE_MARKERS)
-    return any(marker in head for marker in markers)
-
-
 def _request(
     url: str,
     *,
     profile: str = "page",
     headers: Mapping[str, str] | None = None,
     timeout: float = TIMEOUT,
-    detect_challenge: bool = True,
 ) -> tuple[str, str, int]:
     req = urllib.request.Request(
         url,
@@ -225,31 +161,8 @@ def _request(
     try:
         response = _opener(profile).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 402, 403):
-            try:
-                body = exc.read(20000)
-            except Exception:
-                body = b""
-            encoding = (
-                (exc.headers.get("Content-Encoding") or "").lower()
-                if exc.headers
-                else ""
-            )
-            if "gzip" in encoding:
-                try:
-                    body = gzip.decompress(body)
-                except (OSError, EOFError):
-                    pass
-            elif "deflate" in encoding:
-                try:
-                    body = zlib.decompress(body)
-                except zlib.error:
-                    pass
-            charset = (
-                exc.headers.get_content_charset() if exc.headers else None
-            ) or "utf-8"
-            if looks_like_paywall(body.decode(charset, errors="ignore")):
-                raise Paywall(f"http {exc.code} paywall page") from exc
+        if exc.code == 402:
+            raise Paywall(f"http {exc.code} paywall status") from exc
         raise
     with response as resp:
         raw = resp.read()
@@ -267,8 +180,8 @@ def _request(
         charset = resp.headers.get_content_charset() or "utf-8"
         text = raw.decode(charset, errors="ignore")
         status = getattr(resp, "status", 200)
-        if status == 202 or (detect_challenge and _looks_like_challenge(text)):
-            raise Blocked(f"challenge page (status {status})")
+        if status == 202:
+            raise Blocked(f"challenge status {status}")
         return resp.geturl(), text, status
 
 
@@ -291,7 +204,6 @@ def get_text(
     retries: int = 2,
     rate_key: str | None = None,
     interval: float = 0.0,
-    detect_challenge: bool = True,
     deadline: float | None = None,
 ) -> tuple[str, str, int]:
     """Fetch a URL as text, applying rate limiting and retry policy.
@@ -322,7 +234,6 @@ def get_text(
                 profile=profile,
                 headers=headers,
                 timeout=timeout,
-                detect_challenge=detect_challenge,
             )
         except Blocked as exc:
             last = exc
