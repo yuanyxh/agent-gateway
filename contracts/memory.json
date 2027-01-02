@@ -433,16 +433,12 @@
       "keys": [
         "hot",
         "cold",
-        "expanded",
-        "notes_coverage",
-        "notes_semantic"
+        "expanded"
       ],
       "provisional": {
         "hot": 0.55,
         "cold": 0.5,
-        "expanded": 0.5,
-        "notes_coverage": 0.5,
-        "notes_semantic": 0.35
+        "expanded": 0.5
       },
       "override_file": "retrieval_thresholds.json",
       "override_structure": "<embedder_tag>: {<floor_key>: number}",
@@ -481,7 +477,6 @@
       "recall.floorFallbackRatio": 0.9,
       "recall.floorFallback.enabled": true,
       "recall.hotLiteralCoverage": 0.5,
-      "recall.notesSemanticCandidates": 6,
       "recall.heatBase": 0.8,
       "recall.heatWeight": 0.2,
       "associative.hopDecay": 0.75,
@@ -544,7 +539,6 @@
       "retrieval.recall.floorFallbackRatio": 0.9,
       "retrieval.recall.floorFallback.enabled": true,
       "retrieval.recall.hotLiteralCoverage": 0.5,
-      "retrieval.recall.notesSemanticCandidates": 6,
       "retrieval.recall.heatBase": 0.8,
       "retrieval.recall.heatWeight": 0.2,
       "retrieval.associative.hopDecay": 0.75,

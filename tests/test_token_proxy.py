@@ -24,6 +24,9 @@ from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="utility-proxy-test-")
 os.environ["GATEWAY_HOME"] = _TMP
+(Path(_TMP) / "agent-gateway.yaml").write_text(
+    "server:\n  proxy:\n    cacheAlert:\n      enabled: false\n", encoding="utf-8"
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -98,6 +101,13 @@ class ProxyTestBase(unittest.IsolatedAsyncioTestCase):
     provider_format = "openai"
 
     async def asyncSetUp(self) -> None:
+        from agent_gateway.core import config as gateway_config
+
+        alert_patch = mock.patch.object(
+            gateway_config, "proxy_cache_alert_enabled", return_value=False
+        )
+        alert_patch.start()
+        self.addCleanup(alert_patch.stop)
         self.upstream = _FakeUpstream()
         upstream_app = web.Application()
         upstream_app.router.add_route("*", "/{path:.*}", self.upstream.handle)

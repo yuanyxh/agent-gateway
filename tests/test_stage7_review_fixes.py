@@ -326,7 +326,6 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
                 mock.patch.object(
                     sediment, "_filter_memory_quality", side_effect=lambda x: x
                 ),
-                mock.patch.object(sediment, "scan_notes_structure", return_value=""),
                 mock.patch.object(
                     sediment,
                     "_run_aggregate_v2",
@@ -398,7 +397,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
                     },
                 )
             )
-            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}], "")
+            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}])
         self.assertEqual(stats["kw_fail"], 1)
         self.assertEqual(stats["failed_groups"], 1)
         self.assertEqual(stats["completed"], 0)
@@ -421,7 +420,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
                     },
                 )
             )
-            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}], "")
+            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}])
         self.assertEqual(stats["kw_empty"], 1)
         self.assertEqual(stats["failed_groups"], 0)
         self.assertEqual(stats["completed"], 1)
@@ -463,7 +462,7 @@ class SummarizeKeywordAndPendingTests(unittest.TestCase):
             mock.patch.object(summarize_refine, "write_error_log"),
         ):
             results, stats = summarize_refine._run_refine(
-                [{"topic": "t", "facts": "f"}], ""
+                [{"topic": "t", "facts": "f"}]
             )
         self.assertEqual(len(results), 1)
         self.assertEqual(stats["fallback_dropped"], 1)

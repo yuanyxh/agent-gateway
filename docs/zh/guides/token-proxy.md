@@ -159,6 +159,10 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 
 用量数据库位于租户根目录的 `token_usage.sqlite`，工具输出记录位于 `tool_output.sqlite`；位置、保留期与日志见[文件与日志](../reference/files-and-logs.md)。
 
+## 缓存率预警
+
+当天按模型累计缓存命中率；当请求数达到 `server.proxy.cacheAlert.minRequests`、距该模型当天首次请求达到 `server.proxy.cacheAlert.warmupMinutes` 且缓存率不高于 `server.proxy.cacheAlert.thresholdPct`（默认 90%）时，在最终文本回复的注记第一段追加 `(缓存率<=90%)`，并向 macOS 应用发送一次通知（同一预警在冷却期内不重复弹窗）。未稳定或统计查询失败时不显示该段，也不阻塞代理响应；未配置计价因子时该段仍会显示。
+
 ## 常见问题
 
 | 现象 | 原因与处理 |

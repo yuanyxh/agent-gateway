@@ -12,7 +12,8 @@ from pathlib import Path
 import httpx
 
 from agent_gateway.llm import client as llm_client
-from agent_gateway.core.config import llm_timeout, notes_dir
+from agent_gateway.core.config import llm_timeout
+from agent_gateway.core.paths import gateway_cache
 from agent_gateway.core.observability import SUMMARIZE_ERROR_CODES
 from agent_gateway.core.log_utils import (
     setup_logging,
@@ -27,12 +28,8 @@ def is_llm_configured() -> bool:
     return llm_client.is_configured()
 
 
-def notes_path() -> Path:
-    return Path(notes_dir())
-
-
 def error_log_path() -> Path:
-    return notes_path() / "pipeline_error_log.jsonl"
+    return gateway_cache() / "pipeline_error_log.jsonl"
 
 
 def summary_llm_timeout() -> float:

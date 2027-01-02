@@ -31,11 +31,8 @@ from agent_gateway.services.memory.runtime import MemoryRuntime
 from agent_gateway.services.memory.service import MemoryService
 from agent_gateway.services.retrieval import autocalibrate
 from agent_gateway.services.retrieval.arms.lexical import LexicalMemoryArm
-from agent_gateway.services.retrieval.arms.recall import (
-    ColdMemoryArm,
-    HotMemoryArm,
-    NotesArm,
-)
+from agent_gateway.services.retrieval.arms.recall import ColdMemoryArm, HotMemoryArm
+from agent_gateway.services.retrieval.arms.wiki import WikiArm
 from agent_gateway.services.retrieval.arms.semantic import SemanticArm
 from agent_gateway.services.retrieval.gate import thresholds
 from agent_gateway.services.retrieval.types import Query, RetrievedItem
@@ -468,7 +465,7 @@ class RetrievalScopeIsolationTest(unittest.TestCase):
         self.assertEqual(hot.filters["user_id"], "*")
         self.assertEqual([item.id for item in result.items], ["public"])
 
-    def test_notes_arm_scopes_directory_under_jwt(self) -> None:
+    def test_wiki_arm_ignores_plain_notes_under_jwt(self) -> None:
         root = Path(self._tmp.name) / "notes"
         ctx = TenantContext("acme", "alice", self._tmp.name)
         jwt = Principal(
@@ -480,13 +477,16 @@ class RetrievalScopeIsolationTest(unittest.TestCase):
         )
         alice_dir = root / "scopes" / self.alice.scope_id
         bob_dir = root / "scopes" / self.bob.scope_id
-        alice_dir.mkdir(parents=True)
-        bob_dir.mkdir(parents=True)
+        (alice_dir / "wiki").mkdir(parents=True)
+        (bob_dir / "wiki").mkdir(parents=True)
         (alice_dir / "a.md").write_text("alpha beta", encoding="utf-8")
         (bob_dir / "b.md").write_text("alpha beta", encoding="utf-8")
-        with bind_identity(jwt, self.alice, self.fa):
-            result = NotesArm(0.5, context=ctx).retrieve(Query(text="alpha"), 5)
-        self.assertEqual([item.id for item in result.items], ["notes:a.md"])
+        with (
+            mock.patch("agent_gateway.core.config.notes_dir", return_value=str(root)),
+            bind_identity(jwt, self.alice, self.fa),
+        ):
+            result = WikiArm(0.5, context=ctx).retrieve(Query(text="alpha"), 5)
+        self.assertEqual([item.id for item in result.items], [])
 
     def test_semantic_arm_hides_legacy_unscoped_entities_in_jwt(self) -> None:
         now = "2026-06-01T00:00:00"

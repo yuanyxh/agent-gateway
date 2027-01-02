@@ -96,14 +96,33 @@ def _visible(
     return True
 
 
-def _prune(directory: str) -> None:
+def _prune(directory: str, context: Any = None) -> None:
     try:
         cutoff = datetime.now().timestamp() - _RETENTION_DAYS * 86400
+        from agent_gateway.core import config
+        from agent_gateway.core.tenant import current_tenant_context
+        from agent_gateway.services.archive.retention import ArchiveManager, ArchiveSpec
+
+        ctx = context if context is not None else current_tenant_context()
+        enabled = config.archive_enabled(ctx)
+        manager = ArchiveManager(ctx) if enabled else None
         for name in os.listdir(directory):
             if not name.endswith(".jsonl"):
                 continue
             path = os.path.join(directory, name)
-            if os.path.getmtime(path) < cutoff:
+            if os.path.getmtime(path) >= cutoff:
+                continue
+            if manager is not None:
+                spec = ArchiveSpec(
+                    name="retrieval_trace",
+                    kind="file",
+                    source=path,
+                    scope_id=os.path.basename(directory),
+                )
+                result = manager.archive_file(spec, path)
+                if result.get("error"):
+                    continue
+            else:
                 os.unlink(path)
     except OSError:
         pass

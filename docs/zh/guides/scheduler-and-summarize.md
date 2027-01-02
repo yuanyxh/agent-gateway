@@ -98,13 +98,11 @@ python -c "import sys; from agent_gateway.services.summarize.summarize import ma
 | `summary.memoryQuality.minLen` | `15` | 记忆质量过滤最小长度 |
 | `notes.dir` | 空 | 笔记根目录，空时取 `<GATEWAY_HOME>/notes`；环境变量 `NOTES_DIR` |
 | `notes.excludeTags` | `[]` | 排除标签，环境变量 `SUMMARY_EXCLUDE_TAGS`（逗号分隔） |
-| `notes.excludeDirs` | `[]` | 扫描时跳过的目录名，环境变量 `NOTE_EXCLUDE_DIRS`（JSON 数组） |
-| `notes.extensions` | `[]` | 扫描扩展名，空时使用 `.md`；环境变量 `NOTE_EXTENSIONS`（JSON 数组） |
 
 输出与排错：
 
 - 文章位于笔记目录的 `wiki/`（带页面元信息头），规则源位于 `wiki/Rules/norms_*.rules`，编译产物位于 `wiki/Rules/norms_*.md`；标准输出打印 `WIKI_ADAPTER=` 与 `RULES_ADAPTER=` 的机器可读报告。
-- 错误日志为 `<笔记目录>/pipeline_error_log.jsonl`，每行记录一条带 UTC 时间的错误。
+- 错误日志为 `<GATEWAY_CACHE>/pipeline_error_log.jsonl`，每行记录一条带 UTC 时间的错误。
 - 运行器状态与快照位于租户状态的 `maintenance/` 目录，租约由其锁文件维护；回滚用 `agent-gateway maintenance rollback`。
 - 部分分组失败时不会标记 processed，下一轮会重试未消费的记忆；git 失败不回滚已写入文章，错误写入错误日志。
 

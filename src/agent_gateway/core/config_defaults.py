@@ -24,7 +24,6 @@ RETRIEVAL_DEFAULTS: dict[str, Any] = {
     "recall.floorFallbackRatio": 0.9,
     "recall.floorFallback.enabled": True,
     "recall.hotLiteralCoverage": 0.5,
-    "recall.notesSemanticCandidates": 6,
     "recall.heatBase": 0.8,
     "recall.heatWeight": 0.2,
     "associative.hopDecay": 0.75,
@@ -246,4 +245,20 @@ class AnchorRelevanceConfig:
 PROXY_PRICING_DEFAULTS: dict[str, Any] = {
     "currencySymbol": "¥",
     "models": [],
+}
+
+CACHE_ALERT_DEFAULTS: dict[str, Any] = {
+    "enabled": True,
+    "thresholdPct": 90.0,
+    "minRequests": 20,
+    "warmupMinutes": 30,
+    "cooldownMinutes": 60,
+}
+
+ARCHIVE_DEFAULTS: dict[str, Any] = {
+    "enabled": True,
+    "retentionDays": 365,
+    "maxSeconds": 120,
+    "maxRows": 20000,
+    "maxBytes": 50 * 1024 * 1024,
 }

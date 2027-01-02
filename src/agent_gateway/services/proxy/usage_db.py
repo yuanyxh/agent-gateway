@@ -32,6 +32,44 @@ from agent_gateway.services.proxy.usage_constants import (
 )
 
 
+def _archive_before_delete(
+    spec_name: str,
+    conn: Any,
+    table: str,
+    cutoff: str,
+    context: TenantContext | None,
+    *,
+    time_column: str = "timestamp",
+) -> bool:
+    from agent_gateway.core import config as core_config
+    from agent_gateway.services.archive.retention import ArchiveManager, ArchiveSpec
+
+    ctx = context if context is not None else TenantContext.default_local()
+    if not core_config.archive_enabled(ctx):
+        return True
+    try:
+        result = ArchiveManager(ctx).archive_table_cutoff(
+            ArchiveSpec(name=spec_name, kind="rows", source=table),
+            conn,
+            table,
+            cutoff,
+            time_column=time_column,
+        )
+        if result.get("error"):
+            return False
+        remaining = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {time_column} < ?", (cutoff,)
+        ).fetchone()[0]
+        return int(remaining) == 0
+    except Exception as exc:  # noqa: BLE001 - never delete without a verified archive
+        logger.warning(
+            json.dumps(
+                {"msg": "archive_cleanup_failed", "table": table, "error": str(exc)}
+            )
+        )
+        return False
+
+
 def _tenant_id(context: TenantContext | None = None) -> str:
     bound = context or current_tenant_context()
     return str(bound.tenant_id if bound is not None else "local")
@@ -274,8 +312,9 @@ def init_db(context: TenantContext | None = None) -> None:
     cutoff = (
         datetime.now(timezone.utc) - timedelta(days=API_USAGE_RETENTION_DAYS)
     ).isoformat()
-    conn.execute("DELETE FROM api_usage WHERE timestamp < ?", (cutoff,))
-    conn.commit()
+    if _archive_before_delete("api_usage", conn, "api_usage", cutoff, context):
+        conn.execute("DELETE FROM api_usage WHERE timestamp < ?", (cutoff,))
+        conn.commit()
     conn.close()
 
 
@@ -512,8 +551,11 @@ def init_tool_output_db(context: TenantContext | None = None) -> None:
     cutoff = (
         datetime.now(timezone.utc) - timedelta(days=TOOL_OUTPUT_RETENTION_DAYS)
     ).isoformat()
-    conn.execute("DELETE FROM tool_output_log WHERE timestamp < ?", (cutoff,))
-    conn.commit()
+    if _archive_before_delete(
+        "tool_output_log", conn, "tool_output_log", cutoff, context
+    ):
+        conn.execute("DELETE FROM tool_output_log WHERE timestamp < ?", (cutoff,))
+        conn.commit()
     conn.close()
 
 
@@ -576,6 +618,7 @@ def record_gateway_log(
                     datetime.now(timezone.utc)
                     - timedelta(days=GATEWAY_LOG_RETENTION_DAYS)
                 ).isoformat()
-                c.execute("DELETE FROM gateway_log WHERE timestamp < ?", (cutoff,))
+                if _archive_before_delete("gateway_log", c, "gateway_log", cutoff, ctx):
+                    c.execute("DELETE FROM gateway_log WHERE timestamp < ?", (cutoff,))
     except Exception:
         pass

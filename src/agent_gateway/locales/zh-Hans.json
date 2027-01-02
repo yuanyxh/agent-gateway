@@ -56,5 +56,6 @@
   "proxy.note.empty": "无改写",
   "proxy.note.part.output_filter": "Bash 过滤",
   "proxy.note.part.tool_output_dedup": "工具输出去重",
-  "proxy.note.cost": "{model} - 已使用 {cost}{symbol}"
+  "proxy.note.cost": "{model} - 已使用 {cost}{symbol}",
+  "proxy.note.cache_warning": "(缓存率<={threshold}%)"
 }

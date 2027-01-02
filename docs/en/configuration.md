@@ -235,8 +235,6 @@ Anchor validation, profile summaries, and recall injection are covered in [Memor
 | --- | --- | --- |
 | `notes.dir` | `<GATEWAY_HOME>/notes` | Notes directory; env `NOTES_DIR` |
 | `notes.excludeTags` | `[]` | Tags excluded from summaries and knowledge consolidation; env `SUMMARY_EXCLUDE_TAGS` (CSV) |
-| `notes.excludeDirs` | `[]` | Directory names skipped when scanning notes; env `NOTE_EXCLUDE_DIRS` (JSON) |
-| `notes.extensions` | Built-in set | Note extensions; empty uses `.md`, `.txt`, `.py`, `.yaml`, `.yml`, `.json`, `.toml`; env `NOTE_EXTENSIONS` (JSON) |
 
 ## Search
 

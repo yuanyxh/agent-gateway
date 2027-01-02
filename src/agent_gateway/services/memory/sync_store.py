@@ -849,6 +849,38 @@ class SyncStore:
             ).fetchone()
         return _scan_dict(row) if row is not None else None
 
+    def _archive_prune_rows(
+        self,
+        connection: sqlite3.Connection,
+        sql: str,
+        params: tuple[Any, ...],
+        reason: str,
+    ) -> bool:
+        from agent_gateway.core import config
+        from agent_gateway.services.archive.retention import (
+            ArchiveManager,
+            ArchiveSpec,
+        )
+
+        if not config.archive_enabled(self.context):
+            return True
+        cur = connection.execute(sql, params)
+        columns = [d[0] for d in (cur.description or ())]
+        rows = [dict(zip(columns, row)) for row in cur.fetchall()]
+        if not rows:
+            return True
+        result = ArchiveManager(self.context).archive_batch(
+            ArchiveSpec(
+                name="projection_history",
+                kind="rows",
+                source=storage.MEMORY_SYNC_DB,
+                scope_id=self._scope_id(),
+            ),
+            rows,
+            meta={"reason": reason},
+        )
+        return not result.get("error")
+
     def prune_history(
         self,
         *,
@@ -937,29 +969,50 @@ class SyncStore:
                                 )
                             for layer, source_ids in by_layer.items():
                                 placeholders = ",".join("?" for _ in source_ids)
-                                summary["scan_seen"] = int(summary["scan_seen"]) + int(
-                                    connection.execute(
-                                        "DELETE FROM memory_projection_scan_seen "
-                                        f"WHERE scan_id=? AND layer=? "
-                                        f"AND source_id IN ({placeholders})",
-                                        (scan_id, layer, *source_ids),
-                                    ).rowcount
-                                )
+                                if self._archive_prune_rows(
+                                    connection,
+                                    "SELECT * FROM memory_projection_scan_seen "
+                                    f"WHERE scan_id=? AND layer=? "
+                                    f"AND source_id IN ({placeholders})",
+                                    (scan_id, layer, *source_ids),
+                                    "scan_seen_partial",
+                                ):
+                                    summary["scan_seen"] = int(
+                                        summary["scan_seen"]
+                                    ) + int(
+                                        connection.execute(
+                                            "DELETE FROM memory_projection_scan_seen "
+                                            f"WHERE scan_id=? AND layer=? "
+                                            f"AND source_id IN ({placeholders})",
+                                            (scan_id, layer, *source_ids),
+                                        ).rowcount
+                                    )
                             batch_rows += len(segment)
                         break
-                    if seen_count:
+                    if seen_count and self._archive_prune_rows(
+                        connection,
+                        "SELECT * FROM memory_projection_scan_seen WHERE scan_id=?",
+                        (scan_id,),
+                        "scan_seen",
+                    ):
                         summary["scan_seen"] = int(summary["scan_seen"]) + int(
                             connection.execute(
                                 "DELETE FROM memory_projection_scan_seen WHERE scan_id=?",
                                 (scan_id,),
                             ).rowcount
                         )
-                    summary["scans"] = int(summary["scans"]) + int(
-                        connection.execute(
-                            "DELETE FROM memory_projection_scans WHERE scan_id=?",
-                            (scan_id,),
-                        ).rowcount
-                    )
+                    if self._archive_prune_rows(
+                        connection,
+                        "SELECT * FROM memory_projection_scans WHERE scan_id=?",
+                        (scan_id,),
+                        "scan",
+                    ):
+                        summary["scans"] = int(summary["scans"]) + int(
+                            connection.execute(
+                                "DELETE FROM memory_projection_scans WHERE scan_id=?",
+                                (scan_id,),
+                            ).rowcount
+                        )
                     batch_rows += seen_count
                     cursor_at = float(row["completed_at"])
                     cursor_id = scan_id
@@ -968,15 +1021,23 @@ class SyncStore:
                 capacity = max(0, PRUNE_MAX_ROWS_PER_BATCH - batch_rows)
                 outbox_before = int(summary["outbox_done"])
                 if capacity:
-                    summary["outbox_done"] = int(summary["outbox_done"]) + int(
-                        connection.execute(
-                            "DELETE FROM memory_projection_outbox WHERE job_id IN ("
-                            "SELECT job_id FROM memory_projection_outbox "
-                            f"WHERE state='done' AND updated_at < ? AND ({outbox_scope}) "
-                            "LIMIT ?)",
-                            (cutoff, scope, capacity),
-                        ).rowcount
+                    outbox_sql = (
+                        "job_id IN (SELECT job_id FROM memory_projection_outbox "
+                        f"WHERE state='done' AND updated_at < ? AND ({outbox_scope}) "
+                        "LIMIT ?)"
                     )
+                    if self._archive_prune_rows(
+                        connection,
+                        f"SELECT * FROM memory_projection_outbox WHERE {outbox_sql}",
+                        (cutoff, scope, capacity),
+                        "outbox_done",
+                    ):
+                        summary["outbox_done"] = int(summary["outbox_done"]) + int(
+                            connection.execute(
+                                f"DELETE FROM memory_projection_outbox WHERE {outbox_sql}",
+                                (cutoff, scope, capacity),
+                            ).rowcount
+                        )
                 connection.commit()
                 remaining_rows = int(
                     connection.execute(

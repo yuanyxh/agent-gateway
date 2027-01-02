@@ -77,8 +77,6 @@ CONFIG_ACCESSORS = {
     "log_max_size",
     "log_backup_count",
     "read_unsupported_hosts",
-    "note_exclude_dirs",
-    "note_extensions",
     "cfg_int",
     "cfg_float",
     "yaml_value",
@@ -100,10 +98,8 @@ ENV_KEYS = {
 
 
 def _is_pure_setting_name(name: str) -> bool:
-    return (
-        name.endswith(("_FIELD", "_MASK"))
-        or name.startswith(("STATUS_", "ERR_", "PROCESSED_"))
-        or name == "DEFAULT_NOTE_EXTENSIONS"
+    return name.endswith(("_FIELD", "_MASK")) or name.startswith(
+        ("STATUS_", "ERR_", "PROCESSED_")
     )
 
 

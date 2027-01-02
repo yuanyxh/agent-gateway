@@ -31,7 +31,6 @@ from agent_gateway.services.summarize.storage import (
     git_commit,
     pending_cold_sync_blocks,
     retry_pending_cold_syncs,
-    scan_notes_structure,
     warn_dead_letters,
 )
 from agent_gateway.services.summarize.summary_rules import _run_phase3
@@ -155,12 +154,11 @@ def phase_wiki_write(
     memories = _fetch_filtered(today)
     if not memories:
         return {"skipped": "no_memories"}
-    dir_tree = scan_notes_structure(sum_constants.notes_dir_path())
     groups, agg_rounds = _run_aggregate_v2(memories)
     if not groups:
         return {"skipped": "no_groups"}
     _cache_groups(groups, today_str, context)
-    writes, refine_stats = _run_refine(groups, dir_tree)
+    writes, refine_stats = _run_refine(groups)
     print("REFINE_STATS=" + json.dumps(refine_stats, ensure_ascii=False, default=str))
     if not writes and not _all_groups_written(writes, refine_stats):
         return {"skipped": "refine_failed"}

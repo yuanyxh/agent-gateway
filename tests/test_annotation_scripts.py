@@ -186,8 +186,6 @@ class WriteFloorsTest(unittest.TestCase):
                 "hot": 0.9,
                 "cold": 0.8,
                 "expanded": 0.8,
-                "notes_coverage": 0.6,
-                "notes_semantic": 0.4,
             }
         }
         with tempfile.TemporaryDirectory() as root:
@@ -200,7 +198,6 @@ class WriteFloorsTest(unittest.TestCase):
         self.assertEqual(data["calib_test"]["hot"], 0.62)
         self.assertEqual(data["calib_test"]["cold"], 0.55)
         self.assertEqual(data["calib_test"]["expanded"], 0.55)
-        self.assertEqual(data["calib_test"]["notes_coverage"], 0.5)
 
     def test_unknown_key_refuses_to_write(self) -> None:
         table: dict[str, dict[str, float | None]] = {
@@ -208,8 +205,6 @@ class WriteFloorsTest(unittest.TestCase):
                 "hot": 0.9,
                 "cold": None,
                 "expanded": 0.8,
-                "notes_coverage": 0.6,
-                "notes_semantic": 0.4,
             }
         }
         with tempfile.TemporaryDirectory() as root:

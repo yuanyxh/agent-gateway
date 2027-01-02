@@ -20,7 +20,6 @@ from agent_gateway.core import (  # noqa: E402
     embedder as server_embed,
     runtime_state as server_state,
 )
-from agent_gateway.core.settings import NotesSettings  # noqa: E402
 from agent_gateway.services.mcp import server_memory  # noqa: E402
 from agent_gateway.services.mcp import server_recall_tools  # noqa: E402
 from agent_gateway.services.memory import hot as memory_hot  # noqa: E402
@@ -35,8 +34,6 @@ FLOORS = {
     "hot": 0.68,
     "cold": 0.56,
     "expanded": 0.56,
-    "notes_coverage": 0.60,
-    "notes_semantic": 0.40,
 }
 
 
@@ -55,23 +52,18 @@ class NoteNeedleTest(unittest.TestCase):
         self.assertEqual(memory_hot._note_needles("中"), [])
 
 
-class NotesCoverageTest(unittest.TestCase):
-    def test_requires_most_terms_not_any_one(self) -> None:
+class WikiFallbackTest(unittest.TestCase):
+    def test_plain_notes_are_not_returned(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             Path(root, "full.md").write_text(
                 "RSS 治理 日报 规则 改进", encoding="utf-8"
             )
-            Path(root, "partial.md").write_text("RSS 日报", encoding="utf-8")
-            notes = NotesSettings(
-                notes_dir=root, exclude_dirs=frozenset(), extensions=(".md",)
-            )
-            with mock.patch.object(recall_arms, "_notes", return_value=notes):
-                arm = recall_arms.NotesArm(min_coverage=FLOORS["notes_coverage"])
-                result = arm.retrieve(Query(text="RSS 治理 日报 规则 改进"), limit=5)
+            with mock.patch("agent_gateway.core.config.notes_dir", return_value=root):
+                from agent_gateway.services.retrieval.arms.wiki import WikiArm
 
-        self.assertEqual([item.id for item in result.items], ["notes:full.md"])
-        self.assertAlmostEqual(result.items[0].score, 0.6)
-        self.assertEqual(result.items[0].extra["heat_score"], 1.0)
+                arm = WikiArm(min_coverage=0.0)
+                result = arm.retrieve(Query(text="RSS 治理 日报 规则 改进"), limit=5)
+        self.assertEqual([item.id for item in result.items], [])
 
 
 class FakeColdQdrant:
@@ -156,73 +148,6 @@ class ColdScoreSerializationTest(unittest.TestCase):
         self.assertAlmostEqual(result.items[0].score, 0.8)
 
 
-class NotesSemanticFilterTest(unittest.TestCase):
-    def _items(self) -> list[RetrievedItem]:
-        return [
-            RetrievedItem(
-                id="keep",
-                kind="note",
-                score=0.6,
-                score_kind="lexical",
-                content="on topic",
-            ),
-            RetrievedItem(
-                id="drop", kind="note", score=0.6, score_kind="lexical", content="noise"
-            ),
-        ]
-
-    def test_drops_snippet_below_semantic_floor(self) -> None:
-        arm = recall_arms.NotesArm(min_coverage=0.0, min_semantic=0.4)
-        with (
-            mock.patch.object(
-                server_embed,
-                "embed_query",
-                return_value=np.array([1.0, 0.0], dtype=np.float32),
-            ),
-            mock.patch.object(
-                server_embed,
-                "embed_texts",
-                return_value=[
-                    np.array([1.0, 0.0], dtype=np.float32),
-                    np.array([0.0, 1.0], dtype=np.float32),
-                ],
-            ),
-        ):
-            kept = arm._semantic_filter("q", self._items())
-
-        self.assertEqual([item.id for item in kept], ["keep"])
-
-    def test_disabled_floor_keeps_everything(self) -> None:
-        arm = recall_arms.NotesArm(min_coverage=0.0, min_semantic=0.0)
-        items = self._items()
-        self.assertEqual(arm._semantic_filter("q", items), items)
-
-    def test_semantic_filter_embeds_full_content(self) -> None:
-        long_text = "x" * 600
-        items = [
-            RetrievedItem(
-                id="one",
-                kind="note",
-                score=0.6,
-                score_kind="lexical",
-                content=long_text,
-            )
-        ]
-        arm = recall_arms.NotesArm(min_coverage=0.0, min_semantic=0.4)
-        embed = mock.Mock(return_value=[np.array([1.0, 0.0], dtype=np.float32)])
-        with (
-            mock.patch.object(
-                server_embed,
-                "embed_query",
-                return_value=np.array([1.0, 0.0], dtype=np.float32),
-            ),
-            mock.patch.object(server_embed, "embed_texts", embed),
-        ):
-            arm._semantic_filter("q", items)
-
-        self.assertEqual(embed.call_args.args[0], [long_text])
-
-
 class FakeHotMemory:
     def __init__(self, results: list[dict[str, Any]]) -> None:
         self.results = results
@@ -304,15 +229,7 @@ class RecallHandlerTest(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(server_state, "get_hot_memory", return_value=hot),
                 mock.patch.object(server_state, "get_qdrant", return_value=None),
                 mock.patch.object(server_embed, "embed_query", return_value=None),
-                mock.patch.object(
-                    recall_arms,
-                    "_notes",
-                    return_value=NotesSettings(
-                        notes_dir=root,
-                        exclude_dirs=frozenset(),
-                        extensions=(".md",),
-                    ),
-                ),
+                mock.patch("agent_gateway.core.config.notes_dir", return_value=root),
                 mock.patch.object(
                     server_recall_tools, "expand_episodes", return_value=related or []
                 ),

@@ -1,6 +1,6 @@
 # Retrieval
 
-Behind `recall` is a hybrid retrieval pipeline that works out of the box: it fuses hot and cold semantic search, lexical fallback, notes, entity aliases, and associative spreading, then deduplicates and reranks the results.
+Behind `recall` is a hybrid retrieval pipeline that works out of the box: it fuses hot and cold semantic search, lexical fallback, wiki claims, entity aliases, and associative spreading, then deduplicates and reranks the results.
 
 This guide covers recall parameters, tuning entry points, diagnosis, and calibration. Make sure the memory system is available (see [Memory](memory.md)).
 
@@ -12,7 +12,7 @@ This guide covers recall parameters, tuning entry points, diagnosis, and calibra
 | Cold semantics | Cold knowledge vectors | Search consolidated knowledge and summaries |
 | Lexical fallback | Active memory text | Keyword and CJK token matching; scored below the semantic floor and used as fallback only |
 | Entity aliases | Entity and alias tables | Direct hits when the query matches an alias |
-| Notes | Configured notes directory | Lexical coverage and semantic fallback |
+| Wiki | `wiki/` under the notes root | Runs only when memory returns nothing; active attributed claims only |
 | Associative spreading | Neurons and synapses | Multi-hop expansion from seed memories along synapses |
 
 Local reranking is on by default. When the reranker is unavailable or fails, retrieval falls back to fused ranking without failing. A lexical hit rejected by the reranker can still be kept as a fallback hit, in which case the overall result counts as a weak hit rather than a semantic confirmation.
@@ -68,7 +68,7 @@ memory:
 | --- | --- |
 | `retrieval.pipeline.*` | Per-arm limits, term variants, field boosts, and rerank rescue switches |
 | `retrieval.lexical.*` | Lexical fallback switch, score range, and distinctiveness limits |
-| `retrieval.recall.*` | Floor fallback ratio, notes lexical coverage, notes semantic candidates, and heat weight |
+| `retrieval.recall.*` | Floor fallback ratio and heat weight |
 | `retrieval.associative.*` | Associative hop decay, visit limits, edges per neuron, and tier penalties |
 | `retrieval.mode` | Default retrieval mode: `personal`, `authorized`, or `global` |
 

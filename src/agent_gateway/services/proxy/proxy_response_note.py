@@ -37,6 +37,7 @@ from typing import Any
 
 from agent_gateway.core import config
 from agent_gateway.core.l10n import all_templates, compact_number, t
+from agent_gateway.core.tenant import TenantContext
 
 #: The line is built by joining these segments.
 SEG_JOIN = " | "
@@ -93,6 +94,15 @@ def _context_segment(
     return seg
 
 
+def cache_warning_lookup(
+    context: TenantContext | None, model: str, lang: str = "zh-Hans"
+) -> str | None:
+    """Return the cache warning suffix when today's stable rate is at or below the threshold."""
+    from agent_gateway.services.alert.cache_rate import cache_warning_text
+
+    return cache_warning_text(context, model, lang)
+
+
 def build_note(
     model: str,
     parts: list[str],
@@ -102,6 +112,7 @@ def build_note(
     *,
     cost: tuple[str, str] | None = None,
     cost_model: str = "",
+    cache_warning: str = "",
 ) -> str | None:
     """Build the appended line; None when the model name is unavailable."""
     if not model:
@@ -117,6 +128,8 @@ def build_note(
         )
     else:
         first = cost_model or model
+    if cache_warning:
+        first += cache_warning
     segs = [first]
     ctx = _context_segment(context_tokens, lang, warn_tokens)
     if ctx:
@@ -162,6 +175,15 @@ NOTE_COST_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     _cost_segment_regex(tpl) for tpl in all_templates("proxy.note.cost").values()
 )
 
+NOTE_CACHE_WARNING_RE: re.Pattern[str] = re.compile(
+    "(?:"
+    + "|".join(
+        re.escape(tpl).replace(r"\{threshold\}", r"[0-9]+(?:\.[0-9]+)?")
+        for tpl in all_templates("proxy.note.cache_warning").values()
+    )
+    + ")$"
+)
+
 
 def _is_cost_segment(segment: str) -> bool:
     return any(pattern.fullmatch(segment) for pattern in NOTE_COST_PATTERNS)
@@ -172,7 +194,7 @@ def is_note_line(line: str) -> bool:
     segs = [s.strip() for s in line.split(SEG_JOIN)]
     if len(segs) < 2:
         return False
-    first = segs[0]
+    first = NOTE_CACHE_WARNING_RE.sub("", segs[0]).strip()
     if not (_is_cost_segment(first) or _MODEL_SEG_RE.fullmatch(first)):
         return False
     body = segs[1:]
@@ -277,6 +299,7 @@ class _NoteBuilder:
         billing_provider: str = "",
         billing_model: str = "",
         note_model: str = "",
+        cache_warning_lookup: Callable[[str], str | None] | None = None,
     ):
         self._parts = parts
         self._lang = lang
@@ -285,6 +308,7 @@ class _NoteBuilder:
         self._billing_provider = billing_provider
         self._billing_model = billing_model
         self._note_model = note_model
+        self._cache_warning_lookup = cache_warning_lookup
 
     def build(self, model: str, usage: Any) -> str | None:
         display_model = model or self._note_model or self._billing_model
@@ -297,6 +321,12 @@ class _NoteBuilder:
                 cost = self._cost_lookup(self._billing_provider, cost_model)
             except Exception:  # noqa: BLE001 - note cost must not break responses
                 cost = None
+        cache_warning = ""
+        if self._cache_warning_lookup is not None:
+            try:
+                cache_warning = self._cache_warning_lookup(display_model) or ""
+            except Exception:  # noqa: BLE001 - note warning must not break responses
+                cache_warning = ""
         return build_note(
             display_model,
             self._parts,
@@ -305,6 +335,7 @@ class _NoteBuilder:
             self._warn_tokens,
             cost=cost,
             cost_model=self._note_model or cost_model,
+            cache_warning=cache_warning,
         )
 
 
@@ -393,6 +424,7 @@ class SSENoteInjector:
         billing_provider: str = "",
         billing_model: str = "",
         note_model: str = "",
+        cache_warning_lookup: Callable[[str], str | None] | None = None,
     ):
         self._builder = _NoteBuilder(
             parts,
@@ -402,6 +434,7 @@ class SSENoteInjector:
             billing_provider=billing_provider,
             billing_model=billing_model,
             note_model=note_model,
+            cache_warning_lookup=cache_warning_lookup,
         )
         self._model = ""
         self._usage: dict[str, Any] = {}
@@ -549,6 +582,7 @@ class NoteBodyBuffer:
         billing_model: str = "",
         note_model: str = "",
         api_format: str = "anthropic",
+        cache_warning_lookup: Callable[[str], str | None] | None = None,
     ):
         self._builder = _NoteBuilder(
             parts,
@@ -558,6 +592,7 @@ class NoteBodyBuffer:
             billing_provider=billing_provider,
             billing_model=billing_model,
             note_model=note_model,
+            cache_warning_lookup=cache_warning_lookup,
         )
         self._api_format = api_format
         self._raw = bytearray()
@@ -623,6 +658,7 @@ class OpenAISSEInjector:
         billing_provider: str = "",
         billing_model: str = "",
         note_model: str = "",
+        cache_warning_lookup: Callable[[str], str | None] | None = None,
     ):
         self._builder = _NoteBuilder(
             parts,
@@ -632,6 +668,7 @@ class OpenAISSEInjector:
             billing_provider=billing_provider,
             billing_model=billing_model,
             note_model=note_model,
+            cache_warning_lookup=cache_warning_lookup,
         )
         self._buf = ""
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -843,6 +880,7 @@ class ResponsesSSEInjector:
         billing_provider: str = "",
         billing_model: str = "",
         note_model: str = "",
+        cache_warning_lookup: Callable[[str], str | None] | None = None,
     ):
         self._builder = _NoteBuilder(
             parts,
@@ -852,6 +890,7 @@ class ResponsesSSEInjector:
             billing_provider=billing_provider,
             billing_model=billing_model,
             note_model=note_model,
+            cache_warning_lookup=cache_warning_lookup,
         )
         self._buf = ""
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -1183,6 +1222,7 @@ def create_sse_note_injector(
     billing_provider: str = "",
     billing_model: str = "",
     note_model: str = "",
+    cache_warning_lookup: Callable[[str], str | None] | None = None,
 ) -> SSENoteSink:
     if api_format == "openai":
         return OpenAISSEInjector(
@@ -1193,6 +1233,7 @@ def create_sse_note_injector(
             billing_provider=billing_provider,
             billing_model=billing_model,
             note_model=note_model,
+            cache_warning_lookup=cache_warning_lookup,
         )
     if api_format == "responses":
         return ResponsesSSEInjector(
@@ -1203,6 +1244,7 @@ def create_sse_note_injector(
             billing_provider=billing_provider,
             billing_model=billing_model,
             note_model=note_model,
+            cache_warning_lookup=cache_warning_lookup,
         )
     return SSENoteInjector(
         parts,

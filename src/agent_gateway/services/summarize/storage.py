@@ -568,30 +568,6 @@ def write_to_cold_layer(
         return False
 
 
-def scan_notes_structure(root: Path, max_depth: int = 3) -> str:
-    EXCLUDED = sum_constants.summary_exclude_dirs()
-
-    def _scan(dir_path: Path, depth: int = 0) -> list[str]:
-        if depth > max_depth:
-            return ["  " * depth + "  ..."]
-        lines = []
-        try:
-            for entry in sorted(dir_path.iterdir()):
-                name = entry.name
-                if name.startswith(".") or name in EXCLUDED:
-                    continue
-                if entry.is_dir():
-                    lines.append("  " * depth + f"- {name}/")
-                    lines.extend(_scan(entry, depth + 1))
-                elif entry.suffix.lower() in sum_constants.summary_note_extensions():
-                    lines.append("  " * depth + f"- {name}")
-        except PermissionError:
-            lines.append("  " * depth + t("mcp.summary.no_permission"))
-        return lines
-
-    return "\n".join(_scan(root)) if root.exists() else t("mcp.summary.empty_tree")
-
-
 def _normalize_slug(s: str) -> str:
     """Normalize a title/slug for fuzzy dedup matching."""
     # Remove parenthetical content: （...）(...)

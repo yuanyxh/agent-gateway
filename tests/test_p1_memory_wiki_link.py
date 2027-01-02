@@ -400,7 +400,6 @@ class MemoryWikiLinkTests(unittest.TestCase):
             patch.object(sediment, "_filter_processed", side_effect=lambda x: x),
             patch.object(sediment, "_filter_by_tags", side_effect=lambda x: x),
             patch.object(sediment, "_filter_memory_quality", side_effect=lambda x: x),
-            patch.object(sediment, "scan_notes_structure", return_value={}),
             patch.object(
                 sediment, "_run_aggregate_v2", return_value=([{"topic": "t"}], 1)
             ),

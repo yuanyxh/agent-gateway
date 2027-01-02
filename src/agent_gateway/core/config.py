@@ -34,7 +34,7 @@ from agent_gateway.core import config_loader, paths
 from agent_gateway.core.config_defaults import AnchorRelevanceConfig
 from agent_gateway.core.conventions import DEFAULT_PROXY_PORT
 from agent_gateway.core.llm_contract import INTERNAL_TOKEN_ENV
-from agent_gateway.core.numbers import coerce_float, coerce_int
+from agent_gateway.core.numbers import clamp_float, clamp_int, coerce_float, coerce_int
 from agent_gateway.core.tenant import (
     LOCAL_TENANT_ID,
     TenantContext,
@@ -63,8 +63,6 @@ _YAML_FALLBACKS: dict[str, tuple[str, str]] = {
     "SUMMARY_EXCLUDE_TAGS": ("notes.excludeTags", "csv"),
     "GATEWAY_LOG_MAX_SIZE": ("logging.maxSize", "text"),
     "GATEWAY_LOG_BACKUP_COUNT": ("logging.backupCount", "text"),
-    "NOTE_EXCLUDE_DIRS": ("notes.excludeDirs", "json"),
-    "NOTE_EXTENSIONS": ("notes.extensions", "json"),
     "MEMORY_PROJECTS": ("memory.projects", "json"),
     "READ_UNSUPPORTED_HOSTS": ("read.unsupportedHosts", "json"),
     "MEMORY_PROTECT_IMPORTANCE": ("memory.protectImportance", "text"),
@@ -863,6 +861,66 @@ def proxy_context_warn_tokens(context: TenantContext | None = None) -> int:
     )
 
 
+def proxy_cache_alert_enabled(context: TenantContext | None = None) -> bool:
+    return bool(yaml_value("server.proxy.cacheAlert.enabled", True, context=context))
+
+
+def proxy_cache_alert_threshold_pct(context: TenantContext | None = None) -> float:
+    return clamp_float(
+        _yaml_node("server.proxy.cacheAlert.thresholdPct", None, context),
+        90.0,
+        1.0,
+        100.0,
+    )
+
+
+def proxy_cache_alert_min_requests(context: TenantContext | None = None) -> int:
+    return clamp_int(
+        _yaml_node("server.proxy.cacheAlert.minRequests", None, context), 20, 1, 100000
+    )
+
+
+def proxy_cache_alert_warmup_minutes(context: TenantContext | None = None) -> int:
+    return clamp_int(
+        _yaml_node("server.proxy.cacheAlert.warmupMinutes", None, context), 30, 0, 1440
+    )
+
+
+def proxy_cache_alert_cooldown_minutes(context: TenantContext | None = None) -> int:
+    return clamp_int(
+        _yaml_node("server.proxy.cacheAlert.cooldownMinutes", None, context),
+        60,
+        0,
+        1440,
+    )
+
+
+def proxy_notify_macos_enabled(context: TenantContext | None = None) -> bool:
+    return bool(yaml_value("server.proxy.notify.macos", True, context=context))
+
+
+def archive_enabled(context: TenantContext | None = None) -> bool:
+    return bool(yaml_value("archive.enabled", True, context=context))
+
+
+def archive_retention_days(context: TenantContext | None = None) -> int:
+    return clamp_int(_yaml_node("archive.retentionDays", None, context), 365, 1, 36500)
+
+
+def archive_max_seconds(context: TenantContext | None = None) -> int:
+    return clamp_int(_yaml_node("archive.maxSeconds", None, context), 120, 1, 3600)
+
+
+def archive_max_rows(context: TenantContext | None = None) -> int:
+    return clamp_int(_yaml_node("archive.maxRows", None, context), 20000, 1, 1000000)
+
+
+def archive_max_bytes(context: TenantContext | None = None) -> int:
+    return clamp_int(
+        _yaml_node("archive.maxBytes", None, context), 50 * 1024 * 1024, 1024, 1024**3
+    )
+
+
 def proxy_pricing(context: TenantContext | None = None) -> dict[str, JsonValue]:
     """Per-model pricing rules as edited by the user (validated by the pricing engine)."""
     from agent_gateway.core.config_defaults import PROXY_PRICING_DEFAULTS
@@ -1254,38 +1312,6 @@ def read_unsupported_hosts(context: TenantContext | None = None) -> tuple[str, .
         if host and host not in hosts:
             hosts.append(host)
     return tuple(hosts)
-
-
-def note_exclude_dirs(context: TenantContext | None = None) -> set[str]:
-    """Note directory names to skip (JSON array). Empty = exclude nothing."""
-    names: set[str] = set()
-    for value in _json_strings(get("NOTE_EXCLUDE_DIRS", "", context=context)):
-        name = value.strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-        if name and name not in {".", ".."} and not any(c in name for c in "*?[]"):
-            names.add(name)
-    return names
-
-
-def note_extensions(
-    default: tuple[str, ...] = (),
-    *,
-    context: TenantContext | None = None,
-) -> tuple[str, ...]:
-    """Note file extensions (JSON array). Empty/invalid = ``default``."""
-    out: list[str] = []
-    for value in _json_strings(get("NOTE_EXTENSIONS", "", context=context)):
-        ext = value.strip().lower()
-        if ext.startswith("*."):
-            ext = ext[1:]
-        if not ext:
-            continue
-        if not ext.startswith("."):
-            ext = "." + ext
-        if ext == "." or any(c in ext for c in "*?[]/\\"):
-            continue
-        if ext not in out:
-            out.append(ext)
-    return tuple(out) or tuple(default)
 
 
 def auth_mode(context: TenantContext | None = None) -> str:

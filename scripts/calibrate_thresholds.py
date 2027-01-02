@@ -6,7 +6,7 @@ model is not transferable. Set the semantic floors to 0 first (so recall returns
 unfiltered candidates), then measure and write:
 
     POST /api/retrieval/rebuild                     # rebuild indexes
-    set hot / cold / expanded / notes_semantic to 0 # in the override file
+    set hot / cold / expanded to 0 # in the override file
     python scripts/calibrate_thresholds.py --write
 
 `--write` targets `gateway_home()/retrieval_thresholds.json`, so run it with the
@@ -146,8 +146,6 @@ def write_floors(tag: str, chosen: dict[str, float]) -> Path | None:
         "hot": float(hot),
         "cold": float(cold),
         "expanded": float(cold),
-        "notes_coverage": 0.50,
-        "notes_semantic": round(float(cold) * 0.65, 3),
     }
     path = override_path()
     data: dict[str, Any] = (

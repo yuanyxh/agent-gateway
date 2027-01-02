@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent_gateway.core import config as gateway_config
 from agent_gateway.core.observability import Event
 import json
 import sqlite3
@@ -269,6 +270,20 @@ async def record_usage(
 
             invalidate_usage_cost_cache()
         except Exception:  # noqa: BLE001 - cache invalidation must not break recording
+            pass
+        try:
+            import asyncio
+
+            from agent_gateway.services.alert.cache_rate import CacheRateMonitor
+            from agent_gateway.services.alert.runtime import get_alert_registry
+
+            if gateway_config.proxy_cache_alert_enabled(ctx):
+
+                def _evaluate() -> None:
+                    CacheRateMonitor(get_alert_registry(ctx)).on_usage(ctx, model)
+
+                await asyncio.to_thread(_evaluate)
+        except Exception:  # noqa: BLE001 - alert evaluation must not break recording
             pass
         logger.info(
             json.dumps(

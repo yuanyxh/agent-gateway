@@ -563,7 +563,7 @@ class SummarizeStage4Tests(unittest.TestCase):
             ),
             mock.patch.object(summarize_refine, "write_error_log"),
         ):
-            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}], "")
+            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}])
         self.assertEqual(stats["kw_empty"], 1)
         self.assertEqual(stats["failed_groups"], 0)
         self.assertEqual(stats["completed"], 1)
@@ -591,7 +591,7 @@ class SummarizeStage4Tests(unittest.TestCase):
             mock.patch.object(summarize_refine, "_gen_new", return_value=None),
             mock.patch.object(summarize_refine, "write_error_log"),
         ):
-            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}], "")
+            _, stats = summarize_refine._run_refine([{"topic": "t", "facts": "f"}])
         self.assertEqual(stats["gen_fail"], 1)
         self.assertEqual(stats["failed_groups"], 1)
 
@@ -635,7 +635,6 @@ class SummarizeStage4Tests(unittest.TestCase):
                 mock.patch.object(
                     sediment, "_filter_memory_quality", side_effect=lambda x: x
                 ),
-                mock.patch.object(sediment, "scan_notes_structure", return_value=""),
                 mock.patch.object(
                     sediment,
                     "_run_aggregate_v2",
@@ -644,7 +643,7 @@ class SummarizeStage4Tests(unittest.TestCase):
                 mock.patch.object(
                     sediment,
                     "_run_refine",
-                    side_effect=lambda groups, tree: (make_write(), stats()),
+                    side_effect=lambda groups: (make_write(), stats()),
                 ),
                 mock.patch.object(
                     sediment,

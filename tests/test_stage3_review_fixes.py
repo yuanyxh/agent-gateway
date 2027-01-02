@@ -126,10 +126,6 @@ class WriterSafetyTests(unittest.TestCase):
             " ",
         ):
             self.assertEqual(summarize_writer._sanitize_new_dir(bad), "", bad)
-        with mock.patch.object(
-            sum_constants, "summary_exclude_dirs", return_value={"skip"}
-        ):
-            self.assertEqual(summarize_writer._sanitize_new_dir("skip"), "")
         self.assertEqual(summarize_writer._sanitize_new_dir("安全目录"), "安全目录")
 
     def test_inside_extracts_rejects_outside_root_and_symlink(self) -> None:
@@ -926,10 +922,6 @@ class StoreConsistencyTests(unittest.TestCase):
                 mock.patch.object(
                     sum_constants, "extracts_dir", return_value=tmp_extracts
                 ),
-                mock.patch.object(
-                    sum_constants, "notes_dir_path", return_value=self.root / "notes"
-                ),
-                mock.patch.object(sediment, "scan_notes_structure", return_value=""),
                 mock.patch.object(
                     sediment,
                     "fetch_memories",

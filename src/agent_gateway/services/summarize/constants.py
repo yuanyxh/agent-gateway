@@ -11,8 +11,6 @@ from agent_gateway.core.config import (
     cfg_int,
     data_dir,
     llm_timeout,
-    note_exclude_dirs,
-    note_extensions,
     notes_dir,
 )
 from agent_gateway.core.l10n import all_templates
@@ -48,14 +46,6 @@ def cold_sync_db() -> Path:
 
 def memory_server_url() -> str:
     return os.environ.get("MEMORY_SERVER_URL", "")
-
-
-def summary_exclude_dirs() -> set[str]:
-    return note_exclude_dirs()
-
-
-def summary_note_extensions() -> tuple[str, ...]:
-    return note_extensions((".md",))
 
 
 def summary_memory_days() -> int:

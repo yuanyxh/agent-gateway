@@ -44,6 +44,29 @@ class UsageRetentionTest(unittest.TestCase):
         conn.close()
         self.assertEqual(stamps, [recent])
 
+    def test_api_usage_budget_truncation_preserves_unarchived_rows(self) -> None:
+        from agent_gateway.core.tenant import TenantContext
+        from agent_gateway.services.archive.retention import ArchiveManager
+
+        ctx = TenantContext("local", "", self.tmp)
+        usage_db.init_db(ctx)
+        expired = (datetime.now(timezone.utc) - timedelta(days=120)).isoformat()
+        with sqlite3.connect(self.usage) as conn:
+            conn.executemany(
+                "INSERT INTO api_usage(timestamp) VALUES (?)", [(expired,)] * 20
+            )
+        with mock.patch(
+            "agent_gateway.services.archive.retention.config.archive_max_rows",
+            return_value=5,
+        ):
+            usage_db.init_db(ctx)
+        with sqlite3.connect(self.usage) as conn:
+            remaining = conn.execute("SELECT COUNT(*) FROM api_usage").fetchone()[0]
+        ledger = ArchiveManager(ctx)._load_ledger()
+        archived = sum(int(e.get("rows", 0)) for e in ledger["entries"])
+        self.assertEqual(archived, 5)
+        self.assertEqual(remaining, 15)
+
     def test_api_usage_migration_adds_requested_model(self) -> None:
         conn = sqlite3.connect(self.usage)
         conn.execute(

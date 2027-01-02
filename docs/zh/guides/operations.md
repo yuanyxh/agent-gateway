@@ -95,6 +95,10 @@ PYTHONPATH=src .venv/bin/python -m agent_gateway.services.memory.snapshot restor
 2. 复制 `agent-gateway.yaml`、`projects.json`、`memory_graph.sqlite`、`data/`、上述状态文件与 `notes/`。
 3. 备份本地 Qdrant 目录，或停止服务后导出记忆快照并运行 `validate` 确认完整。
 
+## 归档保留
+
+到期清理不再直接删除源数据：先导出为带 SHA-256 校验的 tar.gz 归档包，校验通过后才删源；归档包在 `archive.retentionDays`（默认 365 天）到期后移入废纸篓。归档按租户根隔离，超预算时按账本游标续跑；可用 `scripts/restore_archive.py --archive <包路径>` 预览内容，加 `--apply --db <库路径>` 按白名单回灌。校验失败时保留源数据并标记损坏包。
+
 ## 数据迁移与升级
 
 ### 升级步骤

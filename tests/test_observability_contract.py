@@ -1170,7 +1170,10 @@ class QualityGraphSummarizeRetrievalCaptureTest(unittest.TestCase):
     def test_summarize_error_log(self) -> None:
         from agent_gateway.services.summarize import summary_llm
 
+        from agent_gateway.core.paths import gateway_cache
+
         self.assertEqual(summary_llm.error_log_path().name, "pipeline_error_log.jsonl")
+        self.assertEqual(summary_llm.error_log_path().parent, gateway_cache())
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "errors.jsonl"
             with mock.patch.object(summary_llm, "error_log_path", return_value=path):

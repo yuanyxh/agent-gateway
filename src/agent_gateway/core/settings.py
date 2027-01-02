@@ -45,16 +45,6 @@ ERR_VALUE_INVALID = "value must be 0 (reset) or 1 (set)"
 ERR_BIT_VALUE_NOT_INT = "bit/value must be integers"
 ERR_HOT_LAYER_NOT_READY = "Hot layer not initialized"
 
-DEFAULT_NOTE_EXTENSIONS: tuple[str, ...] = (
-    ".md",
-    ".txt",
-    ".py",
-    ".yaml",
-    ".yml",
-    ".json",
-    ".toml",
-)
-
 
 def err_bit_out_of_range(bit: int | None = None) -> str:
     """Out-of-range text for bit; the actual value is appended when provided."""
@@ -268,13 +258,7 @@ class SummarySettings:
 @dataclass(frozen=True)
 class NotesSettings:
     notes_dir: str
-    exclude_dirs: frozenset[str]
-    extensions: tuple[str, ...]
 
     @classmethod
     def from_config(cls, context: TenantContext) -> NotesSettings:
-        return cls(
-            notes_dir=config.notes_dir(context),
-            exclude_dirs=frozenset(config.note_exclude_dirs(context)),
-            extensions=config.note_extensions(DEFAULT_NOTE_EXTENSIONS, context=context),
-        )
+        return cls(notes_dir=config.notes_dir(context))

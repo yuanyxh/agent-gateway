@@ -64,8 +64,9 @@ def _now_iso() -> str:
 
 
 class QualityStore:
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str, context: Any = None):
         self.db_path = db_path
+        self.context = context
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._writes = 0
@@ -291,22 +292,71 @@ class QualityStore:
         ).isoformat()
         now = _now_iso()
 
+        def _archive(
+            conn: sqlite3.Connection, cur: sqlite3.Cursor, reason: str
+        ) -> bool:
+            from agent_gateway.core import config as core_config
+            from agent_gateway.core.tenant import (
+                TenantContext,
+                current_tenant_context,
+            )
+            from agent_gateway.services.archive.retention import (
+                ArchiveManager,
+                ArchiveSpec,
+            )
+
+            bound = self.context or current_tenant_context()
+            db_parent = Path(self.db_path).resolve().parent
+            if bound is not None and Path(bound.root).resolve() == db_parent:
+                ctx = bound
+            elif db_parent == Path(TenantContext.default_local().root).resolve():
+                ctx = TenantContext.default_local()
+            else:
+                logger.warning("quality archive skipped: context not bound to db path")
+                return False
+            if not core_config.archive_enabled(ctx):
+                return True
+            columns = [d[0] for d in (cur.description or ())]
+            rows = [dict(zip(columns, row)) for row in cur.fetchall()]
+            if not rows:
+                return True
+            result = ArchiveManager(ctx).archive_batch(
+                ArchiveSpec(
+                    name="quality_events",
+                    kind="rows",
+                    source="quality.db",
+                    scope_id=reason,
+                ),
+                rows,
+                meta={"reason": reason},
+            )
+            return not result.get("error")
+
         def op(conn: sqlite3.Connection) -> dict[str, int]:
             cache_deleted = conn.execute(
                 "DELETE FROM quality_cache WHERE expires_at <= ?", (now,)
             ).rowcount
-            events_deleted = conn.execute(
-                "DELETE FROM quality_events WHERE created_at < ?", (cutoff,)
-            ).rowcount
+            expired = conn.execute(
+                "SELECT * FROM quality_events WHERE created_at < ?", (cutoff,)
+            )
+            events_deleted = 0
+            if _archive(conn, expired, "expired"):
+                events_deleted = conn.execute(
+                    "DELETE FROM quality_events WHERE created_at < ?", (cutoff,)
+                ).rowcount
             total = conn.execute("SELECT COUNT(*) FROM quality_events").fetchone()[0]
             if total > MAX_EVENT_ROWS:
                 excess = total - MAX_EVENT_ROWS
-                cur = conn.execute(
-                    "DELETE FROM quality_events WHERE id IN ("
-                    "SELECT id FROM quality_events ORDER BY id ASC LIMIT ?)",
-                    (excess,),
+                oldest = conn.execute(
+                    "SELECT * FROM quality_events ORDER BY id ASC LIMIT ?", (excess,)
                 )
-                events_deleted += cur.rowcount
+                if _archive(conn, oldest, "overflow"):
+                    cur = conn.execute(
+                        "DELETE FROM quality_events WHERE id IN ("
+                        "SELECT id FROM quality_events ORDER BY id ASC LIMIT ?)",
+                        (excess,),
+                    )
+                    events_deleted += cur.rowcount
             conn.commit()
             return {
                 "cache_deleted": cache_deleted or 0,

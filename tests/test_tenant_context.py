@@ -52,8 +52,6 @@ CONFIG_KEYS = (
     "FASTEMBED_CACHE_PATH",
     "EMBEDDER_MODEL",
     "NOTES_DIR",
-    "NOTE_EXTENSIONS",
-    "NOTE_EXCLUDE_DIRS",
     "MODEL_PROXY_PROVIDERS",
     "MODEL_PROXY_CLASSIFIER_MODEL",
     "MODEL_PROXY_CONTEXT_WARN",
@@ -75,8 +73,6 @@ memory:
     max: {2.0 if tag == "a" else 4.0}
 notes:
   dir: "{root}/notes-{tag}"
-  excludeDirs: ["Archive-{tag}"]
-  extensions: [".md", ".{tag}"]
 server:
   proxy:
     classifierModel: "clf-{tag}"
@@ -269,10 +265,6 @@ class TenantConfigIsolationTest(unittest.TestCase):
                 self.assertEqual(
                     NotesSettings.from_config(a).notes_dir,
                     f"{a.root}/notes-a",
-                )
-                self.assertEqual(NotesSettings.from_config(a).extensions, (".md", ".a"))
-                self.assertEqual(
-                    NotesSettings.from_config(b).exclude_dirs, frozenset({"Archive-b"})
                 )
                 self.assertEqual(MemoryTuning.from_config(a).heat_max, 2.0)
                 self.assertEqual(MemoryTuning.from_config(b).heat_max, 4.0)

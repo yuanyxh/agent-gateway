@@ -56,5 +56,6 @@
   "proxy.note.empty": "no rewrite",
   "proxy.note.part.output_filter": "bash filter",
   "proxy.note.part.tool_output_dedup": "tool output dedup",
-  "proxy.note.cost": "{model} - {cost}{symbol} used today"
+  "proxy.note.cost": "{model} - {cost}{symbol} used today",
+  "proxy.note.cache_warning": "(cache<={threshold}%)"
 }

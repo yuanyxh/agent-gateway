@@ -297,14 +297,7 @@ def _merge_into_file(
 def _sanitize_new_dir(dir_name: str) -> str:
     """Return one safe directory name; reject separators, dot segments and traversal."""
     raw = str(dir_name or "").strip()
-    if (
-        not raw
-        or "/" in raw
-        or "\\" in raw
-        or "\x00" in raw
-        or raw in (".", "..")
-        or raw in sum_constants.summary_exclude_dirs()
-    ):
+    if not raw or "/" in raw or "\\" in raw or "\x00" in raw or raw in (".", ".."):
         if raw:
             logger.warning(f"unsafe new directory {dir_name!r}, using wiki root")
         return ""

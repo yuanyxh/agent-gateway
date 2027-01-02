@@ -49,9 +49,9 @@ from agent_gateway.services.retrieval.arms.lexical import LexicalMemoryArm
 from agent_gateway.services.retrieval.arms.recall import (
     ColdMemoryArm,
     HotMemoryArm,
-    NotesArm,
     expand_episodes,
 )
+from agent_gateway.services.retrieval.arms.wiki import WikiArm
 from agent_gateway.services.retrieval.arms.recall import (
     project_hot_result as _project_hot_result,
 )
@@ -472,14 +472,10 @@ def _build_recall_pipeline(
         semantic_arm = SemanticArm(context=resolved, scope_filter=resolved_scope)
         arms.append(semantic_arm)
         stages.append(Stage(name="semantic", arms=[semantic_arm]))
-    notes_arm = NotesArm(
-        min_coverage=floors["notes_coverage"],
-        min_semantic=floors["notes_semantic"],
-        context=resolved,
-    )
-    arms.append(notes_arm)
-    # Notes stay a last resort: entered only when the memory tier found nothing.
-    stages.append(Stage(name="notes", arms=[notes_arm], only_if_empty=True))
+    wiki_arm = WikiArm(context=resolved)
+    arms.append(wiki_arm)
+    # Wiki stays a last resort: entered only when the memory tier found nothing.
+    stages.append(Stage(name="wiki", arms=[wiki_arm], only_if_empty=True))
     weights = rank_signal_weights(resolved)
     return Pipeline(
         name="recall",

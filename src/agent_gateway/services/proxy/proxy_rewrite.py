@@ -14,6 +14,7 @@ import aiohttp
 from agent_gateway.core import llm_contract, trace_context
 from agent_gateway.llm import client as llm_client
 from aiohttp import web
+from agent_gateway.core import config
 from agent_gateway.core.config import ui_language
 from agent_gateway.services.proxy.proxy_output_filter import (
     filter_tool_outputs,
@@ -33,6 +34,7 @@ from agent_gateway.services.proxy.proxy_provider import (
 from agent_gateway.services.proxy.proxy_response_note import (
     NoteBodyBuffer,
     SSENoteSink,
+    cache_warning_lookup,
     create_sse_note_injector,
     strip_notes_from_request,
 )
@@ -101,6 +103,7 @@ class _NoteSinkOptions(TypedDict):
     billing_provider: str
     billing_model: str
     note_model: str
+    cache_warning_lookup: Callable[[str], str | None] | None
 
 
 def _note_enabled(state: _ProxyState) -> bool:
@@ -133,13 +136,21 @@ def _note_sink_kwargs(state: _ProxyState) -> _NoteSinkOptions:
     billing_model = getattr(state, "upstream_model", "") or str(
         state.request_body.get("model", "")
     )
+    lang = ui_language(context=cfg.context)
     return {
-        "lang": ui_language(context=cfg.context),
+        "lang": lang,
         "warn_tokens": cfg.context_warn_tokens,
         "cost_lookup": _note_cost_lookup(cfg.context),
         "billing_provider": getattr(state, "route_tier", "") or "",
         "billing_model": billing_model,
         "note_model": getattr(state, "note_model", "") or billing_model,
+        "cache_warning_lookup": (
+            lambda model: (
+                cache_warning_lookup(cfg.context, model, lang)
+                if config.proxy_cache_alert_enabled(cfg.context)
+                else None
+            )
+        ),
     }
 
 

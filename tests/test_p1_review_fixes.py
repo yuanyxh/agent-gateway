@@ -30,11 +30,9 @@ from agent_gateway.core.principal import (
     tenant_public_scope_id,
 )
 from agent_gateway.core.scope import bind_identity
-from agent_gateway.core.settings import NotesSettings
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core.types import BoundaryError
-from agent_gateway.services.retrieval.arms import recall as recall_arms
-from agent_gateway.services.retrieval.arms.recall import NotesArm
+from agent_gateway.services.retrieval.arms.wiki import WikiArm
 from agent_gateway.services.retrieval.types import Query
 from agent_gateway.services.storage import wiki as wiki_layout
 from agent_gateway.services.storage.budgets import calibrated_budget, emit_port_event
@@ -437,15 +435,9 @@ class P1ReviewFixTests(unittest.TestCase):
         self.assertEqual(
             wiki_search("zzzz totally unrelated", scope=ScopeRef("local", SCOPE)), []
         )
-        arm = NotesArm(min_coverage=0.6)
-        patch_notes = patch.object(
-            recall_arms,
-            "_notes",
-            return_value=NotesSettings(
-                notes_dir=str(self.root),
-                exclude_dirs=frozenset(),
-                extensions=(".md",),
-            ),
+        arm = WikiArm(min_coverage=0.6)
+        patch_notes = patch(
+            "agent_gateway.core.config.notes_dir", return_value=str(self.root)
         )
         patch_notes.start()
         self.addCleanup(patch_notes.stop)

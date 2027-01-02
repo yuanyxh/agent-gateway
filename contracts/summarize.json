@@ -68,7 +68,7 @@
       "default": "<GATEWAY_HOME>/notes"
     },
     "wiki_dir": "<notes_dir>/wiki",
-    "error_log": "<notes_dir>/pipeline_error_log.jsonl",
+    "error_log": "<GATEWAY_CACHE>/pipeline_error_log.jsonl",
     "error_log_ref": "pipeline_error_log.jsonl",
     "cold_sync_db": "cold_sync.sqlite",
     "last_run": "summarize_last_run",
@@ -83,7 +83,6 @@
       "warn_dead_letters",
       "fetch_memories",
       "filter_processed_tags_quality",
-      "scan_notes_structure",
       "aggregate_memories",
       "refine_groups",
       "write_articles",

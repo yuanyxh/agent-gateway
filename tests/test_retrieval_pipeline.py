@@ -481,8 +481,6 @@ class GateTest(unittest.TestCase):
             "hot": 0.61,
             "cold": 0.57,
             "expanded": 0.57,
-            "notes_coverage": 0.50,
-            "notes_semantic": 0.37,
         }
         with mock.patch.object(thresholds, "_override", return_value=measured):
             self.assertTrue(thresholds.is_calibrated("any_model"))

@@ -60,7 +60,7 @@
 | `quality-<role>-<tenant>.log` | 内容质量评分日志 |
 | `graph.log` | 项目图索引日志；有项目根时位于项目状态目录，否则在 `GATEWAY_CACHE` |
 | `summarize.log` | 每日摘要任务日志 |
-| `<笔记目录>/pipeline_error_log.jsonl` | 摘要流水线错误日志（追加写入，不轮转） |
+| `pipeline_error_log.jsonl` | 摘要流水线错误日志，位于 `GATEWAY_CACHE`（追加写入，不轮转） |
 
 日志按大小轮转，配置键为 `logging.maxSize`（默认 10 MB）与 `logging.backupCount`（默认 3），可用环境变量 `GATEWAY_LOG_MAX_SIZE`、`GATEWAY_LOG_BACKUP_COUNT` 覆盖。
 

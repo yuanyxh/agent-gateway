@@ -102,13 +102,11 @@ Common configuration (full defaults in the [configuration reference](../configur
 | `summary.memoryQuality.minLen` | `15` | Minimum length for memory quality filtering |
 | `notes.dir` | empty | Notes root; defaults to `<GATEWAY_HOME>/notes`; environment variable `NOTES_DIR` |
 | `notes.excludeTags` | `[]` | Excluded tags; environment variable `SUMMARY_EXCLUDE_TAGS` (comma-separated) |
-| `notes.excludeDirs` | `[]` | Directory names skipped while scanning; `NOTE_EXCLUDE_DIRS` (JSON array) |
-| `notes.extensions` | `[]` | Scanned extensions; defaults to `.md`; `NOTE_EXTENSIONS` (JSON array) |
 
 Outputs and troubleshooting:
 
 - Articles live under the notes directory's `wiki/` (with page frontmatter), rule sources under `wiki/Rules/norms_*.rules`, and compiled rule pages under `wiki/Rules/norms_*.md`; stdout prints machine-readable `WIKI_ADAPTER=` and `RULES_ADAPTER=` reports.
-- The error log is `<notes dir>/pipeline_error_log.jsonl`, with one timestamped error record per line (UTC).
+- The error log is `<GATEWAY_CACHE>/pipeline_error_log.jsonl`, with one timestamped error record per line (UTC).
 - Runner state and snapshots live in the tenant state's `maintenance/` directory with its lease lock; use `agent-gateway maintenance rollback` to recover.
 - A partial group failure leaves memories unprocessed so the next run retries them; a git failure does not roll back written articles and writes the error to the error log.
 

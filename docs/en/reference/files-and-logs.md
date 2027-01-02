@@ -65,7 +65,7 @@ The authoritative list of persistent files, owners, and archive flags is `contra
 | `quality-<role>-<tenant>.log` | Content quality scoring logs |
 | `graph.log` | Project graph indexer log; in the project state directory when a project root is registered, otherwise in `GATEWAY_CACHE` |
 | `summarize.log` | Daily summary task log |
-| `<notes dir>/pipeline_error_log.jsonl` | Summary pipeline errors (appended, not rotated) |
+| `pipeline_error_log.jsonl` | Summary pipeline errors in `GATEWAY_CACHE` (appended, not rotated) |
 
 Logs rotate by size using `logging.maxSize` (default 10 MB) and `logging.backupCount` (default 3), overridable with `GATEWAY_LOG_MAX_SIZE` and `GATEWAY_LOG_BACKUP_COUNT`.
 

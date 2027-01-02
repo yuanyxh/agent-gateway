@@ -51,7 +51,6 @@ from agent_gateway.core.settings import (
     STATUS_HIDDEN,
     STATUS_SUPERSEDED,
     MemoryTuning,
-    NotesSettings,
     StorageLayout,
     err_bit_out_of_range,
 )
@@ -107,10 +106,10 @@ from agent_gateway.services.retrieval.arms.lexical import LexicalMemoryArm
 from agent_gateway.services.retrieval.arms.recall import (
     ColdMemoryArm,
     HotMemoryArm,
-    NotesArm,
     expand_episodes,
     project_hot_result,
 )
+from agent_gateway.services.retrieval.arms.wiki import WikiArm
 from agent_gateway.services.retrieval.arms.semantic import SemanticArm
 from agent_gateway.services.retrieval.fusion.score import SignalWeightedFusion
 from agent_gateway.services.retrieval.gate.relevance import LayerPresenceGate
@@ -1245,13 +1244,9 @@ class MemoryService:
             semantic_arm = SemanticArm(context=ctx, scope_filter=scope_filter)
             arms.append(semantic_arm)
             stages.append(Stage(name="semantic", arms=[semantic_arm]))
-        notes_arm = NotesArm(
-            min_coverage=floors["notes_coverage"],
-            min_semantic=floors["notes_semantic"],
-            context=ctx,
-        )
-        arms.append(notes_arm)
-        stages.append(Stage(name="notes", arms=[notes_arm], only_if_empty=True))
+        wiki_arm = WikiArm(context=ctx)
+        arms.append(wiki_arm)
+        stages.append(Stage(name="wiki", arms=[wiki_arm], only_if_empty=True))
         weights = config.rank_signal_weights(ctx)
         return Pipeline(
             name="recall",
@@ -1415,7 +1410,7 @@ class MemoryService:
 
     def _note_content(self, node: dict[str, Any]) -> str:
         rel = str(node.get("source_file") or "")
-        notes_dir = NotesSettings.from_config(self.context).notes_dir
+        notes_dir = config.notes_dir(self.context)
         if not rel or not notes_dir:
             return ""
         root = os.path.realpath(notes_dir)
@@ -2841,10 +2836,19 @@ class MemoryService:
         if qdrant_path:
             qdrant_dir = Path(qdrant_path).expanduser()
             roots.append(str(qdrant_dir.parent))
-        return cleanup_old_backups(
+        result = cleanup_old_backups(
             roots,
             days=days if days is not None else cleanup_retention_days(self.context),
         )
+        from agent_gateway.services.archive.retention import prune_archives
+
+        try:
+            pruned = prune_archives(self.context)
+            result["archives_pruned"] = int(pruned.get("moved_to_trash", 0))
+        except Exception as exc:  # noqa: BLE001 - archive pruning must not break cleanup
+            logger.warning(f"archive prune failed: {exc}")
+            result["archives_pruned"] = 0
+        return result
 
 
 def _recall_keywords(arguments: dict[str, Any]) -> list[str]:

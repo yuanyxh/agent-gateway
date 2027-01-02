@@ -283,7 +283,7 @@ class SummarizeKwFailDeadLetterTests(unittest.TestCase):
                         )
                     )
                     return summarize_refine._run_refine(
-                        [{"topic": topic, "facts": "f"}], ""
+                        [{"topic": topic, "facts": "f"}]
                     )
 
             _, stats1 = run("failed", [])

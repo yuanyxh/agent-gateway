@@ -249,9 +249,7 @@
       "placeholders": [
         "topic",
         "facts",
-        "dir_tree",
-        "tops_block",
-        "exclude_dirs"
+        "tops_block"
       ],
       "json_keys": [
         "dir",
@@ -263,8 +261,8 @@
         "en"
       ],
       "file_sha256": {
-        "zh-Hans": "073b132c59540d415260d7fe11d9c45c9a905bc6feadd069496522d6ee83e89d",
-        "en": "0dcd76f7b78838e55216d047ed99d74d786b17be8624beaf196d13ac1f6a0e26"
+        "zh-Hans": "cadfe13b76cbd939db949715603c3c7731217c5f8371ce0817cd8b91e6d0825c",
+        "en": "7e482a26d08d40173657624e9ea4fae05842f20eb73aa770b856f0bca7aa9716"
       }
     },
     {
@@ -697,12 +695,12 @@
     {
       "key": "gen_new",
       "language": "en",
-      "sha256": "0dcd76f7b78838e55216d047ed99d74d786b17be8624beaf196d13ac1f6a0e26"
+      "sha256": "7e482a26d08d40173657624e9ea4fae05842f20eb73aa770b856f0bca7aa9716"
     },
     {
       "key": "gen_new",
       "language": "zh-Hans",
-      "sha256": "073b132c59540d415260d7fe11d9c45c9a905bc6feadd069496522d6ee83e89d"
+      "sha256": "cadfe13b76cbd939db949715603c3c7731217c5f8371ce0817cd8b91e6d0825c"
     },
     {
       "key": "merge_cross_batch",

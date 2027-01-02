@@ -52,12 +52,6 @@ DEGENERATE_PROBES = 20
 DEGENERATE_SCORE = 0.99
 #: A floor this high cannot have been measured on real queries.
 MAX_TRUSTED_FLOOR = 0.95
-#: Notes are re-checked against the query at a fraction of the cold floor;
-#: measured tables put it at 0.64-0.71 of cold across two models.
-NOTES_SEMANTIC_RATIO = 0.65
-#: Coverage is a share of query terms, not a similarity, so it does not move
-#: with the model.
-NOTES_COVERAGE = 0.50
 
 
 def sample_probes(
@@ -441,8 +435,6 @@ def write(
         "hot": float(hot),
         "cold": float(cold),
         "expanded": float(cold),
-        "notes_coverage": NOTES_COVERAGE,
-        "notes_semantic": round(float(cold) * NOTES_SEMANTIC_RATIO, 3),
     }
     entry = {key: floors[key] for key in FLOOR_KEYS}
     path = override_path(context)

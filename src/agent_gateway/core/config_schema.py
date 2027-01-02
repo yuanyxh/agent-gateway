@@ -203,8 +203,6 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
             constraints={"min": 1},
         )
     )
-    add(_key("notes.excludeDirs", [], type_="array"))
-    add(_key("notes.extensions", [], type_="array"))
 
     def int_key(
         path: str,
@@ -1198,6 +1196,23 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         low=0,
         owner=OWNER_SHARED,
     )
+    bool_key("server.proxy.cacheAlert.enabled", True, owner=OWNER_SHARED)
+    float_key(
+        "server.proxy.cacheAlert.thresholdPct",
+        90.0,
+        low=1.0,
+        high=100.0,
+        owner=OWNER_SHARED,
+    )
+    int_key("server.proxy.cacheAlert.minRequests", 20, low=1, owner=OWNER_SHARED)
+    int_key("server.proxy.cacheAlert.warmupMinutes", 30, low=0, owner=OWNER_SHARED)
+    int_key("server.proxy.cacheAlert.cooldownMinutes", 60, low=0, owner=OWNER_SHARED)
+    bool_key("server.proxy.notify.macos", True, owner=OWNER_SHARED)
+    bool_key("archive.enabled", True, owner=OWNER_SHARED)
+    int_key("archive.retentionDays", 365, low=1, owner=OWNER_SHARED)
+    int_key("archive.maxSeconds", 120, low=1, owner=OWNER_SHARED)
+    int_key("archive.maxRows", 20000, low=1, owner=OWNER_SHARED)
+    int_key("archive.maxBytes", 50 * 1024 * 1024, low=1024, owner=OWNER_SHARED)
     obj_key(
         "server.proxy.pricing",
         {},

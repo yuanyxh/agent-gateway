@@ -114,6 +114,10 @@ Stop any service that holds the local Qdrant directory before an offline command
 2. Copy `agent-gateway.yaml`, `projects.json`, `memory_graph.sqlite`, `data/`, the state files above, and `notes/`.
 3. Back up the local Qdrant directory, or stop services, export a memory snapshot, and run `validate` on it.
 
+## Archive Retention
+
+Expired cleanup no longer deletes source data directly: it exports a SHA-256-verified tar.gz archive and removes the source only after verification. Archives stay for `archive.retentionDays` (365 days by default) before moving to Trash. Archives are isolated per tenant root and resume from a ledger cursor when a round hits its budget. Use `scripts/restore_archive.py --archive <path>` to preview and `--apply --db <path>` to restore allowlisted rows. Verification failures keep the source data and mark the damaged package.
+
 ## Data Migration and Upgrade
 
 ### Upgrade Steps

@@ -227,8 +227,6 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | --- | --- | --- |
 | `notes.dir` | `<GATEWAY_HOME>/notes` | 笔记目录；env `NOTES_DIR` |
 | `notes.excludeTags` | `[]` | 不参与摘要与知识沉淀的标签；env `SUMMARY_EXCLUDE_TAGS`（CSV） |
-| `notes.excludeDirs` | `[]` | 不扫描的笔记目录名；env `NOTE_EXCLUDE_DIRS`（JSON） |
-| `notes.extensions` | 内置集合 | 笔记扩展名；留空使用 `.md`、`.txt`、`.py`、`.yaml`、`.yml`、`.json`、`.toml`；env `NOTE_EXTENSIONS`（JSON） |
 
 ## 搜索
 

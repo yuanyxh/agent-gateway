@@ -1,4 +1,4 @@
-"""NotesArm wiki-backed retrieval, profile selection and scope confinement."""
+"""WikiArm wiki-only retrieval, profile selection and scope confinement."""
 
 from __future__ import annotations
 
@@ -23,10 +23,8 @@ from agent_gateway.core.principal import (
     tenant_public_scope_id,
 )
 from agent_gateway.core.scope import bind_identity
-from agent_gateway.core.settings import NotesSettings
 from agent_gateway.core.tenant import TenantContext
-from agent_gateway.services.retrieval.arms import recall as recall_arms
-from agent_gateway.services.retrieval.arms.recall import NotesArm
+from agent_gateway.services.retrieval.arms.wiki import WikiArm
 from agent_gateway.services.retrieval.types import Query
 from agent_gateway.services.storage import wiki as wiki_layout
 from agent_gateway.services.storage.wiki import render_wiki_page
@@ -84,38 +82,29 @@ class WikiRecallTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.scope = ScopeRef(tenant_id="local", scope_id=SCOPE)
-        self.patch = patch.object(wiki_layout, "notes_dir", return_value=str(self.root))
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
-        notes_patch = patch.object(
-            recall_arms,
-            "_notes",
-            return_value=NotesSettings(
-                notes_dir=str(self.root),
-                exclude_dirs=frozenset(),
-                extensions=(".md",),
-            ),
+        patcher = patch.object(wiki_layout, "notes_dir", return_value=str(self.root))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        notes_patcher = patch(
+            "agent_gateway.core.config.notes_dir", return_value=str(self.root)
         )
-        notes_patch.start()
-        self.addCleanup(notes_patch.stop)
+        notes_patcher.start()
+        self.addCleanup(notes_patcher.stop)
         self.addCleanup(self.tmp.cleanup)
 
-    def test_notes_arm_source_has_no_os_walk(self) -> None:
-        source = inspect.getsource(NotesArm)
+    def test_wiki_arm_source_has_no_plain_file_walk(self) -> None:
+        source = inspect.getsource(WikiArm)
+        self.assertNotIn("rglob", source)
         self.assertNotIn("os.walk", source)
         self.assertIn("wiki_search", source)
-        self.assertIn("LocalDocumentStore", source)
 
-    def test_baseline_plain_corpus_results_match(self) -> None:
+    def test_plain_corpus_results_are_ignored(self) -> None:
         (self.root / "full.md").write_text("RSS 治理 日报 规则 改进", encoding="utf-8")
-        (self.root / "partial.md").write_text("RSS 日报", encoding="utf-8")
-        arm = NotesArm(min_coverage=0.6)
+        arm = WikiArm()
         result = arm.retrieve(Query(text="RSS 治理 日报 规则 改进"), limit=5)
-        self.assertEqual([item.id for item in result.items], ["notes:full.md"])
-        self.assertAlmostEqual(result.items[0].score, 0.6)
-        self.assertEqual(result.items[0].extra["heat_score"], 1.0)
+        self.assertEqual([item.id for item in result.items], [])
 
-    def test_wiki_page_via_document_store_and_wiki_search(self) -> None:
+    def test_wiki_page_via_wiki_search(self) -> None:
         wiki_root = self.root / "wiki"
         wiki_layout.ensure_wiki_dirs(wiki_root)
         page = _wiki_page(
@@ -125,14 +114,14 @@ class WikiRecallTests(unittest.TestCase):
             scope=self.scope,
         )
         (wiki_root / page.path).write_text(render_wiki_page(page), encoding="utf-8")
-        arm = NotesArm(min_coverage=0.0)
+        arm = WikiArm(min_coverage=0.0)
         result = arm.retrieve(Query(text="Release checklist"), limit=5)
         self.assertEqual(result.items[0].id, "notes:wiki/sources/wiki-recall-1.md")
         self.assertIn("Release checklist", result.items[0].content)
         self.assertEqual(result.stats["wiki_hits"], 1)
 
     def test_empty_directory_returns_empty(self) -> None:
-        arm = NotesArm(min_coverage=0.5)
+        arm = WikiArm()
         result = arm.retrieve(Query(text="anything"), limit=5)
         self.assertEqual(result.items, [])
         self.assertIsNone(result.error)
@@ -147,7 +136,7 @@ class WikiRecallTests(unittest.TestCase):
             scope=self.scope,
         )
         (wiki_root / page.path).write_text(render_wiki_page(page), encoding="utf-8")
-        arm = NotesArm(min_coverage=0.0)
+        arm = WikiArm()
         request = RetrievalRequest(
             scope=self.scope,
             access_mode="personal",
@@ -215,21 +204,13 @@ class WikiRecallTests(unittest.TestCase):
         )
         with (
             patch.object(wiki_layout, "notes_dir", return_value=str(alice_dir)),
-            patch.object(
-                recall_arms,
-                "_notes",
-                return_value=NotesSettings(
-                    notes_dir=str(root),
-                    exclude_dirs=frozenset(),
-                    extensions=(".md",),
-                ),
-            ),
+            patch("agent_gateway.core.config.notes_dir", return_value=str(root)),
             bind_identity(jwt, alice_scope, filt),
         ):
-            result = NotesArm(0.0, context=ctx).retrieve(Query(text="alpha"), 5)
+            result = WikiArm(context=ctx).retrieve(Query(text="alpha"), 5)
         self.assertIsNone(result.error)
         ids = [item.id for item in result.items]
-        self.assertIn("notes:a.md", ids)
+        self.assertNotIn("notes:a.md", ids)
         self.assertIn("notes:wiki/sources/alice-wiki.md", ids)
         self.assertNotIn("notes:b.md", ids)
         self.assertNotIn("notes:wiki/sources/bob-wiki.md", ids)

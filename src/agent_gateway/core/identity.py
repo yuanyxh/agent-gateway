@@ -55,3 +55,10 @@ def current_identity() -> dict[str, str]:
 def identity_for_payload(payload: object = None) -> dict[str, str]:
     """Return authoritative bound identity; payload identity values never override it."""
     return current_identity()
+
+
+def log_identity() -> dict[str, str]:
+    """Return trace id and the four identity fields for a structured log line."""
+    from agent_gateway.core import trace_context
+
+    return {"trace_id": trace_context.current() or "", **current_identity()}

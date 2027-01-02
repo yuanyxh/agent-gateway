@@ -191,6 +191,10 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 
 Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `tool_output.sqlite`. See [Files and logs](../reference/files-and-logs.md) for locations, retention, and logs.
 
+## Cache rate alerts
+
+Daily cache hit rate is tracked per model. Once the model reaches `server.proxy.cacheAlert.minRequests` requests and `server.proxy.cacheAlert.warmupMinutes` minutes since its first request today, a rate at or below `server.proxy.cacheAlert.thresholdPct` (default 90%) appends `(cache<=90%)` to the first segment of the response note and posts one macOS app notification (deduplicated during the cooldown). Unstable samples or failed queries omit the segment without affecting the response; the segment also appears when no pricing factor is configured.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |

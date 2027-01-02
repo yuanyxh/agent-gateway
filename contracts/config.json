@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 397,
+  "key_count": 405,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -299,42 +299,6 @@
       "constraints": {
         "min": 1
       },
-      "description": "env-mapped configuration with YAML fallback"
-    },
-    "notes.excludeDirs": {
-      "path": "notes.excludeDirs",
-      "type": "array",
-      "default": [],
-      "env": "NOTE_EXCLUDE_DIRS",
-      "env_serialization": "json",
-      "yaml_fallback": true,
-      "owner": "shared",
-      "writable_by": [
-        "host",
-        "gateway"
-      ],
-      "shared": true,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": "env-mapped configuration with YAML fallback"
-    },
-    "notes.extensions": {
-      "path": "notes.extensions",
-      "type": "array",
-      "default": [],
-      "env": "NOTE_EXTENSIONS",
-      "env_serialization": "json",
-      "yaml_fallback": true,
-      "owner": "shared",
-      "writable_by": [
-        "host",
-        "gateway"
-      ],
-      "shared": true,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
       "description": "env-mapped configuration with YAML fallback"
     },
     "sqlite.busyTimeoutMs": {
@@ -4769,6 +4733,221 @@
       },
       "description": "env-mapped configuration with YAML fallback"
     },
+    "server.proxy.cacheAlert.enabled": {
+      "path": "server.proxy.cacheAlert.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.cacheAlert.thresholdPct": {
+      "path": "server.proxy.cacheAlert.thresholdPct",
+      "type": "number",
+      "default": 90.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1.0,
+        "max": 100.0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.cacheAlert.minRequests": {
+      "path": "server.proxy.cacheAlert.minRequests",
+      "type": "integer",
+      "default": 20,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.cacheAlert.warmupMinutes": {
+      "path": "server.proxy.cacheAlert.warmupMinutes",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.cacheAlert.cooldownMinutes": {
+      "path": "server.proxy.cacheAlert.cooldownMinutes",
+      "type": "integer",
+      "default": 60,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "server.proxy.notify.macos": {
+      "path": "server.proxy.notify.macos",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "archive.enabled": {
+      "path": "archive.enabled",
+      "type": "boolean",
+      "default": true,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "archive.retentionDays": {
+      "path": "archive.retentionDays",
+      "type": "integer",
+      "default": 365,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "archive.maxSeconds": {
+      "path": "archive.maxSeconds",
+      "type": "integer",
+      "default": 120,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "archive.maxRows": {
+      "path": "archive.maxRows",
+      "type": "integer",
+      "default": 20000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
+    "archive.maxBytes": {
+      "path": "archive.maxBytes",
+      "type": "integer",
+      "default": 52428800,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "shared",
+      "writable_by": [
+        "host",
+        "gateway"
+      ],
+      "shared": true,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1024
+      },
+      "description": "env-mapped configuration with YAML fallback"
+    },
     "server.proxy.pricing": {
       "path": "server.proxy.pricing",
       "type": "object",
@@ -5315,23 +5494,6 @@
       "path": "retrieval.recall.hotLiteralCoverage",
       "type": "number",
       "default": 0.5,
-      "env": null,
-      "env_serialization": null,
-      "yaml_fallback": false,
-      "owner": "gateway",
-      "writable_by": [
-        "gateway"
-      ],
-      "shared": false,
-      "enum": null,
-      "nullable": false,
-      "constraints": {},
-      "description": ""
-    },
-    "retrieval.recall.notesSemanticCandidates": {
-      "path": "retrieval.recall.notesSemanticCandidates",
-      "type": "integer",
-      "default": 6,
       "env": null,
       "env_serialization": null,
       "yaml_fallback": false,
@@ -7689,7 +7851,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 239,
+      "count": 238,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7867,7 +8029,6 @@
         "retrieval.recall.heatBase",
         "retrieval.recall.heatWeight",
         "retrieval.recall.hotLiteralCoverage",
-        "retrieval.recall.notesSemanticCandidates",
         "retrieval.rerank.minScore",
         "retrieval.search.candidateTarget",
         "retrieval.search.cjkMinScore",
@@ -7955,8 +8116,13 @@
       ]
     },
     "shared": {
-      "count": 141,
+      "count": 150,
       "keys": [
+        "archive.enabled",
+        "archive.maxBytes",
+        "archive.maxRows",
+        "archive.maxSeconds",
+        "archive.retentionDays",
         "language",
         "llm.model",
         "llm.timeout",
@@ -8008,9 +8174,7 @@
         "memory.rankSignal.quality",
         "memory.rankSignal.recency",
         "notes.dir",
-        "notes.excludeDirs",
         "notes.excludeTags",
-        "notes.extensions",
         "quality.cache.enabled",
         "quality.cache.maxEntries",
         "quality.cache.ttlDays",
@@ -8082,10 +8246,16 @@
         "search.runtime.timeoutSeconds",
         "server.mcp.synonyms",
         "server.mcp.toolDefaults",
+        "server.proxy.cacheAlert.cooldownMinutes",
+        "server.proxy.cacheAlert.enabled",
+        "server.proxy.cacheAlert.minRequests",
+        "server.proxy.cacheAlert.thresholdPct",
+        "server.proxy.cacheAlert.warmupMinutes",
         "server.proxy.classifierAdapters",
         "server.proxy.classifierModel",
         "server.proxy.clientText",
         "server.proxy.contextWarnTokens",
+        "server.proxy.notify.macos",
         "server.proxy.outputFilter",
         "server.proxy.providers",
         "server.proxy.responseAnnotationEnabled",

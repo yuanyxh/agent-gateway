@@ -1,7 +1,7 @@
 ---
 name: gen_new
 group: memory_summary
-placeholders: [topic, facts, dir_tree, tops_block, exclude_dirs]
+placeholders: [topic, facts, tops_block]
 json_keys: [dir, title, content]
 ---
 将以下记忆事实整理为一篇高质量知识笔记（新建文件）。
@@ -10,9 +10,6 @@ json_keys: [dir, title, content]
 相关事实：
 {facts}
 
-现有笔记目录结构：
-{dir_tree}
-
 现有顶层目录：{tops_block}
 
 ### 要求
@@ -20,7 +17,7 @@ json_keys: [dir, title, content]
 1. **严格基于相关事实写作**：只使用其中出现的信息，禁止编造、禁止虚构不存在的 API/组件名/方法名/版本号/配置项/代码/数据
 2. 记忆事实未提供的细节禁止补造，宁可缺省也不虚构
 3. **时间线演进**：事实含跨日演进时按时间组织，关键节点保留日期标注
-4. **目录（dir）**：**必须优先复用**上方「现有顶层目录」之一；仅当现有目录都无法容纳该主题时才新建目录，并遵循现有目录层级约定、避免无必要嵌套；禁止使用 {exclude_dirs} 作为目录
+4. **目录（dir）**：**必须优先复用**上方「现有顶层目录」之一；仅当现有目录都无法容纳该主题时才新建目录，并遵循现有目录层级约定、避免无必要嵌套
 5. **标题（title）**：具体描述对象与问题，禁止宽泛或误导性的标题
 6. 篇幅由事实信息量决定，事实密度优先，禁止空泛
 7. 正文禁止添加 # 一级标题行

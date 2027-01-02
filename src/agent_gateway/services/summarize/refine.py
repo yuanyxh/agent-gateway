@@ -192,11 +192,6 @@ def search_extracts(
     return hits[:limit]
 
 
-def _dir_excluded(dir_name: str | Path) -> bool:
-    """True when any level of the directory path matches an excluded directory (the hand-written area at the notes root)."""
-    return any(p in sum_constants.summary_exclude_dirs() for p in Path(dir_name).parts)
-
-
 def _file_topic_feature(rel_path: str) -> str:
     """File topic feature = filename + all H1 headings + head content (before the first #).
 
@@ -269,12 +264,7 @@ def _decide_merge(
             # Validate using resolved paths (so symlink environments like /tmp->/private/tmp don't make relative_to raise)
             r_extracts = sum_constants.extracts_dir().resolve()
             t = (sum_constants.extracts_dir() / target).resolve()
-            if (
-                target.endswith(".md")
-                and t.is_file()
-                and r_extracts in t.parents
-                and not _dir_excluded(t.relative_to(r_extracts))
-            ):
+            if target.endswith(".md") and t.is_file() and r_extracts in t.parents:
                 return {
                     "action": "merge",
                     "target": target,
@@ -286,11 +276,8 @@ def _decide_merge(
             return {"action": "new", "target": "", "reason": "judge target invalid"}
         return {"action": "new", "target": "", "reason": str(parsed.get("reason", ""))}
 
-    # Judgment failure (still None after downgrade) -> fall back to merge into the first
-    # non-excluded hit, better than creating blindly
-    # (defect 2 fix: hits[0] may be in an excluded directory, so skip to the first valid
-    # hit; if none, fall back to new)
-    fallback = next((h for h in hits if not _dir_excluded(h["rel_path"])), None)
+    # Judgment failure (still None after downgrade) -> fall back to merge into the first hit.
+    fallback = hits[0] if hits else None
     if fallback is None:
         write_error_log(
             f"merge judgment JSON failed and no valid fallback hit (topic={group.get('topic', '')!r}), falling back to new",
@@ -313,9 +300,7 @@ def _decide_merge(
     }
 
 
-def _gen_new(
-    group: dict[str, Any], dir_tree: str, existing_tops: set[str]
-) -> dict[str, Any] | None:
+def _gen_new(group: dict[str, Any], existing_tops: set[str]) -> dict[str, Any] | None:
     """think enabled, generate a new article: {"dir", "title", "content"}. Returns None on failure."""
     facts = _facts_text(group)
     tops_block = (
@@ -327,9 +312,7 @@ def _gen_new(
         "gen_new",
         topic=group.get("topic", ""),
         facts=facts,
-        dir_tree=dir_tree,
         tops_block=tops_block,
-        exclude_dirs=sorted(sum_constants.summary_exclude_dirs()),
     )
     parsed = _llm_json(
         prompt,
@@ -417,8 +400,8 @@ def _topical_related(kw1: list[str], kw2: list[str]) -> bool:
 def _resolve_group_targets(groups: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     """Pre-resolve each group's "keywords + search hits + top1 valid target", returns {index: {...}}.
 
-    target is the top1 hit passing validity checks (.md / is_file / inside EXTRACTS /
-    !_dir_excluded), reused by pre-aggregation and refine, eliminating repeated keyword
+    target is the top1 hit passing validity checks (.md / is_file / inside wiki),
+    reused by pre-aggregation and refine, eliminating repeated keyword
     extraction/search inside the loop (0 new LLM).
     Failure/no hits -> {"keywords": [], "hits": [], "target": None}.
     """
@@ -444,7 +427,6 @@ def _resolve_group_targets(groups: list[dict[str, Any]]) -> dict[int, dict[str, 
                     rel.endswith(".md")
                     and fp.is_file()
                     and sum_constants.extracts_dir().resolve() in fp.resolve().parents
-                    and not _dir_excluded(rel)
                 ):
                     target = rel
                     break
@@ -538,7 +520,7 @@ def _pre_aggregate_same_target(
 
 
 def _run_refine(
-    groups: list[dict[str, Any]], dir_tree: str
+    groups: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Phase 2: per group "extract keywords -> search wiki -> decide merge/new -> think enable generate".
 
@@ -698,7 +680,7 @@ def _run_refine(
                         # after a successful write (see before results.append), counting only
                         # real persisted merges.
                 else:
-                    item = _gen_new(group, dir_tree, existing_tops)
+                    item = _gen_new(group, existing_tops)
                     action = "new"
                     target_label = item["dir"] if item else ""
                     # Micro-fragment fallback (C): a new product <10 lines -> fall back to
@@ -710,14 +692,7 @@ def _run_refine(
                         and len(str(item.get("content", "")).splitlines())
                         < sum_constants.summary_fragment_line_min()
                     ):
-                        fb = next(
-                            (
-                                h
-                                for h in hits  # local hits have passed the P0 topical-attribution filter
-                                if not _dir_excluded(h["rel_path"])
-                            ),
-                            None,
-                        )
+                        fb = hits[0] if hits else None
                         if fb is not None:
                             try:
                                 fb_file = sum_constants.extracts_dir() / fb["rel_path"]
