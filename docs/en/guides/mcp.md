@@ -29,11 +29,11 @@ curl -sS http://127.0.0.1:9001/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-The response is an SSE event whose tool definitions live in `result.tools`:
+The response is an SSE event whose tool definitions live in `result.tools`. Selected common tools carry `_meta: {"anthropic/alwaysLoad": true}` (the `MCP_ALWAYS_LOAD_TOOLS` allowlist covers roughly 89% of recent built-in and Mesh tool calls; dynamic skill tools are not hardcoded) so Claude Code loads them upfront instead of searching; other tools and MCP clients that do not support this extension are unaffected:
 
 ```text
 event: message
-data: {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"remember","description":"...","inputSchema":{...}}]}}
+data: {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"remember","description":"...","inputSchema":{...},"_meta":{"anthropic/alwaysLoad":true}}]}}
 ```
 
 When calling a tool, the result is JSON text inside `result.content[0].text`:

@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 import anyio
 from pydantic import ValidationError
 
-from agent_gateway.core.conventions import ERROR_MESH_DISABLED
+from agent_gateway.core.conventions import (
+    ERROR_MESH_DISABLED,
+    MCP_ALWAYS_LOAD_META,
+    MCP_ALWAYS_LOAD_TOOLS,
+)
 from agent_gateway.services.mesh.models import (
     SERVICE_STATUSES,
     MeshErrorCode,
@@ -189,7 +193,12 @@ def probe(router: Router, service_id: str) -> dict[str, Any]:
 
 def register_mesh_tools(mcp: "MCPServer[Any]") -> None:
     def tool(**kwargs: Any) -> Callable[[_F], _F]:
-        return mcp.tool(structured_output=False, **kwargs)
+        meta = (
+            MCP_ALWAYS_LOAD_META
+            if kwargs.get("name") in MCP_ALWAYS_LOAD_TOOLS
+            else None
+        )
+        return mcp.tool(structured_output=False, meta=meta, **kwargs)
 
     def current() -> Router | None:
         from agent_gateway.services.mesh import state

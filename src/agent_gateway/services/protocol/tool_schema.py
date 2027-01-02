@@ -11,6 +11,7 @@ from typing import Any
 
 from mcp.types import Tool
 
+from agent_gateway.core.conventions import MCP_ALWAYS_LOAD_META, MCP_ALWAYS_LOAD_TOOLS
 from agent_gateway.core.graph_defaults import (
     IMPACT_DEFAULT_DEPTH,
     IMPACT_DEFAULT_LIMIT,
@@ -816,4 +817,7 @@ def build_tools() -> list[Tool]:
             },
         ),
     ]
+    for tool in tools:
+        if tool.name in MCP_ALWAYS_LOAD_TOOLS:
+            tool.meta = dict(MCP_ALWAYS_LOAD_META)
     return tools

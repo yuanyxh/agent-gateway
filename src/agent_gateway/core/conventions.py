@@ -34,6 +34,22 @@ SERVICE_ID_PATTERN = r"^[A-Za-z0-9._-]{1,64}$"
 URL_ID_PATTERN = r"^[0-9a-f]{16}$"
 GATEWAY_ID_PREFIX = "gw-"
 MCP_SERVICE_NAME = "mino-brain"
+MCP_ALWAYS_LOAD_META: dict[str, bool] = {"anthropic/alwaysLoad": True}
+MCP_ALWAYS_LOAD_TOOLS: frozenset[str] = frozenset(
+    {
+        "project_lookup",
+        "recall",
+        "remember",
+        "project_impact",
+        "remember_batch",
+        "websearch_engine",
+        "tool_resource",
+        "read_url",
+        "service_send",
+        "service_inbox",
+        "service_list",
+    }
+)
 MESH_GATEWAY_NAME = "agent-gateway"
 DEFAULT_EDGE_PORT = 9001
 DEFAULT_PROXY_PORT = 8613

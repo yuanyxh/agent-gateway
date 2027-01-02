@@ -29,11 +29,11 @@ curl -sS http://127.0.0.1:9001/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-响应是 SSE 事件，工具定义位于 `result.tools`：
+响应是 SSE 事件，工具定义位于 `result.tools`。部分常用工具条目带 `_meta: {"anthropic/alwaysLoad": true}`（`MCP_ALWAYS_LOAD_TOOLS` 白名单：覆盖近期约 89% 调用的内置与 Mesh 工具；动态技能工具不写死），供 Claude Code 常驻加载而无需按需检索；其余工具与不支持该扩展的 MCP 客户端不受影响：
 
 ```text
 event: message
-data: {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"remember","description":"...","inputSchema":{...}}]}}
+data: {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"remember","description":"...","inputSchema":{...},"_meta":{"anthropic/alwaysLoad":true}}]}}
 ```
 
 调用工具时，工具结果是 `result.content[0].text` 中的 JSON 文本：

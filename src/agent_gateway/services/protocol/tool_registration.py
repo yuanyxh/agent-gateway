@@ -14,6 +14,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
+from agent_gateway.core.conventions import MCP_ALWAYS_LOAD_META, MCP_ALWAYS_LOAD_TOOLS
 from agent_gateway.core.tool_text import param_text
 from agent_gateway.services.protocol.args import ToolHandler
 from agent_gateway.services.protocol.tool_schema import (
@@ -187,7 +188,12 @@ def register_tools(mcp: MCPServer, handlers: dict[str, ToolHandler]) -> None:
         **kwargs: Any,
     ) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
         """Keep the v1 result shape: content blocks only, no structuredContent."""
-        return mcp.tool(structured_output=False, **kwargs)
+        meta = (
+            MCP_ALWAYS_LOAD_META
+            if kwargs.get("name") in MCP_ALWAYS_LOAD_TOOLS
+            else None
+        )
+        return mcp.tool(structured_output=False, meta=meta, **kwargs)
 
     @tool(name="remember", description=TOOL_DESCRIPTIONS["remember"])
     async def remember(
