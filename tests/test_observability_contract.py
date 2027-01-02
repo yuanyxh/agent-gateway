@@ -48,7 +48,6 @@ from agent_gateway.core.observability import (  # noqa: E402
     TABLE_FIELDS,
     Event,
     event_fields,
-    legacy_logging_fields,
     observability_contract,
     validate_event,
 )
@@ -168,7 +167,6 @@ class ObservabilityStructureTest(unittest.TestCase):
                 "migration_progress",
                 "migration_completed",
                 "migration_backup_failed",
-                "legacy_scope_backfill",
                 "entity_merge_blocked_cross_scope",
                 "promotion_started",
                 "promotion_completed",
@@ -409,7 +407,10 @@ class LegacyFieldDerivationTest(unittest.TestCase):
     def test_old_contracts_derive_from_single_source(self) -> None:
         logging_section = conventions_contract()["logging"]
         assert isinstance(logging_section, dict)
-        self.assertEqual(logging_section["fields"], legacy_logging_fields())
+        self.assertEqual(
+            logging_section["fields"]["schedule_run"],
+            list(event_fields("schedule_run")),
+        )
         self.assertEqual(
             memory_contract()["schedules"]["log_fields"],
             list(event_fields("schedule_run")),

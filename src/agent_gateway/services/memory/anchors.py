@@ -356,9 +356,6 @@ def ensure_default_anchors(
             "SELECT 1 FROM entities WHERE entity_id=?", (canonical_id,)
         ).fetchone()
         if entity is None and scope_value and owner:
-            from agent_gateway.services.memory import self_migration_v13
-
-            self_migration_v13.reconcile_self_scope(conn, scope_value, owner, now=now)
             entity = conn.execute(
                 "SELECT 1 FROM entities WHERE entity_id=?", (canonical_id,)
             ).fetchone()

@@ -562,7 +562,11 @@ HEALTH_QUALITY_FIELDS = [
 
 
 def conventions_contract() -> dict[str, object]:
-    from agent_gateway.core.observability import legacy_logging_fields
+    from agent_gateway.core.observability import (
+        CONVENTIONS_LOGGING_EVENTS,
+        TABLE_FIELDS,
+        event_fields,
+    )
 
     return {
         "package": PACKAGE_NAME,
@@ -761,7 +765,14 @@ def conventions_contract() -> dict[str, object]:
                 "%(asctime)s [%(levelname)s] %(message)s"
             ),
             "jsonl": "one JSON object per line with ensure_ascii=false",
-            "fields": legacy_logging_fields(),
+            "fields": {
+                name: (
+                    list(TABLE_FIELDS["gateway_log"])
+                    if name == "gateway_log"
+                    else list(event_fields(name))
+                )
+                for name in CONVENTIONS_LOGGING_EVENTS
+            },
         },
         "health": {
             "statuses": list(HEALTH_STATUSES),

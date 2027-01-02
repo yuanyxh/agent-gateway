@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 import tempfile
@@ -307,140 +306,6 @@ class P3ClaimAuthorityTests(unittest.TestCase):
         again = compile_rules_to_wiki(rules_root, wiki_root, trace_id=TRACE_ID)
         self.assertEqual(again.claims, 6)
         self.assertEqual({path.name: path.read_bytes() for path in pages}, first_hashes)
-
-
-class P3MigrationTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        wiki_layout.ensure_wiki_dirs(self.root / "wiki")
-        self.patch = patch.object(wiki_layout, "notes_dir", return_value=str(self.root))
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
-        self.addCleanup(self.tmp.cleanup)
-
-    def _legacy_pages(self, count: int) -> list[Path]:
-        paths: list[Path] = []
-        for index in range(count):
-            page = _page(f"legacy-{index:02d}")
-            path = _write(self.root, page)
-            payload = json.loads(path.read_text(encoding="utf-8").split("---\n")[1])
-            for key in ("authority", "valid_from", "valid_until", "content_hash"):
-                payload.pop(key, None)
-            payload["content_hash"] = wiki_layout._content_hash(payload)
-            path.write_text(
-                f"---\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n---\n"
-                f"{page.claims[0].claim}\n",
-                encoding="utf-8",
-            )
-            paths.append(path)
-        return paths
-
-    def _snapshot(self) -> dict[str, bytes]:
-        return {
-            str(path.relative_to(self.root)): path.read_bytes()
-            for path in sorted(self.root.rglob("*"))
-            if path.is_file()
-        }
-
-    def test_t3_dry_run_zero_writes_and_cursor(self) -> None:
-        import subprocess
-        import sys
-
-        self._legacy_pages(35)
-        before = self._snapshot()
-        cmd = [
-            sys.executable,
-            str(
-                Path(__file__).resolve().parents[1]
-                / "scripts"
-                / "migrate_claim_authority.py"
-            ),
-            "--notes-root",
-            str(self.root),
-            "--wiki-root",
-            str(self.root / "wiki"),
-            "--dry-run",
-            "--limit",
-            "16",
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        report = json.loads(proc.stdout.strip().splitlines()[-1])
-        self.assertEqual(report["pending"], 35)
-        self.assertEqual(report["remaining"], 19)
-        self.assertEqual(report["next_cursor"], "16")
-        self.assertEqual(report["reason_code"], "")
-        self.assertEqual(report["backup"], "")
-        self.assertEqual(self._snapshot(), before)
-
-    def test_t3_apply_resume_backup_and_idempotent(self) -> None:
-        import subprocess
-        import sys
-
-        paths = self._legacy_pages(35)
-        script = (
-            Path(__file__).resolve().parents[1]
-            / "scripts"
-            / "migrate_claim_authority.py"
-        )
-        base = [
-            sys.executable,
-            str(script),
-            "--notes-root",
-            str(self.root),
-            "--wiki-root",
-            str(self.root / "wiki"),
-            "--apply",
-            "--limit",
-            "16",
-        ]
-        first = subprocess.run(base, capture_output=True, text=True, check=False)
-        self.assertEqual(first.returncode, 0, first.stderr)
-        report = json.loads(first.stdout.strip().splitlines()[-1])
-        self.assertEqual(report["next_cursor"], "16")
-        self.assertEqual(report["remaining"], 19)
-        backup = Path(report["backup"])
-        self.assertTrue(backup.is_dir())
-        for rel in ("wiki", ".wiki-cache"):
-            self.assertTrue((backup / rel).exists())
-        for path in paths[:16]:
-            payload = json.loads(path.read_text(encoding="utf-8").split("---\n")[1])
-            self.assertEqual(payload["authority"], "page")
-            self.assertEqual(payload["valid_from"], "")
-            self.assertEqual(payload["valid_until"], "")
-        second = subprocess.run(
-            base + ["--cursor", report["next_cursor"]],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(second.returncode, 0, second.stderr)
-        report2 = json.loads(second.stdout.strip().splitlines()[-1])
-        self.assertEqual(report2["next_cursor"], "32")
-        self.assertEqual(report2["remaining"], 3)
-        self.assertEqual(report2["backup"], str(backup))
-        third = subprocess.run(
-            base + ["--cursor", report2["next_cursor"]],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(third.returncode, 0, third.stderr)
-        report3 = json.loads(third.stdout.strip().splitlines()[-1])
-        self.assertEqual(report3["next_cursor"], "")
-        self.assertEqual(report3["remaining"], 0)
-        for path in paths:
-            payload = json.loads(path.read_text(encoding="utf-8").split("---\n")[1])
-            self.assertEqual(payload["authority"], "page")
-        fourth = subprocess.run(base, capture_output=True, text=True, check=False)
-        self.assertEqual(fourth.returncode, 0, fourth.stderr)
-        report4 = json.loads(fourth.stdout.strip().splitlines()[-1])
-        self.assertEqual(report4["pending"], 0)
-        self.assertEqual(
-            [path.resolve() for path in self.root.glob(".bak-p3-claim-authority-*")],
-            [Path(backup).resolve()],
-        )
 
 
 class P3SearchModesTests(unittest.TestCase):
@@ -758,32 +623,6 @@ class P3ReviewHardeningTests(unittest.TestCase):
             paths.append(path)
         return paths
 
-    def test_full_cache_recompile_after_migration(self) -> None:
-        self._legacy_pages(40)
-        report = self._run_migration("--apply", "--limit", "40")
-        self.assertEqual(report["remaining"], 0)
-        self.assertEqual(report["reason_code"], "")
-        cache = self.root / ".wiki-cache" / "claims.jsonl"
-        rows = [
-            json.loads(line) for line in cache.read_text(encoding="utf-8").splitlines()
-        ]
-        self.assertEqual(len(rows), 40)
-        for row in rows:
-            self.assertEqual(row["authority"], "page")
-            self.assertEqual(row["valid_from"], "")
-            self.assertEqual(row["valid_until"], "")
-
-    def test_migration_timeout_does_not_skip_pages(self) -> None:
-        module = self._migration_module()
-        self._legacy_pages(40)
-        with patch.object(module.time, "monotonic", side_effect=[0.0] + [100.0] * 100):
-            report = self._run_migration("--apply", "--limit", "32")
-        self.assertEqual(report["updated"], 0)
-        self.assertEqual(report["pending"], 40)
-        self.assertEqual(report["remaining"], 40)
-        self.assertEqual(report["next_cursor"], "0")
-        self.assertEqual(report["reason_code"], "budget_exceeded")
-
     def test_rules_page_cap_terminates_and_corrupt_file_rejected(self) -> None:
         from agent_gateway.services.storage.wiki_rules import compile_rules_to_wiki
 
@@ -1023,26 +862,6 @@ class P3ReviewHardeningTests(unittest.TestCase):
         self.assertTrue(report.authority_conflicts)
         self.assertEqual(report.expired_claims[0]["claim_id"], "claim-alpha")
 
-    def test_backup_sha256_and_replay_dry_run(self) -> None:
-        self._legacy_pages(4)
-        preview = self._run_migration("--dry-run", "--limit", "2")
-        self.assertEqual(preview["pending"], 4)
-        self.assertEqual(preview["remaining"], 2)
-        self.assertEqual(preview["next_cursor"], "2")
-        self.assertEqual(preview["backup"], "")
-        source = self.root / "wiki"
-        before = {
-            path.relative_to(source): hashlib.sha256(path.read_bytes()).digest()
-            for path in source.rglob("*.md")
-        }
-        applied = self._run_migration("--apply", "--limit", "4")
-        backup = Path(applied["backup"])
-        for rel in ("wiki", ".wiki-cache"):
-            self.assertTrue((backup / rel).is_dir())
-        for page_rel, digest in before.items():
-            copied = backup / "wiki" / page_rel
-            self.assertEqual(hashlib.sha256(copied.read_bytes()).digest(), digest)
-
     def test_invalid_cursor_rejected_by_search_and_compile(self) -> None:
         from agent_gateway.core.principal import ScopeRef, tenant_public_scope_id
         from agent_gateway.services.storage.wiki_tools import (
@@ -1209,57 +1028,6 @@ class P3ReviewHardeningTests(unittest.TestCase):
             user_page.scope.scope_id, personal_scope_id("tenant-a", "alice")
         )
 
-    def test_failure_matrix_events_and_migration_cursor(self) -> None:
-        from agent_gateway.services.storage import wiki_rules
-        from agent_gateway.services.storage.wiki_rules import compile_rules_to_wiki
-
-        empty = compile_rules_to_wiki(
-            self.root / "MCP" / "Rules", self.root / "wiki", trace_id=TRACE_ID
-        )
-        self.assertEqual(empty.reason_code, "invalid_request")
-        with patch.object(wiki_rules, "emit_port_event") as emitter:
-            compile_rules_to_wiki(
-                self.root / "MCP" / "Rules", self.root / "wiki", trace_id=TRACE_ID
-            )
-        self.assertIn(
-            "storage.port.reject",
-            [call.args[0] for call in emitter.call_args_list],
-        )
-        self._legacy_pages(2)
-        corrupt = self.root / "wiki" / "sources" / "legacy-01.md"
-        corrupt.write_text("---\nnot-json\n---\nbody\n", encoding="utf-8")
-        with patch(
-            "agent_gateway.services.storage.budgets.emit_port_event"
-        ) as emit_mig:
-            report = self._run_migration("--apply", "--limit", "2")
-        self.assertEqual(report["corrupt"], 1)
-        self.assertEqual(report["reason_code"], "invalid_request")
-        self.assertIn(
-            "storage.port.reject",
-            [call.args[0] for call in emit_mig.call_args_list],
-        )
-        with patch.object(
-            sys,
-            "argv",
-            [
-                "migrate_claim_authority.py",
-                "--wiki-root",
-                str(self.root / "wiki"),
-                "--apply",
-                "--cursor",
-                "bad",
-            ],
-        ):
-            import io
-            import contextlib
-
-            buffer = io.StringIO()
-            with contextlib.redirect_stdout(buffer):
-                code = self._migration_module().main()
-        self.assertEqual(code, 1)
-        bad_report = json.loads(buffer.getvalue().strip().splitlines()[-1])
-        self.assertEqual(bad_report["reason_code"], "invalid_request")
-
     def test_cache_invalidated_on_deleted_or_added_page(self) -> None:
         import os
         import shutil
@@ -1409,46 +1177,6 @@ class P3ReviewHardeningTests(unittest.TestCase):
         )
         self.assertEqual(parsed.scope.scope_id, project_scope)
         self.assertEqual(len(parsed.claims), 2)
-
-    def test_migration_emit_uses_named_tenant_identity(self) -> None:
-        import contextlib
-        import io
-
-        from agent_gateway.core.scope import current_principal
-
-        module = self._migration_module()
-        self._legacy_pages(1)
-        seen: list[tuple[str, str]] = []
-
-        def _capture(kind: str, _budget: Any, _ms: int, reason_code: str = "") -> None:
-            principal = current_principal()
-            seen.append(
-                (
-                    principal.tenant_id if principal else "",
-                    principal.user_id if principal else "",
-                )
-            )
-
-        argv = [
-            "migrate_claim_authority.py",
-            "--notes-root",
-            str(self.root),
-            "--wiki-root",
-            str(self.root / "wiki"),
-            "--dry-run",
-            "--tenant-id",
-            "tenant-a",
-            "--user-id",
-            "alice",
-        ]
-        with (
-            patch.object(sys, "argv", argv),
-            patch.object(module, "emit_port_event", side_effect=_capture),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            self.assertEqual(module.main(), 0)
-        self.assertTrue(seen)
-        self.assertEqual(set(seen), {("tenant-a", "alice")})
 
     def test_authority_tiebreak_log_carries_trace_id(self) -> None:
         from agent_gateway.services.storage import claim_authority
@@ -1604,90 +1332,6 @@ class P3ReviewHardeningTests(unittest.TestCase):
         self.assertTrue(
             list((self.root / ".trash" / "rules").rglob("norms_project*.md"))
         )
-
-    def test_failure_context_fields_for_injected_faults(self) -> None:
-        from agent_gateway.core.principal import ScopeRef, tenant_public_scope_id
-        from agent_gateway.services.storage.wiki_rules import compile_rules_to_wiki
-        from agent_gateway.services.storage.wiki_tools import wiki_search
-
-        public = tenant_public_scope_id("local")
-        scope = ScopeRef("local", public)
-        required = {
-            "event",
-            "trace_id",
-            "operation",
-            "reason_code",
-            "where",
-            "cause_chain",
-            "rules_root",
-            "wiki_root",
-            "cursor",
-            "page_id",
-            "environment",
-        }
-        (self.root / "wiki" / "sources" / "broken.md").write_text(
-            "---\nnot-json\n---\nbody\n", encoding="utf-8"
-        )
-        with patch.object(wiki_tools.logger, "error") as error:
-            wiki_search("Synthetic shared topic", scope=scope, trace_id=TRACE_ID)
-            for bad_cursor in ("bad",):
-                with self.assertRaises(DomainBoundaryError):
-                    wiki_search(
-                        "Synthetic shared topic",
-                        scope=scope,
-                        cursor=bad_cursor,
-                        trace_id=TRACE_ID,
-                    )
-                with self.assertRaises(DomainBoundaryError):
-                    compile_rules_to_wiki(
-                        self.root / "MCP" / "Rules",
-                        self.root / "wiki",
-                        cursor=bad_cursor,
-                        trace_id=TRACE_ID,
-                    )
-            with self.assertRaises(DomainBoundaryError):
-                wiki_search(
-                    "Synthetic shared topic",
-                    scope=ScopeRef("local", "personal:other"),
-                    trace_id=TRACE_ID,
-                )
-            empty = compile_rules_to_wiki(
-                self.root / "MCP" / "Rules",
-                self.root / "wiki",
-                trace_id=TRACE_ID,
-            )
-            self.assertEqual(empty.reason_code, "invalid_request")
-            with patch.object(
-                sys,
-                "argv",
-                [
-                    "migrate_claim_authority.py",
-                    "--wiki-root",
-                    str(self.root / "wiki"),
-                    "--dry-run",
-                    "--cursor",
-                    "bad",
-                    "--trace-id",
-                    TRACE_ID,
-                ],
-            ):
-                import contextlib
-                import io
-
-                with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(self._migration_module().main(), 1)
-        payloads = [json.loads(call.args[0]) for call in error.call_args_list]
-        contexts = [
-            row for row in payloads if row.get("event") == "storage_failure_context"
-        ]
-        self.assertGreaterEqual(len(contexts), 6)
-        for row in contexts:
-            self.assertTrue(required.issubset(row), required - set(row))
-            self.assertEqual(row["trace_id"], TRACE_ID)
-            self.assertTrue(row["reason_code"])
-            self.assertTrue(row["operation"])
-            self.assertTrue(row["where"])
-            self.assertTrue(row["environment"].get("python"))
 
     def test_custom_level_order_from_config_takes_effect(self) -> None:
         from agent_gateway.core import config

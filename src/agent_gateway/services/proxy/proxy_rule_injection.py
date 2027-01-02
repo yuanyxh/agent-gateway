@@ -20,14 +20,6 @@ logger = setup_logging("token_proxy", json_format=True)
 RULE_START_MARK = "--rule_start"
 RULE_END_MARK = "--rule_end"
 
-#: Retired progressive-strategy markers, stripped only for legacy history.
-LEGACY_SHORT_RULE_START_MARK = "--short_rule_start"
-LEGACY_SHORT_RULE_END_MARK = "--short_rule_end"
-
-#: Pre-2026-10-29 triple-hyphen markers, stripped for the same reason.
-LEGACY_RULE_START_MARK = "---rule_start"
-LEGACY_RULE_END_MARK = "---rule_end"
-
 
 def _strip_blocks(text: str, start: str, end: str) -> str:
     """Remove every `start`…`end` block; an unclosed block discards the remainder."""
@@ -50,8 +42,6 @@ def _strip_blocks(text: str, start: str, end: str) -> str:
 
 def strip_injected_rules(text: str) -> str:
     """Strip injected rule blocks, keeping the rest of the user text."""
-    text = _strip_blocks(text, LEGACY_SHORT_RULE_START_MARK, LEGACY_SHORT_RULE_END_MARK)
-    text = _strip_blocks(text, LEGACY_RULE_START_MARK, LEGACY_RULE_END_MARK)
     return _strip_blocks(text, RULE_START_MARK, RULE_END_MARK).strip()
 
 

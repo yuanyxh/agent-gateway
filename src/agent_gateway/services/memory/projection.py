@@ -510,13 +510,11 @@ def _project_cold(
         or meta.get("source_memory_ids")
     )
     title, title_truncated = _title(content)
-    legacy_ids = _string_list(meta.get("legacy_ids") or raw.get("legacy_ids"))
     owner_scope, visibility_scope = _record_scope_ids(scope, meta)
     node_meta = dict(meta)
     node_meta.update(
         {
             "point_id": point_id,
-            "legacy_ids": legacy_ids,
             STATUS_FIELD: status,
             EPISODE_FIELD: str(meta.get(EPISODE_FIELD) or raw.get(EPISODE_FIELD) or ""),
             "fact": content,
@@ -872,20 +870,6 @@ def _apply_in_transaction(
         if key not in previous_source and key not in PROJECTION_KEYS
     }
     merged.update(record.metadata)
-    if record.layer == "cold" and existing is not None:
-        previous_point = str(existing_meta.get("point_id") or "")
-        current_point = str(merged.get("point_id") or "")
-        legacy = _string_list(existing_meta.get("legacy_ids")) + _string_list(
-            merged.get("legacy_ids")
-        )
-        deduped = list(dict.fromkeys(item for item in legacy if item))
-        if (
-            previous_point
-            and previous_point != current_point
-            and previous_point not in deduped
-        ):
-            deduped.append(previous_point)
-        merged["legacy_ids"] = deduped
     merged[PROJECTION_SOURCE_KEYS_KEY] = sorted(str(key) for key in record.metadata)
     merged.update(projection_meta)
     created_at = (
@@ -1121,10 +1105,8 @@ def _delete_graph_node(
         if exists is None and point_id:
             row = connection.execute(
                 "SELECT node_id FROM memory_nodes WHERE json_valid(metadata) AND "
-                "(json_extract(metadata, '$.point_id')=? OR EXISTS "
-                "(SELECT 1 FROM json_each(memory_nodes.metadata, '$.legacy_ids') "
-                "WHERE json_each.value=?)) LIMIT 1",
-                (point_id, point_id),
+                "json_extract(metadata, '$.point_id')=? LIMIT 1",
+                (point_id,),
             ).fetchone()
             if row is not None:
                 node_id = str(row[0])

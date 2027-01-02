@@ -190,7 +190,6 @@ def data_contract() -> dict[str, Any]:
     from agent_gateway.core.storage import (
         DATA_CONTRACT_SCHEMA_VERSION,
         DATA_FILES,
-        MEMORY_SCHEMA_MIGRATIONS,
         MEMORY_SCHEMA_VERSION,
         MEMORY_SNAPSHOT_DIR,
         RETRIEVAL_THRESHOLDS_FILE,
@@ -212,18 +211,8 @@ def data_contract() -> dict[str, Any]:
         "schema_version": MEMORY_SCHEMA_VERSION,
         "data_contract_schema_version": DATA_CONTRACT_SCHEMA_VERSION,
         "files": [dict(item) for item in DATA_FILES],
-        "migrations": [dict(item) for item in MEMORY_SCHEMA_MIGRATIONS],
         "migration_runtime": {
             "memory_schema_version": memory_store.SCHEMA_VERSION,
-            "backup_method": "VACUUM INTO",
-            "backup_versions": [
-                "pre-v4",
-                *[
-                    str(item["backup"])
-                    for item in MEMORY_SCHEMA_MIGRATIONS
-                    if item.get("backup") and str(item["backup"]) != "pre-v4"
-                ],
-            ],
             "sqlite_user_version": MEMORY_SCHEMA_VERSION,
         },
         "qdrant": {

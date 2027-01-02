@@ -189,7 +189,6 @@ class Event(StrEnum):
     MIGRATION_PROGRESS = "migration_progress"
     MIGRATION_COMPLETED = "migration_completed"
     MIGRATION_BACKUP_FAILED = "migration_backup_failed"
-    LEGACY_SCOPE_BACKFILL = "legacy_scope_backfill"
     ENTITY_MERGE_BLOCKED_CROSS_SCOPE = "entity_merge_blocked_cross_scope"
     PROMOTION_STARTED = "promotion_started"
     PROMOTION_COMPLETED = "promotion_completed"
@@ -270,7 +269,7 @@ SUMMARIZE_ERROR_CODES: tuple[str, ...] = (
     "WRITE",
 )
 
-LEGACY_LOGGING_EVENTS: tuple[str, ...] = (
+CONVENTIONS_LOGGING_EVENTS: tuple[str, ...] = (
     "tool_call",
     "quality_score",
     "quality_batch",
@@ -1535,11 +1534,6 @@ def _build_specs() -> tuple[EventSpec, ...]:
         ),
         ("migration_backup_failed", ["ts", "msg", "event", "error"], []),
         (
-            "legacy_scope_backfill",
-            ["ts", "msg", "event", "updated"],
-            [],
-        ),
-        (
             "entity_merge_blocked_cross_scope",
             ["ts", "msg", "event", "reason"],
             [],
@@ -1730,7 +1724,6 @@ CHANNELS: tuple[ChannelSpec, ...] = (
             "migration_progress",
             "migration_completed",
             "migration_backup_failed",
-            "legacy_scope_backfill",
             "entity_merge_blocked_cross_scope",
             "promotion_started",
             "promotion_completed",
@@ -1940,17 +1933,6 @@ def event_fields(name: str) -> tuple[str, ...]:
     return fields
 
 
-def legacy_logging_fields() -> dict[str, list[str]]:
-    return {
-        name: (
-            list(TABLE_FIELDS["gateway_log"])
-            if name == "gateway_log"
-            else list(event_fields(name))
-        )
-        for name in LEGACY_LOGGING_EVENTS
-    }
-
-
 def _scan_nested(value: Any, errors: list[str], path: str) -> None:
     if isinstance(value, Mapping):
         for key, child in value.items():
@@ -2071,6 +2053,6 @@ def observability_contract() -> dict[str, Any]:
         },
         "table_fields": {key: list(value) for key, value in TABLE_FIELDS.items()},
         "surfaces_refs": SURFACES_REFS,
-        "legacy_logging_events": list(LEGACY_LOGGING_EVENTS),
+        "conventions_logging_events": list(CONVENTIONS_LOGGING_EVENTS),
         "conventions_ref": "conventions.json",
     }

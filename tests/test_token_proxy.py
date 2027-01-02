@@ -2095,15 +2095,6 @@ class InjectionTests(unittest.TestCase):
         self.assertIn("RULE-BODY", blocks[1]["text"])
         self.assertEqual(blocks[2]["text"], "user follow-up")
 
-    def test_strip_handles_legacy_full_and_short_blocks(self) -> None:
-        text = (
-            "---rule_start\nOLD\n---rule_end\n"
-            "--rule_start\n\nNEW\n--rule_end\n"
-            "--short_rule_start\nSHORT\n--short_rule_end\n"
-            "USER"
-        )
-        self.assertEqual(proxy_rule_injection.strip_injected_rules(text), "USER")
-
 
 class ScopedSystemPromptTests(unittest.TestCase):
     def setUp(self) -> None:

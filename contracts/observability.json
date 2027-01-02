@@ -27,7 +27,6 @@
         "migration_progress",
         "migration_completed",
         "migration_backup_failed",
-        "legacy_scope_backfill",
         "entity_merge_blocked_cross_scope",
         "promotion_started",
         "promotion_completed",
@@ -587,23 +586,6 @@
           "msg",
           "event",
           "error",
-          "tenant_id",
-          "user_id",
-          "scope_id",
-          "agent_id"
-        ],
-        "optional_fields": [],
-        "controlled_fields": [],
-        "internal_trace": false
-      },
-      "legacy_scope_backfill": {
-        "format": "json",
-        "marker": "",
-        "required_fields": [
-          "ts",
-          "msg",
-          "event",
-          "updated",
           "tenant_id",
           "user_id",
           "scope_id",
@@ -2624,7 +2606,7 @@
       "path": "logging.fields"
     }
   },
-  "legacy_logging_events": [
+  "conventions_logging_events": [
     "tool_call",
     "quality_score",
     "quality_batch",

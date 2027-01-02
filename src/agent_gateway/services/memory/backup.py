@@ -150,19 +150,6 @@ def backup_database(
     return target
 
 
-def backup_before_upgrade(
-    connection: sqlite3.Connection, db_path: str, version: int
-) -> None:
-    if version == 3:
-        backup_via_connection(connection, db_path, "pre-v4", once=True)
-    if version > 0:
-        for target_version in range(5, 15):
-            if version < target_version:
-                backup_via_connection(
-                    connection, db_path, f"pre-v{target_version}", once=True
-                )
-
-
 def cleanup_retention_days(context: Any | None = None) -> int:
     return config.yaml_value(
         "memory.backup.retentionDays", DEFAULT_BACKUP_RETENTION_DAYS, context=context

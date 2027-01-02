@@ -191,11 +191,7 @@ class MemoryContractTest(unittest.TestCase):
 
     def test_data_contract_extended_sections_and_files(self) -> None:
         payload = contracts.data_contract()
-        self.assertEqual(payload["schema_version"], storage.MEMORY_SCHEMA_VERSION)
         self.assertEqual(payload["schema_version"], store.SCHEMA_VERSION)
-        self.assertEqual(
-            payload["migrations"][-1]["version"], storage.MEMORY_SCHEMA_VERSION
-        )
         self.assertTrue(
             any(
                 item["name"] == storage.MEMORY_SNAPSHOT_DIR for item in payload["files"]

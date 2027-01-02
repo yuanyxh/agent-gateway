@@ -102,25 +102,6 @@ class SchemaTest(_NetworkCase):
         self.assertIn("idx_syn_from", indexes)
         self.assertIn("idx_activation_purge", indexes)
 
-    def test_legacy_database_keeps_data(self) -> None:
-        legacy = os.path.join(self._tmp.name, "legacy.sqlite")
-        connection = sqlite3.connect(legacy)
-        connection.execute(
-            "CREATE TABLE memory_nodes (node_id TEXT PRIMARY KEY, "
-            "layer TEXT NOT NULL, type TEXT, status TEXT NOT NULL, "
-            "content_hash TEXT NOT NULL, title TEXT, source_file TEXT, "
-            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, metadata TEXT)"
-        )
-        connection.execute(
-            "INSERT INTO memory_nodes VALUES "
-            "('old', 'hot', '', 'active', 'h', 'old', '', '2026-01-01', "
-            "'2026-01-01', '{}')"
-        )
-        connection.commit()
-        connection.close()
-        self.assertIsNotNone(store.get_node("old", db_path=legacy))
-        self.assertTrue(network.get_neuron("missing", db_path=legacy) is None)
-
 
 class NeuronTest(_NetworkCase):
     def test_upsert_get_and_list(self) -> None:

@@ -254,23 +254,6 @@ def upsert_entities(
                 for alias in ([name] + aliases)
                 if alias and not anchor_facts.is_reserved_self_name(alias)
             ]
-            existing_self = connection.execute(
-                "SELECT 1 FROM entities WHERE entity_id=?", (key,)
-            ).fetchone()
-            if existing_self is None:
-                from agent_gateway.services.memory import self_migration_v13
-
-                repair_user = user_id
-                if (
-                    not repair_user
-                    and not anchor_facts.is_shared_scope_id(scope_id)
-                    and scope_id.startswith("personal:")
-                ):
-                    repair_user = scope_id[len("personal:") :].split(":", 1)[-1].strip()
-                if repair_user:
-                    self_migration_v13.reconcile_self_scope(
-                        connection, scope_id, repair_user, now=now
-                    )
             connection.execute(
                 "INSERT INTO entities (entity_id, name, type, aliases, metadata, "
                 "created_at, updated_at, scope_id, owner_user_id) "
@@ -688,24 +671,6 @@ def _ensure_entity(
         existing = connection.execute(
             "SELECT entity_id FROM entities WHERE entity_id=?", (self_id,)
         ).fetchone()
-        if existing is None:
-            repair_user = user_id
-            if (
-                not repair_user
-                and scope
-                and not anchor_facts.is_shared_scope_id(scope)
-                and scope.startswith("personal:")
-            ):
-                repair_user = scope[len("personal:") :].split(":", 1)[-1].strip()
-            if scope and repair_user:
-                from agent_gateway.services.memory import self_migration_v13
-
-                self_migration_v13.reconcile_self_scope(
-                    connection, scope, repair_user, now=now
-                )
-                existing = connection.execute(
-                    "SELECT entity_id FROM entities WHERE entity_id=?", (self_id,)
-                ).fetchone()
         key = str(existing[0]) if existing is not None else self_id
         written_aliases = anchors.record_aliases(
             connection,

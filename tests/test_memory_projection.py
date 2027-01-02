@@ -264,20 +264,6 @@ class ApplyProjectionTest(unittest.TestCase):
         self.assertIn(("m1", "new", "supersedes"), edges)
         self.assertNotIn(("m1", "old", "supersedes"), edges)
 
-    def test_cold_reprojection_keeps_legacy_point_ids(self) -> None:
-        first = projection.project_payload(
-            self.ctx, "cold", _cold_payload("p1", "same", "a.md"), generation=1
-        )
-        projection.apply_record(self.ctx, first, db_path=self.db)
-        second = projection.project_payload(
-            self.ctx, "cold", _cold_payload("p2", "same", "a.md"), generation=2
-        )
-        projection.apply_record(self.ctx, second, db_path=self.db)
-        node = store.get_node(first.node_id, db_path=self.db)
-        assert node is not None
-        self.assertEqual(node["metadata"]["point_id"], "p2")
-        self.assertIn("p1", node["metadata"]["legacy_ids"])
-
     def test_two_tenants_with_same_source_id_stay_isolated(self) -> None:
         left = _context(self.root / "left", "tenant-a", "ua")
         right = _context(self.root / "right", "tenant-b", "ub")

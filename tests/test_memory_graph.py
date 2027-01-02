@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -113,26 +112,6 @@ class StoreTest(_GraphCase):
             db_path=self.db,
         )
         self.assertEqual(self.point_row("p1")["node_id"], "cold:1")
-
-    def test_find_node_by_legacy_point_id(self) -> None:
-        store.upsert_node(
-            "cold:1",
-            layer="cold",
-            status="active",
-            metadata={"point_id": "p2", "legacy_ids": ["p1"]},
-            db_path=self.db,
-        )
-        self.assertEqual(self.point_row("p1")["node_id"], "cold:1")
-
-    def test_find_node_by_backfill_legacy_id(self) -> None:
-        store.upsert_node(
-            "cold:2",
-            layer="cold",
-            status="active",
-            metadata={"point_id": "p3", "legacy_id": "p2"},
-            db_path=self.db,
-        )
-        self.assertEqual(self.point_row("p2")["node_id"], "cold:2")
 
 
 class GraphWalkTest(_GraphCase):
@@ -343,18 +322,6 @@ class LinkTest(_GraphCase):
         self.assertEqual(self.node_row(passed)["metadata"]["importance"], 8)
         self.assertEqual(self.node_row(defaulted)["metadata"]["importance"], 5)
 
-    def test_cold_rewrite_keeps_the_previous_point_id(self) -> None:
-        first = link.record_cold_memory(
-            "p1", "body", source_file="a.md", db_path=self.db
-        )
-        second = link.record_cold_memory(
-            "p2", "body", source_file="a.md", db_path=self.db
-        )
-        self.assertEqual(first, second)
-        metadata = self.node_row(first)["metadata"]
-        self.assertEqual(metadata["point_id"], "p2")
-        self.assertIn("p1", metadata["legacy_ids"])
-
     def test_status_change_updates_the_node(self) -> None:
         self.node("m1")
         link.record_hot_status(
@@ -563,89 +530,6 @@ class EdgePredicateTest(_GraphCase):
                 0
             ]
         self.assertEqual(count, 2)
-
-    def test_v4_upgrade_moves_free_text_types(self) -> None:
-        with sqlite3.connect(self.db) as raw:
-            raw.executescript(
-                """
-                CREATE TABLE memory_edges (
-                  edge_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  from_id TEXT NOT NULL, to_id TEXT NOT NULL, type TEXT NOT NULL,
-                  weight REAL DEFAULT 1.0, created_at TEXT NOT NULL, metadata TEXT,
-                  valid_from TEXT, valid_to TEXT, supports INTEGER DEFAULT 1,
-                  contradicts INTEGER DEFAULT 0, UNIQUE(from_id, to_id, type)
-                );
-                INSERT INTO memory_edges (from_id, to_id, type, created_at)
-                  VALUES ('a', 'b', '为', 't');
-                INSERT INTO memory_edges (from_id, to_id, type, created_at)
-                  VALUES ('a', 'c', 'episode', 't');
-                """
-            )
-            store.upgrade_edges_v4(raw)
-
-        with sqlite3.connect(self.db) as raw:
-            rows = raw.execute(
-                "SELECT type, predicate FROM memory_edges ORDER BY to_id"
-            ).fetchall()
-        self.assertEqual(rows, [("fact", "为"), ("episode", "")])
-
-
-V3_EDGES_DDL = """
-CREATE TABLE memory_edges (
-  edge_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  from_id TEXT NOT NULL, to_id TEXT NOT NULL, type TEXT NOT NULL,
-  weight REAL DEFAULT 1.0, created_at TEXT NOT NULL, metadata TEXT,
-  valid_from TEXT, valid_to TEXT, supports INTEGER DEFAULT 1,
-  contradicts INTEGER DEFAULT 0, UNIQUE(from_id, to_id, type)
-);
-"""
-
-
-class EdgeUpgradeFailureTest(_GraphCase):
-    def _seed_v3(self) -> None:
-        with sqlite3.connect(self.db) as raw:
-            raw.executescript(V3_EDGES_DDL)
-            raw.execute("PRAGMA user_version=3")
-            raw.executemany(
-                "INSERT INTO memory_edges (from_id, to_id, type, created_at) "
-                "VALUES (?, ?, ?, 't')",
-                [("a", "b", "为"), ("a", "c", "episode")],
-            )
-
-    def test_failed_upgrade_keeps_v3_table(self) -> None:
-        self._seed_v3()
-        with mock.patch.object(store, "CONTROLLED_EDGE_TYPES", ("fact'",)):
-            with self.assertRaises(sqlite3.OperationalError):
-                with store.connect(self.db):
-                    pass
-
-        with sqlite3.connect(self.db) as raw:
-            rows = raw.execute("SELECT COUNT(*) FROM memory_edges").fetchone()[0]
-            renamed = raw.execute(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name='memory_edges_v3'"
-            ).fetchone()[0]
-        self.assertEqual(rows, 2)
-        self.assertEqual(renamed, 0)
-
-    def test_auto_upgrade_writes_backup(self) -> None:
-        self._seed_v3()
-
-        with store.connect(self.db):
-            pass
-
-        backups = list(Path(self.db).parent.glob("*.pre-v4-*.sqlite"))
-        self.assertEqual(len(backups), 1)
-
-    def test_auto_upgrade_reuses_existing_backup(self) -> None:
-        self._seed_v3()
-        existing = Path(self.db).with_name(f"{Path(self.db).stem}.pre-v4-keep.sqlite")
-        existing.write_bytes(b"")
-
-        with store.connect(self.db):
-            pass
-
-        backups = list(Path(self.db).parent.glob("*.pre-v4-*.sqlite"))
-        self.assertEqual(backups, [existing])
 
 
 class FactEdgeGuardTest(_GraphCase):

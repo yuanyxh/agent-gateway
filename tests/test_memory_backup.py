@@ -87,20 +87,6 @@ class MemoryBackupTest(unittest.TestCase):
         self.assertEqual(Path(path).parent, Path(out))
         self.assertTrue(Path(path).is_file())
 
-    def test_upgrade_backups_run_once_per_version(self) -> None:
-        connection = sqlite3.connect(self.db)
-        try:
-            backup.backup_before_upgrade(connection, self.db, 4)
-            first = sorted(os.listdir(self._tmp.name))
-            backup.backup_before_upgrade(connection, self.db, 4)
-            second = sorted(os.listdir(self._tmp.name))
-        finally:
-            connection.close()
-        self.assertEqual(first, second)
-        for version in range(5, 12):
-            self.assertTrue(any(f".pre-v{version}-" in name for name in first), version)
-        self.assertFalse(any(".pre-v4-" in name for name in first))
-
 
 class BackupCleanupTest(unittest.TestCase):
     def setUp(self) -> None:

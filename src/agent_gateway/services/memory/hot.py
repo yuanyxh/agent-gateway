@@ -973,7 +973,7 @@ def _node_metadata_dict(node: dict[str, Any] | None) -> dict[str, Any]:
 
 def _cold_target_from_node(node: dict[str, Any], original_id: str) -> dict[str, Any]:
     meta = _node_metadata_dict(node)
-    point_id = str(meta.get("point_id") or meta.get("legacy_id") or "")
+    point_id = str(meta.get("point_id") or "")
     if not point_id and not original_id.startswith("cold:"):
         point_id = original_id
     return {
