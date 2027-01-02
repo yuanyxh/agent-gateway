@@ -1,8 +1,13 @@
 """Batch aggregation of memory facts."""
 
+from __future__ import annotations
+
+import heapq
+from dataclasses import dataclass
 from typing import Any
 
 from agent_gateway.core import prompt_loader
+from agent_gateway.core.llm_contract import FailureKind
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
@@ -19,10 +24,28 @@ from agent_gateway.services.summarize.textutil import budget_text
 
 logger = _log_setup("summarize")
 
+_MAX_BATCH_ROUNDS = 5
+_TIMEOUT_KINDS = frozenset(
+    kind.value
+    for kind in (
+        FailureKind.TIMEOUT_READ,
+        FailureKind.TIMEOUT_CONNECT,
+        FailureKind.TIMEOUT_WRITE,
+        FailureKind.TIMEOUT_POOL,
+    )
+)
+
+
+@dataclass(frozen=True)
+class _LlmTimeout:
+    """Failure marker carrying the classified LLM timeout kind."""
+
+    kind: str
+
 
 def _aggregate_round(
     facts_text: str, label: str
-) -> tuple[list[dict[str, Any]] | None, str | None]:
+) -> tuple[list[dict[str, Any]] | None, str | _LlmTimeout | None]:
     """Single aggregate round: classify memory facts by topic / merge and dedupe within groups / assess retain, returns (groups, raw).
 
     label is used in logs to distinguish "batching" from "recursive merge round". When the
@@ -35,17 +58,20 @@ def _aggregate_round(
         facts_text=facts_text,
     )
     parsed: Any = None
-    raw: str | None = None
+    raw: str | _LlmTimeout | None = None
     for attempt in range(
         2
     ):  # retry once on failure (the LLM occasionally outputs incomplete/non-JSON)
-        raw = _llm_chat(
+        result = llm_client.chat_result(
             prompt,
             temperature=sum_constants.aggregate_llm_temperature(),
             timeout=sum_constants.aggregate_llm_timeout(),
             max_tokens=16384,
             disable_thinking=True,
         )
+        raw = result.text
+        if raw is None and result.kind in _TIMEOUT_KINDS:
+            return None, _LlmTimeout(str(result.kind))
         parsed = _parse_json_any(raw) if raw else None
         if parsed:
             break
@@ -83,6 +109,55 @@ def _filter_retain(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return retained
 
 
+def _aggregate_batch(
+    batch: list[dict[str, Any]], label: str, max_rounds: int = _MAX_BATCH_ROUNDS
+) -> tuple[list[dict[str, Any]] | None, str | _LlmTimeout | None]:
+    """Aggregate a batch, prioritizing smallest/deepest failing segments within max_rounds."""
+    # Heap key: segment size, descending depth, insertion order.
+    pending: list[tuple[int, int, int, list[dict[str, Any]]]] = [
+        (len(batch), 0, 0, batch)
+    ]
+    seq = 0
+    groups: list[dict[str, Any]] = []
+    last_raw: str | _LlmTimeout | None = None
+    rounds = 0
+    while pending:
+        if rounds >= max_rounds:
+            if groups:
+                logger.warning(
+                    f"aggregate{label} round budget exhausted, keeping {len(groups)} "
+                    "groups from successful segments"
+                )
+                return groups, last_raw
+            return None, last_raw
+        _, neg_depth, _, segment = heapq.heappop(pending)
+        depth = -neg_depth
+        rounds += 1
+        segment_groups, raw = _aggregate_round(_build_facts_text_v2(segment), label)
+        if segment_groups is not None:
+            groups.extend(segment_groups)
+            continue
+        last_raw = raw
+        if len(segment) < 2:
+            if groups:
+                logger.warning(
+                    f"aggregate{label} single-item segment failed, keeping {len(groups)} "
+                    "groups from successful segments"
+                )
+                return groups, raw
+            return None, raw
+        mid = len(segment) // 2
+        reason = raw.kind if isinstance(raw, _LlmTimeout) else "invalid json"
+        logger.warning(
+            f"aggregate{label} failed for {len(segment)} memories ({reason}), "
+            f"splitting in half ({max_rounds - rounds} rounds left)"
+        )
+        for part in (segment[:mid], segment[mid:]):
+            seq += 1
+            heapq.heappush(pending, (len(part), -(depth + 1), seq, part))
+    return groups, None
+
+
 def _run_aggregate_v2(
     memories: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]] | None, int]:
@@ -104,18 +179,24 @@ def _run_aggregate_v2(
 
     groups: list[dict[str, Any]] = []
     for bi, batch in enumerate(batches):
-        facts_text = _build_facts_text_v2(batch)
         batch_label = (
             t("mcp.summary.batch_label", index=bi + 1, total=len(batches))
             if len(batches) > 1
             else ""
         )
-        batch_groups, raw = _aggregate_round(facts_text, batch_label)
+        batch_groups, raw = _aggregate_batch(batch, batch_label)
         if batch_groups is None:
-            write_error_log(
-                f"aggregate batch {bi + 1}/{len(batches)} LLM output invalid (still failing after retry):\n{(raw or '')[:1000]}",
-                code="AGGREGATE_JSON",
-            )
+            if isinstance(raw, _LlmTimeout):
+                write_error_log(
+                    f"aggregate batch {bi + 1}/{len(batches)} LLM timeout ({raw.kind}) "
+                    f"after {_MAX_BATCH_ROUNDS} rounds",
+                    code="UNKNOWN",
+                )
+            else:
+                write_error_log(
+                    f"aggregate batch {bi + 1}/{len(batches)} LLM output invalid after {_MAX_BATCH_ROUNDS} rounds:\n{(raw or '')[:1000]}",
+                    code="AGGREGATE_JSON",
+                )
             return None, 0
         groups.extend(batch_groups)
 

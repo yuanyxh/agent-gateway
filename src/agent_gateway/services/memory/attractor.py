@@ -54,7 +54,7 @@ def _degrees(db_path: str | None, network_scope: Any = None) -> dict[str, int]:
         else:
             sql += f" AND scope_id IN ({marks})"
         params.extend(scopes)
-    with store.connect(db_path) as connection:
+    with store.connect(db_path, readonly=True) as connection:
         rows = connection.execute(sql, params).fetchall()
     counts: dict[str, int] = {}
     for left, right in rows:

@@ -103,6 +103,8 @@ class QualityRestTest(unittest.TestCase):
         self.assertEqual(response.json()["error_code"], "internal_error")
 
     def test_health_includes_quality_and_survives_failure(self) -> None:
+        import time
+
         with mock.patch(
             "agent_gateway.services.quality.service.health_snapshot",
             side_effect=RuntimeError("bad"),
@@ -112,9 +114,18 @@ class QualityRestTest(unittest.TestCase):
                 app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
             )
             response = client.get("/health")
+            deadline = time.monotonic() + 0.5
+            payload = response.json()
+            while time.monotonic() < deadline:
+                payload = client.get("/health").json()
+                if "quality" in payload:
+                    break
+                time.sleep(0.01)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "degraded")
-        self.assertIn("quality", response.json())
+        self.assertFalse(response.json()["ready"])
+        self.assertEqual(payload["status"], "degraded")
+        self.assertIn("quality", payload)
 
 
 if __name__ == "__main__":

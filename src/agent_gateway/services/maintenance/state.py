@@ -79,7 +79,7 @@ def _bounded_payload(payload: dict[str, Any]) -> dict[str, Any]:
             size = len(json.dumps(result, ensure_ascii=False).encode("utf-8"))
             if size > MAX_PHASE_RESULT_BYTES:
                 item["result"] = {
-                    "truncated": True,
+                    "result_omitted": True,
                     "omitted_bytes": size,
                     "keys": sorted(result) if isinstance(result, dict) else [],
                 }

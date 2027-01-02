@@ -8,8 +8,11 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.memory import network, store
+
+logger = setup_logging("server")
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,13 @@ class BufferSettings:
 def _settings(context: TenantContext | None) -> BufferSettings:
     ctx = context if context is not None else TenantContext.default_local()
     return BufferSettings.from_config(ctx)
+
+
+def _lock_timeout(context: TenantContext | None) -> float:
+    ctx = context if context is not None else TenantContext.default_local()
+    return config.cfg_float(
+        "memory.buffer.writebackLockTimeoutSeconds", 2.0, context=ctx
+    )
 
 
 def _parse(value: object) -> datetime | None:
@@ -75,29 +85,37 @@ def writeback(
     settings = _settings(context)
     scope = network.resolve_network_scope(network_scope, context=context)
     written = 0
-    with store.connect(db_path) as connection:
-        network._ensure_network_connection(connection, scope)
-        for item in items:
-            neuron_id = str(item.get("neuron_id") or "")
-            activation = float(item.get("activation") or 0.0)
-            if not neuron_id or activation <= 0:
-                continue
-            connection.execute(
-                "INSERT INTO activation_buffer (neuron_id, activation, updated_at, "
-                "scope_id, network_id) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(neuron_id) DO UPDATE SET "
-                "activation=MAX(activation_buffer.activation, excluded.activation), "
-                "updated_at=excluded.updated_at",
-                (
-                    neuron_id,
-                    min(1.0, activation),
-                    now.isoformat(),
-                    scope.scope_id,
-                    scope.network_id,
-                ),
-            )
-            written += 1
-        _trim(connection, now, settings, scope)
+    try:
+        with store.connect(db_path, timeout=_lock_timeout(context)) as connection:
+            network._ensure_network_connection(connection, scope)
+            for item in items:
+                neuron_id = str(item.get("neuron_id") or "")
+                activation = float(item.get("activation") or 0.0)
+                if not neuron_id or activation <= 0:
+                    continue
+                connection.execute(
+                    "INSERT INTO activation_buffer (neuron_id, activation, updated_at, "
+                    "scope_id, network_id) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(neuron_id) DO UPDATE SET "
+                    "activation=MAX(activation_buffer.activation, excluded.activation), "
+                    "updated_at=excluded.updated_at",
+                    (
+                        neuron_id,
+                        min(1.0, activation),
+                        now.isoformat(),
+                        scope.scope_id,
+                        scope.network_id,
+                    ),
+                )
+                written += 1
+            _trim(connection, now, settings, scope)
+    except sqlite3.OperationalError as exc:
+        if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+            raise
+        logger.warning(
+            f"[memory] activation_buffer writeback skipped after lock wait: {exc}"
+        )
+        return 0
     return written
 
 
@@ -143,7 +161,7 @@ def read(
     clause, clause_params = network._network_filter(scope)
     network_sql = f" AND {clause}" if clause else ""
     resolved_limit = settings.max_rows if limit is None else limit
-    with store.connect(db_path) as connection:
+    with store.connect(db_path, readonly=True) as connection:
         rows = connection.execute(
             "SELECT neuron_id, activation, updated_at FROM activation_buffer "
             f"WHERE 1=1{network_sql}",

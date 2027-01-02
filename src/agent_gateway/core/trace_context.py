@@ -4,20 +4,21 @@ from __future__ import annotations
 
 import contextvars
 from contextvars import Token
+from typing import Any
 
 from agent_gateway.core import conventions
 
 _current: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", default="")
-_expand_breakdown: contextvars.ContextVar[dict[str, float] | None] = (
+_expand_breakdown: contextvars.ContextVar[dict[str, Any] | None] = (
     contextvars.ContextVar("expand_breakdown", default=None)
 )
 
 
-def set_expand_breakdown(values: dict[str, float]) -> None:
+def set_expand_breakdown(values: dict[str, Any]) -> None:
     _expand_breakdown.set(values)
 
 
-def get_expand_breakdown() -> dict[str, float]:
+def get_expand_breakdown() -> dict[str, Any]:
     return dict(_expand_breakdown.get() or {})
 
 

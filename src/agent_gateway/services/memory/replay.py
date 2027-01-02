@@ -190,6 +190,7 @@ async def run_replay(
     db_path: str | None = None,
     budget_calls: int | None = None,
     budget_seconds: float | None = None,
+    deadline: float | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
     network_scope: network.NetworkScope | None = None,
@@ -247,6 +248,9 @@ async def run_replay(
                 stopped = "budget"
                 break
             if time.monotonic() - started > second_budget:
+                stopped = "time"
+                break
+            if deadline is not None and time.monotonic() >= deadline:
                 stopped = "time"
                 break
             sequences = walk_sequences(index, seed["neuron_id"], context=context)

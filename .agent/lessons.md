@@ -288,3 +288,11 @@
 - **决策**：生产维护 CLI 必须显式带生产四项环境变量；`phase_relation_sample` 剥离 `rows`，`write_state` 对 >2 MB 状态按阶段裁剪并标 `truncated`；热层未就绪的维护 RPC 先 `ensure_hot_memory`。
 - **范围**：通用（环境绑定、状态体积护栏、惰性资源就绪守卫）。
 - **晋升**：未评估。
+
+### 2027-01-02 神经元分组迁移必须保留既有 ID 并对删除加悬空护栏
+
+- **场景**：生产首次以 `personal:<user_id>` scope 运行 `migrate_network` 后，图库出现 4821 个带前缀的新神经元 ID，`reconcile_network` 删除旧神经元及全部 15261 条突触。
+- **事实**：`migrate_network` 默认按 scope 给所有 `ep_*` 重写 ID；`reconcile_network` 只按空/零活跃成员删神经元且同步删其边，未校验待删边占比；当时从 `memory_graph.pre-maintenance.sqlite` 回滚恢复 5463 neurons / 15261 active synapses。
+- **决策**：`migrate_network` 新增 `group_scope_id` 仅用于组归属，保留既有 neuron_id；`_prefixed_episode` 拒绝已带前缀 ID 降级 `solo:`；`reconcile_network` 写前只读预检潜在损失，`total_synapses>=50` 且 `at_risk/total>0.5` 时返回 `aborted=dangling_guard` 不执行删除。
+- **范围**：通用（主键重写型迁移、级联删除护栏）。
+- **晋升**：未评估。

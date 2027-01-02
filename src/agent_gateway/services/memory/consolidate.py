@@ -16,6 +16,7 @@ import json
 import random
 import time
 from collections.abc import Awaitable, Callable, Iterator
+from time import monotonic
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -432,46 +433,120 @@ async def compress_clusters(
     scope_filter: Any = None,
     target_scope: Any = None,
 ) -> int:
-    with _scope_guard(target_scope or scope, scope_filter, context):
-        return await _compress_clusters_impl(
-            clusters,
-            rows,
-            now=now,
-            db_path=db_path,
-            context=context,
-        )
+    result = await compress_clusters_batched(
+        clusters,
+        rows,
+        now=now,
+        db_path=db_path,
+        context=context,
+        scope=scope,
+        scope_filter=scope_filter,
+        target_scope=target_scope,
+        batch_size=0,
+        deadline=None,
+        cluster_timeout_s=None,
+    )
+    return int(result["written"])
 
 
-async def _compress_clusters_impl(
+async def compress_clusters_batched(
     clusters: list[list[str]],
     rows: dict[str, dict[str, Any]],
     *,
     now: datetime | None = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
-) -> int:
+    scope: Any = None,
+    scope_filter: Any = None,
+    target_scope: Any = None,
+    cursor: int = 0,
+    batch_size: int | None = None,
+    deadline: float | None = None,
+    cluster_timeout_s: float | None = None,
+) -> dict[str, Any]:
+    """Compress clusters with cooperative batch deadlines and a resume cursor."""
+    from agent_gateway.services.maintenance.registry import (
+        CLUSTER_COMPRESS_BATCH_SIZE,
+        CLUSTER_COMPRESS_CLUSTER_TIMEOUT_S,
+    )
+
+    if batch_size is None:
+        batch_size = CLUSTER_COMPRESS_BATCH_SIZE
+    if cluster_timeout_s is None and deadline is not None:
+        cluster_timeout_s = CLUSTER_COMPRESS_CLUSTER_TIMEOUT_S
+    with _scope_guard(target_scope or scope, scope_filter, context):
+        return await _compress_clusters_batched_impl(
+            clusters,
+            rows,
+            now=now,
+            db_path=db_path,
+            context=context,
+            cursor=cursor,
+            batch_size=batch_size,
+            deadline=deadline,
+            cluster_timeout_s=cluster_timeout_s,
+        )
+
+
+async def _compress_clusters_batched_impl(
+    clusters: list[list[str]],
+    rows: dict[str, dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    db_path: str | None = None,
+    context: TenantContext | None = None,
+    cursor: int = 0,
+    batch_size: int = 0,
+    deadline: float | None = None,
+    cluster_timeout_s: float | None = None,
+) -> dict[str, Any]:
     """Summarize each cluster into one memory linked back to its members."""
+    start = max(0, int(cursor))
+    result: dict[str, Any] = {
+        "written": 0,
+        "clusters": 0,
+        "truncated": False,
+        "next_cursor": str(start),
+        "budget_exceeded": False,
+    }
     if not clusters or not llm_client.is_configured():
-        return 0
+        return result
+    from agent_gateway.core.principal import ScopeRef
     from agent_gateway.services.memory.hot import _write_memory
 
     now = now or datetime.now()
     ctx = _ctx(context)
     min_members = _tuning(context).compress_min_members
-    written = 0
     skipped = {"generated": 0, "too_few": 0, "already": 0, "write": 0, "empty": 0}
-    for members in clusters:
+    limit = int(batch_size) if batch_size and batch_size > 0 else len(clusters)
+    end = min(len(clusters), start + limit)
+    for offset, members in enumerate(clusters[start:end], start=start):
+        remaining = deadline - monotonic() if deadline is not None else None
+        if remaining is not None and remaining <= 0:
+            result.update(
+                truncated=result["written"] > 0,
+                next_cursor=str(offset),
+                budget_exceeded=True,
+            )
+            logger.warning(
+                "[consolidate] compress budget exceeded at cursor %d", offset
+            )
+            break
+        cluster_start = monotonic()
         facts, generated = _cluster_facts(members, rows)
         if generated:
             skipped["generated"] += 1
             continue
-        from agent_gateway.core.principal import ScopeRef
-
-        cluster_scope = ScopeRef(
-            ctx.tenant_id, _cluster_scope(members, rows, db_path, context)
+        scope_id = await asyncio.to_thread(
+            _cluster_scope, members, rows, db_path, context
         )
-        with _scope_guard(cluster_scope, None, ctx):
-            members = _uncovered_members(members, db_path)
+        cluster_scope = ScopeRef(ctx.tenant_id, scope_id)
+
+        def _uncovered() -> list[str]:
+            with _scope_guard(cluster_scope, None, ctx):
+                return _uncovered_members(members, db_path)
+
+        members = await asyncio.to_thread(_uncovered)
         facts, _ = _cluster_facts(members, rows)
         if len(facts) < min_members:
             skipped["already"] += 1
@@ -479,15 +554,59 @@ async def _compress_clusters_impl(
         prompt = prompt_loader.prompt(
             "consolidate", facts_text="\n".join(f"- {fact}" for fact in facts)
         )
-        started = time.monotonic()
-        raw = await llm_client.achat(
+        started = monotonic()
+        remaining = deadline - monotonic() if deadline is not None else None
+        timeout = (
+            min(cluster_timeout_s, remaining)
+            if cluster_timeout_s is not None and remaining is not None
+            else (cluster_timeout_s if cluster_timeout_s is not None else remaining)
+        )
+        if timeout is not None and timeout <= 0:
+            remaining_now = deadline - monotonic() if deadline is not None else None
+            zero_progress = (
+                result["written"] == 0
+                and remaining_now is not None
+                and remaining_now <= 0
+            )
+            result.update(
+                truncated=not zero_progress,
+                budget_exceeded=True,
+                next_cursor=str(offset),
+            )
+            logger.warning(
+                "[consolidate] no budget left for achat at cursor %d", offset
+            )
+            break
+        call = llm_client.achat(
             prompt,
             temperature=0.1,
             disable_thinking=True,
             retry=llm_client.BACKGROUND_RETRY,
             label="Consolidation summarize failed",
         )
-        elapsed = time.monotonic() - started
+        try:
+            raw = (
+                await asyncio.wait_for(call, timeout=timeout)
+                if timeout is not None
+                else await call
+            )
+        except asyncio.TimeoutError:
+            remaining = deadline - monotonic() if deadline is not None else None
+            zero_progress = (
+                result["written"] == 0 and remaining is not None and remaining <= 0
+            )
+            result.update(
+                truncated=not zero_progress,
+                budget_exceeded=True,
+                next_cursor=str(offset),
+            )
+            logger.warning(
+                "[consolidate] achat timed out at cursor %d (limit %.1fs)",
+                offset,
+                timeout or 0.0,
+            )
+            break
+        elapsed = monotonic() - started
         parsed = llm_client.parse_json(raw) or {}
         summary = str(parsed.get("summary") or "").strip()
         if not summary:
@@ -496,32 +615,57 @@ async def _compress_clusters_impl(
             )
             skipped["empty"] += 1
             continue
-        with _scope_guard(cluster_scope, None, ctx):
-            result = _write_memory(
-                {
-                    "content": summary,
-                    "context": str(parsed.get("context") or ""),
-                    "generated_by": GENERATED_BY,
-                    "tags": [CONSOLIDATION_TAG],
-                },
-                now.isoformat(),
-                db_path=db_path,
-                context=context,
+
+        def _write() -> str | None:
+            with _scope_guard(cluster_scope, None, ctx):
+                write_result = _write_memory(
+                    {
+                        "content": summary,
+                        "context": str(parsed.get("context") or ""),
+                        "generated_by": GENERATED_BY,
+                        "tags": [CONSOLIDATION_TAG],
+                    },
+                    now.isoformat(),
+                    db_path=db_path,
+                    context=context,
+                )
+                memory_id = write_result.get("memory_id")
+                if not isinstance(memory_id, str) or not memory_id:
+                    logger.warning("[consolidate] cluster write returned no memory_id")
+                    return None
+                graph.add_edges(
+                    [(memory_id, member, "derived_from") for member in members],
+                    db_path=db_path,
+                )
+                return memory_id
+
+        memory_id = await asyncio.to_thread(_write)
+        if memory_id is None:
+            skipped["write"] += 1
+            continue
+        result["written"] += 1
+        result["clusters"] += 1
+        result["next_cursor"] = str(offset + 1)
+        cluster_elapsed = monotonic() - cluster_start
+        if cluster_timeout_s is not None and cluster_elapsed > cluster_timeout_s:
+            result.update(
+                truncated=True,
+                next_cursor=str(offset + 1),
+                budget_exceeded=True,
             )
-            memory_id = result.get("memory_id")
-            if not memory_id:
-                logger.warning("[consolidate] cluster write returned no memory_id")
-                skipped["write"] += 1
-                continue
-            graph.add_edges(
-                [(memory_id, member, "derived_from") for member in members],
-                db_path=db_path,
+            logger.warning(
+                "[consolidate] cluster at cursor %d took %.1fs (limit %.1fs); stopping batch",
+                offset,
+                cluster_elapsed,
+                cluster_timeout_s,
             )
-        written += 1
+            break
+    if end < len(clusters) and not result["budget_exceeded"]:
+        result.update(truncated=True, next_cursor=str(end))
     logger.info(
-        f"[consolidate] compress: clusters={len(clusters)} written={written} skipped={skipped}"
+        f"[consolidate] compress: clusters={len(clusters)} written={result['written']} skipped={skipped}"
     )
-    return written
+    return result
 
 
 def _summary_nodes(

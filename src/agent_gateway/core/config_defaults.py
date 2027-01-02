@@ -30,6 +30,8 @@ RETRIEVAL_DEFAULTS: dict[str, Any] = {
     "associative.hopDecay": 0.75,
     "associative.neighborHeatFactor": 0.75,
     "associative.maxVisitedNeurons": 50,
+    "associative.maxActivatedNeurons": 30,
+    "graphIndex.rebuildSeconds": 120.0,
     "associative.edgesPerNeuron": 8,
     "associative.membersPerVisit": 5,
     "associative.softSeedFloor": 0.40,

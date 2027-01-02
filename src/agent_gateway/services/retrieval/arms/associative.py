@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import time
+from typing import Any, Callable, TypeVar
 
 from agent_gateway.core import config
 from agent_gateway.core.log_utils import setup_logging
@@ -36,6 +37,25 @@ from agent_gateway.services.retrieval.types import Query, RetrievedItem
 logger = setup_logging("server")
 
 _DEFAULT_TIER_PENALTY = {"active": 1.0, "warm": 0.85, "archive": 0.60, "trash": 0.0}
+
+
+_T = TypeVar("_T")
+
+
+def _timed_expand(
+    name: str,
+    timings: dict[str, float],
+    func: Callable[..., _T],
+    *args: Any,
+    **kwargs: Any,
+) -> _T:
+    started = time.perf_counter()
+    try:
+        return func(*args, **kwargs)
+    finally:
+        timings[name] = round(
+            timings.get(name, 0.0) + (time.perf_counter() - started) * 1000, 2
+        )
 
 
 def _ctx(context: TenantContext | None) -> TenantContext:
@@ -95,7 +115,7 @@ def soft_seeds(
         logger.warning(f"Associative soft seed search failed: {e}")
         return []
     rows = raw if isinstance(raw, list) else raw.get("results", [])
-    out: list[dict[str, Any]] = []
+    candidates: list[tuple[str, float]] = []
     scope_filter = current_scope_filter() or scope_filter_for_context(_ctx(context))
     for row in rows:
         if isinstance(row, str):
@@ -113,19 +133,21 @@ def soft_seeds(
             continue
         if score < floor:
             continue
-        neuron_id = network.neuron_of(memory_id, db_path=db_path)
-        if not neuron_id:
-            continue
-        out.append(
-            {
-                "memory_id": memory_id,
-                "neuron_id": neuron_id,
-                "activation": min(1.0, score),
-            }
-        )
-        if len(out) >= limit:
+        candidates.append((memory_id, min(1.0, score)))
+        if len(candidates) >= limit:
             break
-    return out
+    neurons = network.neuron_of_many(
+        [memory_id for memory_id, _ in candidates], db_path=db_path
+    )
+    return [
+        {
+            "memory_id": memory_id,
+            "neuron_id": neurons[memory_id],
+            "activation": activation,
+        }
+        for memory_id, activation in candidates
+        if memory_id in neurons
+    ]
 
 
 def spread(
@@ -218,29 +240,75 @@ def spread(
     }
 
 
-def _points(hot: Any, node_ids: list[str]) -> dict[str, dict[str, Any]]:
+def _points(
+    hot: Any,
+    node_ids: list[str],
+    *,
+    reader_agent: str = "unknown",
+    scope_filter: Any = None,
+    context: TenantContext | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Two-phase retrieve: filter payloads first, then fetch vectors for survivors."""
     if hot is None or not node_ids:
         return {}
     client = hot.vector_store.client
     out: dict[str, dict[str, Any]] = {}
-    for start in range(0, len(node_ids), 100):
-        batch = node_ids[start : start + 100]
-        try:
+    collection = hot.vector_store.collection_name
+    payloads: dict[str, dict[str, Any]] = {}
+    try:
+        for start in range(0, len(node_ids), 100):
+            batch = node_ids[start : start + 100]
             points = client.retrieve(
-                collection_name=hot.vector_store.collection_name,
+                collection_name=collection,
                 ids=batch,
                 with_payload=True,
+                with_vectors=False,
+            )
+            for point in points:
+                payloads[str(point.id)] = point.payload or {}
+    except Exception as e:  # noqa: BLE001 - degrade to no associated items
+        logger.warning(f"Associative member lookup failed: {e}")
+        return out
+    survivors: list[str] = []
+    for node_id in dict.fromkeys(node_ids):
+        payload = payloads.get(node_id)
+        if payload is None:
+            continue
+        if payload.get("archived") or memory_status(payload) != STATUS_ACTIVE:
+            continue
+        if not metadata_visible(payload, scope_filter):
+            continue
+        if not visible_to(
+            payload,
+            reader_agent,
+            reader=current_principal(),
+            scope_filter=scope_filter,
+        ):
+            continue
+        survivors.append(node_id)
+    survivors = survivors[:200]
+    if not survivors:
+        return out
+    batch_size = min(100, max(1, (len(survivors) + 1) // 2))
+    for start in range(0, len(survivors), batch_size):
+        batch = survivors[start : start + batch_size]
+        try:
+            points = client.retrieve(
+                collection_name=collection,
+                ids=batch,
+                with_payload=False,
                 with_vectors=True,
             )
-        except Exception as e:  # noqa: BLE001 - degrade to no associated items
-            logger.warning(f"Associative member lookup failed: {e}")
-            return out
+        except Exception as e:  # noqa: BLE001 - degrade to retrieved vectors only
+            logger.warning(f"Associative vector lookup failed: {e}")
+            break
         for point in points:
-            payload = point.payload or {}
-            out[str(point.id)] = {
-                "vector": dense_vector(getattr(point, "vector", None)),
-                "payload": payload,
-            }
+            vector = dense_vector(getattr(point, "vector", None))
+            if vector:
+                out[str(point.id)] = {
+                    "vector": vector,
+                    "payload": payloads[str(point.id)],
+                }
     return out
 
 
@@ -255,85 +323,118 @@ def score_members(
     exclude: set[str] | None = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    timings: dict[str, float] | None = None,
 ) -> list[RetrievedItem]:
+    detail = timings if timings is not None else {}
     if query_vec is None or not activated:
         return []
-    default_heat = _tuning(context).default_heat_score
-    by_neuron = network.members_of_many(
-        [item["neuron_id"] for item in activated],
-        limit=tuning.int_value("associative.membersPerVisit", 5, context=context),
-        db_path=db_path,
+    max_activated = max(
+        1,
+        tuning.int_value("associative.maxActivatedNeurons", 30, context=context),
     )
-    member_ids: list[str] = []
-    members: dict[str, dict[str, Any]] = {}
-    for rows in by_neuron.values():
-        for member in rows:
-            member_ids.append(member["node_id"])
-            members[member["node_id"]] = member
-    points = _points(hot, member_ids)
-    activations = network.activations(member_ids, db_path=db_path)
-    out: dict[str, RetrievedItem] = {}
-    penalties = tier_penalty(context)
+    if len(activated) > max_activated:
+        detail["truncated"] = 1.0
+        activated = activated[:max_activated]
     scope_filter = current_scope_filter() or scope_filter_for_context(_ctx(context))
-    for item in activated:
-        for member in by_neuron.get(item["neuron_id"], []):
-            member_id = member["node_id"]
-            if exclude and member_id in exclude:
-                continue
-            entry = points.get(member_id)
-            if not entry or not entry["vector"]:
-                continue
-            payload = entry["payload"]
-            if payload.get("archived") or memory_status(payload) != STATUS_ACTIVE:
-                continue
-            if not metadata_visible(payload, scope_filter):
-                continue
-            if not visible_to(
-                payload,
-                reader_agent,
-                reader=current_principal(),
-                scope_filter=scope_filter,
-            ):
-                continue
-            activation = activations.get(member_id) or {}
-            tier = str(activation.get("tier") or "active")
-            if tier == "trash":
-                continue
-            if tier == "archive" and not include_archived:
-                continue
-            similarity = cosine(query_vec, entry["vector"])
-            weight = float(members[member_id].get("member_weight") or 1.0)
-            factor = 0.5 + 0.5 * min(1.0, float(item["activation"]) * 2.0)
-            final = min(
-                similarity * factor * weight * penalties.get(tier, 0.0),
-                similarity,
-            )
-            if final < min_score:
-                continue
-            previous = out.get(member_id)
-            if previous is not None and previous.score >= final:
-                continue
-            out[member_id] = RetrievedItem(
-                id=member_id,
-                kind="memory",
-                score=float(final),
-                score_kind="dense",
-                content=str(payload.get("data") or ""),
-                layer="hot",
-                match_kind="associated",
-                extra={
-                    **row_dimensions(payload, str(payload.get("data") or "")),
-                    "heat_score": payload.get("heat_score", default_heat),
-                    "episode_id": str(payload.get(EPISODE_FIELD) or ""),
-                    "neuron_id": item["neuron_id"],
-                    "activation": round(float(item["activation"]), 4),
-                    "hops": max(0, len(item["path"]) - 1),
-                    "path": item["path"],
-                    "expanded": True,
-                    "edge": "associative",
-                },
-            )
-    return list(out.values())
+
+    def _members_query() -> tuple[
+        dict[str, list[dict[str, Any]]], list[str], dict[str, dict[str, Any]]
+    ]:
+        by_neuron = network.members_of_many(
+            [item["neuron_id"] for item in activated],
+            limit=tuning.int_value("associative.membersPerVisit", 5, context=context),
+            db_path=db_path,
+        )
+        member_ids: list[str] = []
+        members: dict[str, dict[str, Any]] = {}
+        for rows in by_neuron.values():
+            for member in rows:
+                member_ids.append(member["node_id"])
+                members[member["node_id"]] = member
+        return by_neuron, member_ids, members
+
+    by_neuron, member_ids, members = _timed_expand(
+        "members_query", detail, _members_query
+    )
+    points = _timed_expand(
+        "qdrant_retrieve",
+        detail,
+        _points,
+        hot,
+        member_ids,
+        reader_agent=reader_agent,
+        scope_filter=scope_filter,
+        context=context,
+    )
+    activations = _timed_expand(
+        "activations", detail, network.activations, member_ids, db_path=db_path
+    )
+
+    def _score() -> list[RetrievedItem]:
+        default_heat = _tuning(context).default_heat_score
+        out: dict[str, RetrievedItem] = {}
+        penalties = tier_penalty(context)
+        for item in activated:
+            for member in by_neuron.get(item["neuron_id"], []):
+                member_id = member["node_id"]
+                if exclude and member_id in exclude:
+                    continue
+                entry = points.get(member_id)
+                if not entry or not entry["vector"]:
+                    continue
+                payload = entry["payload"]
+                if payload.get("archived") or memory_status(payload) != STATUS_ACTIVE:
+                    continue
+                if not metadata_visible(payload, scope_filter):
+                    continue
+                if not visible_to(
+                    payload,
+                    reader_agent,
+                    reader=current_principal(),
+                    scope_filter=scope_filter,
+                ):
+                    continue
+                activation = activations.get(member_id) or {}
+                tier = str(activation.get("tier") or "active")
+                if tier == "trash":
+                    continue
+                if tier == "archive" and not include_archived:
+                    continue
+                similarity = cosine(query_vec, entry["vector"])
+                weight = float(members[member_id].get("member_weight") or 1.0)
+                factor = 0.5 + 0.5 * min(1.0, float(item["activation"]) * 2.0)
+                final = min(
+                    similarity * factor * weight * penalties.get(tier, 0.0),
+                    similarity,
+                )
+                if final < min_score:
+                    continue
+                previous = out.get(member_id)
+                if previous is not None and previous.score >= final:
+                    continue
+                out[member_id] = RetrievedItem(
+                    id=member_id,
+                    kind="memory",
+                    score=float(final),
+                    score_kind="dense",
+                    content=str(payload.get("data") or ""),
+                    layer="hot",
+                    match_kind="associated",
+                    extra={
+                        **row_dimensions(payload, str(payload.get("data") or "")),
+                        "heat_score": payload.get("heat_score", default_heat),
+                        "episode_id": str(payload.get(EPISODE_FIELD) or ""),
+                        "neuron_id": item["neuron_id"],
+                        "activation": round(float(item["activation"]), 4),
+                        "hops": max(0, len(item["path"]) - 1),
+                        "path": item["path"],
+                        "expanded": True,
+                        "edge": "associative",
+                    },
+                )
+        return list(out.values())
+
+    return _timed_expand("score", detail, _score)
 
 
 def _refine(
@@ -365,6 +466,61 @@ def _refine(
     return {**result, "activated": merged, "attractor": refined}
 
 
+def _prepare_expand(
+    query: Query,
+    items: list[RetrievedItem],
+    filters: dict[str, Any] | None,
+    hot: Any,
+    db_path: str | None,
+    context: TenantContext | None,
+) -> tuple[Any, Any, float, str, set[str]] | None:
+    if not config.memory_neuron_enabled(context):
+        return None
+    layout = _layout(context)
+    query_vec = server_embed.embed_query(query.text, layout)
+    if query_vec is None:
+        return None
+    hot = hot if hot is not None else _hot_memory()
+    if hot is None:
+        return None
+    from agent_gateway.services.retrieval.gate.thresholds import floors_for
+
+    min_score = floors_for(layout.embedder_spec.tag, context=context)["expanded"]
+    reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
+    return query_vec, hot, min_score, reader_agent, {item.id for item in items}
+
+
+def _hard_seeds(
+    items: list[RetrievedItem], db_path: str | None
+) -> list[dict[str, Any]]:
+    selected = items[:3]  # overfit-allow: 联想种子固定取前 3 个召回项，非内容截断
+    neurons = network.neuron_of_many([item.id for item in selected], db_path=db_path)
+    return [
+        {
+            "memory_id": item.id,
+            "neuron_id": neurons[item.id],
+            "activation": min(1.0, float(item.score)),
+        }
+        for item in selected
+        if item.id in neurons
+    ]
+
+
+def _apply_buffer_residual(
+    seeds: list[dict[str, Any]], db_path: str | None, context: TenantContext | None
+) -> list[dict[str, Any]]:
+    residual = buffer.read(db_path=db_path, context=context)
+    known_neurons = {seed["neuron_id"] for seed in seeds}
+    for seed in seeds:
+        seed["activation"] = max(
+            float(seed["activation"]), residual.get(seed["neuron_id"], 0.0)
+        )
+    for neuron_id, value in residual.items():
+        if neuron_id not in known_neurons:
+            seeds.append({"memory_id": "", "neuron_id": neuron_id, "activation": value})
+    return seeds
+
+
 def associative_expand(
     query: Query,
     items: list[RetrievedItem],
@@ -373,34 +529,21 @@ def associative_expand(
     hot: Any = None,
     db_path: str | None = None,
     context: TenantContext | None = None,
+    timings: dict[str, float] | None = None,
 ) -> list[RetrievedItem]:
-    if not config.memory_neuron_enabled(context):
+    detail = timings if timings is not None else {}
+    prepared = _timed_expand(
+        "embed", detail, _prepare_expand, query, items, filters, hot, db_path, context
+    )
+    if prepared is None:
         return []
-    layout = _layout(context)
-    query_vec = server_embed.embed_query(query.text, layout)
-    if query_vec is None:
-        return []
-    hot = hot if hot is not None else _hot_memory()
-    if hot is None:
-        return []
-    from agent_gateway.services.retrieval.gate.thresholds import floors_for
-
-    min_score = floors_for(layout.embedder_spec.tag, context=context)["expanded"]
-    reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
-    known = {item.id for item in items}
-    seeds: list[dict[str, Any]] = []
-    for item in items[:3]:  # overfit-allow: 联想种子固定取前 3 个召回项，非内容截断
-        neuron_id = network.neuron_of(item.id, db_path=db_path)
-        if neuron_id:
-            seeds.append(
-                {
-                    "memory_id": item.id,
-                    "neuron_id": neuron_id,
-                    "activation": min(1.0, float(item.score)),
-                }
-            )
+    query_vec, hot, min_score, reader_agent, known = prepared
+    seeds = _timed_expand("hard_seeds", detail, _hard_seeds, items, db_path)
     seeds.extend(
-        soft_seeds(
+        _timed_expand(
+            "soft_seeds",
+            detail,
+            soft_seeds,
             query,
             hot=hot,
             exclude=known | {s["memory_id"] for s in seeds},
@@ -410,24 +553,27 @@ def associative_expand(
     )
     freeze = config.memory_neuron_eval_freeze(context)
     if config.memory_brain_buffer(context) and not freeze:
-        residual = buffer.read(db_path=db_path, context=context)
-        known_neurons = {seed["neuron_id"] for seed in seeds}
-        for seed in seeds:
-            seed["activation"] = max(
-                float(seed["activation"]), residual.get(seed["neuron_id"], 0.0)
-            )
-        for neuron_id, value in residual.items():
-            if neuron_id not in known_neurons:
-                seeds.append(
-                    {"memory_id": "", "neuron_id": neuron_id, "activation": value}
-                )
+        _timed_expand(
+            "buffer_read", detail, _apply_buffer_residual, seeds, db_path, context
+        )
     if not seeds:
         return []
-    result = spread(seeds, db_path=db_path, context=context)
+    result = _timed_expand(
+        "spread", detail, spread, seeds, db_path=db_path, context=context
+    )
     if config.memory_brain_attractor(context):
-        result = _refine(result, db_path=db_path, context=context)
+        result = _timed_expand(
+            "attractor", detail, _refine, result, db_path=db_path, context=context
+        )
     if config.memory_brain_buffer(context) and not freeze:
-        buffer.writeback(result["activated"][:20], db_path=db_path, context=context)
+        _timed_expand(
+            "buffer_writeback",
+            detail,
+            buffer.writeback,
+            result["activated"][:20],
+            db_path=db_path,
+            context=context,
+        )
     return score_members(
         result["activated"],
         query_vec,
@@ -438,4 +584,5 @@ def associative_expand(
         exclude=known,
         db_path=db_path,
         context=context,
+        timings=detail,
     )

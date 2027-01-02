@@ -6,6 +6,7 @@ import importlib
 import json
 import time
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import Any
 
 from agent_gateway.core.conventions import new_trace_id
@@ -67,6 +68,47 @@ def _emit(
 
 def _load_phase(module: str, function: str) -> Any:
     return getattr(importlib.import_module(module), function)
+
+
+def _resume_offset(spec: Any, cursor: str, state: MaintenanceState) -> int:
+    """Resume from the earliest incomplete phase of a truncated previous run."""
+    offset = int(cursor or 0)
+    report = state.report or {}
+    if offset <= 0 or offset > len(spec.phases) or not report.get("truncated"):
+        return offset
+    budget_failed = {
+        str(item.get("phase") or "")
+        for item in report.get("error_items") or []
+        if item.get("reason_code") == "budget_exceeded"
+    }
+    results = {
+        str(item.get("phase") or ""): item.get("result")
+        for item in report.get("phases") or []
+    }
+    for index, name in enumerate(spec.phases[:offset]):
+        result = results.get(name)
+        if name in budget_failed or (
+            isinstance(result, dict)
+            and result.get("truncated")
+            and not result.get("result_omitted")
+        ):
+            return index
+    return offset
+
+
+def _phase_resume_cursor(state: MaintenanceState, name: str) -> str:
+    report = state.report or {}
+    if not report.get("truncated"):
+        return ""
+    for item in report.get("phases") or []:
+        if item.get("phase") == name and isinstance(item.get("result"), dict):
+            result = item["result"]
+            nested = result.get("compressed")
+            cursor = result.get("next_cursor") or (
+                nested.get("next_cursor") if isinstance(nested, dict) else ""
+            )
+            return str(cursor or "")
+    return ""
 
 
 def _idempotency_key(
@@ -139,6 +181,14 @@ def run_maintenance(
             report.truncated = bool(saved.get("truncated"))
             report.elapsed_ms = int((time.monotonic() - start) * 1000)
             return report
+        auto_resumed = False
+        if (
+            not cursor
+            and state.cursor
+            and (state.status != "ok" or (state.report or {}).get("truncated"))
+        ):
+            cursor = state.cursor
+            auto_resumed = True
         try:
             offset = int(cursor or 0)
             if offset < 0 or offset > len(spec.phases):
@@ -176,11 +226,13 @@ def run_maintenance(
             report.elapsed_ms = int((time.monotonic() - start) * 1000)
             return report
 
+        if auto_resumed:
+            offset = _resume_offset(spec, cursor, state)
         selected = [phase] if phase else list(spec.phases[offset:])
         deadline = start + spec.budget_seconds
-        for name in selected:
+        for position, name in enumerate(selected):
             phase_info = phase_spec(name)
-            if time.monotonic() >= deadline:
+            if monotonic() >= deadline:
                 report.truncated = True
                 report.next_cursor = str(spec.phases.index(name))
                 _emit(
@@ -198,12 +250,47 @@ def run_maintenance(
                 phase=name,
                 status="running",
             )
-            phase_start = time.monotonic()
+            phase_start = monotonic()
+            phase_params = dict(params)
+            phase_params["deadline"] = min(
+                deadline, phase_start + phase_info.budget_seconds
+            )
+            if position == 0 and "phase_cursor" not in phase_params:
+                phase_params["phase_cursor"] = _phase_resume_cursor(state, name)
             try:
                 fn = _load_phase(phase_info.module, phase_info.function)
-                result = fn(params, dry_run=dry_run, context=context)
-                elapsed_ms = int((time.monotonic() - phase_start) * 1000)
-                if elapsed_ms > phase_info.budget_seconds * 1000:
+                result = fn(phase_params, dry_run=dry_run, context=context)
+                elapsed_ms = int((monotonic() - phase_start) * 1000)
+                cooperative_stop = isinstance(result, dict) and bool(
+                    result.get("truncated")
+                )
+                if (
+                    isinstance(result, dict)
+                    and result.get("budget_exceeded")
+                    and not cooperative_stop
+                ):
+                    report.next_cursor = str(spec.phases.index(name))
+                    report.error_items.append(
+                        {
+                            "phase": name,
+                            "reason_code": "budget_exceeded",
+                            "error": str(
+                                result.get("error") or "phase budget exceeded"
+                            ),
+                        }
+                    )
+                    _emit(
+                        "maintenance.phase.skip",
+                        trace_id=trace_id,
+                        adapter=adapter,
+                        phase=name,
+                        status="budget_exceeded",
+                    )
+                    break
+                if (
+                    not cooperative_stop
+                    and elapsed_ms > phase_info.budget_seconds * 1000
+                ):
                     raise TimeoutError(f"phase budget exceeded: {name}")
                 report.phases.append(
                     {
@@ -221,8 +308,21 @@ def run_maintenance(
                     status="ok",
                     elapsed_ms=elapsed_ms,
                 )
+                if cooperative_stop:
+                    report.truncated = True
+                    report.next_cursor = str(spec.phases.index(name))
+                    following = selected[position + 1 :]
+                    if following:
+                        _emit(
+                            "maintenance.phase.skip",
+                            trace_id=trace_id,
+                            adapter=adapter,
+                            phase=following[0],
+                            status="budget_exceeded",
+                        )
+                    break
             except Exception as exc:  # noqa: BLE001 - one phase failure must not block others
-                elapsed_ms = int((time.monotonic() - phase_start) * 1000)
+                elapsed_ms = int((monotonic() - phase_start) * 1000)
                 reason_code = (
                     "budget_exceeded"
                     if isinstance(exc, TimeoutError)
@@ -245,8 +345,8 @@ def run_maintenance(
                     status="failed",
                     elapsed_ms=elapsed_ms,
                 )
-        report.status = "ok" if not report.error_items else "partial"
-        report.elapsed_ms = int((time.monotonic() - start) * 1000)
+        report.status = "partial" if (report.error_items or report.truncated) else "ok"
+        report.elapsed_ms = int((monotonic() - start) * 1000)
         if not dry_run:
             write_state(
                 MaintenanceState(

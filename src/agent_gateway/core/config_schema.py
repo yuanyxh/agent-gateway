@@ -724,7 +724,7 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
     )
     int_key(
         "memory.consistency.candidateMax",
-        200,
+        50,
         low=1,
         owner=OWNER_GATEWAY,
     )
@@ -739,6 +739,31 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         0.8,
         low=0.0,
         high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.consistency.batchTimeoutSeconds",
+        60.0,
+        low=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.consistency.totalBudgetSeconds",
+        120.0,
+        low=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consistency.maxConcurrentTasks",
+        2,
+        low=1,
+        high=16,
+        owner=OWNER_GATEWAY,
+    )
+    int_key(
+        "memory.consistency.queueMaxSize",
+        1000,
+        low=1,
         owner=OWNER_GATEWAY,
     )
 
@@ -779,6 +804,12 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
         0.01,
         low=0.0,
         high=1.0,
+        owner=OWNER_GATEWAY,
+    )
+    float_key(
+        "memory.buffer.writebackLockTimeoutSeconds",
+        2.0,
+        low=0.1,
         owner=OWNER_GATEWAY,
     )
     int_key(
@@ -1384,6 +1415,13 @@ def _add_retrieval_keys(keys: dict[str, ConfigKeySpec]) -> None:
         else:
             type_ = "string"
         keys[path] = _key(path, value, type_=type_, owner=OWNER_GATEWAY)
+    keys["retrieval.graphIndex.rebuildSeconds"] = _key(
+        "retrieval.graphIndex.rebuildSeconds",
+        defaults["graphIndex.rebuildSeconds"],
+        type_="number",
+        owner=OWNER_GATEWAY,
+        constraints={"min": 1.0},
+    )
 
 
 def _add_search_keys(keys: dict[str, ConfigKeySpec]) -> None:

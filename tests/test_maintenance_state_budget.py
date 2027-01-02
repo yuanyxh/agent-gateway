@@ -68,3 +68,10 @@ class MaintenanceStateBudgetTest(unittest.TestCase):
         self.assertEqual(saved.cursor, "6")
         self.assertTrue(report["truncated"])
         self.assertEqual(report["result_truncated_phases"], ["relation_sample"])
+        phase_result = report["phases"][0]["result"]
+        self.assertTrue(phase_result["result_omitted"])
+        self.assertNotIn("truncated", phase_result)
+        from agent_gateway.services.maintenance import protocol
+        from agent_gateway.services.maintenance.runner import _resume_offset
+
+        self.assertEqual(_resume_offset(protocol.adapter_spec("daily"), "6", saved), 6)

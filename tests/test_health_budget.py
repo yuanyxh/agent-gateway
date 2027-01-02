@@ -46,8 +46,42 @@ class HealthBudgetTests(unittest.IsolatedAsyncioTestCase):
                 response = client.get("/health")
             elapsed = time.monotonic() - started
         self.assertEqual(response.status_code, 200)
-        self.assertLess(elapsed, HEALTH_WATCHDOG_TIMEOUT_S)
+        self.assertLess(elapsed, 0.05)
         self.assertEqual(response.json()["status"], "degraded")
+        self.assertFalse(response.json()["ready"])
+        self.assertEqual(response.json()["liveness"], {"status": "ok", "ready": True})
+        self.assertFalse(response.json()["readiness"]["ready"])
+
+    async def test_health_liveness_is_independent_of_readiness_snapshot(self) -> None:
+        ctx = TenantContext("t1", "u1", tempfile.mkdtemp())
+        route = health_route(_SlowMemoryClient(0.05), _FastScheduler())
+        app = Starlette(routes=[route])
+        with TestClient(app, base_url="http://127.0.0.1:9001") as client:
+            started = time.monotonic()
+            with bind_tenant_context(ctx):
+                response = client.get("/health")
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 0.05)
+            payload = response.json()
+            self.assertEqual(payload["status"], "degraded")
+            self.assertFalse(payload["ready"])
+            self.assertIn("readiness", payload)
+            self.assertFalse(payload["readiness"]["ready"])
+            deadline = time.monotonic() + 0.5
+            observed = payload
+            while time.monotonic() < deadline:
+                with bind_tenant_context(ctx):
+                    observed = client.get("/health").json()
+                if observed["readiness"]["ready"]:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(
+                observed["readiness"]["components"]["memory_worker"]["status"],
+                "ok",
+            )
+            self.assertTrue(observed["readiness"]["ready"])
+            self.assertEqual(observed["status"], "ok")
+            self.assertTrue(observed["ready"])
 
     async def test_health_ipc_bypasses_saturated_heavy_budget(self) -> None:
         ctx = TenantContext("t1", "u1", tempfile.mkdtemp())
@@ -151,3 +185,108 @@ class HealthBudgetTests(unittest.IsolatedAsyncioTestCase):
         begin = time.monotonic()
         await asyncio.wait_for(client._send_cancel("req-1"), timeout=0.5)
         self.assertLess(time.monotonic() - begin, 0.4)
+
+
+class _CountingMemoryClient:
+    def __init__(self, fail: bool = False) -> None:
+        self.calls = 0
+        self.fail = fail
+
+    async def service_health(self, context: TenantContext) -> dict[str, Any]:
+        self.calls += 1
+        await asyncio.sleep(0.03)
+        if self.fail:
+            raise RuntimeError("probe failed")
+        return {
+            "status": "ok",
+            "memory_network": {"tenant_id": context.tenant_id},
+            "quality": {},
+            "schedules": {},
+        }
+
+
+class HealthReadinessSnapshotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_throttle_and_single_flight_dedupe_probes(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        ctx = TenantContext("t1", "u1", tempfile.mkdtemp())
+        client = _CountingMemoryClient()
+        route = health_route(client, _FastScheduler())
+        app = Starlette(routes=[route])
+        with TestClient(app, base_url="http://127.0.0.1:9001") as http:
+            with bind_tenant_context(ctx):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    responses = list(
+                        pool.map(lambda _: http.get("/health").json(), range(4))
+                    )
+                for _ in range(3):
+                    http.get("/health")
+        self.assertEqual(client.calls, 1)
+        self.assertEqual(responses[0]["status"], "degraded")
+        self.assertTrue(all(item["status"] == "degraded" for item in responses))
+
+    async def test_readiness_snapshots_are_isolated_by_tenant(self) -> None:
+        ctx_a = TenantContext("t1", "u1", tempfile.mkdtemp())
+        ctx_b = TenantContext("t1", "u2", tempfile.mkdtemp())
+        client = _CountingMemoryClient()
+        route = health_route(client, _FastScheduler())
+        app = Starlette(routes=[route])
+        with TestClient(app, base_url="http://127.0.0.1:9001") as http:
+            with bind_tenant_context(ctx_a):
+                http.get("/health")
+            with bind_tenant_context(ctx_b):
+                http.get("/health")
+            deadline = time.monotonic() + 0.5
+            a_payload: dict[str, Any] = {}
+            b_payload: dict[str, Any] = {}
+            while time.monotonic() < deadline:
+                with bind_tenant_context(ctx_a):
+                    a_payload = http.get("/health").json()
+                with bind_tenant_context(ctx_b):
+                    b_payload = http.get("/health").json()
+                if a_payload["readiness"]["ready"] and b_payload["readiness"]["ready"]:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(a_payload["status"], "ok")
+        self.assertEqual(b_payload["status"], "ok")
+        self.assertEqual(a_payload["tenant_id"], "t1")
+        self.assertEqual(client.calls, 2)
+
+    async def test_probe_exception_does_not_stick_in_flight(self) -> None:
+        ctx = TenantContext("t1", "u1", tempfile.mkdtemp())
+        client = _CountingMemoryClient(fail=True)
+        route = health_route(client, _FastScheduler())
+        app = Starlette(routes=[route])
+        with (
+            TestClient(app, base_url="http://127.0.0.1:9001") as http,
+            patch(
+                "agent_gateway.services.rest.routes.HEALTH_READINESS_MIN_INTERVAL_S",
+                0.05,
+            ),
+        ):
+            with bind_tenant_context(ctx):
+                http.get("/health")
+                deadline = time.monotonic() + 0.5
+                observed = {}
+                while time.monotonic() < deadline:
+                    observed = http.get("/health").json()
+                    if (
+                        observed["readiness"]["components"]
+                        .get("memory_worker", {})
+                        .get("status")
+                        == "unavailable"
+                    ):
+                        break
+                    time.sleep(0.01)
+            self.assertEqual(observed["status"], "degraded")
+            self.assertFalse(observed["ready"])
+            client.fail = False
+            with bind_tenant_context(ctx):
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline:
+                    observed = http.get("/health").json()
+                    if observed["status"] == "ok":
+                        break
+                    time.sleep(0.05)
+        self.assertEqual(observed["status"], "ok")
+        self.assertTrue(observed["ready"])

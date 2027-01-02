@@ -152,6 +152,27 @@ class AnchorEmbeddingTests(unittest.TestCase):
             ).fetchone()
         self.assertIsNone(row[0])
 
+    def test_refresh_rejects_wrong_dimension_and_warns(self) -> None:
+        anchor_id = _add_anchor(self.db, "青禾")
+        good = np.asarray([1.0, 0.0], dtype=np.float32)
+        self._embed_anchor(anchor_id, good.tolist())
+        wrong = np.asarray([1.0, 0.0, 0.0], dtype=np.float32)
+        with (
+            mock.patch.object(server_embed, "embed_texts", return_value=[wrong]),
+            mock.patch.object(anchor_embeddings.logger, "warning") as warning,
+        ):
+            self.assertFalse(
+                anchor_embeddings.refresh_anchor_embedding(anchor_id, db_path=self.db)
+            )
+        warning.assert_called_once()
+        with store.connect(self.db) as connection:
+            row = connection.execute(
+                "SELECT embedding, embedding_model FROM anchors WHERE entity_id=?",
+                (anchor_id,),
+            ).fetchone()
+        self.assertEqual(row[0], good.tobytes())
+        self.assertEqual(row[1], "test-model")
+
     def test_promote_and_alias_add_refresh_embedding_without_loaded_model(self) -> None:
         texts: list[str] = []
         vector = np.asarray([1.0, 0.0], dtype=np.float32)

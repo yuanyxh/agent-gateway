@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from typing import Any
 from unittest import mock
@@ -294,10 +295,75 @@ class ExpandParallelTest(unittest.TestCase):
             recall_arms.expand_episodes(Query(text="q"), [seed])
         breakdown = trace_context.get_expand_breakdown()
         self.assertEqual(
-            set(breakdown), {"embed", "hot", "cold", "edges", "associated"}
+            set(breakdown),
+            {"embed", "hot", "cold", "edges", "associated", "associated_detail"},
         )
         self.assertTrue(
-            all(isinstance(v, float) and v >= 0 for v in breakdown.values())
+            all(
+                isinstance(v, float) and v >= 0
+                for v in breakdown.values()
+                if not isinstance(v, dict)
+            )
+        )
+
+    def test_expand_breakdown_propagates_associated_detail(self) -> None:
+        from agent_gateway.core import trace_context
+        from agent_gateway.services.retrieval.arms import associative
+
+        seed = RetrievedItem(
+            id="seed",
+            kind="memory",
+            score=0.9,
+            score_kind="dense",
+            content="seed",
+            layer="hot",
+            extra={"heat_score": 0.5},
+        )
+        stages = (
+            "embed",
+            "hard_seeds",
+            "soft_seeds",
+            "buffer_read",
+            "spread",
+            "attractor",
+            "buffer_writeback",
+            "members_query",
+            "qdrant_retrieve",
+            "activations",
+            "score",
+        )
+
+        def slow_assoc(*_args: Any, **kwargs: Any) -> list[RetrievedItem]:
+            time.sleep(0.4)
+            timings = kwargs.get("associated_timings")
+            if timings is not None:
+                for name in stages:
+                    timings[name] = 400.0 / len(stages)
+            return []
+
+        with (
+            mock.patch.object(recall_arms, "_expand_hot", return_value=[]),
+            mock.patch.object(recall_arms, "_expand_cold", return_value=[]),
+            mock.patch.object(recall_arms, "_expand_edges", return_value=[]),
+            mock.patch.object(
+                recall_arms, "_associative_expand", side_effect=slow_assoc
+            ),
+            mock.patch.object(server_embed, "embed_query", return_value=None),
+            mock.patch.object(server_state, "get_hot_memory", return_value=object()),
+            mock.patch.object(server_state, "get_qdrant", return_value=object()),
+            mock.patch.object(
+                recall_arms, "floors_for", return_value={"expanded": 0.5}
+            ),
+            mock.patch.object(associative, "score_members", return_value=[]),
+        ):
+            recall_arms.expand_episodes(Query(text="q"), [seed])
+        breakdown = trace_context.get_expand_breakdown()
+        detail = breakdown["associated_detail"]
+        self.assertEqual(set(detail), set(stages))
+        self.assertLess(
+            abs(sum(detail.values()) - breakdown["associated"])
+            / breakdown["associated"],
+            0.05,
         )
 
 

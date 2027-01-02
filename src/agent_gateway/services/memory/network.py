@@ -572,7 +572,7 @@ def members_of(
 ) -> list[dict[str, Any]]:
     if not neuron_id:
         return []
-    with store.connect(db_path) as connection:
+    with store.connect(db_path, readonly=True) as connection:
         rows = connection.execute(
             f"""
             SELECT {_MEMBER_FIELDS}
@@ -592,7 +592,7 @@ def members_of_many(
     *,
     limit: int = 5,
     db_path: str | None = None,
-    readonly: bool = False,
+    readonly: bool = True,
 ) -> dict[str, list[dict[str, Any]]]:
     """One query for many neurons; avoids a connection per expanded neuron."""
     ids = sorted({str(value) for value in neuron_ids if value})
@@ -623,13 +623,36 @@ def members_of_many(
 def neuron_of(memory_id: str, db_path: str | None = None) -> str:
     if not memory_id:
         return ""
-    with store.connect(db_path) as connection:
+    with store.connect(db_path, readonly=True) as connection:
         row = connection.execute(
             "SELECT neuron_id FROM neuron_members WHERE memory_id=? "
             "ORDER BY weight DESC, neuron_id LIMIT 1",
             (memory_id,),
         ).fetchone()
     return str(row[0]) if row else ""
+
+
+def neuron_of_many(memory_ids: list[str], db_path: str | None = None) -> dict[str, str]:
+    """Resolve the best neuron for many memory ids in one read-only connection."""
+    ids = [str(value) for value in dict.fromkeys(memory_ids) if value]
+    if not ids:
+        return {}
+    out: dict[str, str] = {}
+    with store.connect(db_path, readonly=True) as connection:
+        for start in range(0, len(ids), 500):
+            batch = ids[start : start + 500]
+            marks = ",".join("?" * len(batch))
+            rows = connection.execute(
+                f"SELECT memory_id, neuron_id FROM ("
+                f"SELECT memory_id, neuron_id, ROW_NUMBER() OVER ("
+                f"PARTITION BY memory_id ORDER BY weight DESC, neuron_id"
+                f") AS _rank FROM neuron_members WHERE memory_id IN ({marks})"
+                f") WHERE _rank=1",
+                batch,
+            ).fetchall()
+            for memory_id, neuron_id in rows:
+                out[str(memory_id)] = str(neuron_id)
+    return out
 
 
 def refresh_neuron_counts(neuron_id: str = "", db_path: str | None = None) -> int:
@@ -837,7 +860,7 @@ def synapses_of_many(
         network_sql = f" AND {clause}" if clause else ""
     marks = ",".join("?" * len(ids))
     fields = ", ".join(SYNAPSE_FIELDS)
-    with store.connect(db_path) as connection:
+    with store.connect(db_path, readonly=True) as connection:
         rows = connection.execute(
             f"""
             SELECT * FROM (
@@ -963,7 +986,7 @@ def activations(
     if not ids:
         return {}
     out: dict[str, dict[str, Any]] = {}
-    with store.connect(db_path) as connection:
+    with store.connect(db_path, readonly=True) as connection:
         for start in range(0, len(ids), 500):
             batch = ids[start : start + 500]
             placeholders = ",".join("?" for _ in batch)

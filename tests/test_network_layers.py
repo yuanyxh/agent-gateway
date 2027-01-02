@@ -298,6 +298,146 @@ class NetworkLayersTest(unittest.TestCase):
         self.assertTrue(all(row[1] == self.dept.scope_id for row in neurons))
         self.assertTrue(all(row[2] == self.ns_dept.network_id for row in neurons))
 
+    def test_migrate_network_degrades_duplicate_scope_prefix_neuron(self) -> None:
+        store.upsert_node(
+            "dup-node",
+            layer="hot",
+            status="active",
+            content_hash_value="dup-node",
+            title="dup-node",
+            metadata={"episode_id": f"{self.personal.scope_id}:ep_1"},
+            owner_scope_id=self.personal.scope_id,
+            visibility_scope_id=self.personal.scope_id,
+            db_path=self.db,
+        )
+        store.upsert_node(
+            "healthy-node",
+            layer="hot",
+            status="active",
+            content_hash_value="healthy-node",
+            title="healthy-node",
+            metadata={"episode_id": "ep_ok"},
+            owner_scope_id=self.personal.scope_id,
+            visibility_scope_id=self.personal.scope_id,
+            db_path=self.db,
+        )
+        connection = sqlite3.connect(self.db)
+        try:
+            result = network_build.migrate_network(
+                connection,
+                self.ns_personal,
+                limit=10,
+                apply=True,
+                context=self.ctx,
+            )
+        finally:
+            connection.close()
+        self.assertEqual(result["nodes"], 2)
+        self.assertEqual(result["solo"], 1)
+        self.assertEqual(len(result["skipped"]), 1)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["next_cursor"], "")
+        with store.connect(self.db) as check:
+            neurons = dict(
+                check.execute("SELECT neuron_id, scope_id FROM neurons").fetchall()
+            )
+        self.assertIn("solo:dup-node", neurons)
+        self.assertIn(f"{self.personal.scope_id}:ep_ok", neurons)
+        self.assertTrue(
+            all(scope == self.ns_personal.scope_id for scope in neurons.values())
+        )
+        self.assertFalse(
+            any(
+                neuron.startswith(f"{self.personal.scope_id}:{self.personal.scope_id}:")
+                for neuron in neurons
+            )
+        )
+
+    def test_migrate_network_bad_node_does_not_block_cursor(self) -> None:
+        for node_id, episode in (
+            ("a-bad", f"{self.personal.scope_id}:ep_1"),
+            ("b-ok", "ep_2"),
+        ):
+            store.upsert_node(
+                node_id,
+                layer="hot",
+                status="active",
+                content_hash_value=node_id,
+                title=node_id,
+                metadata={"episode_id": episode},
+                owner_scope_id=self.personal.scope_id,
+                visibility_scope_id=self.personal.scope_id,
+                db_path=self.db,
+            )
+        connection = sqlite3.connect(self.db)
+        try:
+            first = network_build.migrate_network(
+                connection, self.ns_personal, limit=1, apply=True, context=self.ctx
+            )
+            self.assertTrue(first["truncated"])
+            self.assertEqual(first["next_cursor"], "a-bad")
+            self.assertEqual(first["skipped"][0]["node_id"], "a-bad")
+            second = network_build.migrate_network(
+                connection,
+                self.ns_personal,
+                cursor=first["next_cursor"],
+                limit=1,
+                apply=True,
+                context=self.ctx,
+            )
+        finally:
+            connection.close()
+        self.assertEqual(second["nodes"], 1)
+        self.assertEqual(second["skipped"], [])
+        with store.connect(self.db) as check:
+            neurons = dict(
+                check.execute("SELECT neuron_id, scope_id FROM neurons").fetchall()
+            )
+        self.assertIn("solo:a-bad", neurons)
+        self.assertIn(f"{self.personal.scope_id}:ep_2", neurons)
+        self.assertTrue(
+            all(scope == self.ns_personal.scope_id for scope in neurons.values())
+        )
+
+    def test_migrate_groups_rejects_prefixed_episode_and_uses_network_scope(
+        self,
+    ) -> None:
+        nodes = [
+            {
+                "node_id": "bad",
+                "title": "bad",
+                "layer": "hot",
+                "metadata": {"episode_id": f"{self.dept.scope_id}:ep_1"},
+                "owner_scope_id": self.dept.scope_id,
+            },
+            {
+                "node_id": "good",
+                "title": "good",
+                "layer": "hot",
+                "metadata": {"episode_id": "ep_2"},
+                "owner_scope_id": self.dept.scope_id,
+            },
+        ]
+        skipped: list[dict[str, str]] = []
+        groups = network_build._migrate_groups_for_scope(
+            nodes, self.dept.scope_id, skipped=skipped
+        )
+        self.assertEqual(set(groups), {"solo:bad", f"{self.dept.scope_id}:ep_2"})
+        self.assertEqual(skipped, [{"node_id": "bad", "reason": "prefixed_episode_id"}])
+        groups["solo:bad"][0]["owner_scope_id"] = self.personal.scope_id
+        with store.connect(self.db) as connection:
+            network_build._migrate_apply_connection(
+                connection,
+                self.ns_dept,
+                groups,
+                now=datetime.now(),
+                context=self.ctx,
+            )
+            rows = dict(
+                connection.execute("SELECT neuron_id, scope_id FROM neurons").fetchall()
+            )
+        self.assertTrue(all(scope == self.ns_dept.scope_id for scope in rows.values()))
+
     def test_attractor_replay_strength_and_buffer_are_network_scoped(self) -> None:
         self._seed(self.dept, self.ns_dept, "d1")
         self._seed(self.dept, self.ns_dept, "d2")
@@ -451,6 +591,64 @@ class NetworkLayersTest(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertEqual(result["remaining"], 2)
         self.assertEqual(result["next_cursor"], "a")
+
+    def test_migrate_network_preserves_legacy_neuron_ids_with_group_scope_override(
+        self,
+    ) -> None:
+        from agent_gateway.services.memory import store as memory_store
+
+        memory_store.upsert_node(
+            "n1",
+            layer="hot",
+            status="active",
+            metadata={"episode_id": "ep_legacy_1"},
+            owner_scope_id=self.personal.scope_id,
+            visibility_scope_id=self.personal.scope_id,
+            db_path=self.db,
+        )
+        result = network_build.migrate_network(
+            db_path=self.db,
+            network_scope=self.ns_personal,
+            apply=True,
+            context=self.ctx,
+            group_scope_id="",
+        )
+        self.assertEqual(result["neurons"], 1)
+        with memory_store.connect(self.db, readonly=True) as conn:
+            ids = [str(row[0]) for row in conn.execute("SELECT neuron_id FROM neurons")]
+            scopes = [
+                str(row[0]) for row in conn.execute("SELECT scope_id FROM neurons")
+            ]
+        self.assertEqual(ids, ["ep_legacy_1"])
+        self.assertEqual(scopes, [self.personal.scope_id])
+
+    def test_reconcile_network_aborts_when_synapse_loss_exceeds_guard(self) -> None:
+        from agent_gateway.services.memory import store as memory_store
+
+        with memory_store.connect(self.db) as conn:
+            conn.execute(
+                "INSERT INTO neurons (neuron_id, scope_id, network_id, created_at, updated_at) "
+                "VALUES ('n_ok', ?, ?, '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+                (self.personal.scope_id, self.ns_personal.network_id),
+            )
+            for idx in range(60):
+                conn.execute(
+                    "INSERT INTO synapses (from_neuron, to_neuron, status, scope_id, network_id, "
+                    "created_at, updated_at) VALUES (?, ?, 'active', ?, ?, "
+                    "'2026-01-01T00:00:00', '2026-01-01T00:00:00')",
+                    (
+                        "n_ok" if idx == 0 else "n_gone",
+                        f"n_missing_{idx}",
+                        self.personal.scope_id,
+                        self.ns_personal.network_id,
+                    ),
+                )
+        result = network_build.reconcile_network(self.db, context=self.ctx)
+        self.assertEqual(result.get("aborted"), "dangling_guard")
+        with memory_store.connect(self.db, readonly=True) as conn:
+            self.assertEqual(
+                int(conn.execute("SELECT count(*) FROM synapses").fetchone()[0]), 60
+            )
 
 
 if __name__ == "__main__":

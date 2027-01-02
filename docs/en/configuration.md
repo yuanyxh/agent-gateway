@@ -177,9 +177,14 @@ Service cards, message routing, peer forwarding, and security boundaries are cov
 | `memory.embedder.idleUnloadSeconds` | `0` | Idle seconds before unloading the embedder; `0` keeps it resident; env `EMBEDDER_IDLE_UNLOAD_SECONDS` |
 | `memory.projects` | `[]` | Project names used to infer the project dimension from paths; env `MEMORY_PROJECTS` |
 | `memory.protectImportance` | Unset (`0` disables) | Memories at or above this importance are protected from automatic archive or overwrite; env `MEMORY_PROTECT_IMPORTANCE` |
-| `memory.consistency.candidateMax` | `200` | Maximum old memory candidates compared in one write consistency check |
+| `memory.consistency.candidateMax` | `50` | Maximum old memory candidates compared in one write consistency check |
 | `memory.consistency.batchSize` | `20` | Candidate batch size sent to the model in one judgment call |
 | `memory.consistency.minConfidence` | `0.8` | Minimum model confidence (0 to 1) to mark superseded or contradiction automatically |
+| `memory.consistency.batchTimeoutSeconds` | `60.0` | Timeout in seconds for one judgment batch; timed-out batches are skipped and later batches continue |
+| `memory.consistency.totalBudgetSeconds` | `120.0` | Total time budget in seconds for one write consistency check; on expiry candidate collection or write-back is skipped and truncation is reported |
+| `memory.consistency.maxConcurrentTasks` | `2` | Maximum concurrent background consistency checks |
+| `memory.consistency.queueMaxSize` | `1000` | Background consistency queue capacity; when full, new checks are dropped with a warning, and only the newest check is kept per memory |
+| `memory.buffer.writebackLockTimeoutSeconds` | `2.0` | Seconds to wait for the write lock during working-memory write-back; on timeout the write-back is skipped with a warning and retried on the next recall |
 | `memory.maxContentChars` | Unset (`0` unlimited) | Soft per-memory content limit in characters; env `MEMORY_MAX_CONTENT_CHARS` |
 | `memory.maxSummaries` | Unset (`0` disables) | Active summary folding cap; env `MEMORY_MAX_SUMMARIES` |
 | `memory.maxSummariesPerEpisode` | Unset (`0` disables) | Per-episode summary cap; env `MEMORY_MAX_SUMMARIES_PER_EPISODE` |
@@ -301,6 +306,8 @@ Scoring input must be the original body text, and scores are computed programmat
 | `retrieval.search.minScore` | see config template | Search relevance floor for Latin queries |
 | `retrieval.search.cjkMinScore` | see config template | Search relevance floor for CJK queries |
 | `retrieval.search.timeout` | `12` | Per-engine request timeout in seconds; failure threshold and cooldown in the contract |
+| `retrieval.associative.maxActivatedNeurons` | `30` | Maximum activated neurons scored in associative expansion; excess are cut by score |
+| `retrieval.graphIndex.rebuildSeconds` | `120.0` | Associative graph index cache lifetime in seconds; only one rebuild runs on expiry while others reuse the previous index |
 | `retrieval.associative.*` / `attractor.*` / `network.*` | see config template | Associative expansion, attractor diffusion, and neural network recall parameters |
 
 Retrieval tracing and several switches also honor environment variables (such as `RETRIEVAL_TRACE`, `RETRIEVAL_TRACE_DAYS`, `RECALL_RERANK`, and `RECALL_FLOOR_FALLBACK`); see [contracts/env.json](../../contracts/env.json) for the full list.

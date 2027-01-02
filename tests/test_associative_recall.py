@@ -3,9 +3,10 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Protocol
 from unittest import mock
 
 import numpy as np
@@ -14,12 +15,15 @@ os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_gateway.core import config  # noqa: E402
+from agent_gateway.core import embedder as server_embed  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
+    buffer,
     network,
     network_build,
     store,
     strength,
 )
+from agent_gateway.services.retrieval import tuning  # noqa: E402
 from agent_gateway.services.retrieval.arms import associative  # noqa: E402
 from agent_gateway.services.retrieval.types import RetrievedItem  # noqa: E402
 
@@ -35,7 +39,7 @@ VECTORS = {
 
 class _Point:
     def __init__(
-        self, point_id: str, vector: list[float], payload: dict[str, str]
+        self, point_id: str, vector: list[float], payload: dict[str, Any]
     ) -> None:
         self.id = point_id
         self.vector = vector
@@ -57,9 +61,19 @@ class _Client:
         ]
 
 
+class _RetrieverClient(Protocol):
+    def retrieve(
+        self,
+        collection_name: str,
+        ids: list[str],
+        with_payload: bool,
+        with_vectors: bool,
+    ) -> list[_Point]: ...
+
+
 class _VectorStore:
     def __init__(self) -> None:
-        self.client = _Client()
+        self.client: _RetrieverClient = _Client()
         self.collection_name = "mem0"
 
 
@@ -304,6 +318,226 @@ class SoftSeedDbPathTest(_Base):
                 mock.Mock(text="x"), hot=Hot(), exclude=set(), db_path=self.db
             )
         self.assertEqual(seeds[0]["neuron_id"], "ep_a")
+
+
+class PruningTest(_Base):
+    def test_score_members_caps_activated_neurons(self) -> None:
+        activated = [
+            {"neuron_id": f"ep_{i}", "activation": 0.9, "path": []} for i in range(40)
+        ]
+        seen: list[list[str]] = []
+
+        def _members(ids: list[str], **_kwargs: Any) -> dict[str, Any]:
+            seen.append(ids)
+            return {nid: [] for nid in ids}
+
+        with (
+            mock.patch.object(network, "members_of_many", side_effect=_members),
+            mock.patch.object(associative, "_points", return_value={}),
+            mock.patch.object(network, "activations", return_value={}),
+        ):
+            associative.score_members(
+                activated,
+                np.asarray([1.0, 0.0]),
+                min_score=0.1,
+                hot=self.hot,
+                db_path=self.db,
+            )
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(seen[0]), 30)
+        self.assertEqual(seen[0], [f"ep_{i}" for i in range(30)])
+
+        with (
+            mock.patch.object(
+                tuning,
+                "int_value",
+                side_effect=lambda key, default, **kw: (
+                    5 if key == "associative.maxActivatedNeurons" else default
+                ),
+            ),
+            mock.patch.object(network, "members_of_many", side_effect=_members),
+            mock.patch.object(associative, "_points", return_value={}),
+            mock.patch.object(network, "activations", return_value={}),
+        ):
+            associative.score_members(
+                activated,
+                np.asarray([1.0, 0.0]),
+                min_score=0.1,
+                hot=self.hot,
+                db_path=self.db,
+            )
+        self.assertEqual(len(seen[-1]), 5)
+
+
+class TwoPhaseRetrieveTest(_Base):
+    def test_payload_first_then_vector_for_survivors_only(self) -> None:
+        calls: list[tuple[bool, bool, list[str]]] = []
+        payloads: dict[str, dict[str, Any]] = {
+            "a1": {"data": "a1", "status": "active"},
+            "b1": {"data": "b1", "status": "active", "archived": True},
+            "b2": {"data": "b2", "status": "archived"},
+            "c1": {"data": "c1", "status": "active"},
+        }
+
+        class _Client:
+            def retrieve(
+                self,
+                collection_name: str,
+                ids: list[str],
+                with_payload: bool,
+                with_vectors: bool,
+            ) -> list[_Point]:
+                calls.append((with_payload, with_vectors, list(ids)))
+                if with_vectors:
+                    return [
+                        _Point(point_id, VECTORS[point_id], payloads[point_id])
+                        for point_id in ids
+                        if point_id in VECTORS
+                    ]
+                return [
+                    _Point(point_id, [], payloads[point_id])
+                    for point_id in ids
+                    if point_id in payloads
+                ]
+
+        hot = _Hot()
+        hot.vector_store.client = _Client()
+        activated = [
+            {"neuron_id": "ep_a", "activation": 0.5, "path": []},
+            {"neuron_id": "ep_b", "activation": 0.5, "path": []},
+            {"neuron_id": "ep_c", "activation": 0.5, "path": []},
+        ]
+        items = associative.score_members(
+            activated, np.asarray([1.0, 0.0]), min_score=0.1, hot=hot, db_path=self.db
+        )
+        self.assertEqual({item.id for item in items}, {"a1", "c1"})
+        self.assertTrue(all(not with_vectors for _, with_vectors, _ in calls[:1]))
+        vector_calls = [call for call in calls if call[1]]
+        self.assertTrue(1 <= len(vector_calls) <= 2)
+        self.assertEqual(
+            sorted({pid for _, _, ids in vector_calls for pid in ids}), ["a1", "c1"]
+        )
+
+
+class ReadOnlyPathTest(_Base):
+    def test_read_paths_open_readonly_connections(self) -> None:
+        from agent_gateway.services.memory import attractor, buffer, store
+
+        original = store.connect
+        flags: list[bool] = []
+
+        def _counting(*args: Any, **kwargs: Any) -> Any:
+            flags.append(bool(kwargs.get("readonly")))
+            return original(*args, **kwargs)
+
+        with mock.patch.object(store, "connect", side_effect=_counting):
+            associative.spread(
+                [{"memory_id": "a1", "neuron_id": "ep_a", "activation": 0.9}],
+                db_path=self.db,
+            )
+            network.activations(["a1", "b1"], db_path=self.db)
+            buffer.read(db_path=self.db)
+            attractor._degrees(db_path=self.db)
+        self.assertTrue(flags)
+        self.assertTrue(all(flags), f"non-readonly connections: {flags}")
+
+    def test_writeback_gives_up_after_lock_wait(self) -> None:
+        from agent_gateway.services.memory import buffer
+
+        blocker = __import__("sqlite3").connect(self.db, timeout=0.1)
+        blocker.execute("BEGIN IMMEDIATE")
+        try:
+            with mock.patch.object(buffer, "_lock_timeout", return_value=0.2):
+                with mock.patch.object(buffer.logger, "warning") as warning:
+                    written = buffer.writeback(
+                        [{"neuron_id": "ep_a", "activation": 0.5}], db_path=self.db
+                    )
+            self.assertEqual(written, 0)
+            self.assertTrue(warning.called)
+            self.assertIn("locked", str(warning.call_args[0][0]).lower())
+        finally:
+            blocker.rollback()
+            blocker.close()
+
+
+class TimingTest(_Base):
+    def test_associative_expand_records_eleven_stages(self) -> None:
+        stages = (
+            "embed",
+            "hard_seeds",
+            "soft_seeds",
+            "buffer_read",
+            "spread",
+            "attractor",
+            "buffer_writeback",
+            "members_query",
+            "qdrant_retrieve",
+            "activations",
+            "score",
+        )
+        detail: dict[str, float] = {}
+
+        def _slow(value: Any) -> Callable[..., Any]:
+            def _run(*_args: Any, **_kwargs: Any) -> Any:
+                time.sleep(0.002)
+                return value
+
+            return _run
+
+        with (
+            mock.patch.object(
+                server_embed,
+                "embed_query",
+                return_value=np.asarray([1.0, 0.0]),
+            ),
+            mock.patch.object(network, "neuron_of", return_value="ep_a"),
+            mock.patch.object(associative, "soft_seeds", side_effect=_slow([])),
+            mock.patch.object(buffer, "read", side_effect=_slow({})),
+            mock.patch.object(
+                associative,
+                "spread",
+                side_effect=_slow({"activated": [], "visited": 0, "truncated": False}),
+            ),
+            mock.patch.object(
+                associative, "_refine", side_effect=_slow({"activated": []})
+            ),
+            mock.patch.object(buffer, "writeback", side_effect=_slow(0)),
+            mock.patch.object(
+                associative,
+                "score_members",
+                side_effect=lambda *a, **kw: [
+                    associative._timed_expand(stage, detail, _slow(None))
+                    for stage in (
+                        "members_query",
+                        "qdrant_retrieve",
+                        "activations",
+                        "score",
+                    )
+                ],
+            ),
+        ):
+            started = time.perf_counter()
+            associative.associative_expand(
+                mock.Mock(text="query", root_text="query"),
+                [
+                    RetrievedItem(
+                        id="a1",
+                        kind="memory",
+                        score=0.9,
+                        score_kind="dense",
+                        content="a1",
+                        layer="hot",
+                        extra={},
+                    )
+                ],
+                {},
+                hot=self.hot,
+                db_path=self.db,
+                timings=detail,
+            )
+            elapsed_ms = (time.perf_counter() - started) * 1000
+        self.assertEqual(set(detail), set(stages))
+        self.assertLess(abs(sum(detail.values()) - elapsed_ms) / elapsed_ms, 0.05)
 
 
 if __name__ == "__main__":

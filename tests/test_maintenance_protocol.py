@@ -313,6 +313,282 @@ class MaintenanceProtocolTest(unittest.TestCase):
         )
         self.assertEqual(json.loads(contract_file.read_text(encoding="utf-8")), build())
 
+    def test_daily_budget_aligns_with_ipc_long_timeout(self) -> None:
+        from agent_gateway.services.maintenance import registry
+
+        self.assertEqual(registry.DAILY_BUDGET_S, 300)
+        self.assertEqual(registry.DAILY_IPC_TIMEOUT_S, 600)
+        self.assertEqual(registry.CLUSTER_COMPRESS_BATCH_SIZE, 20)
+        self.assertEqual(registry.CLUSTER_COMPRESS_CLUSTER_TIMEOUT_S, 15)
+        self.assertLessEqual(
+            registry.CLUSTER_COMPRESS_BUDGET_S, registry.DAILY_BUDGET_S
+        )
+        self.assertLess(registry.DAILY_BUDGET_S, registry.DAILY_IPC_TIMEOUT_S)
+        self.assertEqual(protocol.adapter_spec("daily").budget_seconds, 300)
+
+    def test_runner_cooperative_budget_resumes_truncated_phase(self) -> None:
+        from agent_gateway.services.maintenance import registry
+
+        legacy = state_path("daily", self.ctx)
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text(
+            json.dumps(
+                {
+                    "adapter": "daily",
+                    "cursor": "6",
+                    "status": "partial",
+                    "idempotency_key": "",
+                    "version": 4,
+                    "report": {
+                        "truncated": True,
+                        "error_items": [
+                            {
+                                "phase": "cluster_compress",
+                                "reason_code": "budget_exceeded",
+                            }
+                        ],
+                        "phases": [
+                            {
+                                "phase": "cluster_compress",
+                                "status": "failed",
+                                "elapsed_ms": 1,
+                            }
+                        ],
+                    },
+                    "updated_at": "2027-01-01T00:00:00.000Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        seen: list[tuple[str, str]] = []
+        events: list[tuple[str, str, str]] = []
+
+        def fake_load(_module: str, function: str) -> Any:
+            name = function.removeprefix("phase_")
+
+            def handler(
+                params: dict[str, Any], *, dry_run: bool, context: Any
+            ) -> dict[str, Any]:
+                seen.append((name, str(params.get("phase_cursor") or "")))
+                if name == "cluster_compress" and not params.get("phase_cursor"):
+                    return {
+                        "compressed": {
+                            "written": 20,
+                            "truncated": True,
+                            "next_cursor": "20",
+                        },
+                        "merged": 0,
+                        "truncated": True,
+                        "next_cursor": "20",
+                    }
+                return {"ok": True}
+
+            return handler
+
+        with (
+            mock.patch(
+                "agent_gateway.services.maintenance.runner._load_phase",
+                side_effect=fake_load,
+            ),
+            mock.patch(
+                "agent_gateway.services.maintenance.runner._emit",
+                side_effect=lambda event, **kwargs: events.append(
+                    (event, kwargs.get("phase", ""), kwargs.get("status", ""))
+                ),
+            ),
+        ):
+            first = run_maintenance(
+                "daily",
+                context=self.ctx,
+                params={
+                    "deadline": 1e18,
+                    "cluster_batch_size": registry.CLUSTER_COMPRESS_BATCH_SIZE,
+                },
+            )
+            saved = read_state("daily", self.ctx)
+            self.assertTrue(first.truncated)
+            self.assertEqual(first.next_cursor, "5")
+            self.assertEqual(saved.cursor, "5")
+            self.assertEqual(saved.version, 5)
+            self.assertIn(
+                ("maintenance.phase.skip", "replay", "budget_exceeded"), events
+            )
+            second = run_maintenance(
+                "daily",
+                context=self.ctx,
+                cursor=saved.cursor,
+                params={"deadline": 1e18},
+            )
+        self.assertEqual(second.status, "ok")
+        self.assertFalse(second.truncated)
+        self.assertEqual(second.next_cursor, "")
+        self.assertIn(("cluster_compress", "20"), seen)
+
+    def test_runner_auto_resumes_cooperative_truncation_without_cursor(self) -> None:
+        from agent_gateway.services.maintenance import registry
+
+        seen: list[tuple[str, str]] = []
+
+        def fake_load(_module: str, function: str) -> Any:
+            name = function.removeprefix("phase_")
+
+            def handler(
+                params: dict[str, Any], *, dry_run: bool, context: Any
+            ) -> dict[str, Any]:
+                cursor = str(params.get("phase_cursor") or "")
+                seen.append((name, cursor))
+                if name == "cluster_compress" and not cursor:
+                    return {"truncated": True, "next_cursor": "20"}
+                return {"ok": True}
+
+            return handler
+
+        with mock.patch(
+            "agent_gateway.services.maintenance.runner._load_phase",
+            side_effect=fake_load,
+        ):
+            first = run_maintenance(
+                "daily",
+                context=self.ctx,
+                params={
+                    "deadline": 1e18,
+                    "cluster_batch_size": registry.CLUSTER_COMPRESS_BATCH_SIZE,
+                },
+            )
+            saved = read_state("daily", self.ctx)
+            assert saved.report is not None
+            self.assertEqual(saved.status, "partial")
+            self.assertTrue(saved.report["truncated"])
+            self.assertEqual(first.status, "partial")
+            self.assertEqual(first.error_items, [])
+            self.assertTrue(first.truncated)
+            self.assertEqual(saved.cursor, "5")
+            second = run_maintenance(
+                "daily", context=self.ctx, params={"deadline": 1e18}
+            )
+        self.assertEqual(second.status, "ok")
+        self.assertFalse(second.truncated)
+        self.assertEqual(second.next_cursor, "")
+        self.assertIn(("cluster_compress", "20"), seen)
+        self.assertEqual(read_state("daily", self.ctx).status, "ok")
+
+    def test_runner_skips_zero_progress_budget_exceeded_phase(self) -> None:
+        events: list[tuple[str, str, str]] = []
+        remaining_budget_failures = [1]
+
+        def fake_load(_module: str, function: str) -> Any:
+            name = function.removeprefix("phase_")
+
+            def handler(
+                params: dict[str, Any], *, dry_run: bool, context: Any
+            ) -> dict[str, Any]:
+                if name == "cluster_compress" and remaining_budget_failures[0]:
+                    remaining_budget_failures[0] -= 1
+                    return {
+                        "compressed": {
+                            "budget_exceeded": True,
+                            "truncated": False,
+                            "next_cursor": "0",
+                        },
+                        "budget_exceeded": True,
+                    }
+                return {"ok": True}
+
+            return handler
+
+        with (
+            mock.patch(
+                "agent_gateway.services.maintenance.runner._load_phase",
+                side_effect=fake_load,
+            ),
+            mock.patch(
+                "agent_gateway.services.maintenance.runner._emit",
+                side_effect=lambda event, **kwargs: events.append(
+                    (event, kwargs.get("phase", ""), kwargs.get("status", ""))
+                ),
+            ),
+        ):
+            first = run_maintenance(
+                "daily", context=self.ctx, params={"deadline": 1e18}
+            )
+            saved = read_state("daily", self.ctx)
+            self.assertFalse(first.truncated)
+            self.assertEqual(first.status, "partial")
+            self.assertEqual(first.error_items[0]["reason_code"], "budget_exceeded")
+            self.assertIn(
+                ("maintenance.phase.skip", "cluster_compress", "budget_exceeded"),
+                events,
+            )
+            assert saved.report is not None
+            self.assertEqual(saved.cursor, "5")
+            self.assertFalse(saved.report["truncated"])
+            with mock.patch(
+                "agent_gateway.services.maintenance.runner._load_phase",
+                side_effect=fake_load,
+            ):
+                second = run_maintenance(
+                    "daily", context=self.ctx, params={"deadline": 1e18}
+                )
+        self.assertEqual(second.status, "ok")
+        self.assertFalse(second.truncated)
+        self.assertEqual(second.next_cursor, "")
+
+    def test_runner_explicit_cursor_is_not_rewound_by_resume_offset(self) -> None:
+        from agent_gateway.services.maintenance import state
+
+        state.write_state(
+            state.MaintenanceState(
+                adapter="daily",
+                cursor="6",
+                status="partial",
+                report={
+                    "truncated": True,
+                    "error_items": [
+                        {
+                            "phase": "cluster_compress",
+                            "reason_code": "budget_exceeded",
+                        }
+                    ],
+                    "phases": [],
+                },
+            ),
+            context=self.ctx,
+        )
+        seen: list[str] = []
+
+        def fake_load(_module: str, function: str) -> Any:
+            name = function.removeprefix("phase_")
+
+            def handler(
+                _params: dict[str, Any], *, dry_run: bool, context: Any
+            ) -> dict[str, Any]:
+                seen.append(name)
+                return {"ok": True}
+
+            return handler
+
+        with mock.patch(
+            "agent_gateway.services.maintenance.runner._load_phase",
+            side_effect=fake_load,
+        ):
+            report = run_maintenance(
+                "daily",
+                context=self.ctx,
+                cursor="6",
+                params={"deadline": 1e18},
+            )
+        self.assertEqual(report.status, "ok")
+        self.assertEqual(seen[0], "replay")
+        self.assertNotIn("cluster_compress", seen)
+
+    def test_cluster_compress_phase_budget_uses_registry_constant(self) -> None:
+        from agent_gateway.services.maintenance import registry
+
+        self.assertEqual(
+            protocol.phase_spec("cluster_compress").budget_seconds,
+            registry.CLUSTER_COMPRESS_BUDGET_S,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

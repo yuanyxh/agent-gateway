@@ -64,8 +64,12 @@ class McpHttpSurfaceTest(unittest.TestCase):
         ) as client:
             response = client.get("/health")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["status"], "degraded")
-        self.assertFalse(response.json()["ready"])
+        body = response.json()
+        self.assertEqual(body["status"], "degraded")
+        self.assertFalse(body["ready"])
+        self.assertEqual(body["liveness"], {"status": "ok", "ready": True})
+        self.assertIn("readiness", body)
+        self.assertFalse(body["readiness"]["ready"])
 
     def test_api_route_precedes_mcp_route(self) -> None:
         with TestClient(

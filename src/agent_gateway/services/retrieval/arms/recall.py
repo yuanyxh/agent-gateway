@@ -986,7 +986,7 @@ def _submit_expand(func: Any, *args: Any, **kwargs: Any) -> Any:
 
 def _timed_expand(
     name: str,
-    timings: dict[str, float],
+    timings: dict[str, Any],
     func: Any,
     *args: Any,
     **kwargs: Any,
@@ -1010,6 +1010,7 @@ def _associative_expand(
     context: TenantContext | None = None,
     *,
     scope_filter: ScopeFilter | None = None,
+    associated_timings: dict[str, float] | None = None,
 ) -> list[RetrievedItem]:
     try:
         from agent_gateway.services.retrieval.arms.associative import (
@@ -1018,7 +1019,9 @@ def _associative_expand(
 
         resolved = _scope_filter(context, scope_filter)
         with bind_scope_filter(resolved):
-            return associative_expand(query, items, filters, context=context)
+            return associative_expand(
+                query, items, filters, context=context, timings=associated_timings
+            )
     except Exception as e:  # noqa: BLE001 - association is optional context
         logger.warning(f"Associative expansion failed: {e}")
         return []
@@ -1039,11 +1042,13 @@ def expand_episodes(
     memory_tuning = _tuning(context)
     resolved_scope = _scope_filter(context, scope_filter)
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
-    timings: dict[str, float] = {
+    associated_detail: dict[str, float] = {}
+    timings: dict[str, Any] = {
         "hot": 0.0,
         "cold": 0.0,
         "edges": 0.0,
         "associated": 0.0,
+        "associated_detail": associated_detail,
     }
     embed_started = time.perf_counter()
     query_vec = server_embed.embed_query(query.text, layout)
@@ -1105,6 +1110,7 @@ def expand_episodes(
         filters,
         context,
         scope_filter=resolved_scope,
+        associated_timings=associated_detail,
     )
     hot = hot_future.result() if hot_future is not None else []
     cold = cold_future.result() if cold_future is not None else []

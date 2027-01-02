@@ -3,8 +3,12 @@
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 os.environ.setdefault("QDRANT_PATH", tempfile.mkdtemp(prefix="agent-gateway-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -93,6 +97,65 @@ class ExpandTests(_IndexCase):
         index = self.build()
         result = index.expand("a", hops=1, budget=2)
         self.assertTrue(result["budget_exhausted"])
+
+    def test_rebuild_lock_and_ttl_120s(self) -> None:
+        from agent_gateway.core.config_schema import CONFIG_KEYS
+
+        self.assertEqual(graph_index.REBUILD_SECONDS, 120.0)
+        self.assertEqual(
+            CONFIG_KEYS["retrieval.graphIndex.rebuildSeconds"]["default"], 120.0
+        )
+        self.edge("a", "b")
+        graph_index.reset()
+        real_load = graph_index.GraphIndex.load
+        loads: list[int] = []
+        started = threading.Barrier(4)
+
+        def slow_load(*args: Any, **kwargs: Any) -> graph_index.GraphIndex:
+            loads.append(1)
+            time.sleep(0.03)
+            return real_load(*args, **kwargs)
+
+        results: list[graph_index.GraphIndex] = []
+
+        def worker() -> None:
+            started.wait()
+            results.append(graph_index.current(self.db))
+
+        with (
+            mock.patch.object(graph_index, "REBUILD_SECONDS", 0.15),
+            mock.patch.object(graph_index.GraphIndex, "load", side_effect=slow_load),
+        ):
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        graph_index.reset()
+        self.assertEqual(len(loads), 1)
+        self.assertEqual(len(results), 4)
+        self.assertTrue(all(item is results[0] for item in results))
+
+    def test_non_positive_ttl_is_clamped(self) -> None:
+        from agent_gateway.core import config
+        from agent_gateway.core.config_schema import CONFIG_KEYS
+
+        self.assertEqual(
+            CONFIG_KEYS["retrieval.graphIndex.rebuildSeconds"]["constraints"],
+            {"min": 1.0},
+        )
+        graph_index.reset()
+        with (
+            mock.patch.object(config, "cfg_float", return_value=0.0),
+            mock.patch.object(
+                graph_index.GraphIndex, "load", wraps=graph_index.GraphIndex.load
+            ) as load,
+        ):
+            first = graph_index.current(self.db)
+            second = graph_index.current(self.db)
+        graph_index.reset()
+        self.assertIs(first, second)
+        self.assertEqual(load.call_count, 1)
 
     def test_inhibitory_edge_is_skipped(self) -> None:
         self.edge("a", "b", polarity=-1)

@@ -123,6 +123,24 @@ class SchemaV6Test(unittest.TestCase):
                 ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_readonly_connect_migrates_old_or_missing_database(self) -> None:
+        missing = os.path.join(self._tmp.name, "missing.sqlite")
+        with store.connect(missing, readonly=True) as connection:
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(version, store.SCHEMA_VERSION)
+            self.assertIsNotNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='memory_nodes'"
+                ).fetchone()
+            )
+        self._make_v5_db()
+        with store.connect(self.db, readonly=True) as connection:
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(version, store.SCHEMA_VERSION)
+            self.assertIsNotNone(
+                connection.execute("SELECT 1 FROM memory_edges").fetchone()
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

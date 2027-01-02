@@ -18,7 +18,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_gateway.services.storage.enterprise_connection import EnterpriseDbError
 from agent_gateway.services.storage.enterprise_sqlite import (
+    is_enterprise_sqlite,
     open_readonly_store,
     store_connection as sqlite_conn,
 )
@@ -1336,23 +1338,19 @@ def _ensure_self_repair_indexes(connection: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def connect(
-    db_path: str | None = None,
+def _connect_writable(
+    path: str,
     *,
-    readonly: bool = False,
     default_scope_id: str | None = None,
     default_scope_name: str | None = None,
+    timeout: float | None = None,
 ) -> Iterator[sqlite3.Connection]:
-    path = db_path or str(graph_db_path())
-    if readonly:
-        with readonly_connect(path) as connection:
-            yield connection
-        return
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     from agent_gateway.services.memory import self_migration_v13
 
-    with sqlite_conn(path, timeout=10.0, catalog_schema=SCHEMA) as connection:
-        connection.execute("PRAGMA busy_timeout=10000")
+    wait_s = 10.0 if timeout is None else max(0.05, float(timeout))
+    with sqlite_conn(path, timeout=wait_s, catalog_schema=SCHEMA) as connection:
+        connection.execute(f"PRAGMA busy_timeout={max(1, int(wait_s * 1000))}")
         _ensure_wal(connection)
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
         if version < SCHEMA_VERSION:
@@ -1464,6 +1462,53 @@ def connect(
             )
             connection.commit()
         yield connection
+
+
+@contextmanager
+def connect(
+    db_path: str | None = None,
+    *,
+    readonly: bool = False,
+    default_scope_id: str | None = None,
+    default_scope_name: str | None = None,
+    timeout: float | None = None,
+) -> Iterator[sqlite3.Connection]:
+    path = db_path or str(graph_db_path())
+    if readonly:
+        connection: Any = None
+        try:
+            connection = open_readonly_store(path)
+            if not is_enterprise_sqlite(path):
+                version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+                ready = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='memory_nodes'"
+                ).fetchone()
+                if version < SCHEMA_VERSION or ready is None:
+                    raise sqlite3.DatabaseError("readonly schema requires migration")
+        except (FileNotFoundError, OSError, sqlite3.Error, EnterpriseDbError):
+            if connection is not None:
+                connection.close()
+            with _connect_writable(
+                path,
+                default_scope_id=default_scope_id,
+                default_scope_name=default_scope_name,
+                timeout=timeout,
+            ) as writable:
+                yield writable
+            return
+        try:
+            yield connection
+        finally:
+            connection.close()
+        return
+    with _connect_writable(
+        path,
+        default_scope_id=default_scope_id,
+        default_scope_name=default_scope_name,
+        timeout=timeout,
+    ) as writable:
+        yield writable
 
 
 @contextmanager

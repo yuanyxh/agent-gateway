@@ -87,12 +87,12 @@ class ConsolidationScopeTest(unittest.TestCase):
             seen.append(filt.active_scope_id if filt is not None else "")
             return 0
 
-        async def fake_compress(*args: Any, **kwargs: Any) -> int:
+        async def fake_compress(*args: Any, **kwargs: Any) -> dict[str, Any]:
             from agent_gateway.core.scope import current_scope_filter
 
             filt = current_scope_filter()
             seen.append(filt.active_scope_id if filt is not None else "")
-            return 0
+            return {"written": 0}
 
         async def fake_merge(**kwargs: Any) -> int:
             return 0
@@ -108,7 +108,7 @@ class ConsolidationScopeTest(unittest.TestCase):
                 return_value={"pairs": [], "edges": 0, "clusters": [], "rows": {}},
             ),
             mock.patch.object(
-                consolidate, "compress_clusters", side_effect=fake_compress
+                consolidate, "compress_clusters_batched", side_effect=fake_compress
             ),
             mock.patch.object(consolidate, "merge_summaries", side_effect=fake_merge),
             mock.patch(

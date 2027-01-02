@@ -231,7 +231,7 @@ class MemoryTuning:
                 "memory.contradiction.topK", 5, context=context
             ),
             consistency_candidate_max=config.cfg_int(
-                "memory.consistency.candidateMax", 200, context=context
+                "memory.consistency.candidateMax", 50, context=context
             ),
             consistency_batch_size=config.cfg_int(
                 "memory.consistency.batchSize", 20, context=context

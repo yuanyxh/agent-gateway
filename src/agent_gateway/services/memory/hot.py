@@ -104,8 +104,9 @@ from agent_gateway.services.storage.backend_ports import (
 )
 
 logger = setup_logging("server")
+_wait_for = asyncio.wait_for
 CONSISTENCY_TOTAL_BUDGET_S = 120.0
-CONSISTENCY_BATCH_TIMEOUT_S = 30.0
+CONSISTENCY_BATCH_TIMEOUT_S = 60.0
 
 get_hot_memory: Callable[[], Any] = _runtime_get_hot_memory
 
@@ -2039,7 +2040,7 @@ def _supersede_older(
     )
 
 
-_MAX_CONTRADICTION_TASKS = 5
+_MAX_CONTRADICTION_TASKS = 2
 
 
 def _relation_confidence(raw: Any) -> float:
@@ -2518,7 +2519,18 @@ async def _consistency_check(
     point_id: str = "",
 ) -> None:
     started = time.monotonic()
-    deadline = started + CONSISTENCY_TOTAL_BUDGET_S
+    check_context = _resolve_context(context)
+    total_budget = config.cfg_float(
+        "memory.consistency.totalBudgetSeconds",
+        CONSISTENCY_TOTAL_BUDGET_S,
+        context=check_context,
+    )
+    batch_timeout = config.cfg_float(
+        "memory.consistency.batchTimeoutSeconds",
+        CONSISTENCY_BATCH_TIMEOUT_S,
+        context=check_context,
+    )
+    deadline = started + total_budget
     stats: dict[str, Any] = {
         "candidates": 0,
         "entity_candidates": 0,
@@ -2541,6 +2553,10 @@ async def _consistency_check(
     try:
         if not llm_client.is_configured():
             _emit_consistency_event(memory_id, layer, stats, started)
+            return
+        if time.monotonic() >= deadline:
+            stats["truncated"] = True
+            stats["budget_exceeded"] = True
             return
         tuning = _tuning(context)
         bound_filter = current_scope_filter() or scope_filter_for_context(
@@ -2635,9 +2651,9 @@ async def _consistency_check(
             batch = candidates[start : start + batch_size]
             stats["batches"] += 1
             try:
-                relations = await asyncio.wait_for(
+                relations = await _wait_for(
                     _check_consistency(content_text, batch, context),
-                    timeout=min(CONSISTENCY_BATCH_TIMEOUT_S, remaining_s),
+                    timeout=min(batch_timeout, remaining_s),
                 )
             except asyncio.TimeoutError:
                 stats["llm_errors"] += 1
@@ -2647,6 +2663,13 @@ async def _consistency_check(
                 stats["llm_errors"] += 1
                 logger.warning(f"[memory] consistency judge failed: {e}")
                 continue
+            if time.monotonic() >= deadline:
+                stats["truncated"] = True
+                stats["remaining"] = max(
+                    int(stats["remaining"]), len(candidates) - start
+                )
+                stats["budget_exceeded"] = True
+                break
             stats["judged"] += len(relations)
             await asyncio.to_thread(
                 _apply_consistency_relations,
@@ -2668,23 +2691,43 @@ async def _consistency_check(
 
 
 _contradiction_queue: (
-    asyncio.Queue[tuple[Awaitable[Any], contextvars.Context]] | None
+    asyncio.Queue[tuple[tuple[str, str], Awaitable[Any], contextvars.Context]] | None
 ) = None
 _contradiction_workers: set[asyncio.Task[Any]] = set()
+_contradiction_pending: dict[tuple[str, str], Awaitable[Any]] = {}
+_contradiction_running: dict[tuple[str, str], asyncio.Task[Any]] = {}
+
+
+def _close_coro(coro: Awaitable[Any]) -> None:
+    close = getattr(coro, "close", None)
+    if callable(close):
+        close()
 
 
 async def _contradiction_worker() -> None:
     queue = _contradiction_queue
     while queue is not None:
-        coro, ctx = await queue.get()
+        key, coro, ctx = await queue.get()
+        tracked = bool(key[0] or key[1])
+        task: asyncio.Task[Any] | None = None
         try:
-            task: asyncio.Task[Any] = asyncio.create_task(
-                _await_contradiction(coro), context=ctx
-            )
+            if tracked:
+                if _contradiction_pending.get(key) is not coro or (
+                    key in _contradiction_running
+                ):
+                    _close_coro(coro)
+                    continue
+            task = asyncio.create_task(_await_contradiction(coro), context=ctx)
+            if tracked:
+                _contradiction_running[key] = task
             await task
         except Exception as e:  # noqa: BLE001 - one memory must not kill the worker
             logger.warning(f"[contradiction] task failed: {e}")
         finally:
+            if tracked and _contradiction_pending.get(key) is coro:
+                _contradiction_pending.pop(key, None)
+            if tracked and task is not None and _contradiction_running.get(key) is task:
+                _contradiction_running.pop(key, None)
             queue.task_done()
 
 
@@ -2692,23 +2735,61 @@ async def _await_contradiction(coro: Awaitable[Any]) -> Any:
     return await coro
 
 
-def spawn_contradiction_check(coro: Awaitable[Any]) -> None:
-    """Queue a contradiction task captured with its caller tenant/runtime context."""
+def _infer_memory_id(coro: Awaitable[Any]) -> str:
+    frame = getattr(coro, "cr_frame", None)
+    if frame is None:
+        return ""
+    return str(frame.f_locals.get("memory_id") or "")
+
+
+def spawn_contradiction_check(
+    coro: Awaitable[Any], *, memory_id: str | None = None
+) -> None:
+    """Queue a contradiction task with tenant context, coalescing by tenant and memory id."""
     global _contradiction_queue
+    from agent_gateway.core.numbers import clamp_int
+
+    ctx = _resolve_context(None)
+    tenant_id = str(ctx.tenant_id) if ctx is not None else ""
+    memory_key = str(memory_id or _infer_memory_id(coro))
+    key = (tenant_id, memory_key)
+    tracked = bool(memory_key)
+    max_workers = clamp_int(
+        config.cfg_int(
+            "memory.consistency.maxConcurrentTasks",
+            _MAX_CONTRADICTION_TASKS,
+            context=ctx,
+        ),
+        _MAX_CONTRADICTION_TASKS,
+        1,
+        16,
+    )
+    maxsize = clamp_int(
+        config.cfg_int("memory.consistency.queueMaxSize", 1000, context=ctx),
+        1000,
+        1,
+        100000,
+    )
     if _contradiction_queue is None:
-        _contradiction_queue = asyncio.Queue(maxsize=1000)
+        _contradiction_queue = asyncio.Queue(maxsize=maxsize)
+    elif _contradiction_queue.maxsize != maxsize:
+        setattr(_contradiction_queue, "maxsize", maxsize)
     for task in list(_contradiction_workers):
         if task.done():
             _contradiction_workers.discard(task)
-    while len(_contradiction_workers) < _MAX_CONTRADICTION_TASKS:
+    while len(_contradiction_workers) < max(1, max_workers):
         _contradiction_workers.add(asyncio.create_task(_contradiction_worker()))
+    if tracked and (key in _contradiction_pending or key in _contradiction_running):
+        _close_coro(coro)
+        return
     try:
-        _contradiction_queue.put_nowait((coro, contextvars.copy_context()))
+        _contradiction_queue.put_nowait((key, coro, contextvars.copy_context()))
     except asyncio.QueueFull:
-        close = getattr(coro, "close", None)
-        if callable(close):
-            close()
+        _close_coro(coro)
         logger.warning("[contradiction] queue full; dropping one check")
+        return
+    if tracked:
+        _contradiction_pending[key] = coro
 
 
 async def contradiction_check_cold(

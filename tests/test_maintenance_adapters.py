@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+import time
 from typing import Any
 from unittest import mock
 
@@ -447,6 +448,473 @@ class MaintenanceAdaptersTest(unittest.TestCase):
         self.assertIn('"copied": 1', output[0])
         self.assertFalse(source.exists())
         self.assertTrue(list((trash / "maintenance-rules-migration").iterdir()))
+
+    def test_phase_synapse_build_uses_owner_scope_and_cursor_batches(self) -> None:
+        from agent_gateway.core.principal import Principal, ScopeFilter, ScopeRef
+        from agent_gateway.core.scope import bind_identity
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import store
+
+        local = TenantContext("local", "alice", str(self.root))
+        personal = ScopeRef.personal("local", "alice")
+        tenant_ref = ScopeRef("local", "tenant:local", "alice")
+        store.upsert_nodes(
+            [
+                {
+                    "node_id": f"n-{index:04d}",
+                    "layer": "hot",
+                    "status": "active",
+                    "content_hash_value": f"n-{index:04d}",
+                    "title": f"n-{index:04d}",
+                    "metadata": {"episode_id": f"ep_{index:04d}"},
+                    "owner_scope_id": personal.scope_id,
+                    "visibility_scope_id": personal.scope_id,
+                }
+                for index in range(6000)
+            ],
+            db_path=self.db,
+        )
+        bound = bind_identity(
+            Principal.local("local", "alice"),
+            tenant_ref,
+            ScopeFilter("local", (tenant_ref.scope_id,), tenant_ref.scope_id),
+        )
+        bound.__enter__()
+        self.addCleanup(bound.__exit__, None, None, None)
+        local_bind = bind_tenant_context(local)
+        local_bind.__enter__()
+        self.addCleanup(local_bind.__exit__, None, None, None)
+        with (
+            mock.patch.object(config, "memory_neuron_enabled", return_value=True),
+            mock.patch.object(
+                config, "memory_neuron_maintenance_enabled", return_value=True
+            ),
+            mock.patch.object(
+                config, "memory_neuron_build_enabled", return_value=False
+            ),
+        ):
+            result = daily.phase_synapse_build(
+                {"db_path": self.db, "synapse_cursor": ""},
+                dry_run=False,
+                context=local,
+            )
+            migrated = result["migrated"]
+            self.assertEqual(migrated["scope_id"], personal.scope_id)
+            self.assertEqual(migrated["nodes"], 5000)
+            self.assertTrue(migrated["truncated"])
+            cursor = migrated["next_cursor"]
+            self.assertTrue(cursor)
+            follow = daily.phase_synapse_build(
+                {"db_path": self.db, "synapse_cursor": cursor},
+                dry_run=False,
+                context=local,
+            )["migrated"]
+            self.assertEqual(follow["nodes"], 1000)
+            self.assertFalse(follow["truncated"])
+            self.assertEqual(follow["next_cursor"], "")
+        with store.connect(self.db) as connection:
+            neurons = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT neuron_id FROM neurons"
+                ).fetchall()
+            ]
+        self.assertIn(f"{personal.scope_id}:ep_0000", neurons)
+        self.assertFalse(
+            any(
+                neuron.startswith(f"{personal.scope_id}:{personal.scope_id}:")
+                for neuron in neurons
+            )
+        )
+
+    def test_phase_synapse_build_caps_ten_batches_per_round(self) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import network_build
+
+        batches: list[str] = []
+        limits: list[int] = []
+
+        def fake_migrate(
+            *,
+            db_path: str | None,
+            apply: bool | None,
+            now: Any,
+            context: Any,
+            network_scope: Any,
+            limit: int,
+            cursor: str | None,
+            group_scope_id: str | None = None,
+        ) -> dict[str, Any]:
+            batches.append(str(cursor or ""))
+            limits.append(limit)
+            index = len(batches)
+            return {
+                "nodes": 500,
+                "neurons": 500,
+                "members": 500,
+                "solo": 0,
+                "applied": True,
+                "truncated": True,
+                "remaining": 9999 - index * 500,
+                "next_cursor": f"cursor-{index}",
+                "network_id": network_scope.network_id,
+                "scope_id": network_scope.scope_id,
+            }
+
+        with (
+            mock.patch.object(config, "memory_neuron_enabled", return_value=True),
+            mock.patch.object(
+                config, "memory_neuron_maintenance_enabled", return_value=False
+            ),
+            mock.patch.object(
+                config, "memory_neuron_build_enabled", return_value=False
+            ),
+            mock.patch.object(
+                network_build, "migrate_network", side_effect=fake_migrate
+            ),
+        ):
+            result = daily.phase_synapse_build(
+                {"db_path": self.db, "synapse_cursor": "start"},
+                dry_run=False,
+                context=self.ctx,
+            )
+        self.assertEqual(len(batches), 10)
+        self.assertEqual(set(limits), {500})
+        self.assertEqual(batches[0], "start")
+        self.assertEqual(result["migrated"]["next_cursor"], "cursor-10")
+        self.assertTrue(result["truncated"])
+
+    def test_phase_synapse_build_exposes_truncation_and_honors_deadline(self) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import network_build
+
+        calls: list[str] = []
+
+        def fake_migrate(*, cursor: str | None, **_kwargs: Any) -> dict[str, Any]:
+            calls.append(str(cursor or ""))
+            return {
+                "nodes": 1,
+                "neurons": 1,
+                "members": 1,
+                "solo": 0,
+                "truncated": True,
+                "next_cursor": f"after-{cursor}",
+            }
+
+        with (
+            mock.patch.object(config, "memory_neuron_enabled", return_value=True),
+            mock.patch.object(
+                config, "memory_neuron_maintenance_enabled", return_value=False
+            ),
+            mock.patch.object(
+                config, "memory_neuron_build_enabled", return_value=False
+            ),
+            mock.patch.object(
+                network_build, "migrate_network", side_effect=fake_migrate
+            ),
+        ):
+            expired = daily.phase_synapse_build(
+                {
+                    "db_path": self.db,
+                    "synapse_cursor": "start",
+                    "synapse_max_batches": -5,
+                    "deadline": 0.0,
+                },
+                dry_run=False,
+                context=self.ctx,
+            )
+            self.assertEqual(calls, [])
+            self.assertTrue(expired["truncated"])
+            self.assertEqual(expired["next_cursor"], "start")
+            calls.clear()
+            bounded = daily.phase_synapse_build(
+                {
+                    "db_path": self.db,
+                    "synapse_cursor": "start",
+                    "synapse_max_batches": -5,
+                    "deadline": 1e18,
+                },
+                dry_run=False,
+                context=self.ctx,
+            )
+        self.assertEqual(calls, ["start"])
+        self.assertTrue(bounded["truncated"])
+        self.assertEqual(bounded["next_cursor"], "after-start")
+
+    def test_phase_synapse_build_deadline_stops_reconcile_and_build(self) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import network_build
+
+        expired = [False]
+        calls: list[str] = []
+
+        def fake_migrate(*, cursor: str | None, **_kwargs: Any) -> dict[str, Any]:
+            calls.append(str(cursor or ""))
+            expired[0] = True
+            return {
+                "nodes": 1,
+                "neurons": 1,
+                "members": 1,
+                "solo": 0,
+                "skipped": [{"node_id": "n1", "reason": "skipped"}],
+                "truncated": True,
+                "next_cursor": "after-initial",
+            }
+
+        scope = daily._synapse_network_scope(self.db, self.ctx)
+        cursor_key = f"{self.ctx.tenant_id}|{scope.scope_id}|{scope.network_id}"
+        with (
+            mock.patch.object(config, "memory_neuron_enabled", return_value=True),
+            mock.patch.object(
+                config, "memory_neuron_maintenance_enabled", return_value=True
+            ),
+            mock.patch.object(config, "memory_neuron_build_enabled", return_value=True),
+            mock.patch.object(
+                network_build, "migrate_network", side_effect=fake_migrate
+            ),
+            mock.patch.object(
+                daily,
+                "monotonic",
+                side_effect=lambda: 10.0 if expired[0] else 0.0,
+            ),
+            mock.patch.object(network_build, "reconcile_network") as reconcile,
+            mock.patch.object(
+                network_build, "build_synapse_candidates", new_callable=mock.AsyncMock
+            ) as build,
+            mock.patch.object(network_build, "write_synapses") as write,
+        ):
+            result = daily.phase_synapse_build(
+                {"db_path": self.db, "deadline": 5.0},
+                dry_run=False,
+                context=self.ctx,
+            )
+        self.assertEqual(calls, [""])
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["next_cursor"], "after-initial")
+        reconcile.assert_not_called()
+        build.assert_not_called()
+        write.assert_not_called()
+        self.assertEqual(
+            daily._read_synapse_cursor(
+                daily._synapse_cursor_path(self.ctx), cursor_key
+            ),
+            "after-initial",
+        )
+
+    def test_phase_synapse_build_cursor_map_tracks_explicit_and_multiple_scopes(
+        self,
+    ) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import network_build
+
+        scope = daily._synapse_network_scope(self.db, self.ctx)
+        cursor_key = f"{self.ctx.tenant_id}|{scope.scope_id}|{scope.network_id}"
+        cursor_path = daily._synapse_cursor_path(self.ctx)
+        daily._write_synapse_cursor(cursor_path, "other:scope", "keep-me")
+        daily._write_synapse_cursor(cursor_path, cursor_key, "old")
+
+        calls: list[str] = []
+
+        def fake_migrate(*, cursor: str | None, **_kwargs: Any) -> dict[str, Any]:
+            calls.append(str(cursor or ""))
+            return {
+                "nodes": 1,
+                "neurons": 1,
+                "members": 1,
+                "solo": 0,
+                "skipped": [],
+                "truncated": True,
+                "next_cursor": "advanced",
+            }
+
+        def fake_done(*, cursor: str | None, **_kwargs: Any) -> dict[str, Any]:
+            calls.append(str(cursor or ""))
+            return {
+                "nodes": 1,
+                "neurons": 1,
+                "members": 1,
+                "solo": 0,
+                "skipped": [],
+                "truncated": False,
+                "next_cursor": "",
+            }
+
+        with (
+            mock.patch.object(config, "memory_neuron_enabled", return_value=True),
+            mock.patch.object(
+                config, "memory_neuron_maintenance_enabled", return_value=False
+            ),
+            mock.patch.object(
+                config, "memory_neuron_build_enabled", return_value=False
+            ),
+            mock.patch.object(
+                network_build, "migrate_network", side_effect=fake_migrate
+            ),
+        ):
+            advanced = daily.phase_synapse_build(
+                {
+                    "db_path": self.db,
+                    "synapse_cursor": "explicit-start",
+                    "synapse_max_batches": 1,
+                },
+                dry_run=False,
+                context=self.ctx,
+            )
+        self.assertEqual(calls, ["explicit-start"])
+        self.assertEqual(advanced["next_cursor"], "advanced")
+        self.assertEqual(
+            daily._read_synapse_cursor(cursor_path, cursor_key), "advanced"
+        )
+        self.assertEqual(
+            daily._read_synapse_cursor(cursor_path, "other:scope"), "keep-me"
+        )
+
+        with (
+            mock.patch.object(config, "memory_neuron_enabled", return_value=True),
+            mock.patch.object(
+                config, "memory_neuron_maintenance_enabled", return_value=False
+            ),
+            mock.patch.object(
+                config, "memory_neuron_build_enabled", return_value=False
+            ),
+            mock.patch.object(network_build, "migrate_network", side_effect=fake_done),
+        ):
+            done = daily.phase_synapse_build(
+                {"db_path": self.db, "synapse_cursor": "advanced"},
+                dry_run=False,
+                context=self.ctx,
+            )
+        self.assertEqual(done["next_cursor"], "")
+        self.assertEqual(daily._read_synapse_cursor(cursor_path, cursor_key), "")
+        self.assertEqual(
+            daily._read_synapse_cursor(cursor_path, "other:scope"), "keep-me"
+        )
+
+    def test_phase_synapse_build_accumulates_skipped_across_batches(self) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import network_build
+
+        calls: list[str] = []
+
+        def fake_migrate(*, cursor: str | None, **_kwargs: Any) -> dict[str, Any]:
+            index = len(calls)
+            calls.append(str(cursor or ""))
+            return {
+                "nodes": 1,
+                "neurons": 1,
+                "members": 1,
+                "solo": 0,
+                "skipped": [{"node_id": f"n{index}", "reason": "skipped"}],
+                "truncated": index == 0,
+                "next_cursor": f"after-{index}" if index == 0 else "",
+            }
+
+        with (
+            mock.patch.object(config, "memory_neuron_enabled", return_value=True),
+            mock.patch.object(
+                config, "memory_neuron_maintenance_enabled", return_value=False
+            ),
+            mock.patch.object(
+                config, "memory_neuron_build_enabled", return_value=False
+            ),
+            mock.patch.object(
+                network_build, "migrate_network", side_effect=fake_migrate
+            ),
+        ):
+            result = daily.phase_synapse_build(
+                {"db_path": self.db, "synapse_max_batches": 2},
+                dry_run=False,
+                context=self.ctx,
+            )
+        self.assertEqual(calls, ["", "after-0"])
+        self.assertEqual(result["migrated"]["nodes"], 2)
+        self.assertEqual(
+            result["migrated"]["skipped"],
+            [
+                {"node_id": "n0", "reason": "skipped"},
+                {"node_id": "n1", "reason": "skipped"},
+            ],
+        )
+
+    def test_synapse_network_scope_readonly_and_fails_closed_on_ambiguous_personal(
+        self,
+    ) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import store
+
+        local = TenantContext("local", "", str(self.root))
+        for index, owner in enumerate(("personal:alice", "personal:bob")):
+            store.upsert_node(
+                f"n-{index}",
+                layer="hot",
+                status="active",
+                content_hash_value=f"n-{index}",
+                title=f"n-{index}",
+                metadata={"episode_id": f"ep_{index}"},
+                owner_scope_id=owner,
+                visibility_scope_id=owner,
+                db_path=self.db,
+            )
+        bound = bind_tenant_context(local)
+        bound.__enter__()
+        self.addCleanup(bound.__exit__, None, None, None)
+        with mock.patch.object(store, "connect", wraps=store.connect) as connect_spy:
+            with self.assertRaises(ValueError):
+                daily._synapse_network_scope(self.db, local)
+        self.assertTrue(
+            any(call.kwargs.get("readonly") for call in connect_spy.call_args_list)
+        )
+
+    def test_phase_cluster_compress_clamps_params(self) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+
+        sampled: dict[str, Any] = {"clusters": [], "rows": {}}
+        with (
+            mock.patch.object(consolidate, "sample_relations", return_value=sampled),
+            mock.patch.object(
+                consolidate,
+                "compress_clusters_batched",
+                mock.AsyncMock(return_value={"truncated": False}),
+            ) as compress,
+            mock.patch.object(
+                consolidate, "merge_summaries", mock.AsyncMock(return_value=0)
+            ),
+        ):
+            daily.phase_cluster_compress(
+                {
+                    "db_path": self.db,
+                    "phase_cursor": -5,
+                    "cluster_batch_size": -10,
+                    "cluster_timeout_s": -3,
+                },
+                dry_run=False,
+                context=self.ctx,
+            )
+        assert compress.await_args is not None
+        kwargs = compress.await_args.kwargs
+        self.assertEqual(kwargs["cursor"], 0)
+        self.assertEqual(kwargs["batch_size"], 1)
+        self.assertEqual(kwargs["cluster_timeout_s"], 1.0)
+
+    def test_phase_replay_honors_runner_deadline(self) -> None:
+        from agent_gateway.services.maintenance.adapters import daily
+        from agent_gateway.services.memory import replay
+
+        deadline = time.monotonic() + 30.0
+        with mock.patch.object(
+            replay, "run_replay", new=mock.AsyncMock(return_value={"stopped": "time"})
+        ) as run_replay:
+            result = daily.phase_replay(
+                {"db_path": self.db, "deadline": deadline},
+                dry_run=False,
+                context=self.ctx,
+            )
+        assert run_replay.await_args is not None
+        kwargs = run_replay.await_args.kwargs
+        self.assertEqual(result["stopped"], "time")
+        self.assertEqual(kwargs["deadline"], deadline)
+        self.assertLessEqual(kwargs["budget_seconds"], 25.0)
+        self.assertGreater(kwargs["budget_seconds"], 0.0)
 
     def test_rules_source_extension_and_wiki_adapter_wiring(self) -> None:
         self.assertEqual(summary_rules.RULES_SOURCE_SUFFIX, ".rules")

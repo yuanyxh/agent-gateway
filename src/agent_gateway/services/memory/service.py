@@ -1937,7 +1937,9 @@ class MemoryService:
             projection_deferred = True
         else:
             write_sync.ack(intent)
-        spawn_contradiction_check(self._cold_contradiction(content, point_id))
+        spawn_contradiction_check(
+            self._cold_contradiction(content, point_id), memory_id=str(point_id)
+        )
         response: dict[str, Any] = {"success": True, "layer": "cold"}
         if projection_deferred:
             response["projection_deferred"] = True

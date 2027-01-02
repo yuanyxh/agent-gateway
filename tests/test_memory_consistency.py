@@ -455,6 +455,256 @@ class ConsistencyApplyTest(_GraphCase):
         self.assertEqual(events[0]["skipped_low_confidence"], 3)
 
 
+class ConsistencyThrottleTest(_GraphCase):
+    def test_limits_match_plan_defaults(self) -> None:
+        from agent_gateway.core.config_schema import CONFIG_KEYS
+        from agent_gateway.core.settings import MemoryTuning
+
+        self.assertEqual(hot._MAX_CONTRADICTION_TASKS, 2)
+        self.assertGreaterEqual(hot.CONSISTENCY_BATCH_TIMEOUT_S, 60.0)
+        self.assertEqual(hot.CONSISTENCY_TOTAL_BUDGET_S, 120.0)
+        self.assertEqual(
+            MemoryTuning.from_config(self.ctx).consistency_candidate_max, 50
+        )
+        self.assertEqual(CONFIG_KEYS["memory.consistency.candidateMax"]["default"], 50)
+        self.assertEqual(
+            CONFIG_KEYS["memory.consistency.batchTimeoutSeconds"]["default"], 60.0
+        )
+
+    def test_budget_checked_before_entity_extraction_and_candidates(self) -> None:
+        events: list[dict[str, Any]] = []
+
+        def capture(message: str, *args: Any, **kwargs: Any) -> None:
+            text = message % args if args else message
+            if str(text).startswith("[memory] consistency "):
+                events.append(json.loads(str(text).split(" ", 2)[2]))
+
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(memory_entities, "extract_batch") as extract,
+            mock.patch.object(hot, "_entity_candidates") as entity_candidates,
+            mock.patch.object(hot, "_vector_candidates") as vector_candidates,
+            mock.patch.object(hot, "_check_consistency") as check,
+            mock.patch.object(hot, "CONSISTENCY_TOTAL_BUDGET_S", -1.0),
+            mock.patch.object(hot, "logger") as logger_mock,
+        ):
+            logger_mock.info.side_effect = capture
+            asyncio.run(
+                hot._consistency_check(
+                    memory_id="new",
+                    layer="hot",
+                    search_text="query",
+                    content_text="new content",
+                    context=self.ctx,
+                )
+            )
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0]["truncated"])
+        self.assertTrue(events[0]["budget_exceeded"])
+        self.assertEqual(events[0]["judged"], 0)
+        extract.assert_not_called()
+        entity_candidates.assert_not_called()
+        vector_candidates.assert_not_called()
+        check.assert_not_called()
+
+    def test_budget_checked_before_apply_relations(self) -> None:
+        candidates = [_candidate("m0", content="old fact")]
+        events: list[dict[str, Any]] = []
+
+        def capture(message: str, *args: Any, **kwargs: Any) -> None:
+            text = message % args if args else message
+            if str(text).startswith("[memory] consistency "):
+                events.append(json.loads(str(text).split(" ", 2)[2]))
+
+        async def slow_check(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+            await asyncio.sleep(0.05)
+            return [{"id": "m0", "relation": "supersedes", "confidence": 0.99}]
+
+        async def no_wait_for(awaitable: Any, *, timeout: float) -> Any:
+            return await awaitable
+
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(config, "memory_brain_semantic", return_value=False),
+            mock.patch.object(
+                hot, "_entity_candidates", new=mock.MagicMock(return_value=([], 0))
+            ),
+            mock.patch.object(
+                hot, "_vector_candidates", new=mock.MagicMock(return_value=candidates)
+            ),
+            mock.patch.object(hot, "_check_consistency", new=slow_check),
+            mock.patch.object(hot, "_wait_for", new=no_wait_for),
+            mock.patch.object(hot, "_apply_consistency_relations") as apply,
+            mock.patch.object(hot, "CONSISTENCY_TOTAL_BUDGET_S", 0.02),
+            mock.patch.object(hot, "CONSISTENCY_BATCH_TIMEOUT_S", 0.5),
+            mock.patch.object(hot, "logger") as logger_mock,
+        ):
+            logger_mock.info.side_effect = capture
+            asyncio.run(
+                hot._consistency_check(
+                    memory_id="new",
+                    layer="hot",
+                    search_text="query",
+                    content_text="new content",
+                    context=self.ctx,
+                )
+            )
+        apply.assert_not_called()
+        self.assertTrue(events[0]["truncated"])
+        self.assertTrue(events[0]["budget_exceeded"])
+        self.assertEqual(events[0]["judged"], 0)
+
+    def test_spawn_dedupes_inflight_by_memory_id(self) -> None:
+        executed: list[str] = []
+
+        async def first() -> None:
+            await asyncio.sleep(0.01)
+            executed.append("first")
+
+        async def second() -> None:
+            executed.append("second")
+
+        async def run() -> None:
+            hot._contradiction_queue = None
+            hot._contradiction_workers.clear()
+            hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+            try:
+                hot.spawn_contradiction_check(first(), memory_id="m1")
+                hot.spawn_contradiction_check(second(), memory_id="m1")
+                await asyncio.sleep(0.06)
+                self.assertLessEqual(len(hot._contradiction_workers), 2)
+            finally:
+                for task in list(hot._contradiction_workers):
+                    task.cancel()
+                hot._contradiction_workers.clear()
+                hot._contradiction_queue = None
+                hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+
+        asyncio.run(run())
+        self.assertEqual(executed, ["first"])
+
+    def test_spawn_dedupes_running_by_tenant_and_memory_id(self) -> None:
+        executed: list[str] = []
+        release = asyncio.Event()
+        started = asyncio.Event()
+
+        async def first() -> None:
+            started.set()
+            await release.wait()
+            executed.append("first")
+
+        async def second() -> None:
+            executed.append("second")
+
+        async def other_tenant() -> None:
+            executed.append("other")
+
+        async def run() -> None:
+            hot._contradiction_queue = None
+            hot._contradiction_workers.clear()
+            hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+            ctx_a = TenantContext("t1", "u1", tempfile.mkdtemp())
+            ctx_b = TenantContext("t2", "u2", tempfile.mkdtemp())
+            bind_a = bind_tenant_context(ctx_a)
+            bind_a.__enter__()
+            try:
+                hot.spawn_contradiction_check(first(), memory_id="m1")
+                await started.wait()
+                hot.spawn_contradiction_check(second(), memory_id="m1")
+                with bind_tenant_context(ctx_b):
+                    hot.spawn_contradiction_check(other_tenant(), memory_id="m1")
+                release.set()
+                await asyncio.sleep(0.08)
+            finally:
+                bind_a.__exit__(None, None, None)
+                for task in list(hot._contradiction_workers):
+                    task.cancel()
+                hot._contradiction_workers.clear()
+                hot._contradiction_queue = None
+                hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+
+        asyncio.run(run())
+        self.assertEqual(sorted(executed), ["first", "other"])
+
+    def test_spawn_queue_full_keeps_existing_pending(self) -> None:
+        executed: list[str] = []
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def blocking() -> None:
+            started.set()
+            await release.wait()
+            executed.append("first")
+
+        async def queued() -> None:
+            executed.append("queued")
+
+        async def dropped() -> None:
+            executed.append("dropped")
+
+        async def run() -> None:
+            hot._contradiction_queue = None
+            hot._contradiction_workers.clear()
+            hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+            with bind_tenant_context(TenantContext("t1", "u1", tempfile.mkdtemp())):
+                with mock.patch.object(
+                    config,
+                    "cfg_int",
+                    side_effect=lambda path, default, **_kw: (
+                        1 if path == "memory.consistency.queueMaxSize" else default
+                    ),
+                ):
+                    hot.spawn_contradiction_check(blocking(), memory_id="m1")
+                    await started.wait()
+                    hot.spawn_contradiction_check(queued(), memory_id="m2")
+                    hot.spawn_contradiction_check(dropped(), memory_id="m3")
+                    assert hot._contradiction_queue is not None
+                    self.assertEqual(hot._contradiction_queue.qsize(), 1)
+                    self.assertIn(("t1", "m2"), hot._contradiction_pending)
+                    release.set()
+                    await asyncio.sleep(0.08)
+            for task in list(hot._contradiction_workers):
+                task.cancel()
+            hot._contradiction_workers.clear()
+            hot._contradiction_queue = None
+            hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+
+        asyncio.run(run())
+        self.assertEqual(sorted(executed), ["first", "queued"])
+
+    def test_spawn_clamps_runtime_concurrency_and_queue_size(self) -> None:
+        async def noop() -> None:
+            return None
+
+        async def run() -> None:
+            hot._contradiction_queue = None
+            hot._contradiction_workers.clear()
+            hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+            try:
+                hot.spawn_contradiction_check(noop(), memory_id="clamp-check")
+                assert hot._contradiction_queue is not None
+                self.assertEqual(hot._contradiction_queue.maxsize, 1)
+                self.assertEqual(len(hot._contradiction_workers), 1)
+                await asyncio.sleep(0.01)
+            finally:
+                for task in list(hot._contradiction_workers):
+                    task.cancel()
+                hot._contradiction_workers.clear()
+                hot._contradiction_queue = None
+                hot._contradiction_pending.clear()
+            hot._contradiction_running.clear()
+
+        with mock.patch.object(config, "cfg_int", return_value=-5):
+            asyncio.run(run())
+
+
 class ConfidenceUnitTest(unittest.TestCase):
     def test_relation_confidence_clamps_and_rejects_non_finite(self) -> None:
         self.assertEqual(hot._relation_confidence(None), 0.0)

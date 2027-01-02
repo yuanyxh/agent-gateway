@@ -18,6 +18,7 @@ from agent_gateway.llm import client as llm_client  # noqa: E402
 from agent_gateway.services.memory import (  # noqa: E402
     consolidate,
     graph,
+    hot,
     network_build,
     store,
 )
@@ -280,6 +281,386 @@ class CompressTest(_Base):
 
         self.assertEqual(written, 0)
 
+    def test_sync_writes_run_off_event_loop(self) -> None:
+        import threading
+
+        loop_thread = threading.get_ident()
+        threads: set[int] = set()
+
+        def record() -> None:
+            threads.add(threading.get_ident())
+
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(
+                llm_client,
+                "achat",
+                mock.AsyncMock(return_value='{"summary": "merged"}'),
+            ),
+            mock.patch.object(
+                llm_client, "parse_json", return_value={"summary": "merged"}
+            ),
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(
+                consolidate, "_cluster_scope", return_value="personal:alice"
+            ) as scope_fn,
+            mock.patch.object(
+                consolidate, "_uncovered_members", return_value=["n1", "n2"]
+            ) as uncovered_fn,
+            mock.patch.object(
+                hot, "_write_memory", return_value={"memory_id": "new"}
+            ) as write_fn,
+            mock.patch.object(graph, "add_edges", return_value=2) as edges_fn,
+        ):
+
+            def scope_effect(*args: Any, **kwargs: Any) -> str:
+                record()
+                return "personal:alice"
+
+            def uncovered_effect(*args: Any, **kwargs: Any) -> list[str]:
+                record()
+                return ["n1", "n2"]
+
+            def write_effect(*args: Any, **kwargs: Any) -> dict[str, str]:
+                record()
+                return {"memory_id": "new"}
+
+            def edges_effect(*args: Any, **kwargs: Any) -> int:
+                record()
+                return 2
+
+            scope_fn.side_effect = scope_effect
+            uncovered_fn.side_effect = uncovered_effect
+            write_fn.side_effect = write_effect
+            edges_fn.side_effect = edges_effect
+            written = asyncio.run(
+                consolidate.compress_clusters(
+                    [["n1", "n2"]], self._rows(), db_path=self.db
+                )
+            )
+
+        self.assertEqual(written, 1)
+        self.assertTrue(threads)
+        self.assertNotIn(loop_thread, threads)
+        self.assertTrue(all(tid != loop_thread for tid in threads))
+
+    def test_batched_compress_stops_at_batch_boundary_with_cursor(self) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(90)
+        }
+        clusters = [[f"n{i * 2}", f"n{i * 2 + 1}"] for i in range(45)]
+        clock = [0.0]
+        calls = 0
+
+        async def achat(*_args: Any, **_kwargs: Any) -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                clock[0] = 2.0
+            return '{"summary": "merged"}'
+
+        with (
+            mock.patch.object(consolidate, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", side_effect=achat),
+            mock.patch.object(
+                llm_client, "parse_json", return_value={"summary": "merged"}
+            ),
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(
+                consolidate, "_cluster_scope", return_value="personal:alice"
+            ),
+            mock.patch.object(
+                consolidate, "_uncovered_members", side_effect=lambda m, _db: m
+            ),
+            mock.patch(
+                "agent_gateway.services.memory.hot._write_memory",
+                return_value={"memory_id": "new"},
+            ),
+            mock.patch.object(graph, "add_edges", return_value=2),
+        ):
+            result = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    deadline=1.0,
+                    cluster_timeout_s=15,
+                )
+            )
+
+        self.assertEqual(result["written"], 3)
+        self.assertEqual(result["next_cursor"], "3")
+        self.assertTrue(result["truncated"])
+        self.assertTrue(result["budget_exceeded"])
+
+    def test_single_cluster_over_timeout_warns_and_stops_batch(self) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(6)
+        }
+        clusters = [["n0", "n1"], ["n2", "n3"], ["n4", "n5"]]
+        clock = [0.0]
+
+        async def achat(*_args: Any, **_kwargs: Any) -> str:
+            clock[0] += 16.0 if calls() == 1 else 0.1
+            return '{"summary": "merged"}'
+
+        state = {"calls": 0}
+
+        def calls() -> int:
+            return state["calls"]
+
+        async def counted(*_args: Any, **_kwargs: Any) -> str:
+            state["calls"] += 1
+            return await achat(*_args, **_kwargs)
+
+        with (
+            mock.patch.object(consolidate, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", side_effect=counted),
+            mock.patch.object(
+                llm_client, "parse_json", return_value={"summary": "merged"}
+            ),
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(
+                consolidate, "_cluster_scope", return_value="personal:alice"
+            ),
+            mock.patch.object(
+                consolidate, "_uncovered_members", side_effect=lambda m, _db: m
+            ),
+            mock.patch(
+                "agent_gateway.services.memory.hot._write_memory",
+                return_value={"memory_id": "new"},
+            ),
+            mock.patch.object(graph, "add_edges", return_value=2),
+            mock.patch.object(consolidate.logger, "warning") as warn,
+        ):
+            result = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    deadline=None,
+                    cluster_timeout_s=15,
+                )
+            )
+
+        self.assertEqual(result["written"], 1)
+        self.assertEqual(result["next_cursor"], "1")
+        self.assertTrue(result["truncated"])
+        self.assertTrue(warn.called)
+
+    def _compress_patches(self, achat: Any, clock: list[float]) -> Any:
+        from contextlib import ExitStack
+
+        stack = ExitStack()
+        for patcher in (
+            mock.patch.object(consolidate, "monotonic", side_effect=lambda: clock[0]),
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(llm_client, "achat", side_effect=achat),
+            mock.patch.object(
+                llm_client, "parse_json", return_value={"summary": "merged"}
+            ),
+            mock.patch.object(prompt_loader, "prompt", return_value="p"),
+            mock.patch.object(
+                consolidate, "_cluster_scope", return_value="personal:alice"
+            ),
+            mock.patch.object(
+                consolidate, "_uncovered_members", side_effect=lambda m, _db: m
+            ),
+            mock.patch(
+                "agent_gateway.services.memory.hot._write_memory",
+                return_value={"memory_id": "new"},
+            ),
+            mock.patch.object(graph, "add_edges", return_value=2),
+        ):
+            stack.enter_context(patcher)
+        return stack
+
+    def test_compress_checks_deadline_before_each_cluster(self) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(6)
+        }
+        clusters = [["n0", "n1"], ["n2", "n3"], ["n4", "n5"]]
+        clock = [0.0]
+
+        async def achat(*_args: Any, **_kwargs: Any) -> str:
+            clock[0] += 0.6
+            return '{"summary": "merged"}'
+
+        with self._compress_patches(achat, clock):
+            result = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    deadline=1.0,
+                    cluster_timeout_s=15,
+                )
+            )
+        self.assertEqual(result["written"], 2)
+        self.assertEqual(result["next_cursor"], "2")
+        self.assertTrue(result["truncated"])
+        self.assertTrue(result["budget_exceeded"])
+
+    def test_compress_bounds_achat_with_wait_for(self) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(2)
+        }
+        clusters = [["n0", "n1"]]
+        clock = [0.0]
+
+        async def achat(*_args: Any, **_kwargs: Any) -> str:
+            await asyncio.sleep(0.5)
+            return '{"summary": "merged"}'
+
+        with self._compress_patches(achat, clock):
+            started = __import__("time").monotonic()
+            result = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    deadline=None,
+                    cluster_timeout_s=0.05,
+                )
+            )
+        self.assertLess(__import__("time").monotonic() - started, 0.4)
+        self.assertEqual(result["written"], 0)
+        self.assertEqual(result["next_cursor"], "0")
+        self.assertTrue(result["truncated"])
+        self.assertTrue(result["budget_exceeded"])
+
+    def test_compress_expired_deadline_without_progress_requests_budget_skip(
+        self,
+    ) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(4)
+        }
+        clusters = [["n0", "n1"], ["n2", "n3"]]
+        clock = [1.0]
+
+        async def achat(*_args: Any, **_kwargs: Any) -> str:
+            return '{"summary": "merged"}'
+
+        with self._compress_patches(achat, clock):
+            result = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    deadline=0.0,
+                    cluster_timeout_s=15,
+                )
+            )
+        self.assertEqual(result["written"], 0)
+        self.assertEqual(result["next_cursor"], "0")
+        self.assertTrue(result["budget_exceeded"])
+        self.assertFalse(result["truncated"])
+
+    def test_compress_zero_progress_timeout_recomputes_remaining_budget(self) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(2)
+        }
+        clusters = [["n0", "n1"]]
+        clock = [0.0]
+
+        async def slow_achat(*_args: Any, **_kwargs: Any) -> str:
+            clock[0] = 2.0
+            await asyncio.sleep(0.5)
+            return '{"summary": "merged"}'
+
+        with self._compress_patches(slow_achat, clock):
+            result = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    deadline=1.0,
+                    cluster_timeout_s=0.05,
+                )
+            )
+        self.assertEqual(result["written"], 0)
+        self.assertEqual(result["next_cursor"], "0")
+        self.assertTrue(result["budget_exceeded"])
+        self.assertFalse(result["truncated"])
+
+    def test_compress_nonpositive_timeout_skips_unbounded_llm_call(self) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(2)
+        }
+        clusters = [["n0", "n1"]]
+        clock = [0.0]
+        calls = 0
+
+        async def achat(*_args: Any, **_kwargs: Any) -> str:
+            nonlocal calls
+            calls += 1
+            return '{"summary": "merged"}'
+
+        def uncovered(members: list[str], _db: str | None) -> list[str]:
+            clock[0] = 2.0
+            return members
+
+        with (
+            self._compress_patches(achat, clock),
+            mock.patch.object(consolidate, "_uncovered_members", side_effect=uncovered),
+        ):
+            result = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    deadline=1.0,
+                    cluster_timeout_s=15,
+                )
+            )
+        self.assertEqual(calls, 0)
+        self.assertEqual(result["written"], 0)
+        self.assertEqual(result["next_cursor"], "0")
+        self.assertTrue(result["budget_exceeded"])
+        self.assertFalse(result["truncated"])
+
+    def test_compress_batch_size_stops_and_resumes_with_cursor(self) -> None:
+        rows = {
+            f"n{i}": {"vector": [], "payload": {"data": f"fact {i}"}} for i in range(50)
+        }
+        clusters = [[f"n{i * 2}", f"n{i * 2 + 1}"] for i in range(25)]
+        clock = [0.0]
+
+        async def achat(*_args: Any, **_kwargs: Any) -> str:
+            return '{"summary": "merged"}'
+
+        with self._compress_patches(achat, clock):
+            first = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters, rows, db_path=self.db, batch_size=20
+                )
+            )
+            second = asyncio.run(
+                consolidate.compress_clusters_batched(
+                    clusters,
+                    rows,
+                    db_path=self.db,
+                    batch_size=20,
+                    cursor=int(first["next_cursor"]),
+                )
+            )
+        self.assertEqual(first["written"], 20)
+        self.assertEqual(first["next_cursor"], "20")
+        self.assertTrue(first["truncated"])
+        self.assertFalse(first["budget_exceeded"])
+        self.assertEqual(second["written"], 5)
+        self.assertEqual(second["next_cursor"], "25")
+        self.assertFalse(second["truncated"])
+
 
 class DailyTest(_Base):
     def test_daily_runs_the_stages_in_order(self) -> None:
@@ -293,7 +674,9 @@ class DailyTest(_Base):
             mock.patch.object(consolidate, "score_relevance", return_value=4) as score,
             mock.patch.object(consolidate, "sample_relations", return_value=sampled),
             mock.patch.object(
-                consolidate, "compress_clusters", mock.AsyncMock(return_value=1)
+                consolidate,
+                "compress_clusters_batched",
+                mock.AsyncMock(return_value={"written": 1}),
             ) as compress,
             mock.patch.object(
                 consolidate, "merge_summaries", mock.AsyncMock(return_value=0)
@@ -308,7 +691,7 @@ class DailyTest(_Base):
         self.assertEqual(result["pairs"], 1)
         self.assertEqual(result["edges"], 1)
         self.assertEqual(result["clusters"], 1)
-        self.assertEqual(result["compressed"], 1)
+        self.assertEqual(result["compressed"], {"written": 1})
         self.assertEqual(result["merged"], 0)
         self.assertNotIn("governance", result)
         self.assertIn("network", result)

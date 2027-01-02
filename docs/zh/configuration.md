@@ -169,9 +169,14 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `memory.embedder.idleUnloadSeconds` | `0` | 空闲卸载嵌入器的时间（秒），`0` 常驻；env `EMBEDDER_IDLE_UNLOAD_SECONDS` |
 | `memory.projects` | `[]` | 用于从路径推断项目维度的项目名列表；env `MEMORY_PROJECTS` |
 | `memory.protectImportance` | 未设置（`0` 关闭） | 重要度达到该值的记忆受保护，不会被自动归档或覆盖；env `MEMORY_PROTECT_IMPORTANCE` |
-| `memory.consistency.candidateMax` | `200` | 单次写入一致性检查最多比较的旧记忆候选数 |
+| `memory.consistency.candidateMax` | `50` | 单次写入一致性检查最多比较的旧记忆候选数 |
 | `memory.consistency.batchSize` | `20` | 单次送入模型判定的候选批大小 |
 | `memory.consistency.minConfidence` | `0.8` | 自动标记取代或争议所需的最低模型置信度（0 到 1） |
+| `memory.consistency.batchTimeoutSeconds` | `60.0` | 单批一致性判定的超时秒数；超时跳过该批继续后续批次 |
+| `memory.consistency.totalBudgetSeconds` | `120.0` | 单次写入一致性检查的总时间预算（秒）；超限时跳过候选收集或写回并标记截断 |
+| `memory.consistency.maxConcurrentTasks` | `2` | 后台一致性检查的并发上限 |
+| `memory.consistency.queueMaxSize` | `1000` | 后台一致性检查队列容量；满时丢弃新任务并告警，同一记忆只保留最新一次检查 |
+| `memory.buffer.writebackLockTimeoutSeconds` | `2.0` | 工作记忆写回等待写锁的秒数；超时放弃本次写回并告警，下次检索补写 |
 | `memory.maxContentChars` | 未设置（`0` 不限） | 单条记忆软长度上限（字符）；env `MEMORY_MAX_CONTENT_CHARS` |
 | `memory.maxSummaries` | 未设置（`0` 不折叠） | 活跃总结折叠上限；env `MEMORY_MAX_SUMMARIES` |
 | `memory.maxSummariesPerEpisode` | 未设置（`0` 不折叠） | 单个 episode 的总结上限；env `MEMORY_MAX_SUMMARIES_PER_EPISODE` |
@@ -293,6 +298,8 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `retrieval.search.minScore` | 见配置模板 | 拉丁查询的搜索相关性过滤下限 |
 | `retrieval.search.cjkMinScore` | 见配置模板 | CJK 查询的搜索相关性过滤下限 |
 | `retrieval.search.timeout` | `12` | 单引擎请求超时（秒）；失败阈值与冷却时间见配置契约 |
+| `retrieval.associative.maxActivatedNeurons` | `30` | 联想评分阶段最多处理的激活神经元数，超出按分数截断 |
+| `retrieval.graphIndex.rebuildSeconds` | `120.0` | 关联图索引缓存有效期（秒）；过期时仅重建一次，其余请求复用旧索引 |
 | `retrieval.associative.*` / `attractor.*` / `network.*` | 见配置模板 | 关联扩散、吸引子扩散与神经网络召回参数 |
 
 检索追踪与部分开关还支持环境变量（如 `RETRIEVAL_TRACE`、`RETRIEVAL_TRACE_DAYS`、`RECALL_RERANK`、`RECALL_FLOOR_FALLBACK`），完整列表见 [contracts/env.json](../../contracts/env.json)。管线、重排、相关性地板与诊断见[检索](guides/retrieval.md)。

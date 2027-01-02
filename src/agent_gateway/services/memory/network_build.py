@@ -139,14 +139,45 @@ def _scope_node_visible(node: dict[str, Any], scope_id: str) -> bool:
     return not owner and not visibility
 
 
+_SCOPE_PREFIXES = (
+    "personal:",
+    "tenant:",
+    "tenant_public:",
+    "department:",
+    "group:",
+    "role:",
+    "solo:",
+)
+
+
+def _prefixed_episode(episode: str, scope_id: str) -> bool:
+    if not episode:
+        return False
+    if scope_id and episode.startswith(f"{scope_id}:"):
+        return True
+    return episode.startswith(_SCOPE_PREFIXES)
+
+
 def _migrate_groups_for_scope(
-    nodes: list[dict[str, Any]], scope_id: str
+    nodes: list[dict[str, Any]],
+    scope_id: str,
+    *,
+    skipped: list[dict[str, str]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for node in nodes:
         if not _scope_node_visible(node, scope_id):
             continue
         episode = str((node.get("metadata") or {}).get("episode_id") or "").strip()
+        if _prefixed_episode(episode, scope_id):
+            if skipped is not None:
+                skipped.append(
+                    {
+                        "node_id": str(node["node_id"]),
+                        "reason": "prefixed_episode_id",
+                    }
+                )
+            episode = ""
         if episode and scope_id and scope_id not in ("default", "local"):
             episode = f"{scope_id}:{episode}"
         neuron_id = episode or f"solo:{node['node_id']}"
@@ -161,6 +192,7 @@ def _migrate_apply_connection(
     *,
     now: datetime,
     context: TenantContext | None,
+    skipped: list[dict[str, str]] | None = None,
 ) -> None:
     network._ensure_network_connection(connection, network_scope)
     current_members = {
@@ -175,16 +207,20 @@ def _migrate_apply_connection(
             "SELECT node_id FROM memory_activation"
         ).fetchall()
     }
+    scope_id = network_scope.scope_id
     for neuron_id, members in groups.items():
+        if scope_id and scope_id not in ("default", "local"):
+            prefix = f"{scope_id}:"
+            if neuron_id.startswith(prefix + prefix):
+                if skipped is not None:
+                    skipped.append(
+                        {
+                            "node_id": str(members[0]["node_id"]),
+                            "reason": "duplicate_scope_prefix",
+                        }
+                    )
+                continue
         episode_id = "" if neuron_id.startswith("solo:") else neuron_id
-        scope_id = (
-            str(
-                members[0].get("owner_scope_id")
-                or members[0].get("visibility_scope_id")
-                or ""
-            )
-            or network_scope.scope_id
-        )
         created = min(
             (str(item.get("created_at") or now.isoformat()) for item in members),
             default=now.isoformat(),
@@ -282,10 +318,12 @@ def migrate_network(
     apply: bool | None = None,
     now: datetime | None = None,
     context: TenantContext | None = None,
+    group_scope_id: str | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now()
     ctx = _ctx(context)
     scope = network.resolve_network_scope(network_scope, context=ctx)
+    groups_scope_id = scope.scope_id if group_scope_id is None else group_scope_id
     opened = connection if isinstance(connection, sqlite3.Connection) else None
     resolved_apply = (opened is not None) if apply is None else apply
     layer = "" if config.memory_brain_pair_mode(ctx) == "v3" else "hot"
@@ -340,24 +378,30 @@ def migrate_network(
         next_cursor = str(page[-1]["node_id"]) if truncated and page else None
         return page, remaining, truncated, str(next_cursor or "")
 
+    skipped: list[dict[str, str]] = []
     if opened is not None:
         nodes, remaining, truncated, next_cursor = _read(opened)
-        groups = _migrate_groups_for_scope(nodes, scope.scope_id)
+        groups = _migrate_groups_for_scope(nodes, groups_scope_id, skipped=skipped)
         if resolved_apply:
-            _migrate_apply_connection(opened, scope, groups, now=now, context=ctx)
+            _migrate_apply_connection(
+                opened, scope, groups, now=now, context=ctx, skipped=skipped
+            )
             opened.commit()
     else:
         with store.connect(path) as conn:
             nodes, remaining, truncated, next_cursor = _read(conn)
-            groups = _migrate_groups_for_scope(nodes, scope.scope_id)
+            groups = _migrate_groups_for_scope(nodes, groups_scope_id, skipped=skipped)
             if resolved_apply:
-                _migrate_apply_connection(conn, scope, groups, now=now, context=ctx)
+                _migrate_apply_connection(
+                    conn, scope, groups, now=now, context=ctx, skipped=skipped
+                )
                 conn.commit()
     return {
         "nodes": len(nodes),
         "neurons": len(groups),
         "members": len(nodes),
         "solo": sum(1 for key in groups if key.startswith("solo:")),
+        "skipped": skipped,
         "applied": resolved_apply,
         "truncated": truncated,
         "remaining": remaining,
@@ -370,6 +414,50 @@ def migrate_network(
 def reconcile_network(
     db_path: str | None = None, *, context: TenantContext | None = None
 ) -> dict[str, Any]:
+    empty_sql = (
+        "SELECT neuron_id FROM neurons WHERE NOT EXISTS "
+        "(SELECT 1 FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id)"
+    )
+    inactive_sql = (
+        "SELECT neurons.neuron_id FROM neurons WHERE EXISTS "
+        "(SELECT 1 FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id) "
+        "AND NOT EXISTS (SELECT 1 FROM neuron_members m "
+        "JOIN memory_nodes n ON n.node_id=m.memory_id "
+        "WHERE m.neuron_id=neurons.neuron_id AND n.status='active')"
+    )
+    with store.connect(db_path, readonly=True) as check:
+        total_synapses = int(
+            check.execute("SELECT count(*) FROM synapses").fetchone()[0]
+        )
+        empty = [row[0] for row in check.execute(empty_sql)]
+        inactive = [row[0] for row in check.execute(inactive_sql)]
+        removed = empty + inactive
+        at_risk = int(
+            check.execute(
+                "SELECT count(*) FROM synapses s WHERE "
+                "NOT EXISTS (SELECT 1 FROM neurons n WHERE n.neuron_id=s.from_neuron) "
+                "OR NOT EXISTS (SELECT 1 FROM neurons n WHERE n.neuron_id=s.to_neuron) "
+                + (
+                    " OR s.from_neuron IN (" + ",".join("?" * len(removed)) + ")"
+                    if removed
+                    else ""
+                )
+                + (
+                    " OR s.to_neuron IN (" + ",".join("?" * len(removed)) + ")"
+                    if removed
+                    else ""
+                ),
+                (*removed, *removed) if removed else (),
+            ).fetchone()[0]
+        )
+    if total_synapses >= 50 and at_risk / total_synapses > 0.5:
+        return {
+            "aborted": "dangling_guard",
+            "total_synapses": total_synapses,
+            "at_risk_synapses": at_risk,
+            "empty_neurons": len(empty),
+            "inactive_neurons": len(inactive),
+        }
     with store.connect(db_path) as connection:
         ghost_members = connection.execute(
             "DELETE FROM neuron_members WHERE memory_id NOT IN "
@@ -380,20 +468,7 @@ def reconcile_network(
             "DELETE FROM memory_activation WHERE node_id NOT IN "
             "(SELECT node_id FROM memory_nodes)"
         ).rowcount
-        empty_sql = (
-            "SELECT neuron_id FROM neurons WHERE NOT EXISTS "
-            "(SELECT 1 FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id)"
-        )
-        empty = [row[0] for row in connection.execute(empty_sql)]
-        inactive_sql = (
-            "SELECT neurons.neuron_id FROM neurons WHERE EXISTS "
-            "(SELECT 1 FROM neuron_members m WHERE m.neuron_id=neurons.neuron_id) "
-            "AND NOT EXISTS (SELECT 1 FROM neuron_members m "
-            "JOIN memory_nodes n ON n.node_id=m.memory_id "
-            "WHERE m.neuron_id=neurons.neuron_id AND n.status='active')"
-        )
-        inactive = [row[0] for row in connection.execute(inactive_sql)]
-        for neuron_id in empty + inactive:
+        for neuron_id in removed:
             connection.execute(
                 "DELETE FROM synapses WHERE from_neuron=? OR to_neuron=?",
                 (neuron_id, neuron_id),

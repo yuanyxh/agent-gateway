@@ -252,26 +252,51 @@ class EdgeTenantRoutingTests(unittest.TestCase):
             "X-Tenant-Id": "t1",
             "Authorization": f"Bearer {self.tokens['t1']}",
         }
-        with TestClient(
-            self.app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
-        ) as client:
+        with (
+            TestClient(
+                self.app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 50000)
+            ) as client,
+            mock.patch(
+                "agent_gateway.services.rest.routes.HEALTH_READINESS_MIN_INTERVAL_S",
+                0.0,
+            ),
+        ):
             response = client.get("/health", headers=headers)
             self.assertEqual(response.status_code, 200)
             payload = response.json()
-            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["status"], "degraded")
             self.assertEqual(payload["service"], "mino-brain")
+            self.assertFalse(payload["ready"])
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                payload = client.get("/health", headers=headers).json()
+                if payload["readiness"]["ready"]:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(payload["status"], "ok")
             self.assertTrue(payload["ready"])
             self.assertEqual(payload["memory_network"], {"tenant_id": "t1"})
             self.assertEqual(payload["components"]["memory_worker"]["status"], "ok")
             self.assertEqual(payload["components"]["gateway_edge"]["status"], "ok")
             self.assertEqual(payload["components"]["scheduler_worker"]["status"], "ok")
             self.client.health_fail = True
-            degraded = client.get("/health", headers=headers)
-        self.assertEqual(degraded.status_code, 200)
-        self.assertEqual(degraded.json()["status"], "degraded")
-        self.assertFalse(degraded.json()["ready"])
+            degraded: dict[str, Any] = client.get("/health", headers=headers).json()
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline:
+                degraded = client.get("/health", headers=headers).json()
+                if (
+                    degraded["readiness"]["components"]
+                    .get("memory_worker", {})
+                    .get("status")
+                    == "unavailable"
+                ):
+                    break
+                time.sleep(0.01)
+        self.assertEqual(degraded["status"], "degraded")
+        self.assertFalse(degraded["ready"])
+        self.assertFalse(degraded["readiness"]["ready"])
         self.assertEqual(
-            degraded.json()["components"]["memory_worker"]["status"], "unavailable"
+            degraded["components"]["memory_worker"]["status"], "unavailable"
         )
 
     def test_tools_list_matches_contract_surface(self) -> None:

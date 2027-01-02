@@ -193,6 +193,33 @@ class MemberTest(_NetworkCase):
 
         self.assertAlmostEqual(self.neuron_row("ep_1")["importance"], 0.5)
 
+    def test_neuron_of_many_resolves_batch_in_one_connection(self) -> None:
+        self.node("m1")
+        self.node("m2")
+        self.node("m3")
+        network.upsert_neuron({"neuron_id": "ep_1"}, db_path=self.db)
+        network.upsert_neuron({"neuron_id": "ep_2"}, db_path=self.db)
+        network.upsert_member("ep_1", "m1", weight=0.9, db_path=self.db)
+        network.upsert_member("ep_2", "m1", weight=0.4, db_path=self.db)
+        network.upsert_member("ep_2", "m2", weight=0.8, db_path=self.db)
+        original = store.connect
+        opened: list[bool] = []
+
+        def _counting(*args: Any, **kwargs: Any) -> Any:
+            opened.append(bool(kwargs.get("readonly")))
+            return original(*args, **kwargs)
+
+        with mock.patch.object(store, "connect", side_effect=_counting):
+            resolved = network.neuron_of_many(["m1", "m2", "m3"], db_path=self.db)
+        self.assertEqual(
+            resolved,
+            {
+                "m1": network.neuron_of("m1", db_path=self.db),
+                "m2": network.neuron_of("m2", db_path=self.db),
+            },
+        )
+        self.assertEqual(opened, [True])
+
     def test_remove_member_and_unknown_neuron(self) -> None:
         self.node("m1")
         network.upsert_member("ep_1", "m1", db_path=self.db)

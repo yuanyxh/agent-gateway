@@ -155,6 +155,12 @@ def _refresh_anchor_embedding(
     except Exception as e:  # noqa: BLE001 - vector backfill must degrade
         logger.warning(f"[anchors] embedding failed for {entity_id}: {e}")
         return False
+    if vector.shape[0] != layout.embedder_dims:
+        logger.warning(
+            f"[anchors] embedding dimension mismatch for {entity_id}: "
+            f"got {vector.shape[0]}, expected {layout.embedder_dims}; refusing write"
+        )
+        return False
     with store.connect(db_path) as connection:
         _store_embedding(connection, entity_id, vector, model, now, scope_id)
     return True

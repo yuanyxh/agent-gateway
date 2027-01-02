@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+from agent_gateway.services.ipc.protocol import LONG_TIMEOUT_S
 from agent_gateway.services.maintenance.protocol import (
     AdapterSpec,
     PhaseSpec,
     register_adapter,
     register_phase,
 )
+
+DAILY_BUDGET_S = 300
+DAILY_IPC_TIMEOUT_S = LONG_TIMEOUT_S
+CLUSTER_COMPRESS_BATCH_SIZE = 20
+CLUSTER_COMPRESS_BUDGET_S = 120
+CLUSTER_COMPRESS_CLUSTER_TIMEOUT_S = 15
+
+if DAILY_BUDGET_S + CLUSTER_COMPRESS_BUDGET_S >= DAILY_IPC_TIMEOUT_S:
+    raise ValueError("daily budget must leave headroom below IPC long timeout")
+if CLUSTER_COMPRESS_BUDGET_S > DAILY_BUDGET_S:
+    raise ValueError("cluster_compress budget must fit inside daily budget")
 
 _SLEEP_PHASES = (
     "provenance_repair",
@@ -53,14 +67,15 @@ def register_defaults() -> None:
             )
         )
     for name in _REINFORCE_PHASES:
-        register_phase(
-            PhaseSpec(
-                name=name,
-                category="reinforce",
-                module="agent_gateway.services.maintenance.adapters.daily",
-                function=f"phase_{name}",
-            )
+        spec = PhaseSpec(
+            name=name,
+            category="reinforce",
+            module="agent_gateway.services.maintenance.adapters.daily",
+            function=f"phase_{name}",
         )
+        if name == "cluster_compress":
+            spec = replace(spec, budget_seconds=CLUSTER_COMPRESS_BUDGET_S)
+        register_phase(spec)
     for name in _SEDIMENT_PHASES:
         register_phase(
             PhaseSpec(
@@ -74,7 +89,7 @@ def register_defaults() -> None:
         AdapterSpec(
             name="daily",
             phases=(*_REINFORCE_PHASES, "decay", *_DREAM_PHASES),
-            budget_seconds=300,
+            budget_seconds=DAILY_BUDGET_S,
             trigger="daily",
         )
     )

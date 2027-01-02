@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -59,7 +60,7 @@ class GraphIndex:
                 where += f" AND ({clause} OR ({cross_sql}))"
                 params.extend(clause_params)
                 params.extend(cross_params)
-        with store.connect(db_path) as connection:
+        with store.connect(db_path, readonly=True) as connection:
             total_edges = int(
                 connection.execute(
                     f"SELECT COUNT(*) FROM synapses WHERE {where}", params
@@ -73,7 +74,7 @@ class GraphIndex:
         synapse_ids = np.zeros(total_edges * 2, dtype=np.int32)
         forward = np.zeros(total_edges * 2, dtype=np.int8)
         used = 0
-        with store.connect(db_path) as connection:
+        with store.connect(db_path, readonly=True) as connection:
             cursor = connection.execute(
                 "SELECT from_neuron, to_neuron, weight, COALESCE(polarity, 1), "
                 f"synapse_id FROM synapses WHERE {where} LIMIT ?",
@@ -227,9 +228,10 @@ class GraphIndex:
         }
 
 
-REBUILD_SECONDS = 30.0
+REBUILD_SECONDS = 120.0
 
 _cache: dict[str, tuple[float, GraphIndex]] = {}
+_rebuild_lock = threading.Lock()
 
 
 def current(db_path: str | None = None, network_scope: Any = None) -> GraphIndex:
@@ -250,14 +252,26 @@ def current(db_path: str | None = None, network_scope: Any = None) -> GraphIndex
     )
     network_key = resolved.network_id if resolved is not None else ""
     cache_key = f"{path}|{tenant_key}|{scope_key}|{network_key}"
+    from agent_gateway.core import config
+
+    ttl = max(
+        1.0,
+        config.cfg_float(
+            "retrieval.graphIndex.rebuildSeconds",
+            REBUILD_SECONDS,
+            context=ctx,
+        ),
+    )
     cached = _cache.get(cache_key)
-    if cached is not None:
-        index = cached[1]
-        if time.monotonic() - index.built_at < REBUILD_SECONDS:
-            return index
-    index = GraphIndex.load(db_path, network_scope=resolved)
-    _cache[cache_key] = (time.monotonic(), index)
-    return index
+    if cached is not None and time.monotonic() - cached[1].built_at < ttl:
+        return cached[1]
+    with _rebuild_lock:
+        cached = _cache.get(cache_key)
+        if cached is not None and time.monotonic() - cached[1].built_at < ttl:
+            return cached[1]
+        index = GraphIndex.load(db_path, network_scope=resolved)
+        _cache[cache_key] = (time.monotonic(), index)
+        return index
 
 
 def reset() -> None:

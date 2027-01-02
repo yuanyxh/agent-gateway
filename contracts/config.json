@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 390,
+  "key_count": 397,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -2401,7 +2401,7 @@
     "memory.consistency.candidateMax": {
       "path": "memory.consistency.candidateMax",
       "type": "integer",
-      "default": 200,
+      "default": 50,
       "env": null,
       "env_serialization": null,
       "yaml_fallback": false,
@@ -2453,6 +2453,83 @@
       "constraints": {
         "min": 0.0,
         "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.consistency.batchTimeoutSeconds": {
+      "path": "memory.consistency.batchTimeoutSeconds",
+      "type": "number",
+      "default": 60.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1.0
+      },
+      "description": ""
+    },
+    "memory.consistency.totalBudgetSeconds": {
+      "path": "memory.consistency.totalBudgetSeconds",
+      "type": "number",
+      "default": 120.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1.0
+      },
+      "description": ""
+    },
+    "memory.consistency.maxConcurrentTasks": {
+      "path": "memory.consistency.maxConcurrentTasks",
+      "type": "integer",
+      "default": 2,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 16
+      },
+      "description": ""
+    },
+    "memory.consistency.queueMaxSize": {
+      "path": "memory.consistency.queueMaxSize",
+      "type": "integer",
+      "default": 1000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1
       },
       "description": ""
     },
@@ -2856,6 +2933,25 @@
       "constraints": {
         "min": 0.0,
         "max": 1.0
+      },
+      "description": ""
+    },
+    "memory.buffer.writebackLockTimeoutSeconds": {
+      "path": "memory.buffer.writebackLockTimeoutSeconds",
+      "type": "number",
+      "default": 2.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 0.1
       },
       "description": ""
     },
@@ -5334,6 +5430,42 @@
       "constraints": {},
       "description": ""
     },
+    "retrieval.associative.maxActivatedNeurons": {
+      "path": "retrieval.associative.maxActivatedNeurons",
+      "type": "integer",
+      "default": 30,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {},
+      "description": ""
+    },
+    "retrieval.graphIndex.rebuildSeconds": {
+      "path": "retrieval.graphIndex.rebuildSeconds",
+      "type": "number",
+      "default": 120.0,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1.0
+      },
+      "description": ""
+    },
     "retrieval.associative.edgesPerNeuron": {
       "path": "retrieval.associative.edgesPerNeuron",
       "type": "integer",
@@ -7557,7 +7689,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 232,
+      "count": 239,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7580,9 +7712,14 @@
         "memory.buffer.keep",
         "memory.buffer.maxRows",
         "memory.buffer.ttlMinutes",
+        "memory.buffer.writebackLockTimeoutSeconds",
         "memory.consistency.batchSize",
+        "memory.consistency.batchTimeoutSeconds",
         "memory.consistency.candidateMax",
+        "memory.consistency.maxConcurrentTasks",
         "memory.consistency.minConfidence",
+        "memory.consistency.queueMaxSize",
+        "memory.consistency.totalBudgetSeconds",
         "memory.consolidate.clusterSizeCap",
         "memory.consolidate.compressMinMembers",
         "memory.consolidate.contradictionConcurrency",
@@ -7686,6 +7823,7 @@
         "retrieval.associative.edgeExpandPerSeed",
         "retrieval.associative.edgesPerNeuron",
         "retrieval.associative.hopDecay",
+        "retrieval.associative.maxActivatedNeurons",
         "retrieval.associative.maxVisitedNeurons",
         "retrieval.associative.membersPerVisit",
         "retrieval.associative.neighborHeatFactor",
@@ -7703,6 +7841,7 @@
         "retrieval.attractor.restart",
         "retrieval.attractor.steps",
         "retrieval.attractor.topK",
+        "retrieval.graphIndex.rebuildSeconds",
         "retrieval.lexical.baseScore",
         "retrieval.lexical.enabled",
         "retrieval.lexical.maxDistinctiveDfRatio",

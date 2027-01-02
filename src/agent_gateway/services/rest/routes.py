@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
+from time import monotonic
 from typing import Any
 
 from starlette.requests import Request
@@ -46,6 +48,9 @@ from agent_gateway.services.read.read_service import normalize_max_chars, read_u
 from agent_gateway.services.summarize import text as summarize_service
 
 HEALTH_PROBE_BUDGET_S = HEALTH_TIMEOUT_S + 0.2
+HEALTH_READINESS_MIN_INTERVAL_S = 2.0
+
+_logger = logging.getLogger(__name__)
 
 
 def read_args(arguments: dict[str, Any]) -> tuple[str, int, bool]:
@@ -494,27 +499,51 @@ def build_memory_rest_routes() -> list[Route]:
 
 
 def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Route:
-    async def edge_health(request: Request) -> JSONResponse:
-        context = current_tenant_context()
-        payload: dict[str, Any] = {
-            "status": HEALTH_STATUS_OK,
-            "service": MCP_SERVICE_NAME,
-            "ready": False,
-            "components": {},
-        }
-        if context is not None:
-            payload["tenant_id"] = context.tenant_id
-            payload["auth_mode"] = gateway_config.auth_mode(context)
-        if context is None:
-            payload["status"] = HEALTH_STATUS_DEGRADED
-            payload["components"] = {
-                "tenant": {"status": "invalid", "error_code": "tenant_invalid"}
-            }
-            return JSONResponse(payload, status_code=400)
+    readiness_by_tenant: dict[tuple[str, str], dict[str, Any]] = {}
+    refresh_tasks: dict[tuple[str, str], asyncio.Task[Any]] = {}
+    last_refresh: dict[tuple[str, str], float] = {}
+
+    def _finish_refresh(
+        key: tuple[str, str], expected: asyncio.Task[Any], done: asyncio.Task[Any]
+    ) -> None:
+        if refresh_tasks.get(key) is expected:
+            refresh_tasks.pop(key, None)
+        try:
+            error = done.exception()
+        except asyncio.CancelledError:
+            return
+        if error is not None:
+            _logger.warning("health readiness probe failed: %s", error)
+
+    def _schedule_refresh(context: Any, key: tuple[str, str]) -> None:
+        task = refresh_tasks.get(key)
+        if task is not None and not task.done():
+            return
+        now = monotonic()
+        if (
+            readiness_by_tenant.get(key) is not None
+            and now - last_refresh.get(key, 0.0) < HEALTH_READINESS_MIN_INTERVAL_S
+        ):
+            return
+        last_refresh[key] = now
+        task = asyncio.create_task(_refresh_readiness(context, key))
+        refresh_tasks[key] = task
+
+        def _on_done(done: asyncio.Task[Any]) -> None:
+            _finish_refresh(key, task, done)
+
+        task.add_done_callback(_on_done)
+
+    async def _refresh_readiness(context: Any, key: tuple[str, str]) -> None:
         worker_ok = False
         scheduler_ok = scheduler_client is None
+        snapshot: dict[str, Any] = {
+            "ready": False,
+            "status": HEALTH_STATUS_DEGRADED,
+            "components": {},
+        }
 
-        async def _memory_probe() -> dict[str, Any]:
+        async def _memory_probe() -> None:
             nonlocal worker_ok
             try:
                 if hasattr(memory_client, "service_health"):
@@ -528,19 +557,18 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
                 )
             except Exception as exc:  # noqa: BLE001 - health must answer
                 code = getattr(exc, "code", type(exc).__name__)
-                payload["memory_network"] = {"error": str(exc)}
-                payload["quality"] = {"error": str(exc)}
-                payload["components"]["memory_worker"] = {
+                snapshot["memory_network"] = {"error": str(exc)}
+                snapshot["quality"] = {"error": str(exc)}
+                snapshot["components"]["memory_worker"] = {
                     "status": "unavailable",
                     "error_code": str(code),
                 }
-                return {}
+                return
             if isinstance(service_health, dict):
                 worker_ok = True
-                payload["memory_network"] = service_health.get("memory_network", {})
-                payload["quality"] = service_health.get("quality", {})
-                payload["schedules"] = service_health.get("schedules", {})
-            return {}
+                snapshot["memory_network"] = service_health.get("memory_network", {})
+                snapshot["quality"] = service_health.get("quality", {})
+                snapshot["schedules"] = service_health.get("schedules", {})
 
         async def _scheduler_probe() -> None:
             nonlocal scheduler_ok
@@ -551,9 +579,11 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
                     scheduler_client.status(context), timeout=HEALTH_PROBE_BUDGET_S
                 )
                 scheduler_ok = True
-                payload["components"]["scheduler_worker"] = {"status": HEALTH_STATUS_OK}
+                snapshot["components"]["scheduler_worker"] = {
+                    "status": HEALTH_STATUS_OK
+                }
             except Exception as exc:  # noqa: BLE001
-                payload["components"]["scheduler_worker"] = {
+                snapshot["components"]["scheduler_worker"] = {
                     "status": "unavailable",
                     "error_code": str(getattr(exc, "code", type(exc).__name__)),
                 }
@@ -562,21 +592,48 @@ def health_route(memory_client: Any, scheduler_client: Any | None = None) -> Rou
             _memory_probe(), _scheduler_probe(), return_exceptions=True
         )
         if worker_ok:
-            payload["components"]["memory_worker"] = {"status": HEALTH_STATUS_OK}
+            snapshot["components"]["memory_worker"] = {"status": HEALTH_STATUS_OK}
+        snapshot["ready"] = bool(worker_ok and scheduler_ok)
+        snapshot["status"] = (
+            HEALTH_STATUS_OK if snapshot["ready"] else HEALTH_STATUS_DEGRADED
+        )
+        readiness_by_tenant[key] = snapshot
+        last_refresh[key] = monotonic()
+
+    async def edge_health(request: Request) -> JSONResponse:
+        context = current_tenant_context()
+        payload: dict[str, Any] = {
+            "status": HEALTH_STATUS_DEGRADED,
+            "service": MCP_SERVICE_NAME,
+            "ready": False,
+            "liveness": {"status": HEALTH_STATUS_OK, "ready": True},
+            "components": {},
+        }
+        if context is None:
+            payload["components"] = {
+                "tenant": {"status": "invalid", "error_code": "tenant_invalid"}
+            }
+            return JSONResponse(payload, status_code=400)
+        payload["tenant_id"] = context.tenant_id
+        payload["auth_mode"] = gateway_config.auth_mode(context)
+        key = (str(context.tenant_id), str(context.user_id))
+        _schedule_refresh(context, key)
+        snapshot = readiness_by_tenant.get(key) or {
+            "ready": False,
+            "status": HEALTH_STATUS_DEGRADED,
+            "components": {},
+        }
+        payload["status"] = snapshot["status"]
+        payload["ready"] = bool(snapshot["ready"])
+        payload["readiness"] = dict(snapshot)
+        payload["components"] = dict(snapshot.get("components") or {})
         payload["components"]["gateway_edge"] = {
             "status": HEALTH_STATUS_OK,
             "pid": os.getpid(),
         }
-        payload["ready"] = bool(worker_ok and scheduler_ok)
-        payload["status"] = (
-            HEALTH_STATUS_OK if payload["ready"] else HEALTH_STATUS_DEGRADED
-        )
-        network = payload.get("memory_network")
-        quality = payload.get("quality")
-        if isinstance(network, dict) and network.get("error"):
-            payload["status"] = HEALTH_STATUS_DEGRADED
-        if isinstance(quality, dict) and quality.get("error"):
-            payload["status"] = HEALTH_STATUS_DEGRADED
+        for name in ("memory_network", "quality", "schedules"):
+            if name in snapshot:
+                payload[name] = snapshot[name]
         return JSONResponse(payload)
 
     return Route("/health", endpoint=edge_health, methods=["GET"])
