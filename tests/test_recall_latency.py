@@ -267,6 +267,39 @@ class ExpandParallelTest(unittest.TestCase):
             combined = recall_arms.expand_episodes(Query(text="q"), [seed])
         self.assertEqual([row.id for row in combined], ["assoc", "edge", "cold", "hot"])
 
+    def test_expand_breakdown_records_five_stages(self) -> None:
+        from agent_gateway.core import trace_context
+
+        seed = RetrievedItem(
+            id="seed",
+            kind="memory",
+            score=0.9,
+            score_kind="dense",
+            content="seed",
+            layer="hot",
+            extra={"heat_score": 0.5},
+        )
+        with (
+            mock.patch.object(recall_arms, "_expand_hot", return_value=[]),
+            mock.patch.object(recall_arms, "_expand_cold", return_value=[]),
+            mock.patch.object(recall_arms, "_expand_edges", return_value=[]),
+            mock.patch.object(recall_arms, "_associative_expand", return_value=[]),
+            mock.patch.object(server_embed, "embed_query", return_value=None),
+            mock.patch.object(server_state, "get_hot_memory", return_value=object()),
+            mock.patch.object(server_state, "get_qdrant", return_value=object()),
+            mock.patch.object(
+                recall_arms, "floors_for", return_value={"expanded": 0.5}
+            ),
+        ):
+            recall_arms.expand_episodes(Query(text="q"), [seed])
+        breakdown = trace_context.get_expand_breakdown()
+        self.assertEqual(
+            set(breakdown), {"embed", "hot", "cold", "edges", "associated"}
+        )
+        self.assertTrue(
+            all(isinstance(v, float) and v >= 0 for v in breakdown.values())
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

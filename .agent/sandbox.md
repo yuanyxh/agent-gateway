@@ -52,3 +52,20 @@
 - 结果：`SIM_RESULT PASS (14/14)`：规则注入与幂等、shell 输出瘦身（仅 shell，9000→8023 字节，非 shell 不变）、工具输出去重指向首次 `call_id`、响应注记追加与下轮剥离、按 provider 协议 Bearer 鉴权、连续请求前缀逐项不变与 `prompt_cache_key` 稳定、字符串 `input` 注入、混合图片输出不丢块、Responses→OpenAI 跨协议转换保留治理、`/raw` 跳过改写、隔离用量库落库 6 条。
 - 限制：上游为本地 mock，未接真实模型；真实上游前缀命中率需真实流量验证。
 - 拆除：临时目录随 `TemporaryDirectory` 退出清理，mock 与代理进程终止，模拟脚本移入废纸篓，无仓库内产物。
+
+## 2027-01-02 性能待验证项隔离取证（计划）
+
+- Level: process；临时 `HOME`/`GATEWAY_HOME`/`GATEWAY_CACHE`/`QDRANT_PATH`、合成 SQLite（不复制生产库）、本地 mock LLM、零外联、零生产凭据。
+- 验证对象：①`prune_history` 的 DELETE vs VACUUM 持锁时长与 5s `busy_timeout` 复现；②一致性负载（LLM 等待 vs 同步 SQLite 写）对 health 探针与事件循环的影响；③轮转日志对 12-31 超时窗口取证（只读）；④ToolSearch 查询内容归因（只读）。
+- 不复制生产数据、不对生产库执行迁移；临时目录位于系统 `/tmp`，结束后清理并核对无残留；VM 级无需启用（无 GUI/设备/真实打包依赖）。
+
+## 2027-01-02 性能待验证项隔离取证（结果）
+
+- Level: process（L3 隔离实测，零外联/零生产凭据/合成 SQLite/本地 mock LLM）；生产日志、trace 与轮转日志只读取证（L1/L2）。
+- ① `prune_lock_probe2.py`（合成库 400 万/1200 万/1800 万行）：DELETE 1.684s / 4.655s / 7.042s，VACUUM 0.004s / 0.129s / 0.065s；1800 万行下竞争写者等待 5.454s 报 `database is locked`（与生产 5.45–5.55s 吻合）。证伪「VACUUM 是主锁持有者」，主体是 DELETE，5s `busy_timeout` 被击穿。
+- ② `sync_write_lock_probe.py`（WAL 合成库 + `BEGIN IMMEDIATE` 持锁 + 事件循环内 `durable_connect` 同步写）：`OperationalError: database is locked`，耗时 5.23s，事件循环最大滞后 **5228ms**（> Swift 看门狗 2s 探针超时，单次即可连续击穿 3 次触发 SIGTERM）。修正上一轮「一致性检查长时间占用事件循环」的因果表述。
+- ③ `consistency_health_probe.py`（真实 `hot._consistency_check` + mock LLM）：Case A 5 路 6s LLM 等待 max lag 2.92ms；Case B 10 批同步 SQLite UPDATE max lag 1.26ms；Case C 5 路并发 × 200 候选 × 10 批（50 批）elapsed 3.03s、max lag 5.32ms。证伪「异步一致性负载本身阻塞 health 探针」。
+- ④ 轮转日志 `server-gateway-edge-local.log.2`：12-31 16:31 7 次 `tool.recall` 30s IPC 超时逐条证实；会话 jsonl 显示 ToolSearch 1052 次 `select:` 空转系模型反复查询已常驻白名单工具，非白名单缺失。
+- ⑤ 生产 trace 日志 12-22→01-02 归因：12-26 起 expand 已 603ms，12-27/28 为 2045/2407ms；12-29 调用量 6→74（12×）且全部 arm 同步变慢（`lexical_memory` 676→2483ms、`dense_hot` 784→1724ms、`dense_cold` 12.8→954ms），而 `lexical_memory.scanned` 稳定约 11000、`dense_hot.raw` 稳定 80、`related_count` 中位 1–2。即不是查询量或候选规模导致，而是本地检索链路单位成本全线上升（嵌入推理/SQLite/向量/图扩展同受影响），生产缺引擎级埋点，无法进一步定位单一组件。
+- ⑥ 不可验证边界：websearch 慢引擎/慢 URL 无引擎级埋点（代码事实：`web_search.py:29,133` 总预算 `SEARCH_BUDGET + 25s`，每页 `min(15s, remaining)`）；12-29 上游 deepseek 106×UpstreamHTTP500 属外部 provider 故障，隔离环境不可复现。
+- 拆除：`/tmp/gw-verify-sandbox` 已移入 `~/.Trash/gw-verify-sandbox-20270102`（1.2MB），无残留进程与仓库内产物；未触碰 Lume 镜像。

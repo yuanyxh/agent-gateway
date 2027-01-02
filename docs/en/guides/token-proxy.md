@@ -199,6 +199,7 @@ Usage data lives in `token_usage.sqlite` in the tenant root and tool output in `
 | Startup prints `nothing to serve` | `server.proxy.enabled` is not `true` |
 | Startup fails with `MODEL_PROXY_PROVIDERS not set` | Provider list is empty or the environment JSON is invalid |
 | 502, upstream error | Upstream timeout or connection failure; check `url`, network, and upstream health |
+| Transient upstream 500 recovers automatically | Only idempotent requests (GET/HEAD/OPTIONS or policies allowing response retries) get up to 2 backoff retries before a response body starts; 5 client-request failures from one provider within 60 seconds trip a temporary circuit that returns 502 and probes recovery after a 30-second cooldown |
 | 401 authentication failure | `local` mode rejects a non-empty `Authorization` header; use `jwt` mode for OpenAI-style clients |
 | 413 response | Request body exceeds 64 MiB |
 | Request routed to the default provider | The alias target is not in that provider's `models`, so the alias was ignored |

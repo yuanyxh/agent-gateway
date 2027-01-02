@@ -172,7 +172,8 @@ The preview writes nothing. `--apply` creates a unique timestamped backup in the
   Use `--no-vacuum` to skip compaction and `--tenant <id>` for a named tenant. Repeated runs are idempotent and print cleanup stats as JSON.
 
 - Memory graph: manually running the weekly consolidation job (not in preview mode) removes entities with no remaining references and reclaims space; trigger it manually as described in [Memory](memory.md), previewing first.
-- Sync database: completed projection scan records, details, and sync records older than 5 days are removed automatically by the projection finalization flow, which then compacts the current tenant database.
+- Sync database: full projection scans are scheduled every 5 minutes. At scan finalization, only the in-progress scan and the most recent completed scan are kept; older scan records and details are deleted in short transactions with resumable cursors, and completed sync records older than 5 days are removed alongside them. Compaction of the current tenant database runs only when rows were actually removed and at least 24 hours have passed since the last compaction (SQLite backend; the enterprise backend relies on database-automated reclamation).
+- Background consistency checks: a single check has a total time budget and a per-batch timeout; when the budget is reached it records the remaining count and leaves unfinished candidates to be re-evaluated on the next write instead of occupying background resources indefinitely.
 
 ### Rollback
 

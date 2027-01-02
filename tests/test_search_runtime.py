@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 import unittest
@@ -159,3 +160,117 @@ class ProviderDeadlineTest(unittest.TestCase):
         ):
             engines._run_engine("ext", "q", 5, time.monotonic() + 2)
         self.assertLessEqual(run.call_args.kwargs["timeout"], 2.0)
+
+
+class WebSearchDiagnosticsTest(unittest.TestCase):
+    def test_diagnostics_logs_engine_status_and_page_latency(self) -> None:
+        from agent_gateway.services.search import web_search
+
+        messages: list[str] = []
+        report = {
+            "engines": {"bing": {"status": "ok"}, "sogou": {"status": "failed"}},
+            "attempted": 2,
+            "stopped_at": "bing",
+            "all_failed": False,
+        }
+        with (
+            mock.patch.object(
+                web_search,
+                "search_report",
+                return_value=([{"url": "https://example.com/a", "title": "A"}], report),
+            ),
+            mock.patch.object(
+                web_search, "fetch_markdown", side_effect=RuntimeError("slow page")
+            ),
+            mock.patch.object(
+                web_search.logger,
+                "info",
+                side_effect=lambda msg, *a, **k: messages.append(
+                    msg if not a else msg % a
+                ),
+            ),
+        ):
+            web_search.websearch("q", fetch_top=1)
+        diagnostic = [m for m in messages if "[websearch] diagnostics" in m]
+        self.assertEqual(len(diagnostic), 1)
+        payload = json.loads(diagnostic[0].split("[websearch] diagnostics ", 1)[1])
+        self.assertEqual(payload["engine_status"]["sogou"]["status"], "failed")
+        self.assertEqual(len(payload["pages"]), 1)
+        self.assertIn("elapsed_ms", payload["pages"][0])
+        self.assertIn("slow page", payload["pages"][0]["error"])
+
+    def test_diagnostics_sanitizes_urls_and_clips_engine_errors(self) -> None:
+        from agent_gateway.services.search import web_search
+
+        messages: list[str] = []
+        report = {
+            "engines": {
+                "bing": {
+                    "status": "failed",
+                    "error": "X" * 600 + "secret-token",
+                }
+            },
+            "attempted": 1,
+        }
+        url = "https://user:pass@example.com/path?token=secret#frag"
+        with (
+            mock.patch.object(
+                web_search,
+                "search_report",
+                return_value=([{"url": url, "title": "A"}], report),
+            ),
+            mock.patch.object(
+                web_search, "fetch_markdown", side_effect=RuntimeError("boom")
+            ),
+            mock.patch.object(
+                web_search.logger,
+                "info",
+                side_effect=lambda msg, *a, **k: messages.append(msg),
+            ),
+        ):
+            web_search.websearch("q", fetch_top=1)
+        line = [m for m in messages if "[websearch] diagnostics" in m][0]
+        payload = json.loads(line.split("[websearch] diagnostics ", 1)[1])
+        self.assertEqual(payload["pages"][0]["url"], "https://example.com/path")
+        self.assertLessEqual(len(payload["engine_status"]["bing"]["error"]), 303)
+        self.assertNotIn("secret-token", payload["engine_status"]["bing"]["error"])
+
+    def test_diagnostics_truncates_as_valid_json(self) -> None:
+        from agent_gateway.services.search import web_search
+
+        messages: list[str] = []
+        report = {
+            "engines": {
+                f"engine-{i}": {"status": "failed", "error": "E" * 300}
+                for i in range(30)
+            },
+            "attempted": 30,
+        }
+        results = [
+            {"url": f"https://example.com/{i}", "title": f"T{i}"} for i in range(10)
+        ]
+        with (
+            mock.patch.object(
+                web_search, "search_report", return_value=(results, report)
+            ),
+            mock.patch.object(
+                web_search,
+                "fetch_markdown",
+                side_effect=lambda url, **kw: {
+                    "url": url,
+                    "markdown": "m" * 1000,
+                    "chars": 1000,
+                },
+            ),
+            mock.patch.object(
+                web_search.logger,
+                "info",
+                side_effect=lambda msg, *a, **k: messages.append(msg),
+            ),
+        ):
+            web_search.websearch("q", fetch_top=3)
+        line = [m for m in messages if "[websearch] diagnostics" in m][0]
+        encoded = line.split("[websearch] diagnostics ", 1)[1]
+        payload = json.loads(encoded)
+        self.assertTrue(payload["truncated"])
+        self.assertLessEqual(len(encoded), web_search.DIAGNOSTIC_MAX_CHARS)

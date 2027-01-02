@@ -1816,8 +1816,11 @@ def _scan_primary_locked(
             processed_total,
             pages_total,
         )
-    for record in layer_records:
-        store_obj.record_scan_seen(active_id, layer, record.node_id, record.digest)
+    store_obj.record_scan_seen_batch(
+        active_id,
+        layer,
+        [(record.node_id, record.digest) for record in layer_records],
+    )
     processed_now = len(layer_records)
     processed_total += processed_now
     pages_total += 1

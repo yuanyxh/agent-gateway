@@ -27,8 +27,26 @@ BACKOFF_MAX_SECONDS = 3600.0
 MAX_ATTEMPTS = 20
 SCAN_LEASE_KEY = "projection.scan_lease"
 SCAN_LEASE_SECONDS = 300.0
+MAX_RETAINED_COMPLETE_SCANS = 1
+PRUNE_MAX_SCANS_PER_BATCH = 50
+PRUNE_MAX_ROWS_PER_BATCH = 2000
+PRUNE_BATCH_BUDGET_S = 0.2
+PRUNE_MAX_BATCHES = 5
+PRUNE_CURSOR_KEY = "prune.cursor"
+PRUNE_VACUUM_INTERVAL_S = 86400.0
+PRUNE_VACUUM_STATE_KEY = "prune.last_vacuum"
 
 logger = setup_logging("server")
+
+
+def _encode_prune_cursor(completed_at: float, scan_id: str) -> str:
+    return f"{completed_at:.6f}:{scan_id}"
+
+
+def _decode_prune_cursor(cursor: str) -> tuple[float, str]:
+    completed_at, scan_id = cursor.split(":", 1)
+    return float(completed_at), scan_id
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memory_projection_outbox (
@@ -208,11 +226,15 @@ class SyncStore:
                 )
                 changed = True
             if columns and fallback_scope:
-                connection.execute(
-                    f"UPDATE {table} SET scope_id=? WHERE scope_id=''",
-                    (fallback_scope,),
-                )
-                changed = True
+                legacy_row = connection.execute(
+                    f"SELECT 1 FROM {table} WHERE scope_id='' LIMIT 1"
+                ).fetchone()
+                if legacy_row is not None:
+                    connection.execute(
+                        f"UPDATE {table} SET scope_id=? WHERE scope_id=''",
+                        (fallback_scope,),
+                    )
+                    changed = True
         orphan_cols = {
             str(row[1])
             for row in connection.execute(
@@ -255,11 +277,15 @@ class SyncStore:
             connection.execute("DROP TABLE _orphans_old")
             changed = True
         elif orphan_cols and fallback_scope:
-            cursor = connection.execute(
-                "UPDATE memory_projection_orphans SET scope_id=? WHERE scope_id=''",
-                (fallback_scope,),
-            )
-            changed = changed or cursor.rowcount > 0
+            legacy_row = connection.execute(
+                "SELECT 1 FROM memory_projection_orphans WHERE scope_id='' LIMIT 1"
+            ).fetchone()
+            if legacy_row is not None:
+                cursor = connection.execute(
+                    "UPDATE memory_projection_orphans SET scope_id=? WHERE scope_id=''",
+                    (fallback_scope,),
+                )
+                changed = changed or cursor.rowcount > 0
         connection.commit()
 
     def enqueue_intent(
@@ -823,51 +849,211 @@ class SyncStore:
             ).fetchone()
         return _scan_dict(row) if row is not None else None
 
-    def prune_history(self, *, keep_days: float = 5.0) -> dict[str, int]:
+    def prune_history(
+        self,
+        *,
+        keep_days: float = 5.0,
+        cursor: str | None = None,
+        max_batches: int = PRUNE_MAX_BATCHES,
+        batch_budget_s: float = PRUNE_BATCH_BUDGET_S,
+    ) -> dict[str, int | bool | str]:
         now = float(self.now_fn())
         cutoff = now - max(0.0, float(keep_days)) * 86400.0
         scope = self._scope_id()
         legacy = self._legacy_scope_migration_allowed()
         scan_scope = "scope_id=?" + (" OR scope_id=''" if legacy else "")
-        with self._connection() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            old_scans = connection.execute(
-                "SELECT scan_id FROM memory_projection_scans "
-                f"WHERE status='complete' AND completed_at IS NOT NULL AND completed_at < ? "
-                f"AND ({scan_scope})",
-                (cutoff, scope),
-            ).fetchall()
-            scan_ids = [str(row[0]) for row in old_scans]
-            seen_deleted = 0
-            scans_deleted = 0
-            if scan_ids:
-                placeholders = ",".join("?" for _ in scan_ids)
-                cursor = connection.execute(
-                    f"DELETE FROM memory_projection_scan_seen WHERE scan_id IN ({placeholders})",
-                    scan_ids,
-                )
-                seen_deleted = int(cursor.rowcount)
-                cursor = connection.execute(
-                    f"DELETE FROM memory_projection_scans WHERE scan_id IN ({placeholders})",
-                    scan_ids,
-                )
-                scans_deleted = int(cursor.rowcount)
-            outbox_scope = "scope_id=?" + (" OR scope_id=''" if legacy else "")
-            cursor = connection.execute(
-                "DELETE FROM memory_projection_outbox "
-                f"WHERE state='done' AND updated_at < ? AND ({outbox_scope})",
-                (cutoff, scope),
-            )
-            outbox_deleted = int(cursor.rowcount)
-            connection.commit()
-        vacuumed = bool(scans_deleted or seen_deleted or outbox_deleted)
-        if vacuumed:
-            self.vacuum()
-        return {
-            "scans": scans_deleted,
-            "scan_seen": seen_deleted,
-            "outbox_done": outbox_deleted,
+        outbox_scope = "scope_id=?" + (" OR scope_id=''" if legacy else "")
+        cursor_key = f"{PRUNE_CURSOR_KEY}.{scope}"
+        vacuum_key = f"{PRUNE_VACUUM_STATE_KEY}.{scope}"
+        summary: dict[str, int | bool | str] = {
+            "scans": 0,
+            "scan_seen": 0,
+            "outbox_done": 0,
+            "truncated": False,
+            "remaining": 0,
         }
+        truncated = False
+        next_cursor = ""
+        remaining = 0
+        with self._connection() as connection:
+            state_rows = connection.execute(
+                "SELECT key, value FROM memory_projection_state WHERE key IN (?, ?)",
+                (cursor_key, vacuum_key),
+            ).fetchall()
+            states = {str(row["key"]): str(row["value"]) for row in state_rows}
+            active_cursor = cursor or states.get(cursor_key) or ""
+            cursor_at, cursor_id = (
+                _decode_prune_cursor(active_cursor) if active_cursor else (0.0, "")
+            )
+            call_started = time.monotonic()
+            for _batch in range(max(1, max_batches)):
+                connection.execute("BEGIN IMMEDIATE")
+                keep_row = connection.execute(
+                    "SELECT scan_id FROM memory_projection_scans "
+                    f"WHERE status='complete' AND ({scan_scope}) "
+                    "ORDER BY completed_at DESC, scan_id DESC LIMIT 1",
+                    (scope,),
+                ).fetchone()
+                keep_id = str(keep_row["scan_id"]) if keep_row is not None else ""
+                rows = connection.execute(
+                    "SELECT scan_id, completed_at FROM memory_projection_scans "
+                    f"WHERE status='complete' AND completed_at IS NOT NULL AND ({scan_scope}) "
+                    "AND scan_id != ? "
+                    "AND (completed_at > ? OR (completed_at = ? AND scan_id > ?)) "
+                    "ORDER BY completed_at ASC, scan_id ASC LIMIT ?",
+                    (
+                        scope,
+                        keep_id,
+                        cursor_at,
+                        cursor_at,
+                        cursor_id,
+                        PRUNE_MAX_SCANS_PER_BATCH,
+                    ),
+                ).fetchall()
+                batch_rows = 0
+                partial_scan = ""
+                for row in rows:
+                    scan_id = str(row["scan_id"])
+                    seen_count = int(
+                        connection.execute(
+                            "SELECT COUNT(*) FROM memory_projection_scan_seen "
+                            "WHERE scan_id=?",
+                            (scan_id,),
+                        ).fetchone()[0]
+                    )
+                    if batch_rows + seen_count > PRUNE_MAX_ROWS_PER_BATCH:
+                        if batch_rows == 0 and seen_count > 0:
+                            partial_scan = scan_id
+                            limit = min(seen_count, PRUNE_MAX_ROWS_PER_BATCH)
+                            segment = connection.execute(
+                                "SELECT layer, source_id FROM memory_projection_scan_seen "
+                                "WHERE scan_id=? LIMIT ?",
+                                (scan_id, limit),
+                            ).fetchall()
+                            by_layer: dict[str, list[str]] = {}
+                            for item in segment:
+                                by_layer.setdefault(str(item["layer"]), []).append(
+                                    str(item["source_id"])
+                                )
+                            for layer, source_ids in by_layer.items():
+                                placeholders = ",".join("?" for _ in source_ids)
+                                summary["scan_seen"] = int(summary["scan_seen"]) + int(
+                                    connection.execute(
+                                        "DELETE FROM memory_projection_scan_seen "
+                                        f"WHERE scan_id=? AND layer=? "
+                                        f"AND source_id IN ({placeholders})",
+                                        (scan_id, layer, *source_ids),
+                                    ).rowcount
+                                )
+                            batch_rows += len(segment)
+                        break
+                    if seen_count:
+                        summary["scan_seen"] = int(summary["scan_seen"]) + int(
+                            connection.execute(
+                                "DELETE FROM memory_projection_scan_seen WHERE scan_id=?",
+                                (scan_id,),
+                            ).rowcount
+                        )
+                    summary["scans"] = int(summary["scans"]) + int(
+                        connection.execute(
+                            "DELETE FROM memory_projection_scans WHERE scan_id=?",
+                            (scan_id,),
+                        ).rowcount
+                    )
+                    batch_rows += seen_count
+                    cursor_at = float(row["completed_at"])
+                    cursor_id = scan_id
+                    if time.monotonic() - call_started >= batch_budget_s:
+                        break
+                capacity = max(0, PRUNE_MAX_ROWS_PER_BATCH - batch_rows)
+                outbox_before = int(summary["outbox_done"])
+                if capacity:
+                    summary["outbox_done"] = int(summary["outbox_done"]) + int(
+                        connection.execute(
+                            "DELETE FROM memory_projection_outbox WHERE job_id IN ("
+                            "SELECT job_id FROM memory_projection_outbox "
+                            f"WHERE state='done' AND updated_at < ? AND ({outbox_scope}) "
+                            "LIMIT ?)",
+                            (cutoff, scope, capacity),
+                        ).rowcount
+                    )
+                connection.commit()
+                remaining_rows = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM memory_projection_scans "
+                        f"WHERE status='complete' AND completed_at IS NOT NULL "
+                        f"AND ({scan_scope}) AND scan_id != ? "
+                        "AND (completed_at > ? OR (completed_at = ? AND scan_id > ?))",
+                        (scope, keep_id, cursor_at, cursor_at, cursor_id),
+                    ).fetchone()[0]
+                )
+                remaining_seen = (
+                    int(
+                        connection.execute(
+                            "SELECT COUNT(*) FROM memory_projection_scan_seen "
+                            "WHERE scan_id=?",
+                            (partial_scan,),
+                        ).fetchone()[0]
+                    )
+                    if partial_scan
+                    else 0
+                )
+                remaining_outbox = int(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM memory_projection_outbox "
+                        f"WHERE state='done' AND updated_at < ? AND ({outbox_scope})",
+                        (cutoff, scope),
+                    ).fetchone()[0]
+                )
+                remaining = remaining_rows + remaining_seen + remaining_outbox
+                next_cursor = (
+                    _encode_prune_cursor(cursor_at, cursor_id) if remaining else ""
+                )
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(
+                    "INSERT INTO memory_projection_state (key, value, updated_at) "
+                    "VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+                    "updated_at=excluded.updated_at",
+                    (cursor_key, next_cursor, now),
+                )
+                connection.commit()
+                if remaining <= 0:
+                    break
+                deleted = batch_rows + int(summary["outbox_done"]) - outbox_before
+                if deleted <= 0 or time.monotonic() - call_started >= batch_budget_s:
+                    truncated = True
+                    break
+            if remaining > 0:
+                truncated = True
+        summary["truncated"] = truncated
+        summary["remaining"] = remaining if truncated else 0
+        summary["next_cursor"] = next_cursor
+        vacuumed = any(
+            int(summary[key]) > 0 for key in ("scans", "scan_seen", "outbox_done")
+        )
+        last_vacuum_raw = states.get(vacuum_key, "")
+        last_vacuum: float | None = None
+        if last_vacuum_raw:
+            try:
+                last_vacuum = float(last_vacuum_raw)
+            except ValueError:
+                last_vacuum = None
+        if (
+            vacuumed
+            and not truncated
+            and (last_vacuum is None or now - last_vacuum >= PRUNE_VACUUM_INTERVAL_S)
+            and self.vacuum()
+        ):
+            with self._connection() as connection:
+                connection.execute(
+                    "INSERT INTO memory_projection_state (key, value, updated_at) "
+                    "VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+                    "updated_at=excluded.updated_at",
+                    (vacuum_key, str(now), now),
+                )
+        return summary
 
     def vacuum(self) -> bool:
         """Reclaim free pages outside any transaction; safe under concurrent access.
@@ -1047,6 +1233,32 @@ class SyncStore:
                 """,
                 (scan_id, layer, source_id, payload_digest, now, now),
             )
+
+    def record_scan_seen_batch(
+        self,
+        scan_id: str,
+        layer: str,
+        records: Sequence[tuple[str, str]],
+    ) -> int:
+        if not records:
+            return 0
+        now = float(self.now_fn())
+        with self._connection() as connection:
+            connection.executemany(
+                """
+                INSERT INTO memory_projection_scan_seen
+                  (scan_id, layer, source_id, payload_digest, first_seen_at, last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(scan_id, layer, source_id) DO UPDATE SET
+                  payload_digest=excluded.payload_digest,
+                  last_seen_at=excluded.last_seen_at
+                """,
+                [
+                    (scan_id, layer, str(source_id), str(digest), now, now)
+                    for source_id, digest in records
+                ],
+            )
+        return len(records)
 
     def scan_seen(self, scan_id: str) -> set[tuple[str, str]]:
         with self._connection() as connection:

@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest import mock
 
 from agent_gateway.core import db
@@ -67,6 +68,36 @@ class DurableConnectionTests(unittest.TestCase):
         with sqlite3.connect(self.db_path) as check:
             rows = check.execute("SELECT id FROM items").fetchall()
         self.assertEqual(rows, [(7,)])
+
+    def _statements_on_connect(self) -> list[str]:
+        statements: list[str] = []
+        real_connect = sqlite3.connect
+
+        def traced(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+            conn = cast(sqlite3.Connection, real_connect(*args, **kwargs))
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        with mock.patch.object(sqlite3, "connect", traced):
+            conn = db.durable_connect(str(self.db_path), tenant_id="t1", timeout=1.0)
+            conn.close()
+        return statements
+
+    def test_wal_database_skips_repeated_journal_mode_switch(self) -> None:
+        with sqlite3.connect(self.db_path) as setup:
+            self.assertEqual(
+                str(setup.execute("PRAGMA journal_mode=WAL").fetchone()[0]), "wal"
+            )
+            setup.execute("CREATE TABLE items (id INTEGER)")
+        statements = self._statements_on_connect()
+        self.assertNotIn("PRAGMA journal_mode=WAL", statements)
+        self.assertIn("PRAGMA journal_mode", statements)
+
+    def test_non_wal_database_switches_once(self) -> None:
+        with sqlite3.connect(self.db_path) as setup:
+            setup.execute("CREATE TABLE items (id INTEGER)")
+        statements = self._statements_on_connect()
+        self.assertEqual(statements.count("PRAGMA journal_mode=WAL"), 1)
 
 
 if __name__ == "__main__":

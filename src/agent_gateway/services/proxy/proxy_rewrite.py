@@ -237,6 +237,79 @@ _BALANCE_ALERT_WINDOW_S = 60.0
 #: Upstream error bodies can be pages long; the alert only needs the first line.
 _BALANCE_BODY_CHARS = 200
 _balance_alerts: dict[str, float] = {}
+_UPSTREAM_500_WINDOW_S = 60.0
+_UPSTREAM_500_THRESHOLD = 5
+_UPSTREAM_500_COOLDOWN_S = 30.0
+_UPSTREAM_500_RETRY_MAX = 2
+_UPSTREAM_500_BACKOFF_S = (0.5, 1.5)
+_upstream_500_state: dict[str, dict[str, Any]] = {}
+_upstream_500_alerts: dict[str, float] = {}
+
+
+def _upstream_500_circuit_open(provider: str) -> bool:
+    entry = _upstream_500_state.get(provider)
+    if entry is None:
+        return False
+    now = time.monotonic()
+    if entry["open_until"] > now or entry["probing"]:
+        return True
+    if entry["open_until"]:
+        entry["probing"] = True
+    return False
+
+
+def _alert_upstream_500_circuit(provider: str, state: _ProxyState, reason: str) -> None:
+    entry = _upstream_500_state.get(provider) or {}
+    stamp = float(entry.get("open_until") or 0.0)
+    if stamp and _upstream_500_alerts.get(provider) == stamp:
+        return
+    _upstream_500_alerts[provider] = stamp
+    logger.error(
+        json.dumps(
+            {
+                "msg": reason,
+                "provider": provider,
+                "cooldown_s": _UPSTREAM_500_COOLDOWN_S,
+                "error": "upstream 500 circuit open",
+                "error_type": "UpstreamCircuitOpen",
+                "latency_ms": 0,
+                "path": state.request.path,
+                "stage": "connect",
+            }
+        )
+    )
+
+
+def _record_upstream_500(provider: str, state: _ProxyState) -> None:
+    now = time.monotonic()
+    entry = _upstream_500_state.get(provider)
+    if entry is None or now - entry["window_start"] > _UPSTREAM_500_WINDOW_S:
+        entry = {
+            "window_start": now,
+            "failures": 0,
+            "open_until": 0.0,
+            "probing": False,
+        }
+        _upstream_500_state[provider] = entry
+    if entry["probing"]:
+        entry["probing"] = False
+        entry["open_until"] = now + _UPSTREAM_500_COOLDOWN_S
+        entry["failures"] = 0
+        _alert_upstream_500_circuit(provider, state, "upstream_500_probe_failed")
+        return
+    entry["failures"] += 1
+    if entry["failures"] >= _UPSTREAM_500_THRESHOLD:
+        entry["open_until"] = now + _UPSTREAM_500_COOLDOWN_S
+        entry["failures"] = 0
+        _alert_upstream_500_circuit(provider, state, "upstream_500_circuit_open")
+
+
+def _record_upstream_500_success(provider: str) -> None:
+    entry = _upstream_500_state.get(provider)
+    if entry is not None:
+        entry["failures"] = 0
+        entry["open_until"] = 0.0
+        entry["probing"] = False
 
 
 def _note_balance_exhausted(state: _ProxyState, status: int, body: bytes) -> None:
@@ -335,7 +408,36 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
     transient_retries = 0
     response_retry_used = False
     reasoning_retry_used = False
-    for _attempt in range(retry_max + 2):
+    http_500_retries = 0
+    prepared = False
+    idempotent = state.request.method in ("GET", "HEAD", "OPTIONS") or bool(
+        state.policy is not None and state.policy.response_retry
+    )
+    provider_name = str(state.provider.get("name") or "unknown")
+    if _upstream_500_circuit_open(provider_name):
+        _alert_upstream_500_circuit(
+            provider_name, state, "upstream_500_circuit_short_circuit"
+        )
+        logger.info(
+            json.dumps(
+                {
+                    "msg": Event.PROXY_REQUEST,
+                    "method": state.request.method,
+                    "path": state.request.path,
+                    "status": 502,
+                    "latency_ms": 0,
+                    "model": state.request_body.get("model", ""),
+                    "requested_model": state.requested_model,
+                }
+            )
+        )
+        state.request[GATEWAY_ERROR_KEY] = {
+            "error_type": "UpstreamCircuitOpen",
+            "error_message": "upstream 500 circuit open",
+            "upstream": _safe_upstream(state.upstream),
+        }
+        return web.json_response({"error": "upstream_error: circuit_open"}, status=502)
+    for _attempt in range(retry_max + 2 + _UPSTREAM_500_RETRY_MAX):
         # Diagnostic (temporary): record the stage where the exception occurs, to locate the
         # first scene of a stream interruption. Must be assigned inside try, at the first
         # statement of the loop body, so the outer proxy_error can always read it.
@@ -396,6 +498,37 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 )
                             )
                             continue
+
+                    if upstream_resp.status == 500:
+                        if http_500_retries == 0:
+                            _record_upstream_500(provider_name, state)
+                        if (
+                            http_500_retries < _UPSTREAM_500_RETRY_MAX
+                            and idempotent
+                            and not prepared
+                            and not _upstream_500_circuit_open(provider_name)
+                        ):
+                            delay = _UPSTREAM_500_BACKOFF_S[
+                                min(http_500_retries, len(_UPSTREAM_500_BACKOFF_S) - 1)
+                            ]
+                            http_500_retries += 1
+                            logger.warning(
+                                json.dumps(
+                                    {
+                                        "msg": Event.PROXY_RETRY,
+                                        "reason": "upstream_http_500",
+                                        "path": state.request.path,
+                                        "attempt": http_500_retries,
+                                        "latency_ms": latency_ms,
+                                        "model": state.request_body.get("model", ""),
+                                    }
+                                )
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+
+                    if upstream_resp.status < 500:
+                        _record_upstream_500_success(provider_name)
 
                     # Upstream transient 503: abandon this connection, wait and retry
                     if upstream_resp.status == 503 and transient_retries < retry_max:
@@ -468,6 +601,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                     diag_stage = "prepare"
                     if not defer_prepare:
                         await response.prepare(state.request)
+                        prepared = True
                     diag_stage = "stream"
 
                     # Collect SSE chunks to extract usage
@@ -676,6 +810,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             if defer_prepare:
                                 diag_stage = "prepare"
                                 await response.prepare(state.request)
+                                prepared = True
                                 diag_stage = "stream"
                             await response.write(out_payload)
                             collected_body.extend(payload)
@@ -726,6 +861,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                                 if defer_prepare:
                                     diag_stage = "prepare"
                                     await response.prepare(state.request)
+                                    prepared = True
                                     diag_stage = "stream"
                                 await response.write(out_payload)
                             else:
@@ -772,6 +908,7 @@ async def _forward(state: _ProxyState) -> web.StreamResponse:
                             try:
                                 diag_stage = "prepare"
                                 await response.prepare(state.request)
+                                prepared = True
                             except (asyncio.CancelledError, Exception) as prep_error:
                                 stream_error = (
                                     f"{stream_error}; prepare: "

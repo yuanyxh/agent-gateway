@@ -167,6 +167,7 @@ curl -s 'http://127.0.0.1:8613/usage/layers?level=core&limit=20&offset=0'
 | 启动输出 `nothing to serve` | `server.proxy.enabled` 未设为 `true` |
 | 启动提示 `MODEL_PROXY_PROVIDERS not set` | provider 列表为空或环境变量 JSON 非法 |
 | 返回 502，提示上游错误 | 上游超时或连接失败；检查 `url`、网络与上游状态 |
+| 上游临时 500 自动恢复 | 仅幂等请求（GET/HEAD/OPTIONS 或策略允许响应重试）在未输出响应前最多退避重试 2 次；同一 provider 在 60 秒内按客户端请求累计失败 5 次会临时熔断并返回 502，冷却 30 秒后自动探测恢复 |
 | 返回 401 认证失败 | `local` 模式拒绝非空 `Authorization` 请求头；OpenAI 风格客户端改用 `jwt` 模式 |
 | 返回 413 | 请求体超过 64 MiB |
 | 请求落到默认 provider | `aliases` 目标不在该 provider 的 `models` 中，别名被忽略 |

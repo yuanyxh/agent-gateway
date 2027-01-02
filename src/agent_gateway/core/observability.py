@@ -464,6 +464,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "remaining",
                 "llm_errors",
                 "latency_ms",
+                "budget_exceeded",
             ],
             optional_fields=[],
             controlled_fields=[],
@@ -1646,6 +1647,7 @@ def _build_specs() -> tuple[EventSpec, ...]:
                 "promoted_count",
                 "promoted_ids",
                 "promoted_lead",
+                "expand_breakdown",
             ],
             controlled_fields=[
                 "query",

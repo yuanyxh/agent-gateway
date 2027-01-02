@@ -9,6 +9,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
+from agent_gateway.core import trace_context
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.scope import bind_scope_filter, current_scope_filter
 from agent_gateway.core.tenant import TenantContext, bind_tenant_context
@@ -539,6 +540,7 @@ class Pipeline:
             top = items[:limit]
 
         expand_started = time.perf_counter()
+        trace_context.set_expand_breakdown({})
         if self.expander:
             with bind_scope_filter(resolved_scope):
                 related = self.expander(query, expander_input, filters)
@@ -630,6 +632,7 @@ class Pipeline:
             floor_fallback_count,
             rerank_fallback_count,
         )
+        trace_payload["expand_breakdown"] = trace_context.get_expand_breakdown()
         if resolved_scope is not None:
             trace_payload["scope_id"] = getattr(resolved_scope, "active_scope_id", "")
             trace_payload["scope_mode"] = getattr(resolved_scope, "mode", "")

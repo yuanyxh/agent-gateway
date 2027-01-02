@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import os
+import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -63,6 +64,7 @@ from agent_gateway.core.settings import (
 )
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.core import embedder as server_embed, runtime_state as server_state
+from agent_gateway.core import trace_context
 from agent_gateway.services.memory import graph as memory_graph
 from agent_gateway.services.memory import store as memory_store
 from agent_gateway.services.retrieval import tuning
@@ -982,6 +984,20 @@ def _submit_expand(func: Any, *args: Any, **kwargs: Any) -> Any:
     return _EXPAND_POOL.submit(copied.run, func, *args, **kwargs)
 
 
+def _timed_expand(
+    name: str,
+    timings: dict[str, float],
+    func: Any,
+    *args: Any,
+    **kwargs: Any,
+) -> Any:
+    started = time.perf_counter()
+    try:
+        return func(*args, **kwargs)
+    finally:
+        timings[name] = round((time.perf_counter() - started) * 1000, 2)
+
+
 def _submit_episode(func: Any, *args: Any, **kwargs: Any) -> Any:
     copied = contextvars.copy_context()
     return _EPISODE_POOL.submit(copied.run, func, *args, **kwargs)
@@ -1023,10 +1039,21 @@ def expand_episodes(
     memory_tuning = _tuning(context)
     resolved_scope = _scope_filter(context, scope_filter)
     reader_agent = str((filters or {}).get("reader_agent_id") or "unknown")
+    timings: dict[str, float] = {
+        "hot": 0.0,
+        "cold": 0.0,
+        "edges": 0.0,
+        "associated": 0.0,
+    }
+    embed_started = time.perf_counter()
     query_vec = server_embed.embed_query(query.text, layout)
+    timings["embed"] = round((time.perf_counter() - embed_started) * 1000, 2)
     min_score = floors_for(layout.embedder_spec.tag, context=context)["expanded"]
     hot_future = (
         _submit_expand(
+            _timed_expand,
+            "hot",
+            timings,
             _expand_hot,
             items,
             query_vec,
@@ -1041,6 +1068,9 @@ def expand_episodes(
     )
     cold_future = (
         _submit_expand(
+            _timed_expand,
+            "cold",
+            timings,
             _expand_cold,
             items,
             query_vec,
@@ -1053,6 +1083,9 @@ def expand_episodes(
         else None
     )
     edges_future = _submit_expand(
+        _timed_expand,
+        "edges",
+        timings,
         _expand_edges,
         items,
         query_vec,
@@ -1063,6 +1096,9 @@ def expand_episodes(
         include_superseded=include_superseded,
     )
     associated_future = _submit_expand(
+        _timed_expand,
+        "associated",
+        timings,
         _associative_expand,
         query,
         items,
@@ -1074,6 +1110,7 @@ def expand_episodes(
     cold = cold_future.result() if cold_future is not None else []
     edges = edges_future.result()
     associated = associated_future.result()
+    trace_context.set_expand_breakdown(timings)
     combined: list[RetrievedItem] = hot + cold + edges + associated
     base = tuning.float_value("recall.heatBase", 0.8, context=context)
     weight = tuning.float_value("recall.heatWeight", 0.2, context=context)

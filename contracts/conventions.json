@@ -733,7 +733,8 @@
         "rerank_rejected_ids",
         "promoted_count",
         "promoted_ids",
-        "promoted_lead"
+        "promoted_lead",
+        "expand_breakdown"
       ],
       "snapshot": [
         "msg",

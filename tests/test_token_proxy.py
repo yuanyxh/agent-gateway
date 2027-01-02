@@ -3162,5 +3162,78 @@ class UsageResolverRecursionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(usage_resolver._ASK_IN_PROGRESS)
 
 
+class Upstream500RetryTests(ProxyTestBase):
+    provider_format = "openai"
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        proxy_rewrite._upstream_500_state.clear()
+
+    async def asyncTearDown(self) -> None:
+        proxy_rewrite._upstream_500_state.clear()
+        await super().asyncTearDown()
+
+    async def _post(self) -> Any:
+        return await self.proxy.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+
+    async def test_500_retries_then_succeeds(self) -> None:
+        self.upstream.enqueue_empty(500)
+        self.upstream.enqueue_empty(500)
+        self.upstream.enqueue_json(
+            {
+                "id": "chatcmpl-ok",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "test-model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 3,
+                    "completion_tokens": 2,
+                    "total_tokens": 5,
+                },
+            }
+        )
+        with mock.patch("asyncio.sleep", new=mock.AsyncMock()):
+            resp = await self.proxy.get("/v1/chat/completions")
+        await resp.text()
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(len(self.upstream.requests), 3)
+
+    async def test_500_non_idempotent_not_retried(self) -> None:
+        self.upstream.enqueue_empty(500)
+        resp = await self._post()
+        await resp.text()
+        self.assertEqual(resp.status, 500)
+        self.assertEqual(len(self.upstream.requests), 1)
+
+    async def test_500_circuit_opens_and_short_circuits(self) -> None:
+        with (
+            mock.patch.object(proxy_rewrite, "_UPSTREAM_500_RETRY_MAX", 0),
+            mock.patch("asyncio.sleep", new=mock.AsyncMock()),
+        ):
+            for _ in range(5):
+                self.upstream.enqueue_empty(500)
+                resp = await self._post()
+                await resp.text()
+                self.assertEqual(resp.status, 500)
+            self.assertEqual(len(self.upstream.requests), 5)
+            resp = await self._post()
+            await resp.text()
+        self.assertEqual(resp.status, 502)
+        self.assertEqual(len(self.upstream.requests), 5)
+
+
 if __name__ == "__main__":
     unittest.main()

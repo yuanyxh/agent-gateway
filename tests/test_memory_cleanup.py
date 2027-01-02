@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -239,10 +240,30 @@ class SyncStoreVacuumTest(unittest.TestCase):
             SyncStore, "vacuum", autospec=True, return_value=True
         ) as vacuum:
             summary = self.store.prune_history()
-            self.assertEqual(summary, {"scans": 1, "scan_seen": 1, "outbox_done": 1})
+            self.assertEqual(
+                summary,
+                {
+                    "scans": 1,
+                    "scan_seen": 1,
+                    "outbox_done": 1,
+                    "truncated": False,
+                    "remaining": 0,
+                    "next_cursor": "",
+                },
+            )
             self.assertEqual(vacuum.call_count, 1)
             second = self.store.prune_history()
-            self.assertEqual(second, {"scans": 0, "scan_seen": 0, "outbox_done": 0})
+            self.assertEqual(
+                second,
+                {
+                    "scans": 0,
+                    "scan_seen": 0,
+                    "outbox_done": 0,
+                    "truncated": False,
+                    "remaining": 0,
+                    "next_cursor": "",
+                },
+            )
             self.assertEqual(vacuum.call_count, 1)
         with sqlite3.connect(self.store.path) as conn:
             scans = {
@@ -303,6 +324,343 @@ class SyncStoreVacuumTest(unittest.TestCase):
         try:
             locker.execute("BEGIN IMMEDIATE")
             self.assertFalse(self.store.vacuum())
+        finally:
+            locker.rollback()
+            locker.close()
+
+    def test_prune_batches_with_cursor_and_preserves_running_scan(self) -> None:
+        self.store.enqueue_intent("hot", "init", "upsert", 1, "digest")
+        scope = self.store._scope_id()
+        now = self.clock.now
+        day = 86400.0
+        with sqlite3.connect(self.store.path) as conn:
+            conn.executemany(
+                "INSERT INTO memory_projection_scans "
+                "(scan_id, tenant_id, user_id, scope_id, status, started_at, "
+                "updated_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        "running-scan",
+                        self.store.tenant_id,
+                        self.store.user_id,
+                        scope,
+                        "running",
+                        now,
+                        now,
+                        None,
+                    ),
+                    *[
+                        (
+                            f"old-{i}",
+                            self.store.tenant_id,
+                            self.store.user_id,
+                            scope,
+                            "complete",
+                            now - (i + 2) * day,
+                            now - (i + 2) * day,
+                            now - (i + 2) * day,
+                        )
+                        for i in range(3)
+                    ],
+                    (
+                        "latest-complete",
+                        self.store.tenant_id,
+                        self.store.user_id,
+                        scope,
+                        "complete",
+                        now - day,
+                        now - day,
+                        now - day,
+                    ),
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO memory_projection_scan_seen "
+                "(scan_id, layer, source_id, first_seen_at, last_seen_at) "
+                "VALUES (?, 'hot', ?, ?, ?)",
+                [
+                    (scan_id, f"src-{j}", now, now)
+                    for scan_id in (
+                        "running-scan",
+                        "old-0",
+                        "old-1",
+                        "old-2",
+                        "latest-complete",
+                    )
+                    for j in range(4)
+                ],
+            )
+        with mock.patch.object(SyncStore, "vacuum", autospec=True, return_value=True):
+            first = self.store.prune_history(max_batches=1, batch_budget_s=0.0)
+            self.assertTrue(first["truncated"])
+            self.assertGreater(int(first["remaining"]), 0)
+            seen_total = 0
+            cursor: str | None = None
+            for _ in range(10):
+                result = self.store.prune_history(
+                    cursor=cursor, max_batches=1, batch_budget_s=0.0
+                )
+                seen_total += int(result["scan_seen"])
+                cursor = str(result["next_cursor"])
+                if not result["truncated"]:
+                    break
+            self.assertFalse(result["truncated"])
+            self.assertEqual(seen_total + int(first["scan_seen"]), 12)
+        with sqlite3.connect(self.store.path) as conn:
+            scans = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT scan_id FROM memory_projection_scans"
+                ).fetchall()
+            }
+            seen = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT DISTINCT scan_id FROM memory_projection_scan_seen"
+                ).fetchall()
+            }
+        self.assertEqual(scans, {"running-scan", "latest-complete"})
+        self.assertEqual(seen, {"running-scan", "latest-complete"})
+
+    def test_vacuum_throttled_within_24h(self) -> None:
+        self._insert_history(self.store)
+        with mock.patch.object(
+            SyncStore, "vacuum", autospec=True, return_value=True
+        ) as vac:
+            self.store.prune_history()
+            self.assertEqual(vac.call_count, 1)
+            self.store.prune_history()
+            self.assertEqual(vac.call_count, 1)
+            self.clock.now += 25 * 86400.0
+            old = self.clock.now - 6 * 86400.0
+            with sqlite3.connect(self.store.path) as conn:
+                conn.execute(
+                    "INSERT INTO memory_projection_scans "
+                    "(scan_id, tenant_id, user_id, scope_id, status, started_at, "
+                    "updated_at, completed_at) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?)",
+                    (
+                        "old-again",
+                        self.store.tenant_id,
+                        self.store.user_id,
+                        self.store._scope_id(),
+                        old,
+                        old,
+                        old,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO memory_projection_scan_seen "
+                    "(scan_id, layer, source_id, first_seen_at, last_seen_at) "
+                    "VALUES (?, 'hot', 'o2', ?, ?)",
+                    ("old-again", old, old),
+                )
+            self.store.prune_history()
+            self.assertEqual(vac.call_count, 2)
+
+    def test_prune_isolated_per_scope(self) -> None:
+        self.store.enqueue_intent("hot", "init", "upsert", 1, "digest")
+        now = self.clock.now
+        day = 86400.0
+        with sqlite3.connect(self.store.path) as conn:
+            conn.executemany(
+                "INSERT INTO memory_projection_scans "
+                "(scan_id, tenant_id, user_id, scope_id, status, started_at, "
+                "updated_at, completed_at) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?)",
+                [
+                    (
+                        "u1-old",
+                        "local",
+                        "u1",
+                        "personal:u1",
+                        now - 4 * day,
+                        now - 4 * day,
+                        now - 4 * day,
+                    ),
+                    (
+                        "u1-latest",
+                        "local",
+                        "u1",
+                        "personal:u1",
+                        now - day,
+                        now - day,
+                        now - day,
+                    ),
+                    (
+                        "u2-old",
+                        "local",
+                        "u2",
+                        "personal:u2",
+                        now - 3 * day,
+                        now - 3 * day,
+                        now - 3 * day,
+                    ),
+                    (
+                        "u2-latest",
+                        "local",
+                        "u2",
+                        "personal:u2",
+                        now - 2 * day,
+                        now - 2 * day,
+                        now - 2 * day,
+                    ),
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO memory_projection_scan_seen "
+                "(scan_id, layer, source_id, first_seen_at, last_seen_at) "
+                "VALUES (?, 'hot', 's1', ?, ?)",
+                [
+                    (scan_id, now, now)
+                    for scan_id in ("u1-old", "u1-latest", "u2-old", "u2-latest")
+                ],
+            )
+        with (
+            mock.patch.object(SyncStore, "_scope_id", return_value="personal:u1"),
+            mock.patch.object(
+                SyncStore, "_legacy_scope_migration_allowed", return_value=False
+            ),
+            mock.patch.object(SyncStore, "vacuum", autospec=True, return_value=True),
+        ):
+            self.store.prune_history()
+        with sqlite3.connect(self.store.path) as conn:
+            scans = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT scan_id FROM memory_projection_scans"
+                ).fetchall()
+            }
+        self.assertEqual(scans, {"u1-latest", "u2-old", "u2-latest"})
+        with (
+            mock.patch.object(SyncStore, "_scope_id", return_value="personal:u2"),
+            mock.patch.object(
+                SyncStore, "_legacy_scope_migration_allowed", return_value=False
+            ),
+            mock.patch.object(SyncStore, "vacuum", autospec=True, return_value=True),
+        ):
+            self.store.prune_history()
+        with sqlite3.connect(self.store.path) as conn:
+            scans = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT scan_id FROM memory_projection_scans"
+                ).fetchall()
+            }
+        self.assertEqual(scans, {"u1-latest", "u2-latest"})
+
+    def test_prune_large_scan_in_bounded_chunks(self) -> None:
+        self.store.enqueue_intent("hot", "init", "upsert", 1, "digest")
+        now = self.clock.now
+        day = 86400.0
+        with sqlite3.connect(self.store.path) as conn:
+            conn.executemany(
+                "INSERT INTO memory_projection_scans "
+                "(scan_id, tenant_id, user_id, scope_id, status, started_at, "
+                "updated_at, completed_at) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?)",
+                [
+                    (
+                        "huge",
+                        "local",
+                        "u1",
+                        "personal:u1",
+                        now - 4 * day,
+                        now - 4 * day,
+                        now - 4 * day,
+                    ),
+                    (
+                        "latest",
+                        "local",
+                        "u1",
+                        "personal:u1",
+                        now - day,
+                        now - day,
+                        now - day,
+                    ),
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO memory_projection_scan_seen "
+                "(scan_id, layer, source_id, first_seen_at, last_seen_at) "
+                "VALUES ('huge', 'hot', ?, ?, ?)",
+                [(f"s-{i}", now, now) for i in range(5500)],
+            )
+        scope = self.store._scope_id()
+        with (
+            mock.patch.object(SyncStore, "_scope_id", return_value=scope),
+            mock.patch.object(SyncStore, "vacuum", autospec=True, return_value=True),
+        ):
+            batches = [
+                self.store.prune_history(max_batches=1, batch_budget_s=0.2)
+                for _ in range(6)
+            ]
+        self.assertEqual(
+            [int(b["scan_seen"]) for b in batches], [2000, 2000, 1500, 0, 0, 0]
+        )
+        self.assertEqual(sum(int(b["scans"]) for b in batches), 1)
+        self.assertFalse(batches[-1]["truncated"])
+
+    def test_prune_runs_multiple_batches_per_call(self) -> None:
+        self.store.enqueue_intent("hot", "init", "upsert", 1, "digest")
+        now = self.clock.now
+        day = 86400.0
+        with sqlite3.connect(self.store.path) as conn:
+            conn.executemany(
+                "INSERT INTO memory_projection_scans "
+                "(scan_id, tenant_id, user_id, scope_id, status, started_at, "
+                "updated_at, completed_at) VALUES (?, ?, ?, ?, 'complete', ?, ?, ?)",
+                [
+                    (
+                        f"old-{i}",
+                        "local",
+                        "u1",
+                        "personal:u1",
+                        now - (4 - i) * day,
+                        now - (4 - i) * day,
+                        now - (4 - i) * day,
+                    )
+                    for i in range(3)
+                ]
+                + [
+                    (
+                        "latest",
+                        "local",
+                        "u1",
+                        "personal:u1",
+                        now - day,
+                        now - day,
+                        now - day,
+                    ),
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO memory_projection_scan_seen "
+                "(scan_id, layer, source_id, first_seen_at, last_seen_at) "
+                "VALUES (?, 'hot', ?, ?, ?)",
+                [
+                    (f"old-{i}", f"s-{i}-{j}", now, now)
+                    for i in range(3)
+                    for j in range(1500)
+                ],
+            )
+        scope = self.store._scope_id()
+        with (
+            mock.patch.object(SyncStore, "_scope_id", return_value=scope),
+            mock.patch.object(SyncStore, "vacuum", autospec=True, return_value=True),
+        ):
+            result = self.store.prune_history(max_batches=5, batch_budget_s=1.0)
+        self.assertEqual(result["scans"], 3)
+        self.assertEqual(result["scan_seen"], 4500)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["remaining"], 0)
+
+    def test_connection_does_not_take_write_lock_when_migrated(self) -> None:
+        self.store.enqueue_intent("hot", "init", "upsert", 1, "digest")
+        locker = sqlite3.connect(self.store.path)
+        try:
+            locker.execute("BEGIN IMMEDIATE")
+            started = time.monotonic()
+            with self.store._connection() as connection:
+                self.assertEqual(connection.execute("SELECT 1").fetchone()[0], 1)
+            self.assertLess(time.monotonic() - started, 1.0)
         finally:
             locker.rollback()
             locker.close()

@@ -12,12 +12,14 @@ and offline checks do not need to change during the split.
 
 from __future__ import annotations
 
+import json
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from agent_gateway.core import config
+from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.url_identity import url_id
 from agent_gateway.services.fetch import http
 from agent_gateway.services.markdown import article as md_article
@@ -28,6 +30,39 @@ from agent_gateway.services.search.engines import SEARCH_BUDGET, TIMEOUT
 MAX_TOTAL_CHARS = 16000
 PAGE_BUDGET = 25.0
 PAGE_TIMEOUT = 15
+DIAGNOSTIC_MAX_CHARS = 4096
+
+logger = setup_logging("server")
+
+
+def _clip(text: Any, limit: int) -> str:
+    value = str(text)
+    return value if len(value) <= limit else value[:limit] + "..."
+
+
+def _diagnostic_url(url: Any) -> str:
+    text = str(url)
+    parts = urllib.parse.urlsplit(text)
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    clean = urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    return _clip(clean, 200)
+
+
+def _sanitize_engine_status(engines: Any) -> dict[str, Any]:
+    if not isinstance(engines, dict):
+        return {}
+    clean: dict[str, Any] = {}
+    for name, info in engines.items():
+        key = _clip(name, 60)
+        if isinstance(info, dict):
+            clean[key] = {
+                str(k): (_clip(v, 300) if isinstance(v, str) else v)
+                for k, v in info.items()
+            }
+        else:
+            clean[key] = _clip(info, 300) if isinstance(info, str) else info
+    return clean
+
 
 html_to_markdown = md.html_to_markdown
 fetch = engine_layer.fetch
@@ -129,6 +164,7 @@ def websearch(
     progress(2, f"{len(results)} results")
     pages: list[dict[str, Any]] = []
     page_errors: list[dict[str, Any]] = []
+    page_diagnostics: list[dict[str, Any]] = []
     budget = MAX_TOTAL_CHARS
     page_deadline = started + SEARCH_BUDGET + PAGE_BUDGET
     # A top result can be anti-bot protected; try a couple more before giving up.
@@ -138,6 +174,7 @@ def websearch(
         remaining = page_deadline - time.monotonic()
         if remaining <= 0:
             break
+        page_started = time.monotonic()
         try:
             page = fetch_markdown(
                 result["url"],
@@ -146,11 +183,22 @@ def websearch(
             )
             min_chars = int(config.yaml_value("read.minChars", 200))
             if page["chars"] < min_chars:
+                error = f"page too short ({page['chars']} chars), skipped"
                 page_errors.append(
                     {
                         "url": result["url"],
                         "title": result["title"],
-                        "error": f"page too short ({page['chars']} chars), skipped",
+                        "error": error,
+                    }
+                )
+                page_diagnostics.append(
+                    {
+                        "url": _diagnostic_url(result["url"]),
+                        "elapsed_ms": round(
+                            (time.monotonic() - page_started) * 1000, 2
+                        ),
+                        "chars": page["chars"],
+                        "error": _clip(error, 300),
                     }
                 )
                 continue
@@ -163,16 +211,59 @@ def websearch(
                     "chars": page["chars"],
                 }
             )
+            page_diagnostics.append(
+                {
+                    "url": _diagnostic_url(page["url"]),
+                    "elapsed_ms": round((time.monotonic() - page_started) * 1000, 2),
+                    "chars": page["chars"],
+                }
+            )
             budget -= page["chars"]
             progress(2 + len(pages), f"fetched {len(pages)}/{fetch_top}")
         except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
             page_errors.append(
                 {
                     "url": result["url"],
                     "title": result["title"],
-                    "error": f"{type(exc).__name__}: {exc}",
+                    "error": error,
                 }
             )
+            page_diagnostics.append(
+                {
+                    "url": _diagnostic_url(result["url"]),
+                    "elapsed_ms": round((time.monotonic() - page_started) * 1000, 2),
+                    "error": _clip(error, 300),
+                }
+            )
+    stopped = report.get("stopped_at")
+    diagnostic = {
+        "engine_status": _sanitize_engine_status(report.get("engines")),
+        "attempted": report.get("attempted", 0),
+        "stopped_at": _clip(stopped, 100) if isinstance(stopped, str) else stopped,
+        "budget_exhausted": time.monotonic() >= page_deadline,
+        "pages": page_diagnostics,
+        "total_elapsed_ms": round((time.monotonic() - started) * 1000, 2),
+        "truncated": False,
+    }
+    while True:
+        encoded = json.dumps(diagnostic, ensure_ascii=False, default=str)
+        if len(encoded) <= DIAGNOSTIC_MAX_CHARS or not diagnostic["pages"]:
+            break
+        diagnostic["pages"].pop()
+        diagnostic["truncated"] = True
+    if len(encoded) > DIAGNOSTIC_MAX_CHARS:
+        diagnostic["engine_status"] = {}
+        diagnostic["pages"] = []
+        diagnostic["truncated"] = True
+        encoded = json.dumps(diagnostic, ensure_ascii=False, default=str)
+    if len(encoded) > DIAGNOSTIC_MAX_CHARS:
+        diagnostic = {
+            "truncated": True,
+            "total_elapsed_ms": diagnostic["total_elapsed_ms"],
+        }
+        encoded = json.dumps(diagnostic, ensure_ascii=False)
+    logger.info("[websearch] diagnostics " + encoded)
     progress(total, "done")
     payload = {
         "query": query,

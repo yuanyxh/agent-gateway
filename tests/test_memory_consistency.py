@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
 from typing import Any
@@ -200,6 +201,103 @@ class ConsistencyApplyTest(_GraphCase):
                 )
             )
         return check, events, retire
+
+    def test_single_batch_timeout_continues_remaining_batches(self) -> None:
+        candidates = [_candidate(f"m{i}", content="old fact") for i in range(40)]
+        events: list[dict[str, Any]] = []
+        calls = 0
+
+        async def flaky_check(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await asyncio.sleep(0.05)
+            return []
+
+        def capture(message: str, *args: Any, **kwargs: Any) -> None:
+            text = message % args if args else message
+            if str(text).startswith("[memory] consistency "):
+                events.append(json.loads(str(text).split(" ", 2)[2]))
+
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(config, "memory_brain_semantic", return_value=False),
+            mock.patch.object(
+                hot, "_entity_candidates", new=mock.MagicMock(return_value=([], 0))
+            ),
+            mock.patch.object(
+                hot, "_vector_candidates", new=mock.MagicMock(return_value=candidates)
+            ),
+            mock.patch.object(hot, "_check_consistency", new=flaky_check),
+            mock.patch.object(hot, "_apply_consistency_relations", new=mock.Mock()),
+            mock.patch.object(hot, "CONSISTENCY_TOTAL_BUDGET_S", 1.0),
+            mock.patch.object(hot, "CONSISTENCY_BATCH_TIMEOUT_S", 0.01),
+            mock.patch.object(hot, "logger") as logger_mock,
+        ):
+            logger_mock.info.side_effect = capture
+            asyncio.run(
+                hot._consistency_check(
+                    memory_id="new",
+                    layer="hot",
+                    search_text="query",
+                    content_text="new content",
+                    context=self.ctx,
+                )
+            )
+        self.assertGreaterEqual(events[0]["batches"], 2)
+        self.assertFalse(events[0]["budget_exceeded"])
+        self.assertEqual(events[0]["llm_errors"], 1)
+
+    def test_total_budget_truncates_and_apply_runs_off_loop(self) -> None:
+        candidates = [_candidate(f"m{i}", content="old fact") for i in range(60)]
+        events: list[dict[str, Any]] = []
+        apply_threads: list[int] = []
+        loop_threads: list[int] = []
+
+        async def slow_check(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+            loop_threads.append(threading.get_ident())
+            await asyncio.sleep(0.008)
+            return []
+
+        def capture(message: str, *args: Any, **kwargs: Any) -> None:
+            text = message % args if args else message
+            if str(text).startswith("[memory] consistency "):
+                events.append(json.loads(str(text).split(" ", 2)[2]))
+
+        def apply_spy(*_args: Any, **_kwargs: Any) -> None:
+            apply_threads.append(threading.get_ident())
+
+        with (
+            mock.patch.object(llm_client, "is_configured", return_value=True),
+            mock.patch.object(config, "memory_brain_semantic", return_value=False),
+            mock.patch.object(
+                hot, "_entity_candidates", new=mock.MagicMock(return_value=([], 0))
+            ),
+            mock.patch.object(
+                hot, "_vector_candidates", new=mock.MagicMock(return_value=candidates)
+            ),
+            mock.patch.object(hot, "_check_consistency", new=slow_check),
+            mock.patch.object(hot, "_apply_consistency_relations", new=apply_spy),
+            mock.patch.object(hot, "CONSISTENCY_TOTAL_BUDGET_S", 0.015),
+            mock.patch.object(hot, "CONSISTENCY_BATCH_TIMEOUT_S", 0.02),
+            mock.patch.object(hot, "logger") as logger_mock,
+        ):
+            logger_mock.info.side_effect = capture
+            asyncio.run(
+                hot._consistency_check(
+                    memory_id="new",
+                    layer="hot",
+                    search_text="query",
+                    content_text="new content",
+                    context=self.ctx,
+                )
+            )
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0]["truncated"])
+        self.assertTrue(events[0]["budget_exceeded"])
+        self.assertGreater(events[0]["remaining"], 0)
+        self.assertTrue(apply_threads)
+        self.assertNotEqual(apply_threads[0], loop_threads[0])
 
     def test_high_confidence_supersedes_retires_target_and_logs_event(self) -> None:
         candidates = [

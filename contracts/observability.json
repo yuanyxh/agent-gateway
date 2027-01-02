@@ -341,6 +341,7 @@
           "remaining",
           "llm_errors",
           "latency_ms",
+          "budget_exceeded",
           "tenant_id",
           "user_id",
           "scope_id",
@@ -2326,7 +2327,8 @@
           "rerank_rejected_ids",
           "promoted_count",
           "promoted_ids",
-          "promoted_lead"
+          "promoted_lead",
+          "expand_breakdown"
         ],
         "controlled_fields": [
           "query",

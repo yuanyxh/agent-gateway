@@ -38,5 +38,16 @@ class ArchiveSchedulerDisabledTest(unittest.TestCase):
         self.assertEqual(state["status"], "disabled")
 
 
+class ProjectionScanSpecTest(unittest.TestCase):
+    def test_default_interval_and_pages(self) -> None:
+        from agent_gateway.core.tenant import TenantContext
+        from agent_gateway.services.scheduler.jobs import job_specs
+
+        specs = {spec.name: spec for spec in job_specs(TenantContext.default_local())}
+        projection = specs["projection_scan"]
+        self.assertEqual(projection.interval_s, 300.0)
+        self.assertEqual(projection.params, {"pages": 15})
+
+
 if __name__ == "__main__":
     unittest.main()

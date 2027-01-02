@@ -84,7 +84,7 @@ Inspect recent retrieval statistics and redacted trace summaries:
 curl -sS 'http://127.0.0.1:9001/api/retrieval/stats?limit=20'
 ```
 
-The response returns recent retrieval statistics (sample count, distribution by status and tool, latency percentiles, and write-error count) plus recent samples with sensitive fields removed.
+The response returns recent retrieval statistics (sample count, distribution by status and tool, latency percentiles, and write-error count) plus recent samples with sensitive fields removed. Samples also include per-stage timings for expansion (embedding, hot layer, cold layer, relation edges, and associative expansion) to help locate slow queries.
 
 Diagnose embedding and recall for one query against the current store:
 

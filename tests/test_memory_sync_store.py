@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agent_gateway.core import storage
 from agent_gateway.core.tenant import TenantContext
@@ -382,6 +383,51 @@ class LeaseStoreTest(unittest.TestCase):
         stored = store.get("job")
         assert stored is not None
         self.assertEqual(stored["owner"], winners[0])
+
+
+class RecordScanSeenBatchTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.store = SyncStore(_context(self.root), now_fn=_Clock())
+
+    def test_batch_uses_one_connection_and_is_idempotent(self) -> None:
+        records = [(f"src-{i}", f"d-{i}") for i in range(512)]
+        with mock.patch.object(
+            SyncStore, "_connection", wraps=self.store._connection
+        ) as connect:
+            self.assertEqual(
+                self.store.record_scan_seen_batch("scan-1", "hot", records), 512
+            )
+            self.assertEqual(connect.call_count, 1)
+        with sqlite3.connect(self.store.path) as conn:
+            rows = conn.execute(
+                "SELECT source_id, payload_digest FROM memory_projection_scan_seen "
+                "WHERE scan_id='scan-1' ORDER BY source_id"
+            ).fetchall()
+        self.assertEqual(len(rows), 512)
+        self.assertEqual(rows[0], ("src-0", "d-0"))
+        self.assertEqual(
+            self.store.record_scan_seen_batch("scan-1", "hot", [("src-0", "d-new")]), 1
+        )
+        with sqlite3.connect(self.store.path) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM memory_projection_scan_seen WHERE scan_id='scan-1'"
+            ).fetchone()[0]
+            digest = conn.execute(
+                "SELECT payload_digest FROM memory_projection_scan_seen "
+                "WHERE scan_id='scan-1' AND source_id='src-0'"
+            ).fetchone()[0]
+        self.assertEqual(count, 512)
+        self.assertEqual(digest, "d-new")
+
+    def test_empty_records_does_not_open_connection(self) -> None:
+        with mock.patch.object(
+            SyncStore, "_connection", wraps=self.store._connection
+        ) as connect:
+            self.assertEqual(self.store.record_scan_seen_batch("scan-1", "hot", []), 0)
+            self.assertEqual(connect.call_count, 0)
 
 
 if __name__ == "__main__":

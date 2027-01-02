@@ -100,8 +100,8 @@ def job_specs(
         ),
         "projection_scan": (
             "maintenance.projection_scan",
-            {"pages": 5},
-            60.0,
+            {"pages": 15},
+            300.0,
             60.0,
         ),
         "backup_cleanup": (

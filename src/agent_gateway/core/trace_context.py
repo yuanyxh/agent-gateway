@@ -8,6 +8,17 @@ from contextvars import Token
 from agent_gateway.core import conventions
 
 _current: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", default="")
+_expand_breakdown: contextvars.ContextVar[dict[str, float] | None] = (
+    contextvars.ContextVar("expand_breakdown", default=None)
+)
+
+
+def set_expand_breakdown(values: dict[str, float]) -> None:
+    _expand_breakdown.set(values)
+
+
+def get_expand_breakdown() -> dict[str, float]:
+    return dict(_expand_breakdown.get() or {})
 
 
 def new_id() -> str:

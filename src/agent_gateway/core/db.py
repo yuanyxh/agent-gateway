@@ -247,7 +247,9 @@ def _configure(
 ) -> None:
     connection.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
     if wal:
-        connection.execute("PRAGMA journal_mode=WAL")
+        mode = connection.execute("PRAGMA journal_mode").fetchone()
+        if not mode or str(mode[0]).lower() != "wal":
+            connection.execute("PRAGMA journal_mode=WAL")
     if schema:
         connection.executescript(schema)
     connection.commit()

@@ -104,6 +104,8 @@ from agent_gateway.services.storage.backend_ports import (
 )
 
 logger = setup_logging("server")
+CONSISTENCY_TOTAL_BUDGET_S = 120.0
+CONSISTENCY_BATCH_TIMEOUT_S = 30.0
 
 get_hot_memory: Callable[[], Any] = _runtime_get_hot_memory
 
@@ -2516,6 +2518,7 @@ async def _consistency_check(
     point_id: str = "",
 ) -> None:
     started = time.monotonic()
+    deadline = started + CONSISTENCY_TOTAL_BUDGET_S
     stats: dict[str, Any] = {
         "candidates": 0,
         "entity_candidates": 0,
@@ -2533,6 +2536,7 @@ async def _consistency_check(
         "truncated": False,
         "remaining": 0,
         "llm_errors": 0,
+        "budget_exceeded": False,
     }
     try:
         if not llm_client.is_configured():
@@ -2620,17 +2624,38 @@ async def _consistency_check(
         now_iso = datetime.now().isoformat()
         batch_size = max(1, tuning.consistency_batch_size)
         for start in range(0, len(candidates), batch_size):
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0:
+                stats["truncated"] = True
+                stats["remaining"] = max(
+                    int(stats["remaining"]), len(candidates) - start
+                )
+                stats["budget_exceeded"] = True
+                break
             batch = candidates[start : start + batch_size]
             stats["batches"] += 1
             try:
-                relations = await _check_consistency(content_text, batch, context)
+                relations = await asyncio.wait_for(
+                    _check_consistency(content_text, batch, context),
+                    timeout=min(CONSISTENCY_BATCH_TIMEOUT_S, remaining_s),
+                )
+            except asyncio.TimeoutError:
+                stats["llm_errors"] += 1
+                logger.warning("[memory] consistency judge timed out")
+                continue
             except Exception as e:  # noqa: BLE001 - one batch failure keeps others
                 stats["llm_errors"] += 1
                 logger.warning(f"[memory] consistency judge failed: {e}")
                 continue
             stats["judged"] += len(relations)
-            _apply_consistency_relations(
-                new_info, batch, relations, stats, now_iso, context
+            await asyncio.to_thread(
+                _apply_consistency_relations,
+                new_info,
+                batch,
+                relations,
+                stats,
+                now_iso,
+                context,
             )
     except Exception as e:  # noqa: BLE001 - background check must never crash worker
         stats["llm_errors"] += 1
