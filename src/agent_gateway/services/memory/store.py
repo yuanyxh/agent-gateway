@@ -18,8 +18,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent_gateway.core.db import connect_readonly
-from agent_gateway.core.db import conn as sqlite_conn
+from agent_gateway.services.storage.enterprise_sqlite import (
+    open_readonly_store,
+    store_connection as sqlite_conn,
+)
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
 from agent_gateway.core import storage
@@ -1355,7 +1357,7 @@ def connect(
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     from agent_gateway.services.memory import self_migration_v13
 
-    with sqlite_conn(path, timeout=10.0) as connection:
+    with sqlite_conn(path, timeout=10.0, catalog_schema=SCHEMA) as connection:
         connection.execute("PRAGMA busy_timeout=10000")
         _ensure_wal(connection)
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])
@@ -1473,7 +1475,7 @@ def connect(
 @contextmanager
 def readonly_connect(db_path: str) -> Iterator[sqlite3.Connection]:
     """Open an existing graph read-only, including uncheckpointed WAL frames."""
-    connection = connect_readonly(db_path)
+    connection = open_readonly_store(db_path)
     try:
         yield connection
     finally:

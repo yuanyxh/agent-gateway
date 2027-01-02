@@ -11,7 +11,7 @@ from typing import Any
 
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core import prompt_loader
-from agent_gateway.core.db import conn as dbconn
+from agent_gateway.services.storage.enterprise_sqlite import store_connection as dbconn
 from agent_gateway.core.tenant import TenantContext
 
 

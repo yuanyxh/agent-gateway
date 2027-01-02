@@ -9,8 +9,12 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
+from agent_gateway.core.db import _tenant_id
+from agent_gateway.services.storage.enterprise_sqlite import (
+    open_store as durable_connect,
+)
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.observability import Event
 from agent_gateway.services.quality.types import status_of as status_of
@@ -74,9 +78,9 @@ class QualityStore:
         conn: sqlite3.Connection | None = None
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(path), check_same_thread=False, timeout=1.0)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=1000")
+            conn = durable_connect(
+                str(path), tenant_id=_tenant_id(), check_same_thread=False, timeout=1.0
+            )
             conn.executescript(_SCHEMA)
             event_columns = {
                 str(row[1])
@@ -88,7 +92,7 @@ class QualityStore:
             conn.execute("PRAGMA user_version=1")
             conn.commit()
             self._conn = conn
-            return conn
+            return cast("sqlite3.Connection", conn)
         except sqlite3.DatabaseError as exc:
             if conn is not None:
                 try:

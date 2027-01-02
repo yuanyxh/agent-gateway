@@ -9,10 +9,15 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from agent_gateway.core import storage
-from agent_gateway.core.db import connect_readonly, durable_connection
+from agent_gateway.services.storage.enterprise_sqlite import (
+    is_enterprise_sqlite,
+    open_readonly_store,
+    open_store as durable_connect,
+    store_connection as durable_connection,
+)
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
@@ -168,6 +173,7 @@ class SyncStore:
             str(self.path),
             tenant_id=self.tenant_id,
             schema=SCHEMA,
+            catalog_schema=SCHEMA,
             trash_root=self.trash_root,
         ) as connection:
             connection.row_factory = sqlite3.Row
@@ -877,8 +883,13 @@ class SyncStore:
             return False
         connection: sqlite3.Connection | None = None
         try:
-            connection = sqlite3.connect(path, timeout=1.0, isolation_level=None)
-            connection.execute("PRAGMA busy_timeout=1000")
+            connection = durable_connect(
+                path,
+                tenant_id=self.tenant_id,
+                timeout=1.0,
+                isolation_level=None,
+                wal=False,
+            )
             connection.execute("VACUUM")
             return True
         except sqlite3.Error as exc:
@@ -1330,11 +1341,11 @@ def _queue_stats(
 
 def readonly_connection(path: str) -> sqlite3.Connection | None:
     target = Path(path)
-    if not target.is_file():
+    if not is_enterprise_sqlite(target) and not target.is_file():
         return None
-    connection = connect_readonly(str(target))
+    connection = open_readonly_store(target)
     connection.row_factory = sqlite3.Row
-    return connection
+    return cast("sqlite3.Connection", connection)
 
 
 def readonly_queue_stats(

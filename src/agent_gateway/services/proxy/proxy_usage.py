@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from agent_gateway.llm import client as llm_client
 from agent_gateway.core.config import data_dir
-from agent_gateway.core.db import conn as dbconn
+from agent_gateway.services.storage.enterprise_sqlite import store_connection as dbconn
 from agent_gateway.core.log_utils import setup_logging
 from agent_gateway.services.proxy.proxy_client import load_client_text
 from agent_gateway.services.proxy.proxy_normalize import _result_text as result_text

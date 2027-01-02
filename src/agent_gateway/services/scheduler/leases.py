@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from agent_gateway.core import storage
-from agent_gateway.core.db import durable_connection
+from agent_gateway.services.storage.enterprise_sqlite import (
+    store_connection as durable_connection,
+)
 from agent_gateway.core.tenant import TenantContext, current_tenant_context
 
 DEFAULT_TTL_SECONDS = 60.0

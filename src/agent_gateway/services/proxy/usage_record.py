@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from agent_gateway.core import trace_context
-from agent_gateway.core.db import conn as dbconn
+from agent_gateway.services.storage.enterprise_sqlite import (
+    store_connection as dbconn,
+)
 from agent_gateway.core.tenant import TenantContext
 
 

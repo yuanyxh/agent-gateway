@@ -212,6 +212,7 @@ scope 格式、权限校验、成员管理、限流与指标见[多租户与鉴�
 | `memory.anchors.relevance.coreDirectLimit` | `3` | 核心 slot 事实直通上限；`0` 关闭直通 |
 | `memory.anchors.relevance.maxCandidates` | `20` | 粗排候选池上限（至少 1） |
 | `memory.anchors.relevance.embedBatch` / `sqliteChunk` | `64` / `500` | 事实向量嵌入批大小与 SQLite 查询分块（至少 1） |
+| `sqlite.busyTimeoutMs` / `sqlite.openAttempts` | `5000` / `5` | 本地 SQLite 忙等待超时（毫秒）与打开重试次数（1–20） |
 
 锚点复核、画像摘要与召回注入见[记忆锚点](guides/memory-anchors.md)；神经网与记忆图见[记忆图](guides/memory-graph.md)；记忆生命周期见[记忆系统](guides/memory.md)。
 

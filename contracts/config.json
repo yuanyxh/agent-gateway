@@ -29,7 +29,7 @@
       ]
     }
   },
-  "key_count": 396,
+  "key_count": 398,
   "keys": {
     "llm.timeout": {
       "path": "llm.timeout",
@@ -336,6 +336,46 @@
       "nullable": false,
       "constraints": {},
       "description": "env-mapped configuration with YAML fallback"
+    },
+    "sqlite.busyTimeoutMs": {
+      "path": "sqlite.busyTimeoutMs",
+      "type": "integer",
+      "default": 5000,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 60000
+      },
+      "description": "SQLite busy timeout in milliseconds"
+    },
+    "sqlite.openAttempts": {
+      "path": "sqlite.openAttempts",
+      "type": "integer",
+      "default": 5,
+      "env": null,
+      "env_serialization": null,
+      "yaml_fallback": false,
+      "owner": "gateway",
+      "writable_by": [
+        "gateway"
+      ],
+      "shared": false,
+      "enum": null,
+      "nullable": false,
+      "constraints": {
+        "min": 1,
+        "max": 20
+      },
+      "description": "SQLite connection open retry attempts"
     },
     "memory.projects": {
       "path": "memory.projects",
@@ -7701,7 +7741,7 @@
   },
   "owner_summary": {
     "gateway": {
-      "count": 231,
+      "count": 233,
       "keys": [
         "memory.anchors.aliasScanLimit",
         "memory.anchors.fuzzyCandidateLimit",
@@ -7908,6 +7948,8 @@
         "server.auth.jwt.userClaim",
         "server.auth.members",
         "server.auth.mode",
+        "sqlite.busyTimeoutMs",
+        "sqlite.openAttempts",
         "summary.aggregateBatchSize",
         "summary.aggregateBatchThreshold",
         "summary.aggregateLlmTemperature",

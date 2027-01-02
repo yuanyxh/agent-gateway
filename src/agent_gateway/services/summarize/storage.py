@@ -11,6 +11,11 @@ from typing import Any, Callable
 
 from agent_gateway.core.l10n import t
 from agent_gateway.core.log_utils import setup_logging as _log_setup
+from agent_gateway.core.db import _tenant_id
+from agent_gateway.services.storage.enterprise_sqlite import (
+    is_enterprise_sqlite,
+    open_store as durable_connect,
+)
 from agent_gateway.core.memory_lifecycle import (
     COLD_SOURCE_MEMORY_IDS_FIELD,
 )
@@ -33,13 +38,20 @@ def _cold_sync_hash(content: str, source_file: str) -> str:
     return hashlib.sha256(f"{source_file}|{content}".encode("utf-8")).hexdigest()
 
 
+def _cold_sync_available() -> bool:
+    path = sum_constants.cold_sync_db()
+    return is_enterprise_sqlite(path) or path.is_file()
+
+
 def _cold_already_synced(content: str, source_file: str) -> bool:
     """Check whether this source/content hash was confirmed synced to the cold layer."""
     h = _cold_sync_hash(content, source_file)
     try:
-        if not sum_constants.cold_sync_db().is_file():
+        if not _cold_sync_available():
             return False
-        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
+        conn = durable_connect(
+            str(sum_constants.cold_sync_db()), tenant_id=_tenant_id()
+        )
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS synced (hash TEXT PRIMARY KEY, at TEXT)"
@@ -51,6 +63,8 @@ def _cold_already_synced(content: str, source_file: str) -> bool:
         finally:
             conn.close()
     except Exception:
+        if is_enterprise_sqlite(sum_constants.cold_sync_db()):
+            raise
         return False
 
 
@@ -59,7 +73,9 @@ def _mark_cold_synced(content: str, source_file: str) -> None:
     try:
         sum_constants.gateway_home_dir().mkdir(parents=True, exist_ok=True)
         sum_constants.cold_sync_db().parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
+        conn = durable_connect(
+            str(sum_constants.cold_sync_db()), tenant_id=_tenant_id()
+        )
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS synced (hash TEXT PRIMARY KEY, at TEXT)"
@@ -115,7 +131,9 @@ def record_cold_sync_pending(
     try:
         sum_constants.gateway_home_dir().mkdir(parents=True, exist_ok=True)
         sum_constants.cold_sync_db().parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
+        conn = durable_connect(
+            str(sum_constants.cold_sync_db()), tenant_id=_tenant_id()
+        )
         try:
             _ensure_pending_table(conn)
             conn.execute(
@@ -139,10 +157,12 @@ def _ledger_read(
     order_by: str,
     error_msg: str,
 ) -> list[Any]:
-    if not sum_constants.cold_sync_db().is_file():
+    if not _cold_sync_available():
         return []
     try:
-        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
+        conn = durable_connect(
+            str(sum_constants.cold_sync_db()), tenant_id=_tenant_id()
+        )
         try:
             exists = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
@@ -150,12 +170,16 @@ def _ledger_read(
             ).fetchone()
             if not exists:
                 return []
-            return conn.execute(
-                f"SELECT {columns} FROM {table} ORDER BY {order_by}"
-            ).fetchall()
+            return list(
+                conn.execute(
+                    f"SELECT {columns} FROM {table} ORDER BY {order_by}"
+                ).fetchall()
+            )
         finally:
             conn.close()
     except Exception as e:
+        if is_enterprise_sqlite(sum_constants.cold_sync_db()):
+            raise
         logger.warning(f"{error_msg}: {e}")
         return []
 
@@ -177,10 +201,12 @@ def _clear_ledger_row(
     error_msg: str,
     require_file: bool = False,
 ) -> None:
-    if require_file and not sum_constants.cold_sync_db().is_file():
+    if require_file and not _cold_sync_available():
         return
     try:
-        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
+        conn = durable_connect(
+            str(sum_constants.cold_sync_db()), tenant_id=_tenant_id()
+        )
         try:
             ensure_tables(conn)
             conn.execute(f"DELETE FROM {table} WHERE {key_col}=?", (key,))
@@ -212,7 +238,9 @@ def _bump_ledger_attempt(
         if insert_missing:
             sum_constants.gateway_home_dir().mkdir(parents=True, exist_ok=True)
             sum_constants.cold_sync_db().parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(sum_constants.cold_sync_db()))
+        conn = durable_connect(
+            str(sum_constants.cold_sync_db()), tenant_id=_tenant_id()
+        )
         try:
             ensure_tables(conn)
             select_cols = f"{'payload, ' if payload_col else ''}attempts"

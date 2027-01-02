@@ -10,10 +10,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from agent_gateway.core import trace_context
-from agent_gateway.core.db import conn as dbconn
-from agent_gateway.core.tenant import TenantContext
-
-
+from agent_gateway.services.storage.enterprise_sqlite import (
+    is_enterprise_sqlite,
+    open_store as durable_connect,
+    store_connection as dbconn,
+)
+from agent_gateway.core.tenant import TenantContext, current_tenant_context
 from agent_gateway.services.proxy.usage_constants import (
     ACTUAL_USER_INPUT_MAX_CHARS,
     ACTUAL_USER_INPUT_STOP_REASON,
@@ -28,6 +30,11 @@ from agent_gateway.services.proxy.usage_constants import (
     tool_output_db_path,
     TOOL_OUTPUT_RETENTION_DAYS,
 )
+
+
+def _tenant_id(context: TenantContext | None = None) -> str:
+    bound = context or current_tenant_context()
+    return str(bound.tenant_id if bound is not None else "local")
 
 
 _ready_lock = threading.Lock()
@@ -49,7 +56,7 @@ def ensure_usage_db(context: TenantContext | None = None) -> None:
 def init_db(context: TenantContext | None = None) -> None:
     ctx = context if context is not None else TenantContext.default_local()
     os.makedirs(db_dir(ctx), exist_ok=True)
-    conn = sqlite3.connect(db_path(ctx))
+    conn = durable_connect(db_path(ctx), tenant_id=ctx.tenant_id)
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS api_usage (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -305,9 +312,9 @@ def cleanup_api_usage_history(
         "freelist_after": 0,
         "vacuumed": False,
     }
-    if not os.path.isfile(path):
+    if not is_enterprise_sqlite(path) and not os.path.isfile(path):
         return report
-    connection = sqlite3.connect(path, timeout=5.0)
+    connection = durable_connect(path, tenant_id=_tenant_id(ctx), timeout=5.0)
     try:
         columns = _api_usage_columns(connection)
         if "timestamp" not in columns:
@@ -407,17 +414,22 @@ def cleanup_api_usage_history(
     finally:
         connection.close()
     if not dry_run and vacuum:
-        report["vacuumed"] = _vacuum_db(path, report)
+        report["vacuumed"] = _vacuum_db(path, report, tenant_id=_tenant_id(ctx))
     logger.info(json.dumps({"msg": "usage_history_cleanup", **report}))
     return report
 
 
-def _vacuum_db(path: str, report: dict[str, Any]) -> bool:
+def _vacuum_db(path: str, report: dict[str, Any], tenant_id: str | None = None) -> bool:
     """VACUUM on its own autocommit connection; transient locks are non-fatal."""
     vacuum_connection: sqlite3.Connection | None = None
     try:
-        vacuum_connection = sqlite3.connect(path, timeout=1.0, isolation_level=None)
-        vacuum_connection.execute("PRAGMA busy_timeout=1000")
+        vacuum_connection = durable_connect(
+            path,
+            tenant_id=tenant_id or _tenant_id(),
+            timeout=1.0,
+            isolation_level=None,
+            wal=False,
+        )
         vacuum_connection.execute("VACUUM")
         row = vacuum_connection.execute("PRAGMA freelist_count").fetchone()
         report["freelist_after"] = int(row[0] or 0) if row else 0
@@ -441,7 +453,7 @@ def _vacuum_db(path: str, report: dict[str, Any]) -> bool:
 def init_tool_output_db(context: TenantContext | None = None) -> None:
     """Initialize the independent tool_output_log DB (5-day retention)."""
     os.makedirs(db_dir(context), exist_ok=True)
-    conn = sqlite3.connect(tool_output_db_path(context))
+    conn = durable_connect(tool_output_db_path(context), tenant_id=_tenant_id(context))
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS tool_output_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

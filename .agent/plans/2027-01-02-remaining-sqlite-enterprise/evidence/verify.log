@@ -1,0 +1,7 @@
+OK restart recovery memory_nodes
+OK restart recovery quality_events
+OK restart recovery cold_sync
+OK restart recovery lease
+PHASE_VERIFY_OK
+METRICS={}
+REMAINING_SQLITE_ENTERPRISE_OK

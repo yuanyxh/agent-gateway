@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from aiohttp import web
 from agent_gateway.core.observability import Event
 from agent_gateway.core.conventions import HEALTH_STATUS_OK
-from agent_gateway.core.db import conn as dbconn
+from agent_gateway.services.storage.enterprise_sqlite import store_connection as dbconn
 from agent_gateway.core.tenant import TenantContext
 from agent_gateway.services.proxy.usage_constants import db_path
 

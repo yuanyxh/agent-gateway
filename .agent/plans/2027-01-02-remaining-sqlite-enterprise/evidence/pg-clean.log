@@ -1,0 +1,17 @@
+2027-01-02 03:05:49.601 CST [66942] LOG:  starting PostgreSQL 16.16 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.5.3.3), 64-bit
+2027-01-02 03:05:49.602 CST [66942] LOG:  listening on IPv4 address "127.0.0.1", port 5432
+2027-01-02 03:05:49.602 CST [66942] LOG:  listening on Unix socket "/tmp/ent-e2e/.s.PGSQL.5432"
+2027-01-02 03:05:49.605 CST [66945] LOG:  database system was shut down at 2027-01-02 03:05:49 CST
+2027-01-02 03:05:49.607 CST [66942] LOG:  database system is ready to accept connections
+2027-01-02 03:05:50.414 CST [66942] LOG:  received fast shutdown request
+2027-01-02 03:05:50.414 CST [66942] LOG:  aborting any active transactions
+2027-01-02 03:05:50.414 CST [66942] LOG:  background worker "logical replication launcher" (PID 66948) exited with exit code 1
+2027-01-02 03:05:50.415 CST [66943] LOG:  shutting down
+2027-01-02 03:05:50.415 CST [66943] LOG:  checkpoint starting: shutdown immediate
+2027-01-02 03:05:50.438 CST [66943] LOG:  checkpoint complete: wrote 358 buffers (2.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.004 s, sync=0.013 s, total=0.023 s; sync files=259, longest=0.001 s, average=0.001 s; distance=2668 kB, estimate=2668 kB; lsn=0/33A9B88, redo lsn=0/33A9B88
+2027-01-02 03:05:50.439 CST [66942] LOG:  database system is shut down
+2027-01-02 03:05:50.549 CST [66993] LOG:  starting PostgreSQL 16.16 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.5.3.3), 64-bit
+2027-01-02 03:05:50.550 CST [66993] LOG:  listening on IPv4 address "127.0.0.1", port 5432
+2027-01-02 03:05:50.550 CST [66993] LOG:  listening on Unix socket "/tmp/ent-e2e/.s.PGSQL.5432"
+2027-01-02 03:05:50.553 CST [66996] LOG:  database system was shut down at 2027-01-02 03:05:50 CST
+2027-01-02 03:05:50.555 CST [66993] LOG:  database system is ready to accept connections

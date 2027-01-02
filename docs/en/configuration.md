@@ -220,6 +220,7 @@ Service cards, message routing, peer forwarding, and security boundaries are cov
 | `memory.anchors.relevance.coreDirectLimit` | `3` | Direct-selection cap for core slot facts; `0` disables it |
 | `memory.anchors.relevance.maxCandidates` | `20` | Coarse candidate pool cap (at least 1) |
 | `memory.anchors.relevance.embedBatch` / `sqliteChunk` | `64` / `500` | Fact embedding batch size and SQLite query chunk size (at least 1) |
+| `sqlite.busyTimeoutMs` / `sqlite.openAttempts` | `5000` / `5` | Local SQLite busy timeout in milliseconds and connection open retry attempts (1–20) |
 
 Anchor validation, profile summaries, and recall injection are covered in [Memory anchors](guides/memory-anchors.md); the neural net and memory graph in [Memory graph](guides/memory-graph.md); memory lifecycle in [Memory](guides/memory.md).
 

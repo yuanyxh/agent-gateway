@@ -10,11 +10,14 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
-import urllib.parse
 from dataclasses import dataclass
 from typing import Iterable
 
-from agent_gateway.core.db import connect_readonly
+from agent_gateway.core.db import _tenant_id
+from agent_gateway.services.storage.enterprise_sqlite import (
+    open_readonly_store,
+    open_store as durable_connect,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -134,19 +137,20 @@ class GraphStore:
         if not readonly:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
         if readonly:
-            self.conn = connect_readonly(
+            self.conn = open_readonly_store(
                 self.path, timeout=5.0, check_same_thread=False
             )
         else:
-            uri = "file:" + urllib.parse.quote(self.path)
-            self.conn = sqlite3.connect(
-                uri, uri=True, timeout=5.0, check_same_thread=False
+            self.conn = durable_connect(
+                self.path,
+                tenant_id=_tenant_id(),
+                timeout=5.0,
+                check_same_thread=False,
+                catalog_schema=SCHEMA,
             )
         self.conn.row_factory = sqlite3.Row
         if not readonly:
-            self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
-            self.conn.execute("PRAGMA busy_timeout=5000")
             self.conn.executescript(SCHEMA)
             columns = {
                 str(row[1]) for row in self.conn.execute("PRAGMA table_info(files)")

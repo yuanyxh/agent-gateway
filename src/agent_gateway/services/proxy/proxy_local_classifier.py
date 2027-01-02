@@ -12,7 +12,7 @@ from aiohttp import web
 
 from agent_gateway.core import trace_context
 from agent_gateway.core.identity import current_identity
-from agent_gateway.core.db import conn as dbconn
+from agent_gateway.services.storage.enterprise_sqlite import store_connection as dbconn
 from agent_gateway.core.observability import Event
 from agent_gateway.core.scope import current_principal, current_scope_ref
 from agent_gateway.core.tenant import TenantContext

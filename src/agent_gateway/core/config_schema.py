@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from agent_gateway.core.config import _YAML_FALLBACKS
+from agent_gateway.core.db import OPEN_ATTEMPTS, DURABLE_BUSY_TIMEOUT_MS
 from agent_gateway.core.config_defaults import (
     AnchorRelevanceConfig,
     CacheConfig,
@@ -346,6 +347,20 @@ def _build_keys() -> dict[str, ConfigKeySpec]:
             )
         )
 
+    int_key(
+        "sqlite.busyTimeoutMs",
+        DURABLE_BUSY_TIMEOUT_MS,
+        low=1,
+        high=60000,
+        description="SQLite busy timeout in milliseconds",
+    )
+    int_key(
+        "sqlite.openAttempts",
+        OPEN_ATTEMPTS,
+        low=1,
+        high=20,
+        description="SQLite connection open retry attempts",
+    )
     list_key("memory.projects", [], env="MEMORY_PROJECTS")
     list_key("read.unsupportedHosts", [], env="READ_UNSUPPORTED_HOSTS")
 

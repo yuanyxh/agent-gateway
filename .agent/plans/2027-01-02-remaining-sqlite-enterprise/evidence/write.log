@@ -1,0 +1,29 @@
+OK enterprise routing enabled
+OK tenant schemas distinct
+OK memory graph user_version
+OK memory graph readonly tenant schema
+OK json_valid + numeric json_extract
+OK json_each helper
+OK json_patch helper
+OK PRAGMA table_info
+OK catalog DDL
+OK savepoint rollback
+OK cold_sync dedupe enterprise
+OK memory_sync enqueue
+OK memory_sync outbox rows
+OK lease acquire
+OK 8 concurrent lease writers: single owner
+OK REAL lease_until precision
+OK tool_output_log insert
+OK instr + substr translation
+OK percent literal escaping
+OK quality_cache replace
+OK per-project graph schema isolation
+OK 2000-row synthetic volume
+OK 8 concurrent writers committed
+OK concurrent write durability
+OK capability_unsupported fault injection
+OK enterprise outage fails explicitly
+OK tenant B 0 cross hits
+METRICS={"batch200_p95_ms": 17.27}
+PHASE_WRITE_OK
